@@ -4,11 +4,13 @@
 # databases. All containers carry the label provenum.bench=1 and are removed
 # on exit, including on Ctrl-C or errors.
 #
-# Usage: sudo scripts/bench-containers.sh [N]    (root for a complete run)
+# Usage: sudo scripts/bench-containers.sh [N] [KEEP.json]   (root for a complete run)
+# With KEEP.json the snapshot is kept for analysis (contains host data; do not commit).
 # Roadmap M1 acceptance: runtime < 5 s with 50 containers.
 set -euo pipefail
 
 N="${1:-50}"
+KEEP="${2:-}"
 LABEL="provenum.bench=1"
 BIN="${PROVENUM_BIN:-./bin/provenum}"
 OUT="$(mktemp -t provenum-bench.XXXXXX.json)"
@@ -39,7 +41,13 @@ time "${BIN}" collect --pretty >"${OUT}"
 
 echo "containers in snapshot: $(grep -c '"runtime": "docker"' "${OUT}")" >&2
 echo "container inventories ok: $(grep -A1 '"inventory": {' "${OUT}" | grep -c '"status": "ok"')" >&2
+echo "container process groups: $(grep -c '"kind": "container"' "${OUT}")" >&2
 echo "collector status:" >&2
 awk '/^  "collectors": \[/{on=1; next} on && /^  \]/{exit} on' "${OUT}" |
 	grep -E '^      "(name|status|error)"' | sed 's/^ *//; s/[",]//g' |
 	awk '/^name:/{if (line) print line; line=$2; next} {sub(/^[a-z]+: /, ""); line=line"  "$0} END{print line}' >&2
+
+if [[ -n "${KEEP}" ]]; then
+	cp "${OUT}" "${KEEP}"
+	echo "snapshot kept in ${KEEP}" >&2
+fi
