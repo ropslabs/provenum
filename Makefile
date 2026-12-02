@@ -28,6 +28,10 @@ build: web ## Build the web UI (if present) and the provenum binary into ./bin
 test: ## Run all tests with the race detector
 	CGO_ENABLED=1 go test -race ./...
 
+.PHONY: integration
+integration: ## Run collectors inside disposable distro containers (needs Docker)
+	go test -tags integration -count=1 ./test/integration/...
+
 .PHONY: lint
 lint: $(GOLANGCI_LINT) ## Run golangci-lint
 	$(GOLANGCI_LINT) run
