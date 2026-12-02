@@ -1,0 +1,40 @@
+# Provenum
+
+**Know what to do today to keep your Linux fleet secure and current.**
+
+*No agents required. Agents supported when needed.*
+
+Provenum inventories Linux hosts, systemd units and containers, matches them against
+distro-correct vulnerability, end-of-life and version data, and turns the results into a short,
+prioritised queue of **actions** — "upgrade openssl on 41 hosts: closes 3 CVEs, 1 actively
+exploited, 6 services need a restart" — instead of a wall of CVEs. Every priority comes with
+a plain-English reason.
+
+Point the server at your existing hosts over SSH (or import an Ansible inventory) and see the
+first actions within minutes, without installing a service on production machines.
+
+## Status
+
+**Pre-alpha.** Nothing here is ready for production use yet. See [docs/ROADMAP.md](docs/ROADMAP.md)
+for what is being built and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how.
+
+Initial platform scope: Debian 11–13, Ubuntu LTS (22.04, 24.04, 26.04), Docker and Podman, systemd.
+
+## Quickstart
+
+*Coming with the first release (v0.1).*
+
+## Building from source
+
+Requires Go (see `go.mod`), `make`, and a C compiler for `make test` (the race detector needs cgo;
+the binary itself is built with `CGO_ENABLED=0`).
+
+```sh
+make build            # ./bin/provenum
+./bin/provenum version
+make test lint vuln
+```
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).
