@@ -1,0 +1,219 @@
+{
+  "source": "busctl recording, see SOURCE.md",
+  "units": [
+    {
+      "name": "cron.service",
+      "description": "Regular background program processing daemon",
+      "load_state": "loaded",
+      "active_state": "active",
+      "sub_state": "running",
+      "object_path": "/org/freedesktop/systemd1/unit/cron_2eservice",
+      "fragment_path": "/usr/lib/systemd/system/cron.service",
+      "main_pid": 160,
+      "exec_start": [
+        {
+          "path": "/usr/sbin/cron",
+          "argv": [
+            "/usr/sbin/cron",
+            "-f",
+            "-P",
+            "$EXTRA_OPTS",
+            "--password=fixture-secret-must-not-appear"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "docker.service",
+      "description": "Docker Application Container Engine",
+      "load_state": "loaded",
+      "active_state": "active",
+      "sub_state": "running",
+      "object_path": "/org/freedesktop/systemd1/unit/docker_2eservice",
+      "fragment_path": "/usr/lib/systemd/system/docker.service",
+      "main_pid": 289,
+      "exec_start": [
+        {
+          "path": "/usr/bin/dockerd",
+          "argv": [
+            "/usr/bin/dockerd",
+            "-H",
+            "fd://",
+            "--containerd=/run/containerd/containerd.sock"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "containerd.service",
+      "description": "containerd container runtime",
+      "load_state": "loaded",
+      "active_state": "active",
+      "sub_state": "running",
+      "object_path": "/org/freedesktop/systemd1/unit/containerd_2eservice",
+      "fragment_path": "/usr/lib/systemd/system/containerd.service",
+      "main_pid": 195,
+      "exec_start": [
+        {
+          "path": "/usr/bin/containerd",
+          "argv": [
+            "/usr/bin/containerd"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "dbus.service",
+      "description": "D-Bus System Message Bus",
+      "load_state": "loaded",
+      "active_state": "active",
+      "sub_state": "running",
+      "object_path": "/org/freedesktop/systemd1/unit/dbus_2eservice",
+      "fragment_path": "/usr/lib/systemd/system/dbus.service",
+      "main_pid": 161,
+      "exec_start": [
+        {
+          "path": "/usr/bin/dbus-daemon",
+          "argv": [
+            "@dbus-daemon",
+            "--system",
+            "--address=systemd:",
+            "--nofork",
+            "--nopidfile",
+            "--systemd-activation",
+            "--syslog-only"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "getty@tty1.service",
+      "description": "Getty on tty1",
+      "load_state": "loaded",
+      "active_state": "active",
+      "sub_state": "running",
+      "object_path": "/org/freedesktop/systemd1/unit/getty_40tty1_2eservice",
+      "fragment_path": "/usr/lib/systemd/system/getty@.service",
+      "main_pid": 191,
+      "exec_start": [
+        {
+          "path": "/sbin/agetty",
+          "argv": [
+            "/sbin/agetty",
+            "-o",
+            "-p -- \\u",
+            "--noclear",
+            "-",
+            "$TERM"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "console-setup.service",
+      "description": "Set console font and keymap",
+      "load_state": "loaded",
+      "active_state": "active",
+      "sub_state": "exited",
+      "object_path": "/org/freedesktop/systemd1/unit/console_2dsetup_2eservice",
+      "fragment_path": "/usr/lib/systemd/system/console-setup.service",
+      "main_pid": 0,
+      "exec_start": [
+        {
+          "path": "/lib/console-setup/console-setup.sh",
+          "argv": [
+            "/lib/console-setup/console-setup.sh"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "logrotate.service",
+      "description": "Rotate log files",
+      "load_state": "loaded",
+      "active_state": "inactive",
+      "sub_state": "dead",
+      "object_path": "/org/freedesktop/systemd1/unit/logrotate_2eservice",
+      "fragment_path": "/usr/lib/systemd/system/logrotate.service",
+      "main_pid": 0,
+      "exec_start": [
+        {
+          "path": "/usr/sbin/logrotate",
+          "argv": [
+            "/usr/sbin/logrotate",
+            "/etc/logrotate.conf"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "logrotate.timer",
+      "description": "Daily rotation of log files",
+      "load_state": "loaded",
+      "active_state": "active",
+      "sub_state": "waiting",
+      "object_path": "/org/freedesktop/systemd1/unit/logrotate_2etimer",
+      "fragment_path": "/usr/lib/systemd/system/logrotate.timer",
+      "timer_unit": "logrotate.service"
+    },
+    {
+      "name": "apt-daily.timer",
+      "description": "Daily apt download activities",
+      "load_state": "loaded",
+      "active_state": "active",
+      "sub_state": "waiting",
+      "object_path": "/org/freedesktop/systemd1/unit/apt_2ddaily_2etimer",
+      "fragment_path": "/usr/lib/systemd/system/apt-daily.timer",
+      "timer_unit": "apt-daily.service"
+    },
+    {
+      "name": "rsyslog.service",
+      "description": "System Logging Service",
+      "load_state": "loaded",
+      "active_state": "active",
+      "sub_state": "running",
+      "object_path": "/org/freedesktop/systemd1/unit/rsyslog_2eservice",
+      "fragment_path": "/usr/lib/systemd/system/rsyslog.service",
+      "main_pid": 188,
+      "exec_start": [
+        {
+          "path": "/usr/sbin/rsyslogd",
+          "argv": [
+            "/usr/sbin/rsyslogd",
+            "-n",
+            "-iNONE"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "firewalld.service",
+      "description": "firewalld.service",
+      "load_state": "not-found",
+      "active_state": "inactive",
+      "sub_state": "dead",
+      "object_path": "/org/freedesktop/systemd1/unit/firewalld_2eservice",
+      "main_pid": 0,
+      "exec_start": []
+    },
+    {
+      "name": "apt-daily.service",
+      "description": "Daily apt download activities",
+      "load_state": "loaded",
+      "active_state": "inactive",
+      "sub_state": "dead",
+      "object_path": "/org/freedesktop/systemd1/unit/apt_2ddaily_2eservice",
+      "fragment_path": "/usr/lib/systemd/system/apt-daily.service",
+      "main_pid": 0,
+      "exec_start": [
+        {
+          "path": "/usr/lib/apt/apt.systemd.daily",
+          "argv": [
+            "/usr/lib/apt/apt.systemd.daily",
+            "update"
+          ]
+        }
+      ]
+    }
+  ]
+}
