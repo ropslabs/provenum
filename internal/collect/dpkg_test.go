@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -86,6 +87,35 @@ func TestDpkgFixtures(t *testing.T) {
 				t.Error("Apply did not set packages")
 			}
 		})
+	}
+}
+
+// TestDpkgSourceEpochFixture pins that Source versions are recorded exactly as
+// dpkg wrote them, including the real cases where the Source version lacks the
+// binary's epoch. The M3 matcher reconstructs or flags them (see SOURCE.md).
+func TestDpkgSourceEpochFixture(t *testing.T) {
+	f, err := os.Open("../../testdata/dpkg/source-epoch/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	got, err := ParseDpkgStatus(f, false, t.Errorf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []model.Package{ // sorted by name, as ParseDpkgStatus returns them
+		{Name: "bsdutils", Arch: "amd64", Version: "1:2.38.1-5+deb12u3", SourceName: "util-linux", SourceVersion: "2.38.1-5+deb12u3", Status: "installed", Want: "install"},
+		{Name: "libbpf1", Arch: "amd64", Version: "1:1.3.0-2build2", SourceName: "libbpf", SourceVersion: "1.3.0-2build2", Status: "installed", Want: "install"},
+		{Name: "libcap2", Arch: "amd64", Version: "1:2.66-4+deb12u3+b1", SourceName: "libcap2", SourceVersion: "1:2.66-4+deb12u3", Status: "installed", Want: "install"},
+		{Name: "linux-image-6.1.0-57-amd64", Arch: "amd64", Version: "6.1.192-3", SourceName: "linux-signed-amd64", SourceVersion: "6.1.192+3", Status: "installed", Want: "install"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d packages, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("package %d:\n got  %+v\n want %+v", i, got[i], want[i])
+		}
 	}
 }
 

@@ -72,6 +72,7 @@ Debian/Ubuntu host with Docker. This is the first useful thing and the foundatio
 - [ ] endoflife.date import (distribution support dates + upstream products) + `eol_map.yaml`
 - [ ] Matcher: source-package based, Debian version comparison, finding states (`affected`, `fix_published`, `fix_available`, `remediated`); golden-file tests
 - [ ] Source package → installed binary packages mapping for actions
+- [ ] Source version without epoch: reconstruct the epoch from the binary version when upstream version and revision match; otherwise mark the finding `unconfirmed`. Test case with the libbpf example from `testdata/dpkg/source-epoch/`
 - [ ] Container package matching (same matcher, container action kinds)
 - [ ] EOL logic: distribution support vs. distro-packaged vs. upstream software (ARCHITECTURE §5.3)
 - [ ] Incremental recompute on snapshot change and feed delta; stale data never auto-resolves findings
