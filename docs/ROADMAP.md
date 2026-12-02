@@ -1,0 +1,161 @@
+# Provenum — Roadmap
+
+Work top to bottom. A milestone is done only when all its acceptance criteria are met.
+Tick checkboxes as items land. Scope changes go through an ADR.
+
+First public release (v0.1) = inventory + correct findings + actions + a minimal web UI,
+so users immediately see *why* Provenum is worth running next to their existing tools.
+
+---
+
+## M0 — Repository bootstrap
+
+- [ ] Fresh Go module `github.com/ropslabs/provenum`, Apache 2.0 `LICENSE`, `README.md` (short: what, status "pre-alpha", quickstart placeholder)
+- [ ] Layout as in `CLAUDE.md`; `cmd/provenum` with cobra root + `version` subcommand (build info via ldflags)
+- [ ] `Makefile`: build, test, lint, vuln, run-server
+- [ ] `.golangci.yml` (sensible strict defaults), `.editorconfig`
+- [ ] GitHub Actions CI: build, `go test -race`, golangci-lint, govulncheck on push/PR
+- [ ] `docs/adr/0001-record-architecture-decisions.md`, `docs/adr/0002-clean-rebuild-from-x3f.md` (0003 frontend already exists)
+
+**Acceptance:** `make build test lint vuln` green locally and in CI; `./bin/provenum version` prints version, commit, date.
+
+---
+
+## M1 — Collectors (`provenum collect`, local, no server)
+
+Goal: `sudo provenum collect` produces a correct, complete JSON snapshot on a
+Debian/Ubuntu host with Docker. This is the first useful thing and the foundation for everything.
+
+- [ ] `internal/model`: snapshot types (schema v1) incl. mandatory per-collector status; JSON schema generation to `docs/schema/snapshot.v1.json`
+- [ ] Collector framework: interface, per-collector timeout, status `ok|failed|unsupported|skipped`, failed sections omitted (not empty); injectable fs root / command runner / D-Bus / HTTP
+- [ ] `osrelease` collector + tests (fixtures: Debian 11/12/13, Ubuntu 22.04/24.04/26.04)
+- [ ] `dpkg` status parser (binary name, `Source:` name and version incl. `Source: name (version)` form, version, arch, status) + tests with real status-file fixtures
+- [ ] `dpkgfiles` path → package index
+- [ ] `aptsources`: candidate versions from `/var/lib/apt/lists/*_Packages` + lists age (read-only, never `apt-get update`)
+- [ ] `kernel` collector: running kernel, newest installed `linux-image-*`, `reboot-required`
+- [ ] `systemd` collector via D-Bus: services + timers, state, MainPID, ExecStart → owning package
+- [ ] `containers` collector: minimal Engine API client over unix socket (Docker; Podman socket path configurable), list + inspect, compose labels
+- [ ] `containerpkgs`: read os-release + dpkg status via `/proc/<pid>/root`; unsupported distros recorded as `unsupported` without guessing
+- [ ] `procmaps`: in-use executables and shared libraries → packages; deleted mapped files → restart needed; attribution to unit (cgroup) or container
+- [ ] `provenum collect [--pretty]` (JSON to stdout; the single collector entry point for all modes)
+- [ ] Integration test in CI: run the collectors inside `debian:12` and `ubuntu:24.04` containers against their own filesystem (no host modification)
+- [ ] Test: a deliberately failing collector yields `status: failed` and an omitted section, other collectors unaffected
+
+**Acceptance:** on a real test host, output lists all packages (count matches `dpkg-query -W | wc -l`), all running services with owning package where resolvable, all containers with their packages, and libraries in use by running services; runtime < 5 s with 50 containers; unit test coverage of parsers ≥ 80 %.
+
+---
+
+## M2 — Server, auth, agentless collection, ingest, journal
+
+- [ ] `provenum server` with config file + env, slog, graceful shutdown, `/healthz`; starts without embedded UI and says so
+- [ ] SQLite store behind interface, embedded migrations, WAL, single-writer ingest
+- [ ] **Authentication from day one:** admin bootstrap, API tokens with scopes (`read`, `plan`, `approve`, `admin`, host-bound `ingest`); no unauthenticated endpoints except `/healthz`
+- [ ] `provenum init`: data dir, admin user, SSH key generation (encrypted at rest)
+- [ ] Hosts: `provenum hosts add/list/remove`, `provenum hosts import --ansible inventory.yml` (groups → labels)
+- [ ] SSH provider: strict host key verification, worker pool, timeouts, jittered schedule, `provenum scan [host…]`
+- [ ] SSH temporary mode (copy binary per arch, checksum, private dir handling `noexec`, run, delete) and SSH installed mode (forced command)
+- [ ] Upload provider: `POST /api/v1/snapshots` with host-bound `ingest` token
+- [ ] Ingest: upsert assets/workloads/components, diff only `ok` sections, journal, coverage + stale detection; unreachable host → collectors `failed`
+- [ ] Packaging: `.deb` via nfpm (server package with systemd unit; target package = binary only, no service); Ansible role `provenum_target` (user, package, pinned key, sudoers line); install docs
+- [ ] `tools/loadgen`: N simulated hosts posting snapshots via upload (incl. container package sets and random collector failures); small SSH scale test with containers running sshd
+
+**Acceptance:** 3 real hosts scanned via SSH installed mode without any service on them; a host from an Ansible inventory import is scanned successfully; the pinned key cannot open a shell (tested); journal shows a package upgrade after the next `provenum scan`; stopping Docker on a host marks container coverage failed/stale and journals **no** container removals; loadgen with 1,000 hosts for 1 hour — record server RSS and latency in `docs/benchmarks.md`.
+
+---
+
+## M3 — Feeds, matching, actions (hosts and containers)
+
+- [ ] Feed framework: schedule, status table (last_success, last_error, counts), offline export/import
+- [ ] OSV bulk import for `Debian` and `Ubuntu` ecosystems (verify current format first; fixtures in `testdata/feeds/`)
+- [ ] Debian Security Tracker import for unfixed status; `debian-security-support` limitations
+- [ ] CISA KEV, FIRST EPSS import
+- [ ] endoflife.date import (distribution support dates + upstream products) + `eol_map.yaml`
+- [ ] Matcher: source-package based, Debian version comparison, finding states (`affected`, `fix_published`, `fix_available`, `remediated`); golden-file tests
+- [ ] Source package → installed binary packages mapping for actions
+- [ ] Container package matching (same matcher, container action kinds)
+- [ ] EOL logic: distribution support vs. distro-packaged vs. upstream software (ARCHITECTURE §5.3)
+- [ ] Incremental recompute on snapshot change and feed delta; stale data never auto-resolves findings
+- [ ] Action kinds: `package-upgrade`, `service-restart`, `host-reboot`, `os-migration`, `image-refresh` (digest via local data only for now), `image-rebuild` (origin rules); priority P0–P3 with `reasons[]`; KEV-without-fix surfaced on summary
+- [ ] CLI: `provenum actions [--summary] [show <id>] [--raw]`
+
+**Acceptance:** a sample of 50 vulnerability findings on test hosts is manually verified against the Debian/Ubuntu trackers with 0 false positives caused by backports; no EOL action is created for distro-packaged software whose distro release is still supported; summary and queue respond < 200 ms at loadgen scale.
+
+---
+
+## M4 — Minimal web UI → **v0.1 release**
+
+- [ ] React app per ADR 0003 in `web/`, embedded; login with session cookie, CSRF protection
+- [ ] Level 0 summary (incl. coverage gaps and feed freshness) + level 1 action queue
+- [ ] Level 2 action detail: targets, what runs there, restart/downtime needed
+- [ ] Level 3 evidence panels: advisories, exact versions, finding state history
+- [ ] Asset detail page (host → units/containers → components, coverage per collector)
+- [ ] Dark mode, keyboard navigation, responsive
+- [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM
+
+**Acceptance:** a new user answers "what do I do today and why?" from the home screen without clicking; install-to-first-action in < 15 minutes following the README on a fresh Debian 12 VM, **without installing anything on the scanned hosts** (SSH temporary mode).
+
+---
+
+## M5 — Container registries and versions → v0.2
+
+- [ ] Registry client (Distribution API, token auth, Docker Hub rate-limit aware, per-repo cache, optional credentials)
+- [ ] Digest drift for running tags; newer tags in same track; patch/minor/major classification
+- [ ] Image → product mapping for upstream EOL; `image-version-bump` actions
+- [ ] Context labels (`env`, `exposure`, `criticality`) as explainable priority modifiers
+- [ ] UI: Journal view, Watchlist, label filters, owner per asset
+
+**Acceptance:** for 120 test containers, outdated images and new digests are reported correctly; registry calls ≤ 1 per unique repo per sync interval.
+
+---
+
+## M6 — MCP server and `provenum watch` → v0.3
+
+- [ ] Events + SSE stream
+- [ ] `provenum mcp` (stdio) with read tools: `fleet_summary`, `list_actions`, `get_action`, `get_asset`, `explain_finding`, `check_versions`, `search_journal`
+- [ ] Immutable, hashed plans + `plan_action`, `submit_plan`, `get_operation` (no execution yet — plans end in `awaiting_approval`)
+- [ ] `ai` tokens can never hold `approve`; approval requires interactive human session
+- [ ] `provenum watch`: login, live stream, approve/reject with diff view; approval bound to plan hash
+- [ ] Docs: using Provenum with Claude Code / other MCP clients
+
+**Acceptance:** an MCP client can find the top P0 action, explain it, create and submit a plan; tests prove approval via MCP / `ai` token is impossible; `watch` shows the plan and can approve/reject.
+
+---
+
+## M7 — Agent mode (optional collection mode) → v0.4
+
+- [ ] Internal CA; enrollment tokens (`provenum token create --enroll`); `provenum agent enroll`
+- [ ] Agent API `/api/agent/v1/snapshot` (gzip JSON, hash-based heartbeat), mTLS, certificate rotation
+- [ ] Agent runtime: calls the same collectors, schedule with jitter, inotify trigger on dpkg status, Docker events trigger, retry with backoff
+- [ ] Hardened systemd unit; agent package; switching a host between modes keeps its history
+- [ ] loadgen covers agent mode
+
+**Acceptance:** a host switched from SSH installed mode to agent mode keeps its asset identity and journal; package changes appear within 1 minute; agent mode and SSH mode hosts coexist in one installation.
+
+---
+
+## M8 — Remediation (agent mode only) → v0.5
+
+- [ ] `provenum agent executor` as separate unit; local unix socket; verifies signature, nonce, expiry, allowlist itself
+- [ ] Steps: `apt_upgrade`, `service_restart`, `compose_recreate`, `health_check`, named `pre_hook`/`post_hook`
+- [ ] Rollout: canary → health check → pause for approval → batches
+- [ ] Best-effort rollback (apt previous version, compose previous digest), clearly labelled
+- [ ] Verification: `remediated` only after a fresh successful scan
+- [ ] Full audit log; operation timeline in UI and watch
+
+**Acceptance:** end-to-end on test hosts: AI proposes, human approves in `watch`, canary runs, failure triggers rollback, everything visible in journal and audit log; replayed or expired jobs are rejected (tested); hosts in SSH or upload mode are never offered execution.
+
+---
+
+## Later
+
+- RHEL family (Rocky, Alma, RHEL) and Alpine; Podman rootless
+- Postgres backend; OIDC login; RBAC by label
+- Compliance evidence export (journal + actions over time)
+- OS release upgrade assistant (e.g. Debian 11 → 12 readiness report)
+- Kubernetes; language-package scanning; plugin interface
+- Notifications (mail, Matrix/Slack, webhooks) for new P0 actions
+
+## Explicitly not planned
+
+Own vulnerability database, own scanners for every language ecosystem, AI chat inside the web UI,
+SaaS / multi-tenancy, Web3 support, monitoring/logging features.
