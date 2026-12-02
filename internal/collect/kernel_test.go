@@ -1,0 +1,164 @@
+package collect
+
+import (
+	"context"
+	"reflect"
+	"testing"
+	"testing/fstest"
+
+	"github.com/ropslabs/provenum/internal/model"
+)
+
+func procWithKernel(release string) fstest.MapFS {
+	return fstest.MapFS{"sys/kernel/osrelease": {Data: []byte(release + "\n")}}
+}
+
+// fixtureDeps returns dpkg and dpkgfiles results for a fixture root.
+func fixtureDeps(t *testing.T, root string) map[string]Result {
+	t.Helper()
+	fsys := openFixtureRoot(t, root)
+	pkgs, err := ReadDpkg(fsys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix, err := BuildFileIndex(fsys, pkgs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]Result{"dpkg": &DpkgResult{Packages: pkgs}, "dpkgfiles": &DpkgFilesResult{Index: ix}}
+}
+
+func collectKernel(t *testing.T, root fstest.MapFS, running string, deps map[string]Result) (*model.Kernel, []string) {
+	t.Helper()
+	run := &Run{results: deps}
+	res, err := KernelCollector{Root: root, Proc: procWithKernel(running)}.Collect(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s model.Snapshot
+	res.Apply(&s)
+	return s.Host.Kernel, run.warnings()
+}
+
+func boolp(b bool) *bool { return &b }
+
+func TestKernelFixtures(t *testing.T) {
+	deb := fixtureDeps(t, "debian-12")
+	ubu := fixtureDeps(t, "ubuntu-24.04")
+	tests := []struct {
+		name       string
+		deps       map[string]Result
+		running    string
+		wantPkg    string
+		wantNewest string
+		wantIsNew  *bool
+		wantWarn   bool
+	}{
+		{name: "debian older running", deps: deb, running: "6.1.0-56-amd64", wantPkg: "linux-image-6.1.0-56-amd64", wantNewest: "6.1.0-57-amd64", wantIsNew: boolp(false)},
+		{name: "debian newest running", deps: deb, running: "6.1.0-57-amd64", wantPkg: "linux-image-6.1.0-57-amd64", wantNewest: "6.1.0-57-amd64", wantIsNew: boolp(true)},
+		{name: "ubuntu older running", deps: ubu, running: "6.8.0-149-generic", wantPkg: "linux-image-6.8.0-149-generic", wantNewest: "6.8.0-151-generic", wantIsNew: boolp(false)},
+		// Custom kernel on a host with packaged kernels: newest is known, comparison is not.
+		{name: "custom running kernel", deps: deb, running: "6.12.0-custom", wantNewest: "6.1.0-57-amd64", wantWarn: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			k, warns := collectKernel(t, fstest.MapFS{}, tt.running, tt.deps)
+			if k.Running != tt.running || k.RunningPackage != tt.wantPkg || k.NewestInstalled != tt.wantNewest {
+				t.Errorf("got %+v", k)
+			}
+			if !reflect.DeepEqual(k.RunningIsNewest, tt.wantIsNew) {
+				t.Errorf("RunningIsNewest = %v, want %v", deref(k.RunningIsNewest), deref(tt.wantIsNew))
+			}
+			if len(k.Installed) != 2 || k.Installed[0].Release != tt.wantNewest {
+				t.Errorf("installed (newest first): %+v", k.Installed)
+			}
+			if (len(warns) > 0) != tt.wantWarn {
+				t.Errorf("warnings: %v", warns)
+			}
+			if k.RebootRequired {
+				t.Error("reboot-required should be false")
+			}
+		})
+	}
+}
+
+func deref(b *bool) any {
+	if b == nil {
+		return nil
+	}
+	return *b
+}
+
+// WSL (and containers) have no kernel image package: newest installed is
+// unknown, and the snapshot must say so instead of guessing.
+func TestKernelWSLNewestUnknown(t *testing.T) {
+	deps := fixtureDeps(t, "debian-12")
+	// Same root but without kernel images: drop the image packages.
+	dp := as[*DpkgResult](t, deps["dpkg"])
+	var noKernel []model.Package
+	for _, p := range dp.Packages {
+		if len(p.Name) < 12 || p.Name[:12] != "linux-image-" {
+			noKernel = append(noKernel, p)
+		}
+	}
+	deps = map[string]Result{"dpkg": &DpkgResult{Packages: noKernel}, "dpkgfiles": deps["dpkgfiles"]}
+
+	k, warns := collectKernel(t, fstest.MapFS{}, "6.18.33.2-microsoft-standard-WSL2", deps)
+	if k.Running != "6.18.33.2-microsoft-standard-WSL2" {
+		t.Errorf("running %q", k.Running)
+	}
+	if k.NewestInstalled != "" || k.RunningIsNewest != nil || k.RunningPackage != "" {
+		t.Errorf("newest must be unknown: %+v", k)
+	}
+	if k.Installed == nil || len(k.Installed) != 0 {
+		t.Errorf("installed must be known-empty, got %#v", k.Installed)
+	}
+	if len(warns) != 1 {
+		t.Errorf("expected one warning, got %v", warns)
+	}
+}
+
+func TestKernelWithoutIndex(t *testing.T) {
+	root := fstest.MapFS{
+		"run/reboot-required":      {Data: []byte("*** System restart required ***\n")},
+		"run/reboot-required.pkgs": {Data: []byte("linux-image-6.1.0-57-amd64\nlibc6\nlibc6\n")},
+	}
+	k, warns := collectKernel(t, root, "6.1.0-56-amd64", nil)
+	if k.Installed != nil || k.NewestInstalled != "" || k.RunningIsNewest != nil {
+		t.Errorf("unknown without index: %+v", k)
+	}
+	if len(warns) != 1 {
+		t.Errorf("warnings: %v", warns)
+	}
+	if !k.RebootRequired || !reflect.DeepEqual(k.RebootRequiredPackages, []string{"linux-image-6.1.0-57-amd64", "libc6"}) {
+		t.Errorf("reboot required: %+v", k)
+	}
+	if _, err := (KernelCollector{Root: root, Proc: fstest.MapFS{}}).Collect(context.Background(), &Run{}); err == nil {
+		t.Error("missing osrelease must fail")
+	}
+}
+
+func TestKernelFlavourSelection(t *testing.T) {
+	k := &model.Kernel{
+		Running: "6.8.0-40-generic",
+		Installed: []model.KernelImage{
+			{Package: "linux-image-6.8.0-50-lowlatency", Version: "6.8.0-50.50", Release: "6.8.0-50-lowlatency"},
+			{Package: "linux-image-6.8.0-45-generic", Version: "6.8.0-45.45", Release: "6.8.0-45-generic"},
+			{Package: "linux-image-6.8.0-40-generic", Version: "6.8.0-40.40", Release: "6.8.0-40-generic"},
+		},
+	}
+	fillNewest(k, &Run{})
+	if k.NewestInstalled != "6.8.0-45-generic" || k.RunningIsNewest == nil || *k.RunningIsNewest {
+		t.Errorf("flavour-aware newest: %+v", k)
+	}
+	for rel, want := range map[string]string{
+		"6.1.0-28-cloud-amd64":              "cloud-amd64",
+		"6.8.0-45-generic":                  "generic",
+		"6.18.33.2-microsoft-standard-WSL2": "",
+		"5.15.0-1060-azure":                 "azure",
+	} {
+		if got := kernelFlavour(rel); got != want {
+			t.Errorf("flavour(%s) = %q, want %q", rel, got, want)
+		}
+	}
+}

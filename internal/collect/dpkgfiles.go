@@ -56,6 +56,22 @@ func (ix *FileIndex) Len() int {
 	return len(ix.owners)
 }
 
+// PathsWithPrefix returns all indexed (canonical) paths starting with prefix,
+// sorted, mapped to their owner.
+func (ix *FileIndex) PathsWithPrefix(prefix string) map[string]string {
+	out := map[string]string{}
+	if ix == nil {
+		return out
+	}
+	prefix = ix.canonical(prefix)
+	for p, i := range ix.owners {
+		if strings.HasPrefix(p, prefix) {
+			out[p] = ix.refs[i]
+		}
+	}
+	return out
+}
+
 func (ix *FileIndex) canonical(p string) string {
 	p = path.Clean(p)
 	for _, a := range ix.aliases {

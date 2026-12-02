@@ -345,7 +345,7 @@
       "additionalProperties": false,
       "properties": {
         "installed": {
-          "description": "Installed kernel image packages (owning a /boot/vmlinuz-* file).",
+          "description": "Installed kernel image packages (owning a /boot/vmlinuz-* file), newest first. Absent when unknown.",
           "items": {
             "$ref": "#/$defs/KernelImage"
           },
@@ -380,7 +380,6 @@
       },
       "required": [
         "running",
-        "installed",
         "reboot_required"
       ],
       "type": "object"

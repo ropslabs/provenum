@@ -140,8 +140,10 @@ type Kernel struct {
 	// RunningPackage is the package that installed the running kernel image,
 	// empty when the running kernel is not from a distribution package
 	// (e.g. WSL or a custom build).
-	RunningPackage string        `json:"running_package,omitempty"`
-	Installed      []KernelImage `json:"installed" desc:"Installed kernel image packages (owning a /boot/vmlinuz-* file)."`
+	RunningPackage string `json:"running_package,omitempty"`
+	// Installed is nil when unknown (file index unavailable) and empty when
+	// no kernel image package is installed (e.g. WSL, containers).
+	Installed []KernelImage `json:"installed,omitzero" desc:"Installed kernel image packages (owning a /boot/vmlinuz-* file), newest first. Absent when unknown."`
 	// NewestInstalled is empty when unknown (no kernel image packages).
 	NewestInstalled string `json:"newest_installed,omitempty" desc:"Kernel release of the newest installed image of the running flavour. Absent when unknown."`
 	// RunningIsNewest is nil when it cannot be determined.
