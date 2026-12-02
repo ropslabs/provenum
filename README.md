@@ -22,7 +22,14 @@ Initial platform scope: Debian 11–13, Ubuntu LTS (22.04, 24.04, 26.04), Docker
 
 ## Quickstart
 
-*Coming with the first release (v0.1).*
+*Coming with the first release (v0.1).* Today you can inventory a single host:
+
+```sh
+make build
+sudo ./bin/provenum collect --pretty
+```
+
+See [docs/collect.md](docs/collect.md) for what is collected (and what never is).
 
 ## Building from source
 

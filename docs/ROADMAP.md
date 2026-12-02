@@ -26,22 +26,24 @@ so users immediately see *why* Provenum is worth running next to their existing 
 Goal: `sudo provenum collect` produces a correct, complete JSON snapshot on a
 Debian/Ubuntu host with Docker. This is the first useful thing and the foundation for everything.
 
-- [ ] `internal/model`: snapshot types (schema v1) incl. mandatory per-collector status; JSON schema generation to `docs/schema/snapshot.v1.json`
-- [ ] Collector framework: interface, per-collector timeout, status `ok|failed|unsupported|skipped`, failed sections omitted (not empty); injectable fs root / command runner / D-Bus / HTTP
-- [ ] `osrelease` collector + tests (fixtures: Debian 11/12/13, Ubuntu 22.04/24.04/26.04)
-- [ ] `dpkg` status parser (binary name, `Source:` name and version incl. `Source: name (version)` form, version, arch, status) + tests with real status-file fixtures
-- [ ] `dpkgfiles` path → package index
-- [ ] `aptsources`: candidate versions from `/var/lib/apt/lists/*_Packages` + lists age (read-only, never `apt-get update`)
-- [ ] `kernel` collector: running kernel, newest installed `linux-image-*`, `reboot-required`
-- [ ] `systemd` collector via D-Bus: services + timers, state, MainPID, ExecStart → owning package
-- [ ] `containers` collector: minimal Engine API client over unix socket (Docker; Podman socket path configurable), list + inspect, compose labels
-- [ ] `containerpkgs`: read os-release + dpkg status via `/proc/<pid>/root`; unsupported distros recorded as `unsupported` without guessing
-- [ ] `procmaps`: in-use executables and shared libraries → packages; deleted mapped files → restart needed; attribution to unit (cgroup) or container
-- [ ] `provenum collect [--pretty]` (JSON to stdout; the single collector entry point for all modes)
-- [ ] Integration test in CI: run the collectors inside `debian:12` and `ubuntu:24.04` containers against their own filesystem (no host modification)
-- [ ] Test: a deliberately failing collector yields `status: failed` and an omitted section, other collectors unaffected
+- [x] `internal/model`: snapshot types (schema v1) incl. mandatory per-collector status; JSON schema generation to `docs/schema/snapshot.v1.json`
+- [x] Collector framework: interface, per-collector timeout, status `ok|failed|unsupported|skipped`, failed sections omitted (not empty); injectable fs root / command runner / D-Bus / HTTP
+- [x] `osrelease` collector + tests (fixtures: Debian 11/12/13, Ubuntu 22.04/24.04/26.04)
+- [x] `dpkg` status parser (binary name, `Source:` name and version incl. `Source: name (version)` form, version, arch, status) + tests with real status-file fixtures
+- [x] `dpkgfiles` path → package index
+- [x] `aptsources`: candidate versions from `/var/lib/apt/lists/*_Packages` + lists age (read-only, never `apt-get update`)
+- [x] `kernel` collector: running kernel, newest installed `linux-image-*`, `reboot-required`
+- [x] `systemd` collector via D-Bus: services + timers, state, MainPID, ExecStart → owning package
+- [x] `containers` collector: minimal Engine API client over unix socket (Docker; Podman socket path configurable), list + inspect, compose labels
+- [x] `containerpkgs`: read os-release + dpkg status via `/proc/<pid>/root`; unsupported distros recorded as `unsupported` without guessing
+- [x] `procmaps`: in-use executables and shared libraries → packages; deleted mapped files → restart needed; attribution to unit (cgroup) or container
+- [x] `provenum collect [--pretty]` (JSON to stdout; the single collector entry point for all modes)
+- [x] Integration test in CI: run the collectors inside `debian:12` and `ubuntu:24.04` containers against their own filesystem (no host modification)
+- [x] Test: a deliberately failing collector yields `status: failed` and an omitted section, other collectors unaffected
 
 **Acceptance:** on a real test host, output lists all packages (count matches `dpkg-query -W | wc -l`), all running services with owning package where resolvable, all containers with their packages, and libraries in use by running services; runtime < 5 s with 50 containers; unit test coverage of parsers ≥ 80 %.
+
+*Acceptance status:* parser coverage met (> 90 % per parser file). Pending until the run on the Debian 12 test VM: package count, services with owning package, containers with packages, libraries in use, runtime with 50 containers (as root).
 
 ---
 
@@ -72,6 +74,7 @@ Debian/Ubuntu host with Docker. This is the first useful thing and the foundatio
 - [ ] endoflife.date import (distribution support dates + upstream products) + `eol_map.yaml`
 - [ ] Matcher: source-package based, Debian version comparison, finding states (`affected`, `fix_published`, `fix_available`, `remediated`); golden-file tests
 - [ ] Source package → installed binary packages mapping for actions
+- [ ] Source version without epoch: reconstruct the epoch from the binary version when upstream version and revision match; otherwise mark the finding `unconfirmed`. Test case with the libbpf example from `testdata/dpkg/source-epoch/`
 - [ ] Container package matching (same matcher, container action kinds)
 - [ ] EOL logic: distribution support vs. distro-packaged vs. upstream software (ARCHITECTURE §5.3)
 - [ ] Incremental recompute on snapshot change and feed delta; stale data never auto-resolves findings

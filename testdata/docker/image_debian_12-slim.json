@@ -1,0 +1,56 @@
+{
+  "Architecture": "amd64",
+  "Author": "",
+  "Comment": "debuerreotype 0.17",
+  "Config": {
+    "AttachStderr": false,
+    "AttachStdin": false,
+    "AttachStdout": false,
+    "Cmd": [
+      "bash"
+    ],
+    "Domainname": "",
+    "Entrypoint": null,
+    "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    ],
+    "Hostname": "",
+    "Image": "",
+    "Labels": null,
+    "OnBuild": null,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Tty": false,
+    "User": "",
+    "Volumes": null,
+    "WorkingDir": ""
+  },
+  "Container": "",
+  "ContainerConfig": null,
+  "Created": "2026-11-23T00:00:00Z",
+  "DockerVersion": "",
+  "GraphDriver": {
+    "Data": null,
+    "Name": "overlayfs"
+  },
+  "Id": "sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e",
+  "Metadata": {
+    "LastTagTime": "2026-12-02T07:47:03.64372665Z"
+  },
+  "Os": "linux",
+  "Parent": "",
+  "RepoDigests": [
+    "debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
+  ],
+  "RepoTags": [
+    "debian:12-slim"
+  ],
+  "RootFS": {
+    "Layers": [
+      "sha256:606229031e76a82c486df00d2565c45a89bb848a4df0fb315d9c4c47b3682530"
+    ],
+    "Type": "layers"
+  },
+  "Size": 113552730,
+  "VirtualSize": 113552730
+}

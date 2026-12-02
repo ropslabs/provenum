@@ -213,10 +213,23 @@ whole run, and its section is omitted (not sent empty).
 ### 4.4 Snapshot format (any mode → server)
 
 JSON, versioned (`"schema": 1`). Top-level: `agent`, `collectors[]` (name, status
-`ok|failed|unsupported|skipped`, error, duration — **mandatory**), `host` (os, kernel),
-`packages[]`, `candidates[]`, `units[]`, `containers[]` (each with its own `os`, `packages[]` and
-its own collector status), `processes[]` (in-use files, restart needed), `collected_at`. Define it in `internal/model` with Go types; the JSON schema is generated
-from those types and committed to `docs/schema/snapshot.v1.json`.
+`ok|failed|unsupported|skipped`, error, warnings, duration — **mandatory**), `host` (identity, os,
+kernel), `packages[]`, `apt_lists[]` + `available[]` (versions of installed packages present in
+apt's lists — no pin/priority evaluation yet), `units[]`, `containers[]` (each with its own
+`inventory`: `os`, `packages[]` and its own status), `processes[]` (in-use files, restart
+needed, grouped by workload), `collected_at`. Define it in `internal/model` with Go types; the
+JSON schema is generated from those types and committed to `docs/schema/snapshot.v1.json`
+(`make schema`; a test fails when it is out of date).
+
+A section whose collector did not succeed is **omitted**; an empty list (`[]`) means the
+collector succeeded and found nothing. Package references inside the snapshot use dpkg's
+`name:arch` form.
+
+**Host identity:** the snapshot carries `hostname`, `machine_id` (`/etc/machine-id`) and `boot_id`.
+`machine_id` is **not guaranteed unique** — cloned VMs and golden images frequently share it.
+Nothing may assume it is unique; the server treats it as one identity hint among others
+(configured host record, SSH host key, ingest token binding) and must detect and surface
+duplicates instead of merging assets silently.
 
 ## 5. Server
 

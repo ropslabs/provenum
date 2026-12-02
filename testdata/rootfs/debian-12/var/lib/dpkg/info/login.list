@@ -1,0 +1,9 @@
+/bin/login
+/etc/login.defs
+/etc/pam.d
+/etc/pam.d/login
+/usr/bin/faillog
+/usr/bin/lastlog
+/usr/bin/newgrp
+/usr/sbin/nologin
+/usr/bin/sg

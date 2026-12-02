@@ -1,0 +1,200 @@
+{
+  "Id": "e69d5f90d88cf6b3282cd42a52c3b78940b6ee16466e0ee90e0556628e434e29",
+  "Created": "2026-12-02T07:48:49.794496507Z",
+  "Path": "sleep",
+  "Args": [
+    "infinity"
+  ],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 45108,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-12-02T07:48:49.895539307Z",
+    "FinishedAt": "0001-01-01T00:00:00Z"
+  },
+  "Image": "sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e",
+  "ResolvConfPath": "/var/lib/docker/containers/e69d5f90d88cf6b3282cd42a52c3b78940b6ee16466e0ee90e0556628e434e29/resolv.conf",
+  "HostnamePath": "/var/lib/docker/containers/e69d5f90d88cf6b3282cd42a52c3b78940b6ee16466e0ee90e0556628e434e29/hostname",
+  "HostsPath": "/var/lib/docker/containers/e69d5f90d88cf6b3282cd42a52c3b78940b6ee16466e0ee90e0556628e434e29/hosts",
+  "LogPath": "/var/lib/docker/containers/e69d5f90d88cf6b3282cd42a52c3b78940b6ee16466e0ee90e0556628e434e29/e69d5f90d88cf6b3282cd42a52c3b78940b6ee16466e0ee90e0556628e434e29-json.log",
+  "Name": "/demo-web-1",
+  "RestartCount": 0,
+  "Driver": "overlayfs",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "",
+  "ExecIDs": null,
+  "HostConfig": {
+    "Binds": null,
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {}
+    },
+    "NetworkMode": "demo_default",
+    "PortBindings": {},
+    "RestartPolicy": {
+      "Name": "no",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "CapAdd": null,
+    "CapDrop": null,
+    "CgroupnsMode": "private",
+    "Dns": null,
+    "DnsOptions": null,
+    "DnsSearch": null,
+    "ExtraHosts": [],
+    "GroupAdd": null,
+    "IpcMode": "private",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 0,
+    "PidMode": "",
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": null,
+    "UTSMode": "",
+    "UsernsMode": "",
+    "ShmSize": 67108864,
+    "Runtime": "runc",
+    "Isolation": "",
+    "CpuShares": 0,
+    "Memory": 0,
+    "NanoCpus": 0,
+    "CgroupParent": "",
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": null,
+    "BlkioDeviceReadBps": null,
+    "BlkioDeviceWriteBps": null,
+    "BlkioDeviceReadIOps": null,
+    "BlkioDeviceWriteIOps": null,
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": null,
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": null,
+    "OomKillDisable": null,
+    "PidsLimit": null,
+    "Ulimits": null,
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "MaskedPaths": [
+      "/proc/acpi",
+      "/proc/asound",
+      "/proc/interrupts",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/sys/devices/virtual/powercap",
+      "/sys/firmware"
+    ],
+    "ReadonlyPaths": [
+      "/proc/bus",
+      "/proc/fs",
+      "/proc/irq",
+      "/proc/sys",
+      "/proc/sysrq-trigger"
+    ]
+  },
+  "GraphDriver": {
+    "Data": null,
+    "Name": "overlayfs"
+  },
+  "Mounts": [],
+  "Config": {
+    "Hostname": "e69d5f90d88c",
+    "Domainname": "",
+    "User": "",
+    "AttachStdin": false,
+    "AttachStdout": true,
+    "AttachStderr": true,
+    "Tty": false,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "FIXTURE_SECRET=fixture-secret-must-not-appear"
+    ],
+    "Cmd": [
+      "sleep",
+      "infinity"
+    ],
+    "Image": "debian:12-slim",
+    "Volumes": null,
+    "WorkingDir": "",
+    "Entrypoint": [],
+    "Labels": {
+      "com.docker.compose.config-hash": "50008ffba922f18c7c9f45a17f9111e7435c8b323e7c622dc362b21565a47e56",
+      "com.docker.compose.container-number": "1",
+      "com.docker.compose.depends_on": "",
+      "com.docker.compose.image": "sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f",
+      "com.docker.compose.oneoff": "False",
+      "com.docker.compose.project": "demo",
+      "com.docker.compose.project.config_files": "/srv/compose/demo/compose.yaml",
+      "com.docker.compose.project.working_dir": "/srv/compose/demo",
+      "com.docker.compose.service": "web",
+      "com.docker.compose.version": "5.5.1",
+      "provenum.test": "1"
+    }
+  },
+  "NetworkSettings": {
+    "SandboxID": "48963989e6e48e738296378886b0b1d5599cec52e9f5f2a36cfd6749798688f7",
+    "SandboxKey": "/var/run/docker/netns/48963989e6e4",
+    "Ports": {},
+    "Networks": {
+      "demo_default": {
+        "IPAMConfig": null,
+        "Links": null,
+        "Aliases": [
+          "demo-web-1",
+          "web",
+          "e69d5f90d88c"
+        ],
+        "DriverOpts": null,
+        "GwPriority": 0,
+        "NetworkID": "86af09337dfcc91d7404cdd281fc5ec6f6da00ffb2022c92ad4a336f2d16928f",
+        "EndpointID": "4df0a20e8b3ffd85e78cff027dbb31531cac93d59d7fb049a15f538bb5cc101f",
+        "Gateway": "172.18.0.1",
+        "IPAddress": "172.18.0.2",
+        "MacAddress": "02:42:ac:11:00:03",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": [
+          "demo-web-1",
+          "web",
+          "e69d5f90d88c"
+        ]
+      }
+    }
+  }
+}

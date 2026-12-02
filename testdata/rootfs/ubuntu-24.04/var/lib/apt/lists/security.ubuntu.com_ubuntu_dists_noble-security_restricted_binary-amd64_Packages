@@ -1,0 +1,65 @@
+Package: libnvidia-cfg1-460
+Source: nvidia-graphics-drivers-470
+Priority: optional
+Section: restricted/libs
+Installed-Size: 21
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 470.256.02-0ubuntu0.24.04.6
+Depends: libnvidia-cfg1-470
+Filename: pool/restricted/n/nvidia-graphics-drivers-470/libnvidia-cfg1-460_470.256.02-0ubuntu0.24.04.6_amd64.deb
+Size: 8690
+MD5sum: f7b927a6bff88b4b5c578c9e4d7095da
+SHA1: 2297f80feeb31481b0cd0d2e87dc9f51c621b9d4
+SHA256: 5b56f78c3fa8a97a4329a2ef4e7a2d2959412219bdf3e89b53c5c1f1c96acaaa
+SHA512: 550fed9960661b16777b3631aad00bb861609dc07d994602549ae009cc55fb8ae4437640ba0e2ab73cabeb10f4ad252f4be16071e8af34c545ad5c1ef6e0324d
+Homepage: http://www.nvidia.com
+Description: Transitional package for libnvidia-cfg1-470
+Description-md5: 321e1dfed5d1c4eb4823da786124a983
+Multi-Arch: same
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+
+Package: libnvidia-cfg1-460-server
+Source: nvidia-graphics-drivers-470-server
+Priority: optional
+Section: restricted/libs
+Installed-Size: 19
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 470.256.02-0ubuntu0.24.04.6
+Depends: libnvidia-cfg1-470-server
+Filename: pool/restricted/n/nvidia-graphics-drivers-470-server/libnvidia-cfg1-460-server_470.256.02-0ubuntu0.24.04.6_amd64.deb
+Size: 7370
+MD5sum: e1f761149687662e7fdc425f21df137a
+SHA1: a47c0999f5da79a690f45e680be848be8a5a741a
+SHA256: b939d8937fc03d3aa92c193d5cdff7d882c69e487b83629e1565389480678682
+SHA512: 97fb1488d2d5a4f6d9d9f315c8d6218cd99269625a5e1d5bdcb0103fbb14629cc4178ad0f2ecb6d0da677df98e2533396b0a305af26821df4b628095ebc2797b
+Homepage: http://www.nvidia.com
+Description: Transitional package for libnvidia-cfg1-470-server
+Description-md5: cb050b095256eb473f75ed696b9e1e34
+Multi-Arch: same
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+
+Package: libnvidia-cfg1-465
+Source: nvidia-graphics-drivers-470
+Priority: optional
+Section: restricted/libs
+Installed-Size: 21
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 470.256.02-0ubuntu0.24.04.6
+Depends: libnvidia-cfg1-470
+Filename: pool/restricted/n/nvidia-graphics-drivers-470/libnvidia-cfg1-465_470.256.02-0ubuntu0.24.04.6_amd64.deb
+Size: 8688
+MD5sum: 40f393aa1a10ceebdc612ea2cd896a69
+SHA1: 36baedf492f439fd9ae3b098b61943cc8b63071e
+SHA256: 488c0ad3f430acc3a807c1c0aaa1fe938d145e9932f33b7c1932160fe1cb5e46
+SHA512: c1cb44a0d9210759d92309f04b76f482c0d158fdd97ded96eebf5819294b2819cf444b6a4144d391eb0dc1e179b6cab2e7287254f99ac989bcab0ffc5baf9fce
+Homepage: http://www.nvidia.com
+Description: Transitional package for libnvidia-cfg1-470
+Description-md5: 321e1dfed5d1c4eb4823da786124a983
+Multi-Arch: same
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug

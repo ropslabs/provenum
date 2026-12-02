@@ -1,0 +1,7 @@
+/etc
+/etc/default
+/etc/default/cron
+/etc/init.d
+/etc/init.d/cron
+/etc/pam.d
+/etc/pam.d/cron

@@ -1,0 +1,73 @@
+# `provenum collect`
+
+`provenum collect` inventories the local host and prints one JSON snapshot to stdout. It is the
+single collector entry point for every collection mode: the server runs it over SSH, automation
+uploads its output, and the agent (later) calls the same collectors. It only reads; it never
+changes the system, never runs `apt-get update`, and never executes package manager commands.
+
+```sh
+sudo provenum collect --pretty > snapshot.json
+```
+
+Run it as **root** for a complete inventory. Without root it still runs, warns on stderr, and the
+collectors that need root (`containerpkgs`, `procmaps`) report `failed` with the reason.
+
+## Flags
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--pretty` | off | Indent the JSON |
+| `--root` | `/` | Filesystem root to inventory |
+| `--proc` | `/proc` | procfs of the host |
+| `--docker-socket` | `/run/docker.sock` | Docker Engine API socket |
+| `--podman-socket` | `/run/podman/podman.sock` | Podman API socket (Docker-compatible) |
+| `--timeout` | `60s` | Hard time limit per collector |
+
+## Collectors
+
+Every collector reports `ok`, `failed`, `unsupported` or `skipped` in `collectors[]`, with an
+error and warnings. **A section whose collector did not succeed is omitted, never sent empty**;
+an empty list means the collector succeeded and found nothing. Consumers must check the status
+before trusting a section ("unknown is not absent").
+
+| Collector | Reads | Snapshot section | Needs root |
+|---|---|---|---|
+| `host` | `/proc/sys/kernel/{hostname,random/boot_id}`, `/etc/machine-id`, `uname` | `host` identity | no |
+| `osrelease` | `/etc/os-release`, `/usr/lib/os-release` | `host.os` | no |
+| `dpkg` | `/var/lib/dpkg/status` (or distroless `status.d/`) | `packages[]` | no |
+| `dpkgfiles` | `/var/lib/dpkg/info/*.list` | — (path → package index used by others) | no |
+| `aptsources` | `/var/lib/apt/lists/*` | `apt_lists[]`, `available[]` | no |
+| `kernel` | `/proc/sys/kernel/osrelease`, owners of `/boot/vmlinuz-*`, `/run/reboot-required` | `host.kernel` | no |
+| `systemd` | systemd over the system D-Bus | `units[]` | no |
+| `containers.docker` / `containers.podman` | Engine API on the unix socket | `containers[]` | socket access |
+| `containerpkgs` | `/proc/<pid>/root/…` of running containers | `containers[].inventory` | yes |
+| `procmaps` | `/proc/<pid>/{exe,maps,cgroup,comm}` | `processes[]` | yes |
+
+Notes:
+
+- `machine_id` is **not unique** across cloned VMs; never use it as the only identity.
+- `available[]` lists the versions present in apt's lists. It does not evaluate pinning or
+  `NotAutomatic` archives (e.g. backports); `apt_lists[]` carries that metadata.
+- apt lists are read uncompressed or gzip-compressed. Lists stored with **lz4** (the default in
+  Docker base images via `Acquire::GzipIndexes`), xz, zstd, bzip2 or lzma are **reported as
+  unreadable**: the list keeps its `apt_lists[]` entry with an `error`, a warning names it, and its
+  versions are missing from `available[]`. A missing version there therefore never means "no fix
+  available" unless every relevant list was read.
+- `kernel.newest_installed` and `kernel.running_is_newest` are absent when unknown, e.g. when the
+  running kernel is not from a distribution package (WSL, custom kernels).
+- A container runtime that is installed but whose socket is missing reports `failed` (its
+  containers are unknown, not absent). Not installed → `skipped`. Podman needs
+  `podman.socket` enabled.
+- Stopped containers are listed with image reference and digest; their packages can only be
+  read while they run (`inventory.status: skipped`). Non-Debian-based containers are recorded with
+  their os-release and `inventory.status: unsupported` — packages are never guessed.
+- `processes[]` groups processes by systemd unit, container or `other`. Only executable mappings
+  (binaries and shared libraries) are reported. `restart_needed` lists processes that still map a
+  deleted file that a package owns today (e.g. a library replaced by an upgrade).
+
+## What is never collected
+
+Command-line arguments of services and processes, container environment variables, file
+contents, and container labels other than the Docker Compose project/service labels.
+
+The JSON schema is in [`docs/schema/snapshot.v1.json`](schema/snapshot.v1.json).

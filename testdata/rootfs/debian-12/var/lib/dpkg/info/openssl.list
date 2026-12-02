@@ -1,0 +1,7 @@
+/etc/ssl
+/etc/ssl/certs
+/etc/ssl/openssl.cnf
+/etc/ssl/private
+/usr/bin/c_rehash
+/usr/bin/openssl
+/usr/lib/ssl

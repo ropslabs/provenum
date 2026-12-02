@@ -28,6 +28,10 @@ build: web ## Build the web UI (if present) and the provenum binary into ./bin
 test: ## Run all tests with the race detector
 	CGO_ENABLED=1 go test -race ./...
 
+.PHONY: integration
+integration: ## Run collectors inside disposable distro containers (needs Docker)
+	go test -tags integration -count=1 ./test/integration/...
+
 .PHONY: lint
 lint: $(GOLANGCI_LINT) ## Run golangci-lint
 	$(GOLANGCI_LINT) run
@@ -35,6 +39,10 @@ lint: $(GOLANGCI_LINT) ## Run golangci-lint
 .PHONY: vuln
 vuln: ## Run govulncheck (pinned as a Go tool in go.mod)
 	go tool govulncheck ./...
+
+.PHONY: schema
+schema: ## Regenerate docs/schema/snapshot.v1.json from internal/model
+	go generate ./internal/model
 
 .PHONY: web
 web: ## Build the frontend (no-op until web/package.json exists)

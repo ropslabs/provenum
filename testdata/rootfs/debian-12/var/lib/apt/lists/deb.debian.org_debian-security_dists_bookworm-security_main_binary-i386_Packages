@@ -1,0 +1,855 @@
+Package: 7zip
+Version: 22.01+really26.02+dfsg-0+deb12u1
+Installed-Size: 2936
+Maintainer: YOKOTA Hiroshi <yokota.hgml@gmail.com>
+Architecture: i386
+Depends: libc6 (>= 2.34), libgcc-s1 (>= 4.2), libstdc++6 (>= 5)
+Description: 7-Zip file archiver with a high compression ratio
+Homepage: https://www.7-zip.org/
+Description-md5: 302b8ff813071cfed09d7b23ac4a0cb3
+Section: utils
+Priority: optional
+Filename: pool/updates/main/7/7zip/7zip_22.01+really26.02+dfsg-0+deb12u1_i386.deb
+Size: 1160572
+SHA256: acc31aff05bc5be0a9512a3eb3925ec0505884ec5e9c2546eae648a66c74a17c
+
+Package: activemq
+Version: 5.17.2+dfsg-2+deb12u1
+Installed-Size: 649
+Maintainer: Debian Java Maintainers <pkg-java-maintainers@lists.alioth.debian.org>
+Architecture: all
+Depends: adduser (>= 3.11), default-jre-headless | java7-runtime-headless, libactivemq-java (= 5.17.2+dfsg-2+deb12u1), libgeronimo-jacc-1.1-spec-java, liblog4j1.2-java
+Description: Java message broker - server
+Homepage: https://activemq.apache.org
+Description-md5: 791aecb1e510067b381f69430a1de7af
+Pre-Depends: init-system-helpers (>= 1.54~)
+Recommends: velocity
+Section: java
+Priority: optional
+Filename: pool/updates/main/a/activemq/activemq_5.17.2+dfsg-2+deb12u1_all.deb
+Size: 50212
+SHA256: 376f64b84b68d913a85ea0ac2193f6a0667769151a37b7744cfb7074a274b649
+
+Package: libactivemq-java
+Source: activemq
+Version: 5.17.2+dfsg-2+deb12u1
+Installed-Size: 5141
+Maintainer: Debian Java Maintainers <pkg-java-maintainers@lists.alioth.debian.org>
+Architecture: all
+Depends: libactivemq-protobuf-java, libcommons-net-java, libhawtbuf-java (>= 1.11), libshiro-java (>= 1.3.2), libspring-beans-java, libspring-context-java, libspring-core-java, libspring-jms-java, libspring-orm-java, libspring-test-java, libxbean-java, libactivemq-activeio-java (>= 3.1.4), libcommons-daemon-java, libcommons-lang3-java (>= 3.12.0), libcommons-pool2-java (>= 2.11.1), libgeronimo-annotation-1.3-spec-java, libgeronimo-j2ee-connector-1.5-spec-java (>= 2.0.0), libgeronimo-j2ee-management-1.1-spec-java, libgeronimo-jms-1.1-spec-java, libgeronimo-jta-1.2-spec-java, libjackson2-annotations-java (>= 2.14.0), libjackson2-core-java (>= 2.14.1), libjackson2-databind-java, libjasypt-java (>= 1.9.3), libjaxb-api-java (>= 2.3.1), libjaxb-java, libslf4j-java (>= 1.7.32), libxpp3-java
+Description: Java message broker core libraries
+Homepage: https://activemq.apache.org
+Description-md5: b7875bda385f5f6b4e36597054392132
+Recommends: derby-tools, libcommons-dbcp-java (>= 1.4), libcommons-pool-java, libderby-java, libjettison-java (>= 1.5.3), libjmdns-java (>= 3.5.5), libosgi-core-java, libxstream-java (>= 1.4.20)
+Section: java
+Priority: optional
+Filename: pool/updates/main/a/activemq/libactivemq-java_5.17.2+dfsg-2+deb12u1_all.deb
+Size: 4137972
+SHA256: 501c08477bba5f92d1ac5fb6ccafee43df6ab190f28cf4ea34a9e1288eb0ef13
+
+Package: apt
+Version: 2.6.2
+Installed-Size: 4165
+Maintainer: APT Development Team <deity@lists.debian.org>
+Architecture: i386
+Replaces: apt-transport-https (<< 1.5~alpha4~), apt-utils (<< 1.3~exp2~)
+Provides: apt-transport-https (= 2.6.2)
+Depends: adduser, gpgv | gpgv2 | gpgv1, libapt-pkg6.0 (>= 2.6.2), debian-archive-keyring, libc6 (>= 2.34), libgcc-s1 (>= 4.2), libgnutls30 (>= 3.7.5), libseccomp2 (>= 2.4.2), libstdc++6 (>= 11), libsystemd0
+Suggests: apt-doc, aptitude | synaptic | wajig, dpkg-dev (>= 1.17.2), gnupg | gnupg2 | gnupg1, powermgmt-base
+Breaks: apt-transport-https (<< 1.5~alpha4~), apt-utils (<< 1.3~exp2~), aptitude (<< 0.8.10)
+Description: commandline package manager
+Description-md5: 9fb97a88cb7383934ef963352b53b4a7
+Recommends: ca-certificates
+Section: admin
+Priority: required
+Filename: pool/updates/main/a/apt/apt_2.6.2_i386.deb
+Size: 1394616
+SHA256: cf974426efa4c8244c5bf70b225efb571a9aeb4f16df7f06f3a6b09a52361024
+
+Package: libapt-pkg6.0
+Source: apt
+Version: 2.6.2
+Installed-Size: 3396
+Maintainer: APT Development Team <deity@lists.debian.org>
+Architecture: i386
+Provides: libapt-pkg (= 2.6.2)
+Depends: libbz2-1.0, libc6 (>= 2.34), libgcc-s1 (>= 7), libgcrypt20 (>= 1.10.0), liblz4-1 (>= 0.0~r127), liblzma5 (>= 5.1.1alpha+20120614), libstdc++6 (>= 11), libsystemd0 (>= 221), libudev1 (>= 183), libxxhash0 (>= 0.7.1), libzstd1 (>= 1.5.2), zlib1g (>= 1:1.2.3.4)
+Breaks: appstream (<< 0.9.0-3~), apt (<< 1.6~), aptitude (<< 0.8.9), dpkg (<< 1.20.8), libapt-inst1.5 (<< 0.9.9~)
+Description: package management runtime library
+Description-md5: eaacd63db236f47bdcc19e3bea7026a7
+Multi-Arch: same
+Recommends: apt (>= 2.6.2)
+Section: libs
+Priority: optional
+Filename: pool/updates/main/a/apt/libapt-pkg6.0_2.6.2_i386.deb
+Size: 985248
+SHA256: 8ff71f7ae3c7b8a36cfd02632eb8b331a8f1c86cf45dd8b2834c49c72937cc36
+
+Package: libbrotli1
+Source: brotli
+Version: 1.0.9-2+deb12u1
+Installed-Size: 796
+Maintainer: Tomasz Buchert <tomasz@debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.29)
+Description: library implementing brotli encoder and decoder (shared libraries)
+Homepage: https://github.com/google/brotli
+Description-md5: 907235dad2acd28ce4f1a8b4e1a35321
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/b/brotli/libbrotli1_1.0.9-2+deb12u1_i386.deb
+Size: 274008
+SHA256: c776b4551da12a8f0f11fe73c443ea6dcbe6818fbe3e25c951161d31c33a11ad
+
+Package: curl
+Version: 7.88.1-10+deb12u5
+Installed-Size: 483
+Maintainer: Alessandro Ghedini <ghedo@debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.34), libcurl4 (= 7.88.1-10+deb12u5), zlib1g (>= 1:1.1.4)
+Description: command line tool for transferring data with URL syntax
+Homepage: https://curl.se/
+Description-md5: f83293d10df083ae6f7bb7d01642913c
+Multi-Arch: foreign
+Section: web
+Priority: optional
+Filename: pool/updates/main/c/curl/curl_7.88.1-10+deb12u5_i386.deb
+Size: 318592
+SHA256: 3c23f3bec0534d71b3bf8df25802a996f1512ccb945a1696deeec2195ded6581
+
+Package: libcurl4
+Source: curl
+Version: 7.88.1-10+deb12u5
+Installed-Size: 919
+Maintainer: Alessandro Ghedini <ghedo@debian.org>
+Architecture: i386
+Replaces: libcurl3
+Depends: libbrotli1 (>= 0.6.0), libc6 (>= 2.34), libgssapi-krb5-2 (>= 1.17), libidn2-0 (>= 0.6), libldap-2.5-0 (>= 2.5.4), libnghttp2-14 (>= 1.50.0), libpsl5 (>= 0.16.0), librtmp1 (>= 2.3), libssh2-1 (>= 1.7.0), libssl3 (>= 3.0.0), libzstd1 (>= 1.5.2), zlib1g (>= 1:1.1.4)
+Conflicts: libcurl3
+Description: easy-to-use client-side URL transfer library (OpenSSL flavour)
+Homepage: https://curl.se/
+Description-md5: f1c7f18aba2d8ab7a7e32acea1dc61e7
+Multi-Arch: same
+Recommends: ca-certificates
+Section: libs
+Priority: optional
+Filename: pool/updates/main/c/curl/libcurl4_7.88.1-10+deb12u5_i386.deb
+Size: 424556
+SHA256: c292a6067110fc17af098abc00c4c5a58dd1506ee0d0f95f3f0592bb2eace9c1
+
+Package: libsasl2-2
+Source: cyrus-sasl2
+Version: 2.1.28+dfsg-10+deb12u1
+Installed-Size: 174
+Maintainer: Debian Cyrus Team <team+cyrus@tracker.debian.org>
+Architecture: i386
+Replaces: libsasl2
+Depends: libsasl2-modules-db (>= 2.1.28+dfsg-10+deb12u1), libc6 (>= 2.34)
+Description: Cyrus SASL - authentication abstraction library
+Homepage: https://www.cyrusimap.org/sasl/
+Description-md5: d811c9b198bbabf125251a777e13f648
+Multi-Arch: same
+Recommends: libsasl2-modules (>= 2.1.28+dfsg-10+deb12u1)
+Section: libs
+Priority: optional
+Filename: pool/updates/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg-10+deb12u1_i386.deb
+Size: 62948
+SHA256: 2a49341fcea32c1989f31d99d03d7ff19f1e8fbb2537d5b0eb7db02a2baafeb2
+
+Package: libsasl2-modules-db
+Source: cyrus-sasl2
+Version: 2.1.28+dfsg-10+deb12u1
+Installed-Size: 77
+Maintainer: Debian Cyrus Team <team+cyrus@tracker.debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.4), libdb5.3
+Description: Cyrus SASL - pluggable authentication modules (DB)
+Homepage: https://www.cyrusimap.org/sasl/
+Description-md5: c4f2723280fa2cd92e5cd59c13f3ab2b
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg-10+deb12u1_i386.deb
+Size: 21552
+SHA256: 4bb1c1e8204be21f52ad7101b5da43d0b78cb79b4a462330a92dcf92ae2f19d7
+
+Package: libc-bin
+Source: glibc
+Version: 2.36-9+deb12u7
+Installed-Size: 2066
+Maintainer: GNU Libc Maintainers <debian-glibc@lists.debian.org>
+Architecture: i386
+Depends: libc6 (>> 2.36), libc6 (<< 2.37)
+Breaks: dh-lua (<< 27+nmu1~)
+Description: GNU C Library: Binaries
+Homepage: https://www.gnu.org/software/libc/libc.html
+Description-md5: 23bffd7c48b5ed8394d07f8132ceb64c
+Essential: yes
+Multi-Arch: foreign
+Recommends: manpages
+Section: libs
+Priority: required
+Filename: pool/updates/main/g/glibc/libc-bin_2.36-9+deb12u7_i386.deb
+Size: 632900
+SHA256: b96dcf4e651a2faf6e79672107711a9a98dbb368d5d5809303f93e71db78d374
+
+Package: libc6
+Source: glibc
+Version: 2.36-9+deb12u7
+Installed-Size: 12142
+Maintainer: GNU Libc Maintainers <debian-glibc@lists.debian.org>
+Architecture: i386
+Replaces: libc6-i386, libc6-i686
+Provides: libc6-i686
+Depends: libgcc-s1
+Suggests: glibc-doc, debconf | debconf-2.0, libc-l10n, locales, libnss-nis, libnss-nisplus
+Conflicts: libc6-i686
+Breaks: aide (<< 0.17.3-4+b3), busybox (<< 1.30.1-6), chrony (<< 4.2-3~), fakechroot (<< 2.19-3.5), firefox (<< 91~), firefox-esr (<< 91~), gnumach-image-1.8-486 (<< 2:1.8+git20210923~), gnumach-image-1.8-486-dbg (<< 2:1.8+git20210923~), gnumach-image-1.8-xen-486 (<< 2:1.8+git20210923~), gnumach-image-1.8-xen-486-dbg (<< 2:1.8+git20210923~), hurd (<< 1:0.9.git20220301-2), ioquake3 (<< 1.36+u20200211.f2c61c1~dfsg-2~), iraf-fitsutil (<< 2018.07.06-4), libgegl-0.4-0 (<< 0.4.18), libtirpc1 (<< 0.2.3), locales (<< 2.36), locales-all (<< 2.36), macs (<< 2.2.7.1-3~), nocache (<< 1.1-1~), nscd (<< 2.36), openarena (<< 0.8.8+dfsg-4~), openssh-server (<< 1:8.1p1-5), python3-iptables (<< 1.0.0-2), r-cran-later (<< 0.7.5+dfsg-2), tinydns (<< 1:1.05-14), valgrind (<< 1:3.19.0-1~), wcc (<< 0.0.2+dfsg-3)
+Description: GNU C Library: Shared libraries
+Homepage: https://www.gnu.org/software/libc/libc.html
+Description-md5: fc3001b0b90a1c8e6690b283a619d57f
+Multi-Arch: same
+Recommends: libidn2-0 (>= 2.0.5~)
+Section: libs
+Priority: optional
+Filename: pool/updates/main/g/glibc/libc6_2.36-9+deb12u7_i386.deb
+Size: 2626572
+SHA256: c7bd9122134c9d5110920181e62bfd88aa0322e9c9c0dde4b7cc98d7275c107f
+
+Package: libgnutls30
+Source: gnutls28
+Version: 3.7.9-2+deb12u7
+Installed-Size: 3570
+Maintainer: Debian GnuTLS Maintainers <pkg-gnutls-maint@lists.alioth.debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.34), libgmp10 (>= 2:6.2.1+dfsg1), libhogweed6 (>= 3.6), libidn2-0 (>= 2.0.0), libnettle8 (>= 3.7~), libp11-kit0 (>= 0.23.18.1), libtasn1-6 (>= 4.14), libunistring2 (>= 0.9.7)
+Suggests: gnutls-bin
+Description: GNU TLS library - main runtime library
+Homepage: https://www.gnutls.org/
+Description-md5: 62280ac2a597a21eda709c611a5c0008
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/g/gnutls28/libgnutls30_3.7.9-2+deb12u7_i386.deb
+Size: 1409032
+SHA256: 0018a71515bd08ecb10e88450098414a3d64f264d0986f12e952f0797f4825c2
+
+Package: libgssapi-krb5-2
+Source: krb5
+Version: 1.20.1-2+deb12u5
+Installed-Size: 454
+Maintainer: Sam Hartman <hartmans@debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.33), libcom-err2 (>= 1.43.9), libk5crypto3 (>= 1.20), libkrb5-3 (= 1.20.1-2+deb12u5), libkrb5support0 (>= 1.15~beta1)
+Suggests: krb5-doc, krb5-user
+Breaks: moonshot-gss-eap (<= 1.0)
+Description: MIT Kerberos runtime libraries - krb5 GSS-API Mechanism
+Homepage: https://web.mit.edu/kerberos/
+Description-md5: 2dd7fe357b29d0ba6727171c01f0301c
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/k/krb5/libgssapi-krb5-2_1.20.1-2+deb12u5_i386.deb
+Size: 145000
+SHA256: 40da2c7c127d6b3c17ae8990270e7e5b3fd25e78562e12d5806512f9cf200f52
+
+Package: libk5crypto3
+Source: krb5
+Version: 1.20.1-2+deb12u5
+Installed-Size: 272
+Maintainer: Sam Hartman <hartmans@debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.33), libkrb5support0 (>= 1.20)
+Suggests: krb5-doc, krb5-user
+Breaks: libgssapi-krb5-2 (<= 1.18~), libkrb5-3 (<= 1.18~)
+Description: MIT Kerberos runtime libraries - Crypto Library
+Homepage: https://web.mit.edu/kerberos/
+Description-md5: 4b107bcb8481fee0b8b11744a386a6b0
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/k/krb5/libk5crypto3_1.20.1-2+deb12u5_i386.deb
+Size: 83328
+SHA256: 2badc281ffa1dc716a701413e01c48ee2b17c73d1e194ee2228b11e6200f4278
+
+Package: libkrb5-3
+Source: krb5
+Version: 1.20.1-2+deb12u5
+Installed-Size: 1107
+Maintainer: Sam Hartman <hartmans@debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.34), libcom-err2 (>= 1.43.9), libk5crypto3 (>= 1.20), libkeyutils1 (>= 1.5.9), libkrb5support0 (= 1.20.1-2+deb12u5), libssl3 (>= 3.0.0)
+Suggests: krb5-doc, krb5-user
+Breaks: libapache2-mod-auth-kerb (<= 5.4-2.4), libsmbclient (<= 2:3.6.1-2), sssd (<= 1.2.1-4.3)
+Description: MIT Kerberos runtime libraries
+Homepage: https://web.mit.edu/kerberos/
+Description-md5: 07bb931a85fb24c6a0ef0f62a94bb26c
+Multi-Arch: same
+Recommends: krb5-locales
+Section: libs
+Priority: optional
+Filename: pool/updates/main/k/krb5/libkrb5-3_1.20.1-2+deb12u5_i386.deb
+Size: 360440
+SHA256: 1f70267f4e6a623efc785dcd24427692afb499951c058d24db95540003b99468
+
+Package: libkrb5support0
+Source: krb5
+Version: 1.20.1-2+deb12u5
+Installed-Size: 141
+Maintainer: Sam Hartman <hartmans@debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.34)
+Breaks: libgssapi-krb5-2 (<< 1.20), libk5crypto3 (<< 1.20), libkadm5clnt-mit9 (<< 1.13~alpha1-1), libkadm5srv-mit9 (<< 1.13~alpha1-1), libkdb5-8 (<< 1.16)
+Description: MIT Kerberos runtime libraries - Support library
+Homepage: https://web.mit.edu/kerberos/
+Description-md5: 4f3abf66dd7bfd20406fc400a05b0693
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/k/krb5/libkrb5support0_1.20.1-2+deb12u5_i386.deb
+Size: 36048
+SHA256: 8d51bd1c6fa9d3546b28b5c2215eb92cd5fe2085179c37347622b7c5f580ef98
+
+Package: libgcrypt20
+Version: 1.10.1-3+deb12u1
+Installed-Size: 1356
+Maintainer: Debian GnuTLS Maintainers <pkg-gnutls-maint@lists.alioth.debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.34), libgpg-error0 (>= 1.27)
+Suggests: rng-tools
+Description: LGPL Crypto library - runtime library
+Homepage: https://directory.fsf.org/project/libgcrypt/
+Description-md5: 98bb5dd0ae9e4cb030e532a58cd590be
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/libg/libgcrypt20/libgcrypt20_1.10.1-3+deb12u1_i386.deb
+Size: 679268
+SHA256: 737d4f16368232608bfa2320fc6a12420062ca43d0b7fce0158d8f49ccd3bc46
+
+Package: libssh2-1
+Source: libssh2
+Version: 1.10.0-3+deb12u1
+Installed-Size: 380
+Maintainer: Nicolas Mora <babelouest@debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.28), libssl3 (>= 3.0.0), zlib1g (>= 1:1.1.4)
+Description: SSH2 client-side library
+Homepage: https://libssh2.org/
+Description-md5: a72806365acab9f7b0057c7e13cb7b14
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/libs/libssh2/libssh2-1_1.10.0-3+deb12u1_i386.deb
+Size: 185456
+SHA256: d610588c4b8a58f77ad207ed27ce7dc7cec3d72313119a3fe2a2302b49a38ef9
+
+Package: libtasn1-6
+Version: 4.19.0-2+deb12u1
+Installed-Size: 120
+Maintainer: Debian GnuTLS Maintainers <pkg-gnutls-maint@lists.alioth.debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.4)
+Description: Manage ASN.1 structures (runtime)
+Homepage: https://www.gnu.org/software/libtasn1/
+Description-md5: 535058cbce5722d1c5d399c0854dd71f
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/libt/libtasn1-6/libtasn1-6_4.19.0-2+deb12u1_i386.deb
+Size: 50368
+SHA256: b21b8068b333245ddeaafd2903f55f7b986217e80e060670f21af23b19cf8a04
+
+Package: libzstd1
+Source: libzstd
+Version: 1.5.4+dfsg2-5+deb12u1
+Installed-Size: 769
+Maintainer: RPM packaging team <team+pkg-rpm@tracker.debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.34)
+Description: fast lossless compression algorithm
+Homepage: https://github.com/facebook/zstd
+Description-md5: 5529781042229a3d4fc1e69daa94d736
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/libz/libzstd/libzstd1_1.5.4+dfsg2-5+deb12u1_i386.deb
+Size: 274476
+SHA256: 0192d5f2f894393e115ad351786f54f4e8173d3e06d3f74dada6bceeba6af85f
+
+Package: linux-base
+Version: 4.12.1~deb12u1
+Installed-Size: 76
+Maintainer: Debian Kernel Team <debian-kernel@lists.debian.org>
+Architecture: all
+Replaces: kernel-common (<= 13.018+nmu1)
+Depends: debconf (>= 0.5) | debconf-2.0
+Breaks: kernel-common (<= 13.018+nmu1), linux-perf (<< 5.16.2-1~exp1)
+Description: Linux image base package
+Description-md5: 441643227abc8006d7ae05aa2312ff51
+Multi-Arch: foreign
+Section: kernel
+Priority: optional
+Filename: pool/updates/main/l/linux-base/linux-base_4.12.1~deb12u1_all.deb
+Size: 25632
+SHA256: e685ad5855e7c347305a5c33fdc47ee99dc6f32046f3b4e7646518767ffa4310
+
+Package: libnghttp2-14
+Source: nghttp2
+Version: 1.52.0-1+deb12u3
+Installed-Size: 235
+Maintainer: Tomasz Buchert <tomasz@debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.17)
+Description: library implementing HTTP/2 protocol (shared library)
+Homepage: https://nghttp2.org/
+Description-md5: e959c1ba3df5439ba338e7e50ed40e05
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/n/nghttp2/libnghttp2-14_1.52.0-1+deb12u3_i386.deb
+Size: 81044
+SHA256: 916e76b818492a46e51a632d1d7e5aafacb53fe441acb9f48b2ec399d854cbff
+
+Package: nginx
+Version: 1.22.1-9+deb12u11
+Installed-Size: 1381
+Maintainer: Debian Nginx Maintainers <pkg-nginx-maintainers@alioth-lists.debian.net>
+Architecture: i386
+Replaces: nginx-core (<< 1.22.1-6~), nginx-extras (<< 1.22.1-6~), nginx-light (<< 1.22.1-6~)
+Provides: httpd, httpd-cgi, nginx-abi-1.22.1-7
+Depends: libc6 (>= 2.34), libcrypt1 (>= 1:4.1.0), libpcre2-8-0 (>= 10.22), libssl3 (>= 3.0.0), zlib1g (>= 1:1.1.4), iproute2, nginx-common (<< 1.22.1-9+deb12u11.1~), nginx-common (>= 1.22.1-9+deb12u11)
+Breaks: nginx-core (<< 1.22.1-6~), nginx-extras (<< 1.22.1-6~), nginx-light (<< 1.22.1-6~)
+Description: small, powerful, scalable web/proxy server
+Homepage: https://nginx.org
+Description-md5: cb534cf82475d3e706f730549c99229f
+Section: httpd
+Priority: optional
+Filename: pool/updates/main/n/nginx/nginx_1.22.1-9+deb12u11_i386.deb
+Size: 574548
+SHA256: 258d965cf6992b8f17da4b218b2f209347480c45e812b25fef2fafac1427f539
+
+Package: nginx-common
+Source: nginx
+Version: 1.22.1-9+deb12u11
+Installed-Size: 333
+Maintainer: Debian Nginx Maintainers <pkg-nginx-maintainers@alioth-lists.debian.net>
+Architecture: all
+Replaces: nginx (<< 1.22.1-8)
+Depends: debconf (>= 0.5) | debconf-2.0
+Suggests: fcgiwrap, nginx-doc, ssl-cert
+Breaks: nginx (<< 1.22.1-8)
+Description: small, powerful, scalable web/proxy server - common files
+Homepage: https://nginx.org
+Description-md5: 9e23931d84d07adbee5412aefdad8a90
+Multi-Arch: foreign
+Section: httpd
+Priority: optional
+Filename: pool/updates/main/n/nginx/nginx-common_1.22.1-9+deb12u11_all.deb
+Size: 115544
+SHA256: 8ef1715ff5a9764fb5f810116acee417f4e092032212b6e4f392e8d2cd6b0952
+
+Package: libssl3
+Source: openssl
+Version: 3.0.22-1~deb12u2
+Installed-Size: 5848
+Maintainer: Debian OpenSSL Team <pkg-openssl-devel@alioth-lists.debian.net>
+Architecture: i386
+Depends: libc6 (>= 2.34)
+Description: Secure Sockets Layer toolkit - shared libraries
+Homepage: https://www.openssl.org/
+Description-md5: 88547c6206c7fbc4fcc7d09ce100d210
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/o/openssl/libssl3_3.0.22-1~deb12u2_i386.deb
+Size: 2045696
+SHA256: a385b698131fcaeb2e5c1337c9c459b8cc076a85428870341546e5856eebda9a
+
+Package: openssl
+Version: 3.0.22-1~deb12u2
+Installed-Size: 2301
+Maintainer: Debian OpenSSL Team <pkg-openssl-devel@alioth-lists.debian.net>
+Architecture: i386
+Depends: libc6 (>= 2.34), libssl3 (>= 3.0.9)
+Suggests: ca-certificates
+Description: Secure Sockets Layer toolkit - cryptographic utility
+Homepage: https://www.openssl.org/
+Description-md5: 9b6de2bb6e1d9016aeb0f00bcf6617bd
+Multi-Arch: foreign
+Section: utils
+Priority: optional
+Filename: pool/updates/main/o/openssl/openssl_3.0.22-1~deb12u2_i386.deb
+Size: 1447320
+SHA256: 79141baaf983d6e34fbb00ea2b21423e96d77fffe7c40c573698db49a2d6108c
+
+Package: libpam-modules
+Source: pam
+Version: 1.5.2-6+deb12u3
+Installed-Size: 1068
+Maintainer: Sam Hartman <hartmans@debian.org>
+Architecture: i386
+Replaces: libpam-umask, libpam0g-util
+Provides: libpam-mkhomedir, libpam-motd, libpam-umask
+Conflicts: libpam-mkhomedir, libpam-motd, libpam-umask
+Description: Pluggable Authentication Modules for PAM
+Homepage: http://www.linux-pam.org/
+Description-md5: 234b9429528430ead853cc8bbe97ffb4
+Multi-Arch: same
+Pre-Depends: libaudit1 (>= 1:2.2.1), libc6 (>= 2.34), libcrypt1 (>= 1:4.3.0), libdb5.3, libpam0g (>= 1.4.1), libselinux1 (>= 3.1~), debconf (>= 0.5) | debconf-2.0, libpam-modules-bin (= 1.5.2-6+deb12u3)
+Section: admin
+Priority: required
+Filename: pool/updates/main/p/pam/libpam-modules_1.5.2-6+deb12u3_i386.deb
+Size: 306804
+SHA256: 6a8d080678026e3fb6caa6e264a464a3a90e6e2ca4faad2c27bbe64aee0c2633
+
+Package: libpam-modules-bin
+Source: pam
+Version: 1.5.2-6+deb12u3
+Installed-Size: 230
+Maintainer: Sam Hartman <hartmans@debian.org>
+Architecture: i386
+Replaces: libpam-modules (<< 1.5.2-5~)
+Depends: libaudit1 (>= 1:2.2.1), libc6 (>= 2.34), libcrypt1 (>= 1:4.3.0), libpam0g (>= 0.99.7.1), libselinux1 (>= 3.1~)
+Description: Pluggable Authentication Modules for PAM - helper binaries
+Homepage: http://www.linux-pam.org/
+Description-md5: 25d278fc7450d5202a9a137f71302e58
+Multi-Arch: foreign
+Section: admin
+Priority: required
+Filename: pool/updates/main/p/pam/libpam-modules-bin_1.5.2-6+deb12u3_i386.deb
+Size: 78008
+SHA256: f786419b71ab97488cdbdc07d3787fc3451c30f2254de311619b963818856f15
+
+Package: libpam-runtime
+Source: pam
+Version: 1.5.2-6+deb12u3
+Installed-Size: 877
+Maintainer: Sam Hartman <hartmans@debian.org>
+Architecture: all
+Replaces: libpam0g-dev, libpam0g-util
+Depends: debconf (>= 0.5) | debconf-2.0, debconf (>= 1.5.19) | cdebconf, libpam-modules (>= 1.0.1-6)
+Conflicts: libpam0g-util
+Description: Runtime support for the PAM library
+Homepage: http://www.linux-pam.org/
+Description-md5: bc15ddbf92ee7965a8588141c54bb5a1
+Multi-Arch: foreign
+Section: admin
+Priority: required
+Filename: pool/updates/main/p/pam/libpam-runtime_1.5.2-6+deb12u3_all.deb
+Size: 161408
+SHA256: 7781327aaebee1fc215eeb280385385122a424b964169ca48763f26390aba509
+
+Package: libpam0g
+Source: pam
+Version: 1.5.2-6+deb12u3
+Installed-Size: 222
+Maintainer: Sam Hartman <hartmans@debian.org>
+Architecture: i386
+Replaces: libpam0g-util
+Depends: libaudit1 (>= 1:2.2.1), libc6 (>= 2.34), debconf (>= 0.5) | debconf-2.0
+Suggests: libpam-doc
+Description: Pluggable Authentication Modules library
+Homepage: http://www.linux-pam.org/
+Description-md5: af00a40029e1e1d2ad04c042c3b18095
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/p/pam/libpam0g_1.5.2-6+deb12u3_i386.deb
+Size: 95420
+SHA256: 35fda87365dbec896160d3a7790979cd2919fa0a1021a784a9d13742b7e2beec
+
+Package: libpcre2-8-0
+Source: pcre2
+Version: 10.42-1+deb12u2
+Installed-Size: 704
+Maintainer: Matthew Vernon <matthew@debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.34)
+Description: New Perl Compatible Regular Expression Library- 8 bit runtime files
+Homepage: https://pcre.org/
+Description-md5: c7a3d45ed09bfb032aada6998b70c4e1
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/p/pcre2/libpcre2-8-0_10.42-1+deb12u2_i386.deb
+Size: 259212
+SHA256: ced5373613eb41c47d0a2a2eacf353db329e99c4755a07a2df73b59f2c08cacd
+
+Package: perl-base
+Source: perl
+Version: 5.36.0-7+deb12u4
+Installed-Size: 7923
+Maintainer: Niko Tyni <ntyni@debian.org>
+Architecture: i386
+Replaces: libfile-path-perl (<< 2.18), libfile-temp-perl (<< 0.2311), libio-socket-ip-perl (<< 0.41), libscalar-list-utils-perl (<< 1:1.62), libsocket-perl (<< 2.033), libxsloader-perl (<< 0.31), perl (<< 5.10.1-12), perl-modules (<< 5.20.1-3)
+Provides: libfile-path-perl (= 2.18), libfile-temp-perl (= 0.2311), libio-socket-ip-perl (= 0.41), libscalar-list-utils-perl (= 1:1.62), libsocket-perl (= 2.033), libxsloader-perl (= 0.31), perlapi-5.36.0
+Suggests: perl, sensible-utils
+Conflicts: defoma (<< 0.11.12), doc-base (<< 0.10.3), mono-gac (<< 2.10.8.1-3), safe-rm (<< 0.8), update-inetd (<< 4.41)
+Breaks: amanda-common (<< 1:3.3.9-2), backuppc (<< 4.4.0-7~), bucardo (<< 5.5.0-1.1), debconf (<< 1.5.61), dh-haskell (<< 0.3), duck (<< 0.14.1), intltool (<< 0.51.0-4), kio-perldoc (<< 20.04.1-1), latexml (<< 0.8.4-2), libdevel-mat-dumper-perl (<< 0.42-3), libencode-arabic-perl (<< 14.2-2), libexception-class-perl (<< 1.42), libfile-path-perl (<< 2.18), libfile-spec-perl (<< 3.8400), libfile-temp-perl (<< 0.2311), libio-socket-ip-perl (<< 0.41), libmp3-tag-perl (<< 1.13-1.2), libsbuild-perl (<< 0.67.0-1), libscalar-list-utils-perl (<< 1:1.62), libsocket-perl (<< 2.033), libxsloader-perl (<< 0.31), mailagent (<< 1:3.1-81-2), perl (<< 5.36.0~), perl-modules (<< 5.36.0~), pod2pdf (<< 0.42-5.1), slic3r (<< 1.2.9+dfsg-6.1), slic3r-prusa (<< 1.37.0+dfsg-1.1), texinfo (<< 6.1.0.dfsg.1-8)
+Description: minimal Perl system
+Homepage: http://dev.perl.org/perl5/
+Description-md5: 6f98ca50727514fe6b19872d5ede03ec
+Essential: yes
+Pre-Depends: libc6 (>= 2.35), libcrypt1 (>= 1:4.1.0), dpkg (>= 1.17.17)
+Section: perl
+Priority: required
+Filename: pool/updates/main/p/perl/perl-base_5.36.0-7+deb12u4_i386.deb
+Size: 1714580
+SHA256: 288a06a50e4c0de787aada5183ea8235b0a82f2f5260314bd5c69ac702daf254
+
+Package: libsystemd0
+Source: systemd
+Version: 252.38-1~deb12u1
+Installed-Size: 938
+Maintainer: Debian systemd Maintainers <pkg-systemd-maintainers@lists.alioth.debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.34), libcap2 (>= 1:2.10), libgcrypt20 (>= 1.10.0), liblz4-1 (>= 0.0~r122), liblzma5 (>= 5.1.1alpha+20120614), libzstd1 (>= 1.5.2)
+Description: systemd utility library
+Homepage: https://www.freedesktop.org/wiki/Software/systemd
+Description-md5: 9afc42993cf4bce87281097b6b9586c9
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/s/systemd/libsystemd0_252.38-1~deb12u1_i386.deb
+Size: 353616
+SHA256: 8d3e3d324e7bf6a4efa9233246ef6fc74be7d2fa79d7155fa62cea13697c0884
+
+Package: libudev1
+Source: systemd
+Version: 252.38-1~deb12u1
+Installed-Size: 246
+Maintainer: Debian systemd Maintainers <pkg-systemd-maintainers@lists.alioth.debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.34)
+Description: libudev shared library
+Homepage: https://www.freedesktop.org/wiki/Software/systemd
+Description-md5: ee41de00cbb160aaa4ae2b193df34f91
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/s/systemd/libudev1_252.38-1~deb12u1_i386.deb
+Size: 112200
+SHA256: 15551768d5ab1e44ce357ada07d415ae1e362d50ac4210b7637b6e112d209489
+
+Package: udev
+Source: systemd
+Version: 252.38-1~deb12u1
+Installed-Size: 10722
+Maintainer: Debian systemd Maintainers <pkg-systemd-maintainers@lists.alioth.debian.org>
+Architecture: i386
+Depends: libacl1 (>= 2.2.23), libblkid1 (>= 2.37.2), libc6 (>= 2.34), libcap2 (>= 1:2.10), libkmod2 (>= 15), libselinux1 (>= 3.1~), adduser, libudev1 (= 252.38-1~deb12u1)
+Description: /dev/ and hotplug management daemon
+Homepage: https://www.freedesktop.org/wiki/Software/systemd
+Description-md5: e875ddb09f46f1f7672af537f0c875ca
+Multi-Arch: foreign
+Section: admin
+Priority: important
+Filename: pool/updates/main/s/systemd/udev_252.38-1~deb12u1_i386.deb
+Size: 1707772
+SHA256: da848dafa7879c0a3844214c5e26cd467fb4cf4f21891e6f8784b5130ddec442
+
+Package: tzdata
+Version: 2026f-0+deb12u1
+Installed-Size: 2571
+Maintainer: GNU Libc Maintainers <debian-glibc@lists.debian.org>
+Architecture: all
+Provides: tzdata-bookworm
+Depends: debconf (>= 0.5) | debconf-2.0
+Description: time zone and daylight-saving time data
+Homepage: https://www.iana.org/time-zones
+Description-md5: a77a3cc9a67658dd7cfdc6547391b8f8
+Multi-Arch: foreign
+Section: localization
+Priority: required
+Filename: pool/updates/main/t/tzdata/tzdata_2026f-0+deb12u1_all.deb
+Size: 307832
+SHA256: 3254eb870c8a949518214805aee5e4276af7699988ea8b9a3a583cd0f1eab31c
+
+Package: bsdutils
+Source: util-linux (2.38.1-5+deb12u1)
+Version: 1:2.38.1-5+deb12u1
+Installed-Size: 361
+Maintainer: util-linux packagers <util-linux@packages.debian.org>
+Architecture: i386
+Description: basic utilities from 4.4BSD-Lite
+Homepage: https://www.kernel.org/pub/linux/utils/util-linux/
+Description-md5: 07a52b485dd8e72c97ccec74c54564a0
+Essential: yes
+Multi-Arch: foreign
+Pre-Depends: libc6 (>= 2.34), libsystemd0
+Recommends: bsdextrautils
+Section: utils
+Priority: required
+Filename: pool/updates/main/u/util-linux/bsdutils_2.38.1-5+deb12u1_i386.deb
+Size: 97836
+SHA256: 313e0a83cb09e77f214a43c931cd76432e016b094a0125b8e51c9658b57bf63d
+
+Package: libblkid1
+Source: util-linux
+Version: 2.38.1-5+deb12u1
+Installed-Size: 437
+Maintainer: util-linux packagers <util-linux@packages.debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.33)
+Description: block device ID library
+Homepage: https://www.kernel.org/pub/linux/utils/util-linux/
+Description-md5: a511054d3223ae05280eebc8f3e2c80e
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/u/util-linux/libblkid1_2.38.1-5+deb12u1_i386.deb
+Size: 161260
+SHA256: 5185f1470322627f6e00229c46417c62ed4f66fd306fa45a7153a1e667e737dd
+
+Package: libmount1
+Source: util-linux
+Version: 2.38.1-5+deb12u1
+Installed-Size: 513
+Maintainer: util-linux packagers <util-linux@packages.debian.org>
+Architecture: i386
+Depends: libblkid1 (>= 2.17.2), libc6 (>= 2.34), libselinux1 (>= 3.1~)
+Suggests: cryptsetup-bin
+Description: device mounting library
+Homepage: https://www.kernel.org/pub/linux/utils/util-linux/
+Description-md5: 7e446c44302ff94779f1434f2e05d553
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/u/util-linux/libmount1_2.38.1-5+deb12u1_i386.deb
+Size: 177236
+SHA256: 3363a1c211c46561e73da56ef0bbe6f74b94e20c0663c0cc8130d2825dea5b89
+
+Package: libsmartcols1
+Source: util-linux
+Version: 2.38.1-5+deb12u1
+Installed-Size: 316
+Maintainer: util-linux packagers <util-linux@packages.debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.33)
+Description: smart column output alignment library
+Homepage: https://www.kernel.org/pub/linux/utils/util-linux/
+Description-md5: d5382f0223188fc45ed69f879488c198
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/u/util-linux/libsmartcols1_2.38.1-5+deb12u1_i386.deb
+Size: 112908
+SHA256: b6c6d41291f42a8ad5e3d9ca5ad09901ca481a6125bc52864b639c8e10c2dcb8
+
+Package: libuuid1
+Source: util-linux
+Version: 2.38.1-5+deb12u1
+Installed-Size: 78
+Maintainer: util-linux packagers <util-linux@packages.debian.org>
+Architecture: i386
+Depends: libc6 (>= 2.28)
+Description: Universally Unique ID library
+Homepage: https://www.kernel.org/pub/linux/utils/util-linux/
+Description-md5: f31dd3d34d42a99fedd60c9fb7d79469
+Multi-Arch: same
+Recommends: uuid-runtime
+Section: libs
+Priority: optional
+Filename: pool/updates/main/u/util-linux/libuuid1_2.38.1-5+deb12u1_i386.deb
+Size: 29540
+SHA256: 47aaed6dc72ceb9bcd237173a111b54138fdc0651553e114de8aab83d694f0ed
+
+Package: mount
+Source: util-linux
+Version: 2.38.1-5+deb12u1
+Installed-Size: 400
+Maintainer: util-linux packagers <util-linux@packages.debian.org>
+Architecture: i386
+Suggests: nfs-common
+Description: tools for mounting and manipulating filesystems
+Homepage: https://www.kernel.org/pub/linux/utils/util-linux/
+Description-md5: 90e187380786a435bb9c85b37afa2c5f
+Multi-Arch: foreign
+Pre-Depends: libblkid1 (>= 2.17.2), libc6 (>= 2.34), libmount1 (>= 2.38), libselinux1 (>= 3.1~), libsmartcols1 (>= 2.33)
+Section: admin
+Priority: required
+Filename: pool/updates/main/u/util-linux/mount_2.38.1-5+deb12u1_i386.deb
+Size: 139608
+SHA256: 6a15603f930717c204498694a19383e31840d596ffce48e211e80b466cb14fd1
+
+Package: util-linux
+Version: 2.38.1-5+deb12u1
+Installed-Size: 5058
+Maintainer: util-linux packagers <util-linux@packages.debian.org>
+Architecture: i386
+Replaces: hardlink
+Provides: hardlink
+Depends: util-linux-extra
+Suggests: dosfstools, kbd, util-linux-locales
+Conflicts: hardlink
+Description: miscellaneous system utilities
+Homepage: https://www.kernel.org/pub/linux/utils/util-linux/
+Description-md5: 33d0291a69ffd307cfba295915df602a
+Essential: yes
+Multi-Arch: foreign
+Pre-Depends: libblkid1 (>= 2.37.2), libc6 (>= 2.34), libcap-ng0 (>= 0.7.9), libcrypt1 (>= 1:4.1.0), libmount1 (>= 2.38), libpam0g (>= 0.99.7.1), libselinux1 (>= 3.1~), libsmartcols1 (>= 2.38), libsystemd0, libtinfo6 (>= 6), libudev1 (>= 183), libuuid1 (>= 2.16), zlib1g (>= 1:1.1.4)
+Recommends: sensible-utils
+Section: utils
+Priority: required
+Filename: pool/updates/main/u/util-linux/util-linux_2.38.1-5+deb12u1_i386.deb
+Size: 1205008
+SHA256: d731927044a21e86879b9f1ad59a35877aeef21369c6ec5561c21a161e60aed2
+
+Package: util-linux-extra
+Source: util-linux
+Version: 2.38.1-5+deb12u1
+Installed-Size: 377
+Maintainer: util-linux packagers <util-linux@packages.debian.org>
+Architecture: i386
+Replaces: util-linux (<< 2.38~)
+Depends: libaudit1 (>= 1:2.2.1), libc6 (>= 2.34), libsmartcols1 (>= 2.38)
+Breaks: util-linux (<< 2.38~)
+Description: interactive login tools
+Homepage: https://www.kernel.org/pub/linux/utils/util-linux/
+Description-md5: 6d905c81fc375da4b911c6b1488773c9
+Multi-Arch: foreign
+Section: utils
+Priority: standard
+Filename: pool/updates/main/u/util-linux/util-linux-extra_2.38.1-5+deb12u1_i386.deb
+Size: 116820
+SHA256: e9900276c42f26d09a8bdf45f6bb7dd9e2f22c840a25e2d7aee6faab61beca06
+
+Package: liblzma5
+Source: xz-utils
+Version: 5.4.1-1+deb12u2
+Installed-Size: 361
+Maintainer: Sebastian Andrzej Siewior <sebastian@breakpoint.cc>
+Architecture: i386
+Depends: libc6 (>= 2.34)
+Breaks: liblzma2 (<< 5.1.1alpha+20110809-3~)
+Description: XZ-format compression library
+Homepage: https://tukaani.org/xz/
+Description-md5: 0ceca09eb4ab99863be3578fa55e7d2b
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/x/xz-utils/liblzma5_5.4.1-1+deb12u2_i386.deb
+Size: 215168
+SHA256: 833ccfd933fa965977c8d1a1b9a92660a231bab5c691628e4aba3c551f640730
+
+Package: zlib1g
+Source: zlib
+Version: 1:1.2.13.dfsg-1+deb12u1
+Installed-Size: 159
+Maintainer: Mark Brown <broonie@debian.org>
+Architecture: i386
+Provides: libz1
+Depends: libc6 (>= 2.4)
+Conflicts: zlib1 (<= 1:1.0.4-7)
+Breaks: libxml2 (<< 2.7.6.dfsg-2), texlive-binaries (<< 2009-12)
+Description: compression library - runtime
+Homepage: http://zlib.net/
+Description-md5: 567f396aeeb2b2b63295099aed237057
+Multi-Arch: same
+Section: libs
+Priority: optional
+Filename: pool/updates/main/z/zlib/zlib1g_1.2.13.dfsg-1+deb12u1_i386.deb
+Size: 82848
+SHA256: 42b1ef8aedfab9540b6fa61c0e5a0dcc9534808ff250cea2179eaa10317af02c

@@ -1,0 +1,13 @@
+/usr/bin/perl
+/usr/bin/perl5.38.2
+/usr/lib/x86_64-linux-gnu
+/usr/lib/x86_64-linux-gnu/perl-base/auto/Cwd/Cwd.so
+/usr/lib/x86_64-linux-gnu/perl-base/auto/Fcntl/Fcntl.so
+/usr/lib/x86_64-linux-gnu/perl-base/auto/File/Glob/Glob.so
+/usr/lib/x86_64-linux-gnu/perl-base/auto/Hash/Util/Util.so
+/usr/lib/x86_64-linux-gnu/perl-base/auto/IO/IO.so
+/usr/lib/x86_64-linux-gnu/perl-base/auto/List/Util/Util.so
+/usr/lib/x86_64-linux-gnu/perl-base/auto/POSIX/POSIX.so
+/usr/lib/x86_64-linux-gnu/perl-base/auto/Socket/Socket.so
+/usr/lib/x86_64-linux-gnu/perl-base/auto/attributes/attributes.so
+/usr/lib/x86_64-linux-gnu/perl-base/auto/re/re.so

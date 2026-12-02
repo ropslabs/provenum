@@ -1,0 +1,691 @@
+{
+  "$defs": {
+    "Agent": {
+      "additionalProperties": false,
+      "properties": {
+        "build_date": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "name": {
+          "description": "Always \"provenum\".",
+          "type": "string"
+        },
+        "root": {
+          "description": "Whether collection ran with effective UID 0. Several collectors need root.",
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "commit",
+        "build_date",
+        "root"
+      ],
+      "type": "object"
+    },
+    "AptList": {
+      "additionalProperties": false,
+      "properties": {
+        "architecture": {
+          "type": "string"
+        },
+        "but_automatic_upgrades": {
+          "type": "boolean"
+        },
+        "codename": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string"
+        },
+        "error": {
+          "description": "Set when the list could not be read; its versions are then missing from available.",
+          "type": "string"
+        },
+        "id": {
+          "description": "File name in /var/lib/apt/lists without the _Packages suffix.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "modified_at": {
+          "description": "Modification time of the list file.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "not_automatic": {
+          "description": "Release has NotAutomatic: yes (e.g. backports); apt does not upgrade to it by default.",
+          "type": "boolean"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "release_date": {
+          "description": "Date field of the Release file: when the archive was published.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "suite": {
+          "type": "string"
+        },
+        "valid_until": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "modified_at"
+      ],
+      "type": "object"
+    },
+    "AvailablePackage": {
+      "additionalProperties": false,
+      "properties": {
+        "arch": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "versions": {
+          "items": {
+            "$ref": "#/$defs/AvailableVersion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "arch",
+        "versions"
+      ],
+      "type": "object"
+    },
+    "AvailableVersion": {
+      "additionalProperties": false,
+      "properties": {
+        "lists": {
+          "description": "AptList IDs containing this version.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "lists"
+      ],
+      "type": "object"
+    },
+    "CollectorRun": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_ms": {
+          "type": "integer"
+        },
+        "error": {
+          "description": "Why the collector failed, was unsupported or skipped.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "failed",
+            "unsupported",
+            "skipped"
+          ],
+          "type": "string"
+        },
+        "warnings": {
+          "description": "Problems that did not fail the collector but may make its data incomplete.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "duration_ms"
+      ],
+      "type": "object"
+    },
+    "Compose": {
+      "additionalProperties": false,
+      "properties": {
+        "config_files": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        },
+        "working_dir": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "service"
+      ],
+      "type": "object"
+    },
+    "Container": {
+      "additionalProperties": false,
+      "properties": {
+        "compose": {
+          "$ref": "#/$defs/Compose"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "image": {
+          "description": "Image reference as configured for the container.",
+          "type": "string"
+        },
+        "image_id": {
+          "type": "string"
+        },
+        "inventory": {
+          "$ref": "#/$defs/ContainerInventory"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "repo_digests": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "runtime": {
+          "description": "docker or podman.",
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "runtime",
+        "image",
+        "image_id",
+        "state",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "ContainerInventory": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "os": {
+          "$ref": "#/$defs/OSRelease"
+        },
+        "packages": {
+          "items": {
+            "$ref": "#/$defs/Package"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "failed",
+            "unsupported",
+            "skipped"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "DeletedFile": {
+      "additionalProperties": false,
+      "properties": {
+        "package": {
+          "description": "name:arch of the package that owns the path today.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "package"
+      ],
+      "type": "object"
+    },
+    "Host": {
+      "additionalProperties": false,
+      "properties": {
+        "arch": {
+          "description": "Kernel machine architecture (uname -m).",
+          "type": "string"
+        },
+        "boot_id": {
+          "type": "string"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "kernel": {
+          "$ref": "#/$defs/Kernel"
+        },
+        "machine_id": {
+          "description": "/etc/machine-id. Not guaranteed unique (cloned VMs); never use as sole identity.",
+          "type": "string"
+        },
+        "os": {
+          "$ref": "#/$defs/OSRelease"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "InUsePackage": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "package": {
+          "description": "name:arch.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package",
+        "files"
+      ],
+      "type": "object"
+    },
+    "Kernel": {
+      "additionalProperties": false,
+      "properties": {
+        "installed": {
+          "description": "Installed kernel image packages (owning a /boot/vmlinuz-* file), newest first. Absent when unknown.",
+          "items": {
+            "$ref": "#/$defs/KernelImage"
+          },
+          "type": "array"
+        },
+        "newest_installed": {
+          "description": "Kernel release of the newest installed image of the running flavour. Absent when unknown.",
+          "type": "string"
+        },
+        "reboot_required": {
+          "description": "/run/reboot-required exists.",
+          "type": "boolean"
+        },
+        "reboot_required_packages": {
+          "description": "Contents of /run/reboot-required.pkgs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "running": {
+          "description": "Running kernel release (uname -r).",
+          "type": "string"
+        },
+        "running_is_newest": {
+          "description": "Absent when unknown (e.g. running kernel not packaged).",
+          "type": "boolean"
+        },
+        "running_package": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "running",
+        "reboot_required"
+      ],
+      "type": "object"
+    },
+    "KernelImage": {
+      "additionalProperties": false,
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "release": {
+          "description": "Kernel release, e.g. 6.1.0-28-amd64.",
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "package",
+        "version",
+        "release"
+      ],
+      "type": "object"
+    },
+    "OSRelease": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "id_like": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pretty_name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "version_codename": {
+          "type": "string"
+        },
+        "version_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Package": {
+      "additionalProperties": false,
+      "properties": {
+        "arch": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source_name": {
+          "description": "From the Source field; defaults to the binary package name.",
+          "type": "string"
+        },
+        "source_version": {
+          "description": "From Source: name (version); defaults to the binary version.",
+          "type": "string"
+        },
+        "status": {
+          "description": "dpkg package state, e.g. installed, config-files, half-configured.",
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "want": {
+          "description": "dpkg selection state: install, hold, deinstall, purge, unknown.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "arch",
+        "version",
+        "source_name",
+        "source_version",
+        "status",
+        "want"
+      ],
+      "type": "object"
+    },
+    "ProcessGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "container_id": {
+          "type": "string"
+        },
+        "in_use": {
+          "description": "Packages whose executables or shared libraries are mapped.",
+          "items": {
+            "$ref": "#/$defs/InUsePackage"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "description": "unit, container or other.",
+          "type": "string"
+        },
+        "package_index": {
+          "description": "ok or unavailable.",
+          "type": "string"
+        },
+        "processes": {
+          "type": "integer"
+        },
+        "restart_needed": {
+          "description": "Processes still mapping deleted package files.",
+          "items": {
+            "$ref": "#/$defs/RestartNeeded"
+          },
+          "type": "array"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "unowned_files": {
+          "description": "Mapped executable files not owned by any package (capped).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unowned_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "processes",
+        "package_index"
+      ],
+      "type": "object"
+    },
+    "RestartNeeded": {
+      "additionalProperties": false,
+      "properties": {
+        "comm": {
+          "type": "string"
+        },
+        "deleted_files": {
+          "items": {
+            "$ref": "#/$defs/DeletedFile"
+          },
+          "type": "array"
+        },
+        "pid": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid",
+        "comm",
+        "deleted_files"
+      ],
+      "type": "object"
+    },
+    "Unit": {
+      "additionalProperties": false,
+      "properties": {
+        "active_state": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "exec_paths": {
+          "description": "Executable paths of ExecStart (arguments are never collected).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fragment_path": {
+          "type": "string"
+        },
+        "load_state": {
+          "type": "string"
+        },
+        "main_pid": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "package": {
+          "description": "name:arch of the package owning the first resolvable ExecStart executable.",
+          "type": "string"
+        },
+        "sub_state": {
+          "type": "string"
+        },
+        "triggers": {
+          "description": "For timers: the unit the timer activates.",
+          "type": "string"
+        },
+        "type": {
+          "description": "service or timer.",
+          "type": "string"
+        },
+        "unit_file_package": {
+          "description": "name:arch of the package owning the unit file.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "load_state",
+        "active_state",
+        "sub_state"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/ropslabs/provenum/docs/schema/snapshot.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "agent": {
+      "$ref": "#/$defs/Agent"
+    },
+    "apt_lists": {
+      "description": "Package lists apt has downloaded (collector aptsources).",
+      "items": {
+        "$ref": "#/$defs/AptList"
+      },
+      "type": "array"
+    },
+    "available": {
+      "description": "Versions of installed packages present in apt's lists (collector aptsources). No pin/priority evaluation.",
+      "items": {
+        "$ref": "#/$defs/AvailablePackage"
+      },
+      "type": "array"
+    },
+    "collected_at": {
+      "description": "When collection started (UTC).",
+      "format": "date-time",
+      "type": "string"
+    },
+    "collectors": {
+      "description": "Status of every collector. Mandatory; consumers must check it before trusting a section.",
+      "items": {
+        "$ref": "#/$defs/CollectorRun"
+      },
+      "type": "array"
+    },
+    "containers": {
+      "description": "Containers of all runtimes whose collector succeeded.",
+      "items": {
+        "$ref": "#/$defs/Container"
+      },
+      "type": "array"
+    },
+    "host": {
+      "$ref": "#/$defs/Host"
+    },
+    "packages": {
+      "description": "dpkg packages (collector dpkg). Same set as dpkg-query -W.",
+      "items": {
+        "$ref": "#/$defs/Package"
+      },
+      "type": "array"
+    },
+    "processes": {
+      "description": "Files in use by running processes, grouped by workload (collector procmaps).",
+      "items": {
+        "$ref": "#/$defs/ProcessGroup"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "description": "Snapshot schema version (1).",
+      "type": "integer"
+    },
+    "units": {
+      "description": "systemd services and timers (collector systemd).",
+      "items": {
+        "$ref": "#/$defs/Unit"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "collected_at",
+    "agent",
+    "collectors"
+  ],
+  "title": "Provenum snapshot v1",
+  "type": "object"
+}

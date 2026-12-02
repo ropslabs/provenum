@@ -1,0 +1,127 @@
+Package: ca-certificates
+Version: 20230311+deb12u1
+Installed-Size: 387
+Maintainer: Julien Cristau <jcristau@debian.org>
+Architecture: all
+Depends: openssl (>= 1.1.1), debconf (>= 0.5) | debconf-2.0
+Enhances: openssl
+Breaks: ca-certificates-java (<< 20121112+nmu1)
+Description: Common CA certificates
+Multi-Arch: foreign
+Description-md5: e867d2a359bea1800b5bff209fc65bd1
+Tag: protocol::ssl, role::app-data, security::authentication
+Section: misc
+Priority: standard
+Filename: pool/main/c/ca-certificates/ca-certificates_20230311+deb12u1_all.deb
+Size: 155260
+SHA256: 0d5f444f594e48c1e16a41d8fc628a09b24c658916a1274025c2330f2a802bed
+
+Package: openssh-client
+Source: openssh
+Version: 1:9.2p1-2+deb12u7
+Installed-Size: 5792
+Maintainer: Debian OpenSSH Maintainers <debian-ssh@lists.debian.org>
+Architecture: amd64
+Replaces: openssh-sk-helper, ssh, ssh-krb5
+Provides: ssh-client
+Depends: adduser, passwd, libc6 (>= 2.36), libedit2 (>= 2.11-20080614-0), libfido2-1 (>= 1.8.0), libgssapi-krb5-2 (>= 1.17), libselinux1 (>= 3.1~), libssl3 (>= 3.0.17), zlib1g (>= 1:1.1.4)
+Recommends: xauth
+Suggests: keychain, libpam-ssh, monkeysphere, ssh-askpass
+Conflicts: sftp
+Breaks: openssh-sk-helper
+Description: secure shell (SSH) client, for secure access to remote machines
+Multi-Arch: foreign
+Homepage: https://www.openssh.com/
+Description-md5: 8cde3280ebad71c16b3e8c661dae6c6d
+Tag: implemented-in::c, interface::commandline, interface::shell,
+ network::client, protocol::sftp, protocol::ssh, role::program,
+ security::authentication, security::cryptography, uitoolkit::ncurses,
+ use::login, use::transmission, works-with::file
+Section: net
+Priority: standard
+Filename: pool/main/o/openssh/openssh-client_9.2p1-2+deb12u7_amd64.deb
+Size: 992320
+SHA256: ebcf438221dabddee078bbdf79f1f126f345ed6e7f830662bf13ae1aece6b629
+
+Package: openssh-server
+Source: openssh
+Version: 1:9.2p1-2+deb12u7
+Installed-Size: 1930
+Maintainer: Debian OpenSSH Maintainers <debian-ssh@lists.debian.org>
+Architecture: amd64
+Replaces: openssh-client (<< 1:7.9p1-8), ssh, ssh-krb5
+Provides: ssh-server
+Depends: adduser, libpam-modules, libpam-runtime, lsb-base, openssh-client (= 1:9.2p1-2+deb12u7), openssh-sftp-server, procps, ucf, debconf (>= 0.5) | debconf-2.0, runit-helper (>= 2.14.0~), libaudit1 (>= 1:2.2.1), libc6 (>= 2.36), libcom-err2 (>= 1.43.9), libcrypt1 (>= 1:4.1.0), libgssapi-krb5-2 (>= 1.17), libkrb5-3 (>= 1.13~alpha1+dfsg), libpam0g (>= 0.99.7.1), libselinux1 (>= 3.1~), libssl3 (>= 3.0.17), libsystemd0, libwrap0 (>= 7.6-4~), zlib1g (>= 1:1.1.4)
+Pre-Depends: init-system-helpers (>= 1.54~)
+Recommends: default-logind | logind | libpam-systemd, ncurses-term, xauth
+Suggests: molly-guard, monkeysphere, ssh-askpass, ufw
+Conflicts: sftp, ssh-socks, ssh2
+Breaks: runit (<< 2.1.2-51~)
+Description: secure shell (SSH) server, for secure access from remote machines
+Multi-Arch: foreign
+Homepage: https://www.openssh.com/
+Description-md5: 842cc998cae371b9d8106c1696373919
+Tag: admin::login, implemented-in::c, interface::daemon, network::server,
+ protocol::ssh, role::program, security::authentication,
+ security::cryptography, use::login, use::transmission
+Section: net
+Priority: optional
+Filename: pool/main/o/openssh/openssh-server_9.2p1-2+deb12u7_amd64.deb
+Size: 456900
+SHA256: fdac7995f69e1059650de944b569a1028beb17dfa1cba5e8eb2779339f6a4785
+
+Package: libssl3
+Source: openssl
+Version: 3.0.17-1~deb12u2
+Installed-Size: 6021
+Maintainer: Debian OpenSSL Team <pkg-openssl-devel@alioth-lists.debian.net>
+Architecture: amd64
+Depends: libc6 (>= 2.34)
+Description: Secure Sockets Layer toolkit - shared libraries
+Multi-Arch: same
+Homepage: https://www.openssl.org/
+Description-md5: 88547c6206c7fbc4fcc7d09ce100d210
+Tag: role::shared-lib
+Section: libs
+Priority: optional
+Filename: pool/main/o/openssl/libssl3_3.0.17-1~deb12u2_amd64.deb
+Size: 2027428
+SHA256: d97c29db9d9d1d125580be5d7b2e1170adb47e5a8b4481841718be95fa652e68
+
+Package: openssl
+Version: 3.0.17-1~deb12u2
+Installed-Size: 2303
+Maintainer: Debian OpenSSL Team <pkg-openssl-devel@alioth-lists.debian.net>
+Architecture: amd64
+Depends: libc6 (>= 2.34), libssl3 (>= 3.0.9)
+Suggests: ca-certificates
+Description: Secure Sockets Layer toolkit - cryptographic utility
+Multi-Arch: foreign
+Homepage: https://www.openssl.org/
+Description-md5: 9b6de2bb6e1d9016aeb0f00bcf6617bd
+Tag: implemented-in::c, interface::commandline, protocol::ssl, role::program,
+ scope::utility, security::cryptography, security::integrity,
+ use::checking
+Section: utils
+Priority: optional
+Filename: pool/main/o/openssl/openssl_3.0.17-1~deb12u2_amd64.deb
+Size: 1430476
+SHA256: 64c557f50e17118b1cebde87218dc8ce02cda70cf5c0d21156b214a97f2f3ae9
+
+Package: tzdata
+Version: 2025b-0+deb12u1
+Installed-Size: 2563
+Maintainer: GNU Libc Maintainers <debian-glibc@lists.debian.org>
+Architecture: all
+Provides: tzdata-bookworm
+Depends: debconf (>= 0.5) | debconf-2.0
+Description: time zone and daylight-saving time data
+Multi-Arch: foreign
+Homepage: https://www.iana.org/time-zones
+Description-md5: a77a3cc9a67658dd7cfdc6547391b8f8
+Tag: role::app-data, use::timekeeping
+Section: localization
+Priority: required
+Filename: pool/main/t/tzdata/tzdata_2025b-0+deb12u1_all.deb
+Size: 299412
+SHA256: a17042cb951b80d0c9462a73dec6ad31fc6adeae4ed92209601dc97d1019d7f2

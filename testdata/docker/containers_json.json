@@ -1,0 +1,136 @@
+[
+  {
+    "Id": "a6d11861a6c6f6cc7b696fe82a2f51219b9228fce889c69e0d543c620a423c0a",
+    "Names": [
+      "/provenum-fixture-stopped"
+    ],
+    "Image": "debian:12",
+    "ImageID": "sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75",
+    "Command": "true",
+    "Created": 1796197730,
+    "Ports": [],
+    "Labels": {
+      "provenum.test": "1"
+    },
+    "State": "created",
+    "Status": "Created",
+    "HostConfig": {
+      "NetworkMode": "bridge"
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "bridge": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "",
+          "EndpointID": "",
+          "Gateway": "",
+          "IPAddress": "",
+          "MacAddress": "",
+          "IPPrefixLen": 0,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    },
+    "Mounts": []
+  },
+  {
+    "Id": "663dbe2c460d957f5b794b7d052eb967bd82d0a8ccdcfce985457326d2342958",
+    "Names": [
+      "/provenum-fixture-ubuntu"
+    ],
+    "Image": "ubuntu:24.04",
+    "ImageID": "sha256:261d8cb462e9e7dba34577fd5e443220b1d9cc650157958bbab4523a5c5124e2",
+    "Command": "sleep infinity",
+    "Created": 1796197730,
+    "Ports": [],
+    "Labels": {
+      "org.opencontainers.image.version": "24.04",
+      "provenum.test": "1"
+    },
+    "State": "running",
+    "Status": "Up 5 seconds",
+    "HostConfig": {
+      "NetworkMode": "bridge"
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "bridge": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "603ecb6ffd1dff49c55e3513b8c13d2cd98946a471a8acebfa0239edda8a0911",
+          "EndpointID": "e7a7929fbcba35ffbbf18d48ed584858236d4bc20eb62a27bc9c9b7844273cbd",
+          "Gateway": "172.17.0.1",
+          "IPAddress": "172.17.0.2",
+          "MacAddress": "02:42:ac:11:00:02",
+          "IPPrefixLen": 16,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    },
+    "Mounts": []
+  },
+  {
+    "Id": "e69d5f90d88cf6b3282cd42a52c3b78940b6ee16466e0ee90e0556628e434e29",
+    "Names": [
+      "/demo-web-1"
+    ],
+    "Image": "debian:12-slim",
+    "ImageID": "sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e",
+    "Command": "sleep infinity",
+    "Created": 1796197729,
+    "Ports": [],
+    "Labels": {
+      "com.docker.compose.config-hash": "50008ffba922f18c7c9f45a17f9111e7435c8b323e7c622dc362b21565a47e56",
+      "com.docker.compose.container-number": "1",
+      "com.docker.compose.depends_on": "",
+      "com.docker.compose.image": "sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f",
+      "com.docker.compose.oneoff": "False",
+      "com.docker.compose.project": "demo",
+      "com.docker.compose.project.config_files": "/srv/compose/demo/compose.yaml",
+      "com.docker.compose.project.working_dir": "/srv/compose/demo",
+      "com.docker.compose.service": "web",
+      "com.docker.compose.version": "5.5.1",
+      "provenum.test": "1"
+    },
+    "State": "running",
+    "Status": "Up 5 seconds",
+    "HostConfig": {
+      "NetworkMode": "demo_default"
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "demo_default": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "86af09337dfcc91d7404cdd281fc5ec6f6da00ffb2022c92ad4a336f2d16928f",
+          "EndpointID": "4df0a20e8b3ffd85e78cff027dbb31531cac93d59d7fb049a15f538bb5cc101f",
+          "Gateway": "172.18.0.1",
+          "IPAddress": "172.18.0.2",
+          "MacAddress": "02:42:ac:11:00:03",
+          "IPPrefixLen": 16,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    },
+    "Mounts": []
+  }
+]

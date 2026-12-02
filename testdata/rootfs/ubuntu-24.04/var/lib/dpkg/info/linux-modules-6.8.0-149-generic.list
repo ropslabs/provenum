@@ -1,0 +1,7 @@
+/boot/System.map-6.8.0-149-generic
+/boot/config-6.8.0-149-generic
+/lib/modprobe.d
+/lib/modules
+/lib/modules/6.8.0-149-generic/vdso/vdso32.so
+/lib/modules/6.8.0-149-generic/vdso/vdso64.so
+/usr/lib/linux
