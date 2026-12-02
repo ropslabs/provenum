@@ -1,0 +1,347 @@
+package collect
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	debversion "github.com/knqyf263/go-deb-version"
+
+	"github.com/ropslabs/provenum/internal/collect/deb822"
+	"github.com/ropslabs/provenum/internal/collect/rootfs"
+	"github.com/ropslabs/provenum/internal/model"
+)
+
+// apt keeps the downloaded indexes in /var/lib/apt/lists. File names are the
+// URI with "/" replaced by "_":
+//
+//	deb.debian.org_debian_dists_bookworm_InRelease
+//	deb.debian.org_debian_dists_bookworm_main_binary-amd64_Packages[.gz|.lz4|...]
+//
+// Packages files are deb822 paragraphs (Package, Version, Architecture, ...).
+// (In)Release files carry the archive metadata (Origin, Suite, Codename, Date,
+// NotAutomatic, ...); InRelease is the PGP clear-signed variant.
+// Reference: Debian wiki "DebianRepository/Format".
+//
+// This collector only reads files; it never runs apt-get update. It reports
+// the versions available in the lists, not apt's candidate: pin priorities
+// and NotAutomatic suites are evaluated later on the server.
+const aptListsPath = "/var/lib/apt/lists"
+
+// compression suffixes apt may use (Acquire::GzipIndexes / CompressionTypes).
+// Only uncompressed and gzip lists are readable; the others are reported.
+var listCompressions = []string{".gz", ".lz4", ".xz", ".zst", ".bz2", ".lzma"}
+
+// ReadAptLists reads apt's lists and returns list metadata and, for every
+// package in installed, the versions present in the lists.
+func ReadAptLists(ctx context.Context, fsys fs.FS, installed []model.Package, warnf func(string, ...any)) ([]model.AptList, []model.AvailablePackage, error) {
+	if warnf == nil {
+		warnf = func(string, ...any) {}
+	}
+	dir, err := rootfs.Resolve(fsys, aptListsPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	entries, err := fs.ReadDir(fsys, dir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read %s: %w", aptListsPath, err)
+	}
+
+	releases := map[string]string{} // prefix -> release file name
+	type listFile struct{ name, id, compression string }
+	var lists []listFile
+	for _, e := range entries {
+		n := e.Name()
+		if e.IsDir() {
+			continue
+		}
+		switch {
+		case strings.HasSuffix(n, "_InRelease"):
+			releases[strings.TrimSuffix(n, "_InRelease")] = n
+		case strings.HasSuffix(n, "_Release"):
+			p := strings.TrimSuffix(n, "_Release")
+			if _, ok := releases[p]; !ok {
+				releases[p] = n
+			}
+		default:
+			base, comp := n, ""
+			for _, c := range listCompressions {
+				if strings.HasSuffix(n, c) {
+					base, comp = strings.TrimSuffix(n, c), c
+					break
+				}
+			}
+			if id, ok := strings.CutSuffix(base, "_Packages"); ok {
+				lists = append(lists, listFile{name: n, id: id, compression: comp})
+			}
+		}
+	}
+
+	want := map[string]bool{}
+	for _, p := range installed {
+		if p.Status != "config-files" {
+			want[p.Name+"\x00"+p.Arch] = true
+		}
+	}
+	versions := map[string]map[string][]string{} // name\0arch -> version -> list ids
+	releaseCache := map[string]*releaseInfo{}
+	out := make([]model.AptList, 0, len(lists))
+	for _, lf := range lists {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, fmt.Errorf("read apt lists: %w", err)
+		}
+		al := model.AptList{ID: lf.id}
+		if prefix, ok := longestPrefix(releases, lf.id); ok {
+			rel, cached := releaseCache[prefix]
+			if !cached {
+				rel, err = readRelease(fsys, path.Join(dir, releases[prefix]))
+				if err != nil {
+					warnf("release file of %s unreadable: %v", lf.id, err)
+				}
+				releaseCache[prefix] = rel
+			}
+			rel.applyTo(&al)
+			al.Component, al.Architecture = splitComponent(strings.TrimPrefix(lf.id, prefix+"_"))
+		} else {
+			warnf("no Release file found for list %s", lf.id)
+		}
+		full := path.Join(dir, lf.name)
+		if fi, err := fs.Stat(fsys, full); err == nil {
+			al.ModifiedAt = fi.ModTime().UTC()
+		}
+		if err := readPackagesList(fsys, full, lf.compression, lf.id, want, versions); err != nil {
+			al.Error = err.Error()
+			warnf("list %s unreadable, its versions are missing: %v", lf.id, err)
+		}
+		out = append(out, al)
+	}
+	if len(lists) == 0 {
+		warnf("no package lists in %s (apt-get update has not run or lists were cleaned): availability is unknown", aptListsPath)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, availableFrom(versions), nil
+}
+
+func longestPrefix(prefixes map[string]string, id string) (string, bool) {
+	best := ""
+	for p := range prefixes {
+		if strings.HasPrefix(id, p+"_") && len(p) > len(best) {
+			best = p
+		}
+	}
+	return best, best != ""
+}
+
+// splitComponent turns "main_binary-amd64" into ("main", "amd64");
+// "updates_main_binary-amd64" into ("updates/main", "amd64").
+func splitComponent(rest string) (component, arch string) {
+	i := strings.LastIndex(rest, "_binary-")
+	if i < 0 {
+		return strings.ReplaceAll(rest, "_", "/"), ""
+	}
+	return strings.ReplaceAll(rest[:i], "_", "/"), rest[i+len("_binary-"):]
+}
+
+const maxListBytes = 512 << 20 // uncompressed; Ubuntu universe is ~100 MB
+
+func readPackagesList(fsys fs.FS, name, compression, id string, want map[string]bool, versions map[string]map[string][]string) error {
+	f, err := fsys.Open(name)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	var r io.Reader = f
+	switch compression {
+	case "":
+	case ".gz":
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			return fmt.Errorf("gzip: %w", err)
+		}
+		defer func() { _ = gz.Close() }()
+		r = gz
+	default:
+		return fmt.Errorf("unsupported compression %s", strings.TrimPrefix(compression, "."))
+	}
+	r = io.LimitReader(r, maxListBytes)
+	err = deb822.Parse(r, []string{"Package", "Version", "Architecture"}, func(p deb822.Paragraph) error {
+		key := p.Get("Package") + "\x00" + p.Get("Architecture")
+		if !want[key] {
+			return nil
+		}
+		v := p.Get("Version")
+		if versions[key] == nil {
+			versions[key] = map[string][]string{}
+		}
+		versions[key][v] = append(versions[key][v], id)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("parse: %w", err)
+	}
+	return nil
+}
+
+func availableFrom(versions map[string]map[string][]string) []model.AvailablePackage {
+	out := make([]model.AvailablePackage, 0, len(versions))
+	for _, key := range sortedKeys(versions) {
+		name, arch, _ := strings.Cut(key, "\x00")
+		ap := model.AvailablePackage{Name: name, Arch: arch}
+		for _, v := range sortedKeys(versions[key]) {
+			ids := versions[key][v]
+			sort.Strings(ids)
+			ap.Versions = append(ap.Versions, model.AvailableVersion{Version: v, Lists: ids})
+		}
+		sort.SliceStable(ap.Versions, func(i, j int) bool {
+			return debVersionLess(ap.Versions[j].Version, ap.Versions[i].Version) // newest first
+		})
+		out = append(out, ap)
+	}
+	return out
+}
+
+// debVersionLess compares Debian versions; unparsable versions sort as strings.
+func debVersionLess(a, b string) bool {
+	va, errA := debversion.NewVersion(a)
+	vb, errB := debversion.NewVersion(b)
+	if errA != nil || errB != nil {
+		return a < b
+	}
+	return va.LessThan(vb)
+}
+
+type releaseInfo struct {
+	origin, label, suite, codename string
+	date, validUntil               *time.Time
+	notAutomatic, butAutomatic     bool
+}
+
+func (r *releaseInfo) applyTo(al *model.AptList) {
+	if r == nil {
+		return
+	}
+	al.Origin, al.Label, al.Suite, al.Codename = r.origin, r.label, r.suite, r.codename
+	al.ReleaseDate, al.ValidUntil = r.date, r.validUntil
+	al.NotAutomatic, al.ButAutomaticUpgrades = r.notAutomatic, r.butAutomatic
+}
+
+const maxReleaseSize = 16 << 20
+
+func readRelease(fsys fs.FS, name string) (*releaseInfo, error) {
+	b, err := rootfs.ReadFile(fsys, name, maxReleaseSize)
+	if err != nil {
+		return nil, err
+	}
+	b = stripClearsign(b)
+	var info *releaseInfo
+	err = deb822.Parse(bytes.NewReader(b), []string{"Origin", "Label", "Suite", "Codename", "Date", "Valid-Until", "NotAutomatic", "ButAutomaticUpgrades"}, func(p deb822.Paragraph) error {
+		if info != nil {
+			return nil // only the first paragraph describes the release
+		}
+		info = &releaseInfo{
+			origin:       p.Get("Origin"),
+			label:        p.Get("Label"),
+			suite:        p.Get("Suite"),
+			codename:     p.Get("Codename"),
+			date:         parseReleaseDate(p.Get("Date")),
+			validUntil:   parseReleaseDate(p.Get("Valid-Until")),
+			notAutomatic: strings.EqualFold(p.Get("NotAutomatic"), "yes"),
+			butAutomatic: strings.EqualFold(p.Get("ButAutomaticUpgrades"), "yes"),
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path.Base(name), err)
+	}
+	if info == nil {
+		return nil, errors.New("empty release file")
+	}
+	return info, nil
+}
+
+// stripClearsign removes the OpenPGP clear-signature armour (RFC 4880 §7)
+// and reverses dash-escaping. The signature is not verified; apt did that.
+func stripClearsign(b []byte) []byte {
+	if !bytes.HasPrefix(b, []byte("-----BEGIN PGP SIGNED MESSAGE-----")) {
+		return b
+	}
+	var out bytes.Buffer
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	sc.Buffer(make([]byte, 64<<10), maxReleaseSize)
+	inHeader, inBody := true, false
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case inHeader:
+			if line == "" {
+				inHeader, inBody = false, true
+			}
+		case inBody:
+			if strings.HasPrefix(line, "-----BEGIN PGP SIGNATURE-----") {
+				return out.Bytes()
+			}
+			out.WriteString(strings.TrimPrefix(line, "- "))
+			out.WriteByte('\n')
+		}
+	}
+	return out.Bytes()
+}
+
+// parseReleaseDate parses Release dates such as "Sat, 11 Jul 2026 10:16:37 UTC"
+// and apt's space-padded variant "Tue, 01 Dec 2026  9:58:29 UTC".
+func parseReleaseDate(s string) *time.Time {
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return nil
+	}
+	for _, layout := range []string{"Mon, 2 Jan 2006 15:04:05 -0700", "Mon, 2 Jan 2006 15:04:05 MST"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			t = t.UTC()
+			return &t
+		}
+	}
+	return nil
+}
+
+// AptSourcesCollector reads candidate versions from apt's lists.
+type AptSourcesCollector struct{ Root fs.FS }
+
+// Name implements Collector.
+func (AptSourcesCollector) Name() string { return "aptsources" }
+
+// Deps implements Collector.
+func (AptSourcesCollector) Deps() []string { return []string{"dpkg"} }
+
+// Collect implements Collector.
+func (c AptSourcesCollector) Collect(ctx context.Context, run *Run) (Result, error) {
+	d, ok := DepResult[*DpkgResult](run, "dpkg")
+	if !ok {
+		if !rootfs.Exists(c.Root, dpkgDir) {
+			return nil, Unsupported("not a dpkg-based system")
+		}
+		return nil, errors.New("requires the dpkg package list, but the dpkg collector did not succeed")
+	}
+	lists, avail, err := ReadAptLists(ctx, c.Root, d.Packages, run.Warnf)
+	if err != nil {
+		return nil, err
+	}
+	return &aptResult{lists: lists, available: avail}, nil
+}
+
+type aptResult struct {
+	lists     []model.AptList
+	available []model.AvailablePackage
+}
+
+func (r *aptResult) Apply(s *model.Snapshot) {
+	s.AptLists, s.Available = r.lists, r.available
+}

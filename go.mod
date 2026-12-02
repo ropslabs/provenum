@@ -2,7 +2,10 @@ module github.com/ropslabs/provenum
 
 go 1.27.0
 
-require github.com/spf13/cobra v1.10.2
+require (
+	github.com/knqyf263/go-deb-version v0.0.0-20241115132648-6f4aee6ccd23
+	github.com/spf13/cobra v1.10.2
+)
 
 require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
