@@ -10,12 +10,12 @@ so users immediately see *why* Provenum is worth running next to their existing 
 
 ## M0 — Repository bootstrap
 
-- [ ] Fresh Go module `github.com/ropslabs/provenum`, Apache 2.0 `LICENSE`, `README.md` (short: what, status "pre-alpha", quickstart placeholder)
-- [ ] Layout as in `CLAUDE.md`; `cmd/provenum` with cobra root + `version` subcommand (build info via ldflags)
-- [ ] `Makefile`: build, test, lint, vuln, run-server
-- [ ] `.golangci.yml` (sensible strict defaults), `.editorconfig`
-- [ ] GitHub Actions CI: build, `go test -race`, golangci-lint, govulncheck on push/PR
-- [ ] `docs/adr/0001-record-architecture-decisions.md`, `docs/adr/0002-clean-rebuild-from-x3f.md` (0003 frontend already exists)
+- [x] Fresh Go module `github.com/ropslabs/provenum`, Apache 2.0 `LICENSE`, `README.md` (short: what, status "pre-alpha", quickstart placeholder)
+- [x] Layout as in `CLAUDE.md`; `cmd/provenum` with cobra root + `version` subcommand (build info via ldflags)
+- [x] `Makefile`: build, test, lint, vuln, run-server
+- [x] `.golangci.yml` (sensible strict defaults), `.editorconfig`
+- [x] GitHub Actions CI: build, `go test -race`, golangci-lint, govulncheck on push/PR
+- [x] `docs/adr/0001-record-architecture-decisions.md`, `docs/adr/0002-clean-rebuild-from-x3f.md` (0003 frontend already exists)
 
 **Acceptance:** `make build test lint vuln` green locally and in CI; `./bin/provenum version` prints version, commit, date.
 
