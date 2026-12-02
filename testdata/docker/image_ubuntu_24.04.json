@@ -1,0 +1,58 @@
+{
+  "Architecture": "amd64",
+  "Author": "",
+  "Comment": "",
+  "Config": {
+    "AttachStderr": false,
+    "AttachStdin": false,
+    "AttachStdout": false,
+    "Cmd": [
+      "/bin/bash"
+    ],
+    "Domainname": "",
+    "Entrypoint": null,
+    "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    ],
+    "Hostname": "",
+    "Image": "",
+    "Labels": {
+      "org.opencontainers.image.version": "24.04"
+    },
+    "OnBuild": null,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Tty": false,
+    "User": "",
+    "Volumes": null,
+    "WorkingDir": ""
+  },
+  "Container": "",
+  "ContainerConfig": null,
+  "Created": "2026-11-23T10:52:29.664632547Z",
+  "DockerVersion": "",
+  "GraphDriver": {
+    "Data": null,
+    "Name": "overlayfs"
+  },
+  "Id": "sha256:261d8cb462e9e7dba34577fd5e443220b1d9cc650157958bbab4523a5c5124e2",
+  "Metadata": {
+    "LastTagTime": "2026-12-02T07:47:12.107885415Z"
+  },
+  "Os": "linux",
+  "Parent": "",
+  "RepoDigests": [
+    "ubuntu@sha256:261d8cb462e9e7dba34577fd5e443220b1d9cc650157958bbab4523a5c5124e2"
+  ],
+  "RepoTags": [
+    "ubuntu:24.04"
+  ],
+  "RootFS": {
+    "Layers": [
+      "sha256:2dbe8c98febd7694a110964da523db76d0540c7a6477b38c2f25122d81b5b24a"
+    ],
+    "Type": "layers"
+  },
+  "Size": 117450697,
+  "VirtualSize": 117450697
+}
