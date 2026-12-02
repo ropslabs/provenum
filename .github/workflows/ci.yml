@@ -56,6 +56,26 @@ jobs:
       - name: golangci-lint
         run: make lint
 
+  testvm:
+    name: Terraform (tools/testvm/hetzner)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: tools/testvm/hetzner
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      # Syntax and provider schema only: no backend, no HCLOUD_TOKEN, nothing is created.
+      - name: terraform fmt
+        run: terraform fmt -check -diff
+      - name: terraform init
+        run: terraform init -backend=false -input=false
+      - name: terraform validate
+        run: terraform validate
+
   vuln:
     name: govulncheck
     runs-on: ubuntu-24.04
