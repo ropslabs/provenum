@@ -2,6 +2,8 @@ module github.com/ropslabs/provenum
 
 go 1.27.0
 
+toolchain go1.27.4
+
 require (
 	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/knqyf263/go-deb-version v0.0.0-20241115132648-6f4aee6ccd23
