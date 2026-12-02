@@ -35,6 +35,16 @@ type packagesResult []model.Package
 
 func (p packagesResult) Apply(s *model.Snapshot) { s.Packages = append(s.Packages, p...) }
 
+// as asserts the concrete type of a collector result.
+func as[T Result](t *testing.T, r Result) T {
+	t.Helper()
+	v, ok := r.(T)
+	if !ok {
+		t.Fatalf("result has type %T", r)
+	}
+	return v
+}
+
 func okUnits(name string) *fakeCollector {
 	return &fakeCollector{name: name, fn: func(context.Context, *Run) (Result, error) {
 		return unitsResult{{Name: name + ".service"}}, nil
