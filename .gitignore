@@ -1,0 +1,7 @@
+/bin/
+/dev.db*
+/web/dist/
+/web/node_modules/
+*.test
+*.out
+coverage.*
