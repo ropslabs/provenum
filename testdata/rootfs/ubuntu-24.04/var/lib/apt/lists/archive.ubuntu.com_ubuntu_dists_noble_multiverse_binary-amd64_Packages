@@ -1,0 +1,63 @@
+Package: 1oom
+Architecture: amd64
+Version: 1.8.0-1build2
+Priority: optional
+Section: multiverse/games
+Origin: Ubuntu
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Original-Maintainer: Debian Games Team <pkg-games-devel@lists.alioth.debian.org>
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Installed-Size: 2756
+Depends: libc6 (>= 2.34), libreadline8t64 (>= 6.0), libsamplerate0 (>= 0.1.7), libsdl2-2.0-0 (>= 2.0.18), libsdl2-mixer-2.0-0 (>= 2.6.0), libx11-6, libxext6
+Filename: pool/multiverse/1/1oom/1oom_1.8.0-1build2_amd64.deb
+Size: 821172
+MD5sum: b31b299808fca06f0555bdec133a4947
+SHA1: d44f3524f1729f3f8b201ccb0f4282c766d20a84
+SHA256: ced427354e60733fab62bc99c8716709ee3311a2befcbfa8de42671fe433a822
+SHA512: c3ffec7f89fdcc3560c242afc456dfae04d9e21b03d15f65cf1aa7d57db03cf248ef679ce694e7d4e60cea095296583ae2754b71ea87b53689ae739b9f1b9cb1
+Homepage: https://kilgoretroutmaskreplicant.gitlab.io/plain-html/
+Description: Master of Orion engine
+Description-md5: 5f91cd9d6749d593ed0c26e4ada69fa4
+
+Package: 7zip-rar
+Architecture: amd64
+Version: 23.01-4
+Priority: optional
+Section: multiverse/utils
+Origin: Ubuntu
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Original-Maintainer: YOKOTA Hiroshi <yokota.hgml@gmail.com>
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Installed-Size: 149
+Depends: libc6 (>= 2.14), libgcc-s1 (>= 3.3.1), libstdc++6 (>= 5), 7zip (>= 23.01+dfsg-4~)
+Filename: pool/multiverse/7/7zip-rar/7zip-rar_23.01-4_amd64.deb
+Size: 72296
+MD5sum: 0ebde047398ed13ecb4e7ae7a1d9acda
+SHA1: 4ecfe9fac48492bfcc63a9706b87fd9f1f3d7a11
+SHA256: 820c21aec0154832ff5f62fa8149a3fa1e5b695babcd5a0739343e78829fc83d
+SHA512: 07e9a0ea2dfc6b1f659ac62daa041141a836db5850e177023c5d2863e839ef5797c4727d6493a7b66d1d80e41ed690e5676f6cc52552b8506546857e681825db
+Homepage: https://www.7-zip.org/
+Description: RAR plugin for 7-Zip
+Description-md5: cc6069b72985dc5fdf1be54c87fbc9ae
+
+Package: abs-guide
+Architecture: all
+Version: 10-4
+Multi-Arch: foreign
+Priority: optional
+Section: multiverse/doc
+Origin: Ubuntu
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Original-Maintainer: Sandro Tosi <morph@debian.org>
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Installed-Size: 4473
+Recommends: lynx | www-browser
+Filename: pool/multiverse/a/abs-guide/abs-guide_10-4_all.deb
+Size: 1007848
+MD5sum: 34d5a31018a738993e14f8d0a70d33e3
+SHA1: 0825b67f62f8c6145e7f54ea02d12dc95cdd08d9
+SHA256: 4039305ce37a170876ec199c414a1ef1b20483aed559b9673339c0573805cdaf
+SHA512: 48acc801e2d12e381d35d4fa370d925969748e70473e5ba7f3f2fef747ff5c54ce408ab046bf981fe986bec5a93b55d37714c3345751e4706ea9049de6b87120
+Homepage: https://www.tldp.org/LDP/abs/html/
+Description: The Advanced Bash-Scripting Guide
+Description-md5: c70e528b8b624e5738bdbd1b89e8b349

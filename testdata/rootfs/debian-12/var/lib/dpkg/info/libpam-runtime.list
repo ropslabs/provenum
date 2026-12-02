@@ -1,0 +1,5 @@
+/etc/pam.conf
+/etc/pam.d
+/etc/pam.d/other
+/usr/sbin/pam-auth-update
+/usr/sbin/pam_getenv

@@ -1,0 +1,67 @@
+Package: clamav-testfiles-rar
+Source: libclamunrar
+Priority: optional
+Section: multiverse/libs
+Installed-Size: 55
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: all
+Version: 1.3.1-0ubuntu0.24.04.1
+Replaces: clamav-testfiles (<< 1.0.0)
+Depends: clamav-testfiles
+Breaks: clamav-testfiles (<< 1.0.0)
+Filename: pool/multiverse/libc/libclamunrar/clamav-testfiles-rar_1.3.1-0ubuntu0.24.04.1_all.deb
+Size: 12828
+MD5sum: c07ff2cde88955d9aa701c4f86bd3132
+SHA1: c695c640459ef393692e2fd514a306d83da03a45
+SHA256: 4d2648370eab9c50ade0af902c56d45ff5b9c0d748740bb10b9f70dfe8880d58
+SHA512: 420b1c02a5189de00dfa00a5a783242e4d1abc49173f79a3eff2c0a6f16fe25f8c686baf80dd7631b0d8b3ed80f6dac2b89112976c5b944af67953dc0dd6c8c7
+Homepage: https://www.clamav.net/
+Description: anti-virus utility for Unix - test files
+Description-md5: b543a48c75c4b07d1924eccf1275d8a5
+Multi-Arch: foreign
+Original-Maintainer: ClamAV Team <pkg-clamav-devel@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+
+Package: cuda-drivers-fabricmanager-460
+Source: fabric-manager-470
+Priority: optional
+Section: multiverse/devel
+Installed-Size: 16
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 470.256.02-0ubuntu0.24.04.4
+Depends: cuda-drivers-fabricmanager-470
+Filename: pool/multiverse/f/fabric-manager-470/cuda-drivers-fabricmanager-460_470.256.02-0ubuntu0.24.04.4_amd64.deb
+Size: 5404
+MD5sum: 879232e660a4faf8cd4339aff175c4a7
+SHA1: 7ca82e239fd057d96895bb9e4860ebeea143c432
+SHA256: ed91fff9a309409ac0330ff0a6298b99dc7f9a011f101e7ca9055d162df8ed90
+SHA512: d4c49ac6f69c9ba91b5ea2cf780c4a3ed28925dbbdbf13cc002c35439c453ca07f05ee206b86182677b91ee91672926014f36a1a89e0c68f1f9df38d7e6c3025
+Description: Transitional package for cuda-drivers-fabricmanager-470
+Description-md5: c746aee8cee32a07762f629e3f8575a9
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+
+Package: cuda-drivers-fabricmanager-470
+Source: fabric-manager-470
+Priority: optional
+Section: multiverse/libs
+Installed-Size: 16
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 470.256.02-0ubuntu0.24.04.4
+Replaces: cuda-drivers-fabricmanager
+Provides: cuda-drivers-fabricmanager
+Depends: nvidia-fabricmanager-470 (= 470.256.02-0ubuntu0.24.04.4)
+Conflicts: cuda-drivers-fabricmanager
+Filename: pool/multiverse/f/fabric-manager-470/cuda-drivers-fabricmanager-470_470.256.02-0ubuntu0.24.04.4_amd64.deb
+Size: 5492
+MD5sum: aa3ebd1ff02dcfb49c6dec31c40a27d7
+SHA1: 457f2329b4bf8472263b4e211160600ae7de7820
+SHA256: 50a35dd5abef699bc49e9b8da9c6c1f638170ce6aa510a074b476af585fbdc92
+SHA512: 31649ff8364f2854637934d97f4cffec2cbe97299b54586279f7dbee36f9c2249284c3281964259e814833b8dcee6efa6313ad38015d3106b183e6b506097ed9
+Description: Meta-package for FM and Driver
+Description-md5: 6715a1a6e39ab2cdf04d9fe216556c20
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug

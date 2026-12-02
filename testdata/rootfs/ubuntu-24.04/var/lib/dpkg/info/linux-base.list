@@ -1,0 +1,6 @@
+/etc/kernel
+/etc/kernel/postinst.d
+/etc/kernel/postinst.d/xx-update-initrd-links
+/usr/bin/linux-check-removal
+/usr/bin/linux-update-symlinks
+/usr/bin/linux-version

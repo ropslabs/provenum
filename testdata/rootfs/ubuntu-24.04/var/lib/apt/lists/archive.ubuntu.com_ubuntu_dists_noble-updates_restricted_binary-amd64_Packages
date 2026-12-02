@@ -1,0 +1,69 @@
+Package: bcmwl-kernel-source
+Source: broadcom-sta (6.30.223.271-23ubuntu1.3)
+Priority: optional
+Section: restricted/admin
+Installed-Size: 22
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 6.30.223.271+bdcom-23ubuntu1.3
+Depends: broadcom-sta-dkms (= 6.30.223.271-23ubuntu1.3)
+Filename: pool/restricted/b/broadcom-sta/bcmwl-kernel-source_6.30.223.271+bdcom-23ubuntu1.3_amd64.deb
+Size: 8890
+MD5sum: 2a72c5e40b7f51af6c4ceaabcee705fa
+SHA1: 510f658ab61d29b6af9ddab9afddf8d2955763c3
+SHA256: bae3b2ed3790c1c6f48f3714ca00afe13bcf69924443732cc66189c2ec7d38d7
+SHA512: 72a026005185da915153a7a0a7859bfe245ff82368a14a4013535c4e8ebe1915da4d031647933e8a8e7a73f0c97a1b14b762a12fb100001ffa5a166fd7269081
+Homepage: http://www.broadcom.com/support/802.11/linux_sta.php
+Description: transitional package for Broadcom STA Wireless driver
+Description-md5: e38c3828b1ba9354342a096e8ff59d27
+Original-Maintainer: Eduard Bloch <blade@debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+
+Package: broadcom-sta-common
+Source: broadcom-sta
+Priority: optional
+Section: restricted/admin
+Installed-Size: 29
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: all
+Version: 6.30.223.271-23ubuntu1.3
+Recommends: broadcom-sta-source, module-assistant
+Filename: pool/restricted/b/broadcom-sta/broadcom-sta-common_6.30.223.271-23ubuntu1.3_all.deb
+Size: 10218
+MD5sum: cff567bb845e3072e8fda82192b46da2
+SHA1: 77806e5c0123c7cbfb3781c8434ee955ceecc1ca
+SHA256: ac1937bc0efcc502eda3990125c8c432bbf501f4511bbe1d74e4d2b729ece5cd
+SHA512: f07c10efdf3358a681d90c5e86d662be9b9e706d593f88b8babf4794022cc1c3ee7eae14a50f5ed20f17cb833d119e88a3229f1e9326a1ac6d251699cf1dedf5
+Homepage: http://www.broadcom.com/support/802.11/linux_sta.php
+Description: Common files for the Broadcom STA Wireless driver
+Description-md5: a6bd57d95d48308610bc995bd8922939
+Original-Maintainer: Eduard Bloch <blade@debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+
+Package: broadcom-sta-dkms
+Source: broadcom-sta
+Priority: optional
+Section: restricted/admin
+Installed-Size: 14149
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: all
+Version: 6.30.223.271-23ubuntu1.3
+Recommends: wireless-tools
+Provides: broadcom-sta-modules
+Depends: dkms (>= 2.1.0.0)
+Conflicts: broadcom-sta-modules
+Filename: pool/restricted/b/broadcom-sta/broadcom-sta-dkms_6.30.223.271-23ubuntu1.3_all.deb
+Size: 2485634
+MD5sum: bad6337211d90926fd8c8c0e6e9cef30
+SHA1: 8c75be43e089f241ff8f109caf32c1538e733437
+SHA256: 73604cd799c455488bf25568ea00b12ddf77b228f398d006b7d30973f83bdabd
+SHA512: 0f2b90c8715ce058051e7049deafe8891b4aadb87e811a402f811463a529647d1bad3cea62c3e5f6508c5e9d30d20bac023b1748b52051461f90982bd2f2a264
+Homepage: http://www.broadcom.com/support/802.11/linux_sta.php
+Description: dkms source for the Broadcom STA Wireless driver
+Description-md5: 4c9c20d84937e0293fe598f44d785bce
+Modaliases: wl(pci:v000014E4d00004311sv*sd*bc02sc80i*, pci:v000014E4d00004312sv*sd*bc02sc80i*, pci:v000014E4d00004313sv*sd*bc02sc80i*, pci:v000014E4d00004315sv*sd*bc02sc80i*, pci:v000014E4d00004727sv*sd*bc02sc80i*, pci:v000014E4d00004328sv*sd*bc02sc80i*, pci:v000014E4d00004328sv*sd*bc02sc80i*, pci:v000014E4d00004329sv*sd*bc02sc80i*, pci:v000014E4d0000432asv*sd*bc02sc80i*, pci:v000014E4d0000432bsv*sd*bc02sc80i*, pci:v000014E4d0000432csv*sd*bc02sc80i*, pci:v000014E4d0000432dsv*sd*bc02sc80i*, pci:v000014E4d00004365sv*sd*bc02sc80i*, pci:v000014E4d00004353sv*sd*bc02sc80i*, pci:v000014E4d00004357sv*sd*bc02sc80i*, pci:v000014E4d00004358sv*sd*bc02sc80i*, pci:v000014E4d00004359sv*sd*bc02sc80i*, pci:v000014E4d00004331sv*sd*bc02sc80i*, pci:v000014E4d000043a0sv*sd*bc02sc80i*, pci:v000014E4d000043B1sv*sd*bc02sc80i*)
+Original-Maintainer: Eduard Bloch <blade@debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug

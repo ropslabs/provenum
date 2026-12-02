@@ -1,0 +1,68 @@
+Package: 0ad
+Priority: optional
+Section: universe/games
+Installed-Size: 21949
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: amd64
+Version: 0.0.26-6ubuntu0.24.04.1
+Depends: 0ad-data (>= 0.0.26), 0ad-data (<= 0.0.26-6ubuntu0.24.04.1), 0ad-data-common (>= 0.0.26), 0ad-data-common (<= 0.0.26-6ubuntu0.24.04.1), libboost-filesystem1.83.0 (>= 1.83.0), libc6 (>= 2.38), libcurl3t64-gnutls (>= 7.32.0), libenet7 (>= 1.3), libfmt9 (>= 9.1.0+ds1), libfreetype6 (>= 2.2.1), libgcc-s1 (>= 4.2), libgloox18 (>= 1.0.28), libicu74 (>= 74.1-1~), libminiupnpc17 (>= 1.9.20140610), libopenal1 (>= 1.14), libpng16-16t64 (>= 1.6.2), libsdl2-2.0-0 (>= 2.0.12), libsodium23 (>= 1.0.14), libstdc++6 (>= 13.1), libvorbisfile3 (>= 1.1.2), libwxbase3.2-1t64 (>= 3.2.4+dfsg), libwxgtk-gl3.2-1t64 (>= 3.2.4+dfsg), libwxgtk3.2-1t64 (>= 3.2.4+dfsg), libx11-6, libxml2 (>= 2.9.0), zlib1g (>= 1:1.2.0)
+Pre-Depends: dpkg (>= 1.15.6~)
+Filename: pool/universe/0/0ad/0ad_0.0.26-6ubuntu0.24.04.1_amd64.deb
+Size: 7489458
+MD5sum: f3aa16a9c3e609e04cc28bc4d4ab19c0
+SHA1: 24f2ea3be65ce5776f2d881a8131caa3998b0cc7
+SHA256: 3efa9eff8dc651be9c05f98e5be4a06562787bfb2c46159f7c7a8a858ca12e16
+SHA512: fde12e26fc8de7e475f15666078adc209010e0e9321be3a25d9ca0b1c96fbbbc9f87e02230584f1c1f13defada559ad4cfe6480db3761cf21d4e7e7b2690a814
+Homepage: https://play0ad.com/
+Description: Real-time strategy game of ancient warfare
+Description-md5: d943033bedada21853d2ae54a2578a7b
+Original-Maintainer: Debian Games Team <pkg-games-devel@lists.alioth.debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+
+Package: 2to3
+Source: python3-defaults
+Priority: optional
+Section: universe/python
+Installed-Size: 32
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: all
+Version: 3.12.3-0ubuntu2.1
+Replaces: python (<< 2.7.14-4)
+Depends: python3-lib2to3 (>= 3.12.3-0~), python3 (>= 3.12.3-0ubuntu2.1)
+Breaks: python (<< 2.7.14-4)
+Filename: pool/universe/p/python3-defaults/2to3_3.12.3-0ubuntu2.1_all.deb
+Size: 11078
+MD5sum: b24a42f1b62121fb8e25825d4ada0e24
+SHA1: d037df00f9de66c1ea01eff8088d2fb887c985cf
+SHA256: 4b054935e32bd2ea557c4ee37a01aa4be7c82c005962231a26b1ec7d34760648
+SHA512: 8b62842f23091426b705604c998fd0e139251b486cb07891964b802e1021fc3f3801dfb3e9f9565b467b794271fc0ebc53105ab620a39938520dbd59ff90acb9
+Homepage: https://www.python.org/
+Description: 2to3 binary using python3
+Description-md5: f572313f6474fd18ce500cec46aba367
+Multi-Arch: foreign
+Original-Maintainer: Matthias Klose <doko@debian.org>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+
+Package: accerciser
+Priority: extra
+Section: universe/gnome
+Installed-Size: 4662
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: all
+Version: 3.42.0-1ubuntu0.1
+Depends: dconf-gsettings-backend | gsettings-backend, python3:any, ipython3, gir1.2-atk-1.0, gir1.2-gdkpixbuf-2.0, gir1.2-glib-2.0, gir1.2-gtk-3.0, gir1.2-pango-1.0, gir1.2-rsvg-2.0, gir1.2-wnck-3.0, python3-cairo, python3-gi-cairo, python3-xlib, python3-pyatspi
+Filename: pool/universe/a/accerciser/accerciser_3.42.0-1ubuntu0.1_all.deb
+Size: 1382102
+MD5sum: 0a95de971d0cd5b6b23130b04d6a0111
+SHA1: f34def3a8f7847c58e50aadc3047595624ca50b4
+SHA256: 9dfd4c2f929b5becd224713670c12cfd610608044af3901b7a54edabd4e97113
+SHA512: e376a4d38c85247205da873259e380a352f4ecece012a1183e2486474e2ad082c3c86b20c11aa888e4a3a1f6085aed63c35060443cc7a8a431c3e16b537c842e
+Homepage: https://wiki.gnome.org/Apps/Accerciser
+Description: interactive Python accessibility explorer for the GNOME desktop
+Description-md5: 7806dc55e95ea2b46c6c1541f59644ce
+Multi-Arch: foreign
+Original-Maintainer: Debian Accessibility Team <pkg-a11y-devel@alioth-lists.debian.net>
+Origin: Ubuntu
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
