@@ -1,0 +1,253 @@
+package model
+
+import "time"
+
+// SnapshotSchemaVersion is the version of the snapshot format produced by
+// `provenum collect`. Any incompatible change requires a new version and an ADR.
+const SnapshotSchemaVersion = 1
+
+// Snapshot is the complete local inventory of one host, produced by
+// `provenum collect` and delivered unchanged by every collection mode
+// (SSH, upload, agent).
+//
+// Section rule: a section whose collector did not succeed is omitted, never
+// sent empty. An empty list (`[]`) means the collector succeeded and found
+// nothing. The per-collector status in Collectors is authoritative.
+type Snapshot struct {
+	Schema      int            `json:"schema" desc:"Snapshot schema version (1)."`
+	CollectedAt time.Time      `json:"collected_at" desc:"When collection started (UTC)."`
+	Agent       Agent          `json:"agent"`
+	Collectors  []CollectorRun `json:"collectors" desc:"Status of every collector. Mandatory; consumers must check it before trusting a section."`
+	Host        *Host          `json:"host,omitempty"`
+	// Packages lists every entry in the dpkg database except those marked
+	// not-installed (same set as `dpkg-query -W`), including config-files.
+	Packages  []Package          `json:"packages,omitzero" desc:"dpkg packages (collector dpkg). Same set as dpkg-query -W."`
+	AptLists  []AptList          `json:"apt_lists,omitzero" desc:"Package lists apt has downloaded (collector aptsources)."`
+	Available []AvailablePackage `json:"available,omitzero" desc:"Versions of installed packages present in apt's lists (collector aptsources). No pin/priority evaluation."`
+	Units     []Unit             `json:"units,omitzero" desc:"systemd services and timers (collector systemd)."`
+	// Containers are reported per runtime; see collectors containers.docker and containers.podman.
+	Containers []Container    `json:"containers,omitzero" desc:"Containers of all runtimes whose collector succeeded."`
+	Processes  []ProcessGroup `json:"processes,omitzero" desc:"Files in use by running processes, grouped by workload (collector procmaps)."`
+}
+
+// Agent identifies the binary that produced the snapshot.
+type Agent struct {
+	Name      string `json:"name" desc:"Always \"provenum\"."`
+	Version   string `json:"version"`
+	Commit    string `json:"commit"`
+	BuildDate string `json:"build_date"`
+	Root      bool   `json:"root" desc:"Whether collection ran with effective UID 0. Several collectors need root."`
+}
+
+// CollectorStatus is the outcome of one collector run.
+type CollectorStatus string
+
+// Collector outcomes.
+const (
+	StatusOK          CollectorStatus = "ok"
+	StatusFailed      CollectorStatus = "failed"
+	StatusUnsupported CollectorStatus = "unsupported"
+	StatusSkipped     CollectorStatus = "skipped"
+)
+
+// JSONSchemaEnum lists the allowed values for the JSON schema.
+func (CollectorStatus) JSONSchemaEnum() []string {
+	return []string{string(StatusOK), string(StatusFailed), string(StatusUnsupported), string(StatusSkipped)}
+}
+
+// CollectorRun records the outcome of one collector. It is mandatory for
+// every collector that was configured, whatever its outcome.
+type CollectorRun struct {
+	Name       string          `json:"name"`
+	Status     CollectorStatus `json:"status"`
+	Error      string          `json:"error,omitempty" desc:"Why the collector failed, was unsupported or skipped."`
+	Warnings   []string        `json:"warnings,omitempty" desc:"Problems that did not fail the collector but may make its data incomplete."`
+	DurationMS int64           `json:"duration_ms"`
+}
+
+// Host describes the machine itself.
+type Host struct {
+	Hostname string `json:"hostname,omitempty"`
+	// MachineID is /etc/machine-id. It is NOT guaranteed to be unique: cloned
+	// VMs and images frequently share it. Never use it as the sole identity.
+	MachineID string     `json:"machine_id,omitempty" desc:"/etc/machine-id. Not guaranteed unique (cloned VMs); never use as sole identity."`
+	BootID    string     `json:"boot_id,omitempty"`
+	Arch      string     `json:"arch,omitempty" desc:"Kernel machine architecture (uname -m)."`
+	OS        *OSRelease `json:"os,omitempty"`
+	Kernel    *Kernel    `json:"kernel,omitempty"`
+}
+
+// OSRelease holds the fields of os-release(5) Provenum uses.
+type OSRelease struct {
+	ID              string   `json:"id"`
+	IDLike          []string `json:"id_like,omitempty"`
+	Name            string   `json:"name,omitempty"`
+	Version         string   `json:"version,omitempty"`
+	VersionID       string   `json:"version_id,omitempty"`
+	VersionCodename string   `json:"version_codename,omitempty"`
+	PrettyName      string   `json:"pretty_name,omitempty"`
+}
+
+// Package is one entry of the dpkg database.
+type Package struct {
+	Name          string `json:"name"`
+	Arch          string `json:"arch"`
+	Version       string `json:"version"`
+	SourceName    string `json:"source_name" desc:"From the Source field; defaults to the binary package name."`
+	SourceVersion string `json:"source_version" desc:"From Source: name (version); defaults to the binary version."`
+	Status        string `json:"status" desc:"dpkg package state, e.g. installed, config-files, half-configured."`
+	Want          string `json:"want" desc:"dpkg selection state: install, hold, deinstall, purge, unknown."`
+}
+
+// Ref returns the package reference used throughout the snapshot: "name:arch".
+func (p Package) Ref() string { return p.Name + ":" + p.Arch }
+
+// AptList is one Packages index apt has downloaded, with metadata from the
+// matching (In)Release file.
+type AptList struct {
+	ID                   string     `json:"id" desc:"File name in /var/lib/apt/lists without the _Packages suffix."`
+	Origin               string     `json:"origin,omitempty"`
+	Label                string     `json:"label,omitempty"`
+	Suite                string     `json:"suite,omitempty"`
+	Codename             string     `json:"codename,omitempty"`
+	Component            string     `json:"component,omitempty"`
+	Architecture         string     `json:"architecture,omitempty"`
+	ReleaseDate          *time.Time `json:"release_date,omitempty" desc:"Date field of the Release file: when the archive was published."`
+	ValidUntil           *time.Time `json:"valid_until,omitempty"`
+	NotAutomatic         bool       `json:"not_automatic,omitempty" desc:"Release has NotAutomatic: yes (e.g. backports); apt does not upgrade to it by default."`
+	ButAutomaticUpgrades bool       `json:"but_automatic_upgrades,omitempty"`
+	ModifiedAt           time.Time  `json:"modified_at" desc:"Modification time of the list file."`
+	Error                string     `json:"error,omitempty" desc:"Set when the list could not be read; its versions are then missing from available."`
+}
+
+// AvailablePackage lists the versions of one installed package that are
+// present in apt's lists.
+type AvailablePackage struct {
+	Name     string             `json:"name"`
+	Arch     string             `json:"arch"`
+	Versions []AvailableVersion `json:"versions"`
+}
+
+// AvailableVersion is one version and the lists it appears in.
+type AvailableVersion struct {
+	Version string   `json:"version"`
+	Lists   []string `json:"lists" desc:"AptList IDs containing this version."`
+}
+
+// Kernel describes the running and installed kernels.
+type Kernel struct {
+	Running string `json:"running" desc:"Running kernel release (uname -r)."`
+	// RunningPackage is the package that installed the running kernel image,
+	// empty when the running kernel is not from a distribution package
+	// (e.g. WSL or a custom build).
+	RunningPackage string        `json:"running_package,omitempty"`
+	Installed      []KernelImage `json:"installed" desc:"Installed kernel image packages (owning a /boot/vmlinuz-* file)."`
+	// NewestInstalled is empty when unknown (no kernel image packages).
+	NewestInstalled string `json:"newest_installed,omitempty" desc:"Kernel release of the newest installed image of the running flavour. Absent when unknown."`
+	// RunningIsNewest is nil when it cannot be determined.
+	RunningIsNewest        *bool    `json:"running_is_newest,omitempty" desc:"Absent when unknown (e.g. running kernel not packaged)."`
+	RebootRequired         bool     `json:"reboot_required" desc:"/run/reboot-required exists."`
+	RebootRequiredPackages []string `json:"reboot_required_packages,omitempty" desc:"Contents of /run/reboot-required.pkgs."`
+}
+
+// KernelImage is one installed kernel image package.
+type KernelImage struct {
+	Package string `json:"package"`
+	Version string `json:"version"`
+	Release string `json:"release" desc:"Kernel release, e.g. 6.1.0-28-amd64."`
+}
+
+// Unit is a systemd service or timer.
+type Unit struct {
+	Name         string `json:"name"`
+	Type         string `json:"type" desc:"service or timer."`
+	Description  string `json:"description,omitempty"`
+	LoadState    string `json:"load_state"`
+	ActiveState  string `json:"active_state"`
+	SubState     string `json:"sub_state"`
+	MainPID      int    `json:"main_pid,omitempty"`
+	FragmentPath string `json:"fragment_path,omitempty"`
+	// ExecPaths holds only the executable paths of ExecStart; arguments are
+	// never collected because they may contain secrets.
+	ExecPaths       []string `json:"exec_paths,omitempty" desc:"Executable paths of ExecStart (arguments are never collected)."`
+	Package         string   `json:"package,omitempty" desc:"name:arch of the package owning the first resolvable ExecStart executable."`
+	UnitFilePackage string   `json:"unit_file_package,omitempty" desc:"name:arch of the package owning the unit file."`
+	Triggers        string   `json:"triggers,omitempty" desc:"For timers: the unit the timer activates."`
+}
+
+// Container is a container of a supported runtime.
+type Container struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Runtime     string     `json:"runtime" desc:"docker or podman."`
+	Image       string     `json:"image" desc:"Image reference as configured for the container."`
+	ImageID     string     `json:"image_id"`
+	RepoDigests []string   `json:"repo_digests,omitempty"`
+	State       string     `json:"state"`
+	PID         int        `json:"pid,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	Compose     *Compose   `json:"compose,omitempty"`
+	// Inventory is the container's own OS and packages (collector
+	// containerpkgs). Absent when that collector did not run successfully.
+	Inventory *ContainerInventory `json:"inventory,omitempty"`
+}
+
+// Compose holds the Docker Compose labels of a container.
+type Compose struct {
+	Project     string `json:"project"`
+	Service     string `json:"service"`
+	WorkingDir  string `json:"working_dir,omitempty"`
+	ConfigFiles string `json:"config_files,omitempty"`
+}
+
+// ContainerInventory is the package inventory read from a running
+// container's root filesystem.
+type ContainerInventory struct {
+	Status   CollectorStatus `json:"status"`
+	Error    string          `json:"error,omitempty"`
+	OS       *OSRelease      `json:"os,omitempty"`
+	Packages []Package       `json:"packages,omitzero"`
+}
+
+// Workload kinds used to attribute processes.
+const (
+	WorkloadUnit      = "unit"
+	WorkloadContainer = "container"
+	WorkloadOther     = "other"
+)
+
+// ProcessGroup aggregates the running processes of one workload: a systemd
+// unit (service or scope), a container, or other processes.
+type ProcessGroup struct {
+	Kind        string `json:"kind" desc:"unit, container or other."`
+	Unit        string `json:"unit,omitempty"`
+	ContainerID string `json:"container_id,omitempty"`
+	Processes   int    `json:"processes"`
+	// PackageIndex says whether files could be mapped to packages:
+	// "ok" or "unavailable" (e.g. container without a dpkg file index).
+	PackageIndex     string          `json:"package_index" desc:"ok or unavailable."`
+	InUse            []InUsePackage  `json:"in_use,omitzero" desc:"Packages whose executables or shared libraries are mapped."`
+	UnownedFiles     []string        `json:"unowned_files,omitzero" desc:"Mapped executable files not owned by any package (capped)."`
+	UnownedTruncated bool            `json:"unowned_truncated,omitempty"`
+	RestartNeeded    []RestartNeeded `json:"restart_needed,omitzero" desc:"Processes still mapping deleted package files."`
+}
+
+// InUsePackage is a package with the files of it that are mapped.
+type InUsePackage struct {
+	Package string   `json:"package" desc:"name:arch."`
+	Files   []string `json:"files"`
+}
+
+// RestartNeeded is a process that still maps replaced or removed package files.
+type RestartNeeded struct {
+	PID          int           `json:"pid"`
+	Comm         string        `json:"comm"`
+	DeletedFiles []DeletedFile `json:"deleted_files"`
+}
+
+// DeletedFile is a mapped file that has been deleted or replaced on disk.
+type DeletedFile struct {
+	Path    string `json:"path"`
+	Package string `json:"package" desc:"name:arch of the package that owns the path today."`
+}

@@ -36,6 +36,10 @@ lint: $(GOLANGCI_LINT) ## Run golangci-lint
 vuln: ## Run govulncheck (pinned as a Go tool in go.mod)
 	go tool govulncheck ./...
 
+.PHONY: schema
+schema: ## Regenerate docs/schema/snapshot.v1.json from internal/model
+	go generate ./internal/model
+
 .PHONY: web
 web: ## Build the frontend (no-op until web/package.json exists)
 	@if [ -f web/package.json ]; then \

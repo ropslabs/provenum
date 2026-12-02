@@ -29,6 +29,7 @@ linters:
       enable-all: true
       disable:
         - fieldalignment # readability of domain structs matters more than padding
+        - shadow # flags idiomatic `if err := ...; err != nil` blocks
     gosec:
       excludes:
         - G304 # collectors read files from a configured root by design
