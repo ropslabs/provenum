@@ -71,3 +71,18 @@ Command-line arguments of services and processes, container environment variable
 contents, and container labels other than the Docker Compose project/service labels.
 
 The JSON schema is in [`docs/schema/snapshot.v1.json`](schema/snapshot.v1.json).
+
+## Benchmark
+
+`scripts/bench-containers.sh [N] [KEEP.json]` starts N labelled containers (half `debian:12-slim`,
+half `ubuntu:24.04`), times `provenum collect`, prints the collector summary and removes the
+containers again, also on Ctrl-C. With `KEEP.json` the snapshot is kept for analysis; it contains
+host data, so do not commit it. Run it as root on a disposable host, never on a production machine:
+
+```sh
+make build
+sudo scripts/bench-containers.sh 50 bench.json
+```
+
+For a throwaway Debian 12 VM with Docker, see [`tools/testvm/hetzner/`](../tools/testvm/hetzner/README.md)
+(Terraform/OpenTofu for Hetzner Cloud, billed hourly; destroy it when done).

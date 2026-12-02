@@ -1,0 +1,21 @@
+#cloud-config
+# Throwaway test VM for Provenum: user "dev" with passwordless sudo, Docker, rsync.
+users:
+  - default
+  - name: dev
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - ${ssh_public_key}
+
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - rsync
+  - sudo
+
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - usermod -aG docker dev
