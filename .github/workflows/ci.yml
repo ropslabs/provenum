@@ -29,8 +29,12 @@ jobs:
           git diff --exit-code go.mod go.sum
       - name: Build
         run: make build
-      - name: Version
-        run: ./bin/provenum version
+      - name: Version and binary sizes
+        run: |
+          ./bin/provenum version
+          ./bin/provenum-collect -version
+          make collectors
+          ls -l bin/provenum bin/provenum-collect bin/collectors/
       - name: Test
         run: make test
 
@@ -84,5 +88,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: govulncheck
-        run: make vuln
+      # One step per binary, so a finding shows which binary ships it.
+      - name: govulncheck provenum-collect (inventoried hosts)
+        run: go tool govulncheck ./cmd/provenum-collect
+      - name: govulncheck provenum (server and admin CLI)
+        run: go tool govulncheck ./cmd/provenum
+      - name: govulncheck all other packages
+        run: go tool govulncheck ./...

@@ -3,6 +3,9 @@
 - Status: accepted
 - Date: 2026-12-03
 
+Since [ADR 0006](0006-separate-collector-binary.md), `provenum collect` is the separate binary
+`provenum-collect`; this decision applies to it unchanged.
+
 ## Context
 
 The M1 acceptance run showed that `aptsources` dominates the runtime of `provenum collect`

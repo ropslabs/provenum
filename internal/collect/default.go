@@ -22,7 +22,7 @@ type Options struct {
 	ContainerBudget int64
 }
 
-// DefaultOptions returns the options used by `provenum collect`.
+// DefaultOptions returns the options used by provenum-collect.
 func DefaultOptions() Options {
 	return Options{
 		RootPath:     "/",

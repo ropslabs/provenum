@@ -26,7 +26,7 @@ Initial platform scope: Debian 11–13, Ubuntu LTS (22.04, 24.04, 26.04), Docker
 
 ```sh
 make build
-sudo ./bin/provenum collect --pretty
+sudo ./bin/provenum-collect --pretty
 ```
 
 See [docs/collect.md](docs/collect.md) for what is collected (and what never is).
@@ -37,8 +37,9 @@ Requires Go (see `go.mod`), `make`, and a C compiler for `make test` (the race d
 the binary itself is built with `CGO_ENABLED=0`).
 
 ```sh
-make build            # ./bin/provenum
+make build            # ./bin/provenum (server, admin CLI) and ./bin/provenum-collect (inventoried hosts)
 ./bin/provenum version
+./bin/provenum-collect -version
 make test lint vuln
 ```
 

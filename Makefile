@@ -4,6 +4,9 @@ SHELL := /bin/bash
 BIN_DIR   := bin
 TOOLS_DIR := $(BIN_DIR)/tools
 BINARY    := $(BIN_DIR)/provenum
+COLLECTOR := $(BIN_DIR)/provenum-collect
+COLLECTORS_DIR := $(BIN_DIR)/collectors
+COLLECTOR_ARCHES := amd64 arm64
 
 GOLANGCI_LINT_VERSION := v2.15.0
 GOLANGCI_LINT         := $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)
@@ -21,8 +24,17 @@ LDFLAGS := -s -w \
 export CGO_ENABLED := 0
 
 .PHONY: build
-build: web ## Build the web UI (if present) and the provenum binary into ./bin
+build: web ## Build the web UI (if present), provenum (server/CLI) and provenum-collect into ./bin
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) ./cmd/provenum
+	go build -trimpath -ldflags '$(LDFLAGS)' -o $(COLLECTOR) ./cmd/provenum-collect
+
+.PHONY: collectors
+collectors: ## Cross-build provenum-collect for every shipped arch into ./bin/collectors, with SHA256SUMS
+	@mkdir -p $(COLLECTORS_DIR)
+	for arch in $(COLLECTOR_ARCHES); do \
+		GOOS=linux GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $(COLLECTORS_DIR)/provenum-collect-linux-$$arch ./cmd/provenum-collect || exit 1; \
+	done
+	cd $(COLLECTORS_DIR) && sha256sum provenum-collect-linux-* > SHA256SUMS
 
 .PHONY: test
 test: ## Run all tests with the race detector
@@ -46,7 +58,12 @@ lint: $(GOLANGCI_LINT) ## Run golangci-lint
 	$(GOLANGCI_LINT) run
 
 .PHONY: vuln
-vuln: ## Run govulncheck (pinned as a Go tool in go.mod)
+vuln: ## Run govulncheck per binary (pinned as a Go tool in go.mod)
+	@echo "== govulncheck: provenum-collect (runs on inventoried hosts)"
+	go tool govulncheck ./cmd/provenum-collect
+	@echo "== govulncheck: provenum (server and admin CLI)"
+	go tool govulncheck ./cmd/provenum
+	@echo "== govulncheck: all other packages (tests, tools)"
 	go tool govulncheck ./...
 
 .PHONY: schema
@@ -76,7 +93,7 @@ $(GOLANGCI_LINT):
 
 .PHONY: clean
 clean: ## Remove build output
-	rm -rf $(BINARY)
+	rm -rf $(BINARY) $(COLLECTOR) $(COLLECTORS_DIR)
 
 .PHONY: help
 help: ## Show this help

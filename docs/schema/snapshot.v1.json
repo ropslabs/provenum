@@ -10,7 +10,7 @@
           "type": "string"
         },
         "name": {
-          "description": "Always \"provenum\".",
+          "description": "The collecting binary: always \"provenum-collect\".",
           "type": "string"
         },
         "root": {

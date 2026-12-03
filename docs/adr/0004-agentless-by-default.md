@@ -14,7 +14,8 @@ change after minutes instead of seconds is acceptable.
 ## Decision
 
 - Collection is **transport-independent**. All modes run the same collectors via
-  `provenum collect` and deliver the same snapshot schema.
+  `provenum collect` and deliver the same snapshot schema. (Since ADR 0006 this is the separate
+  binary `provenum-collect`.)
 - Modes, chosen per host: **SSH temporary** (evaluation, no installation), **SSH installed**
   (recommended agentless production mode: package installed, server key pinned to a forced
   command, single-command sudoers rule), **Upload** (any tool posts a snapshot with a host-bound

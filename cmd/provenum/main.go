@@ -1,4 +1,5 @@
-// Command provenum is the single Provenum binary. Subcommands are wired here.
+// Command provenum is the Provenum server and admin CLI. Subcommands are wired
+// here. Inventoried hosts run the separate provenum-collect binary (ADR 0006).
 package main
 
 import (

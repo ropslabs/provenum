@@ -49,12 +49,16 @@ Do not port x3f wholesale. If x3f code is available, individual pieces may be re
    **Changing a host (remediation) requires the agent + executor — never over SSH.**
 8. **Unknown is not absent.** If a collector failed or data is stale, never treat missing data
    as "removed" or "fixed". Track coverage per asset and collector, and show gaps explicitly.
-9. **Single static binary.** One Go binary with subcommands; no cgo (`CGO_ENABLED=0`).
-   The web UI is embedded with `go:embed`.
+9. **Two static binaries, no cgo (`CGO_ENABLED=0`).** `provenum` (server and admin CLI, cobra
+   subcommands, web UI embedded with `go:embed`) and `provenum-collect` (the only binary on
+   inventoried hosts: collectors, snapshot model and the standard library only — no SQLite,
+   SSH/crypto, YAML, cobra or server code; enforced by `cmd/provenum-collect/deps_test.go`).
+   See `docs/adr/0006-separate-collector-binary.md`.
 
 ## Tech stack
 
-- Go (current stable release), standard layout, `log/slog` for logging, `cobra` for the CLI.
+- Go (current stable release), standard layout, `log/slog` for logging, `cobra` for the `provenum`
+  CLI (`provenum-collect` uses the standard library `flag` package).
 - Storage: SQLite via `modernc.org/sqlite` (pure Go, WAL mode). Keep the store behind an
   interface so Postgres can be added later. Migrations are embedded SQL files.
 - Version comparison: `github.com/knqyf263/go-deb-version` (later `go-rpm-version`, `go-apk-version`).
@@ -73,9 +77,10 @@ new direct dependency in the PR/commit message.
 ## Repository layout
 
 ```
-cmd/provenum/            main.go — wires subcommands
+cmd/provenum/            server and admin CLI — main.go wires the subcommands
+cmd/provenum-collect/    collector binary for inventoried hosts (flags only, minimal dependencies)
 internal/model/          shared domain types (Asset, Workload, Component, Finding, Action, Operation)
-internal/collect/        collectors (shared by all modes via `provenum collect`): osrelease, dpkg, dpkgfiles,
+internal/collect/        collectors (shared by all modes via `provenum-collect`): osrelease, dpkg, dpkgfiles,
                          aptsources, kernel, systemd, containers, containerpkgs, procmaps
 internal/server/providers/ how snapshots arrive: ssh (pull), upload (push of a snapshot), agent (later)
 internal/agent/          optional agent runtime (enroll, schedule, push, job loop) — later milestone
@@ -101,10 +106,11 @@ tools/loadgen/           simulated agents for scale tests
 Keep these working at all times (provide a `Makefile`):
 
 ```
-make build      # builds web (if present) and the provenum binary into ./bin
+make build      # builds web (if present), provenum and provenum-collect into ./bin
+make collectors # cross-builds provenum-collect (amd64, arm64) + SHA256SUMS into ./bin/collectors
 make test       # go test ./... -race
 make lint       # golangci-lint run
-make vuln       # govulncheck ./...
+make vuln       # govulncheck per binary, then ./...
 make web        # builds the frontend
 make run-server # runs a local dev server with ./dev.db
 ```
