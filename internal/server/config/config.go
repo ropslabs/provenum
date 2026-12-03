@@ -103,8 +103,9 @@ func (c *Config) applyEnv(env func(string) string) error {
 }
 
 // Validate checks the configuration. The server listens on loopback by
-// default; any other address needs TLS, unless insecure_http is set
-// explicitly (e.g. behind a TLS-terminating reverse proxy on the same host).
+// default; every other address needs TLS, private networks included (tokens
+// cross the network there too), unless insecure_http is set explicitly for
+// a TLS-terminating proxy in front of it.
 func (c Config) Validate() error {
 	host, port, err := net.SplitHostPort(c.Listen)
 	if err != nil {
@@ -134,11 +135,27 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// CheckListener checks the address the server actually bound to, after name
+// resolution ("localhost" could resolve to anything in /etc/hosts): plain
+// HTTP only on loopback, unless insecure_http is set.
+func (c Config) CheckListener(addr net.Addr) error {
+	if c.TLS() || c.InsecureHTTP {
+		return nil
+	}
+	ta, ok := addr.(*net.TCPAddr)
+	if !ok || !ta.IP.IsLoopback() {
+		return fmt.Errorf("listen %q bound to %s, which is not a loopback address: configure tls_cert and tls_key, or set insecure_http: true if a TLS proxy terminates in front of it", c.Listen, addr)
+	}
+	return nil
+}
+
 // TLS reports whether the server serves HTTPS itself.
 func (c Config) TLS() bool { return c.TLSCert != "" }
 
-// isLoopback reports whether host only reaches this machine. An empty host
-// or 0.0.0.0 listens on every interface and is not loopback.
+// isLoopback reports whether host only reaches this machine: 127.0.0.0/8,
+// ::1 (also IPv4-mapped) or the name localhost. An empty host, 0.0.0.0 and
+// :: listen on every interface; private, link-local and other hostnames are
+// not loopback either.
 func isLoopback(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true

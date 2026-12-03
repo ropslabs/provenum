@@ -103,9 +103,13 @@ Unknown keys are an error. Environment variables override the file.
 | `log.level` | `PROVENUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `log.format` | `PROVENUM_LOG_FORMAT` | `text` | `text` or `json` (to stderr) |
 
-The server listens on loopback by default. Any other address requires `tls_cert` and `tls_key`,
-or an explicit `insecure_http: true` (for a TLS-terminating proxy on the same host); it refuses
-to start otherwise.
+The server listens on loopback by default. Plain HTTP is allowed **only on loopback**
+(`127.0.0.0/8`, `::1`, `localhost`). Every other address requires `tls_cert` and `tls_key`,
+**private networks included** (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, link-local,
+`fd00::/8`), as are `0.0.0.0`, `::` and any other hostname. Otherwise the server refuses to start.
+It also checks the address it actually bound to, in case `localhost` resolves elsewhere.
+`insecure_http: true` is the explicit exception for a TLS-terminating proxy in front of it,
+such as a reverse proxy container on a Docker network; the server then warns at every start.
 
 On SIGINT or SIGTERM the server stops accepting connections and waits up to 15 s for running
 requests. This build has no web UI yet; the server says so at start and serves the API only.

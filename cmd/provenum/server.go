@@ -59,6 +59,10 @@ func newServerCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("listen: %w", err)
 			}
+			if err := cfg.CheckListener(ln.Addr()); err != nil {
+				_ = ln.Close()
+				return err
+			}
 			scheme := "http"
 			if cfg.TLS() {
 				scheme = "https"
