@@ -7,8 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/ropslabs/provenum/internal/model"
 )
@@ -124,5 +127,72 @@ func TestOpenProcRoot(t *testing.T) {
 	}
 	if _, _, err := OpenProcRoot(proc)(43); err == nil {
 		t.Error("missing pid must fail")
+	}
+}
+
+// countingFS counts opens of the dpkg status file; Stat, ReadDir and ReadLink
+// are promoted from MapFS and do not go through Open.
+type countingFS struct {
+	fstest.MapFS
+	opens *atomic.Int32
+}
+
+func (c countingFS) Open(name string) (fs.File, error) {
+	if name == "var/lib/dpkg/status" {
+		c.opens.Add(1)
+	}
+	return c.MapFS.Open(name)
+}
+
+func TestContainerPkgsDeduplicatesPerImageAndStatus(t *testing.T) {
+	t1 := time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Hour)
+	base := "Package: base-files\nStatus: install ok installed\nVersion: 12.4+deb12u5\nArchitecture: amd64\n"
+	extra := base + "\nPackage: curl\nStatus: install ok installed\nVersion: 7.88.1-10+deb12u8\nArchitecture: amd64\n"
+	var opens atomic.Int32
+	root := func(status string, mtime time.Time) fs.FS {
+		return countingFS{opens: &opens, MapFS: fstest.MapFS{
+			"etc/os-release":                    {Data: []byte("ID=debian\nVERSION_ID=12\n")},
+			"var/lib/dpkg/status":               {Data: []byte(status), ModTime: mtime},
+			"var/lib/dpkg/info/base-files.list": {Data: []byte("/etc/debian_version\n")},
+		}}
+	}
+	roots := map[int]fs.FS{
+		201: root(base, t1), 202: root(base, t1), 203: root(base, t1), // same image, unchanged
+		204: root(extra, t2), // same image, a package was installed in the container
+		205: root(base, t1),  // other image, same content
+		206: root(base, t1),  // no image ID known
+	}
+	open := func(pid int) (fs.FS, io.Closer, error) { return roots[pid], nopCloser{}, nil }
+	docker := &ContainersResult{Runtime: "docker", Containers: []model.Container{
+		{ID: "a1", PID: 201, ImageID: "sha256:img1"}, {ID: "a2", PID: 202, ImageID: "sha256:img1"},
+		{ID: "a3", PID: 203, ImageID: "sha256:img1"}, {ID: "changed", PID: 204, ImageID: "sha256:img1"},
+		{ID: "other", PID: 205, ImageID: "sha256:img2"}, {ID: "noimage", PID: 206},
+	}}
+	run := &Run{results: map[string]Result{"containers.docker": docker}}
+	res, err := ContainerPkgsCollector{OpenRoot: open}.Collect(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := as[*ContainerPkgsResult](t, res)
+	if got := opens.Load(); got != 4 { // img1 once, changed, img2, noimage
+		t.Errorf("status read %d times for 6 containers, want 4", got)
+	}
+	counts := map[string]int{}
+	for id, inv := range r.Inventories {
+		if inv.Status != model.StatusOK {
+			t.Fatalf("%s: %+v", id, inv)
+		}
+		counts[id] = len(inv.Packages)
+		if r.Indexes[id] == nil {
+			t.Errorf("%s: no file index", id)
+		}
+	}
+	want := map[string]int{"a1": 1, "a2": 1, "a3": 1, "changed": 2, "other": 1, "noimage": 1}
+	if !reflect.DeepEqual(counts, want) {
+		t.Errorf("package counts %v, want %v", counts, want)
+	}
+	if owner, _ := r.Indexes["a2"].Owner("/etc/debian_version"); owner != "base-files:amd64" {
+		t.Errorf("shared index owner %q", owner)
 	}
 }
