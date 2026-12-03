@@ -12,6 +12,9 @@ import (
 // ErrNotFound is returned when a requested record does not exist.
 var ErrNotFound = errors.New("not found")
 
+// ErrExists is returned when a record with the same name already exists.
+var ErrExists = errors.New("already exists")
+
 // ErrAlreadyInitialised is returned by Bootstrap when users already exist.
 var ErrAlreadyInitialised = errors.New("already initialised")
 
@@ -78,6 +81,44 @@ type Bootstrap struct {
 	Audit  []AuditEntry
 }
 
+// HostMode is how the server collects a host's inventory.
+type HostMode string
+
+// Collection modes (ARCHITECTURE §4.1).
+const (
+	ModeSSHInstalled HostMode = "ssh-installed" // forced command, provenum-collect package on the host
+	ModeSSHTemporary HostMode = "ssh-temporary" // binary copied per run (evaluation)
+	ModeUpload       HostMode = "upload"        // the host posts snapshots with an ingest token
+)
+
+// KeyStatus is the state of a host's SSH host key.
+type KeyStatus string
+
+// Host key states. Only "confirmed" hosts are ever scanned.
+const (
+	KeyConfirmed KeyStatus = "confirmed"
+	KeyPending   KeyStatus = "pending_host_key"  // no key confirmed yet
+	KeyMismatch  KeyStatus = "host_key_mismatch" // the host offered another key than the confirmed one
+	KeyNone      KeyStatus = "none"              // upload hosts: no SSH
+)
+
+// Host is a configured host record.
+type Host struct {
+	ID          string
+	Name        string
+	Address     string
+	Port        int
+	User        string
+	Mode        HostMode
+	Labels      []string
+	HostKey     string   // the confirmed host key (authorized_keys format); "" if none
+	OfferedKeys []string // keys the host offered at the last key scan or mismatch
+	KeyStatus   KeyStatus
+	KeyError    string // why the last key scan failed
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 // Store is the server's persistence. Implementations serialise writes.
 type Store interface {
 	Ping(ctx context.Context) error
@@ -100,6 +141,15 @@ type Store interface {
 	TouchToken(ctx context.Context, id string, at time.Time, interval time.Duration) error
 
 	SSHKeyByName(ctx context.Context, name string) (SSHKey, error)
+
+	// CreateHost fails with ErrExists if the name is taken.
+	CreateHost(ctx context.Context, h Host, audit AuditEntry) error
+	// UpdateHost replaces the record with h.ID; audit is optional (key scan
+	// results are not audited, key confirmations are).
+	UpdateHost(ctx context.Context, h Host, audit *AuditEntry) error
+	HostByName(ctx context.Context, name string) (Host, error)
+	ListHosts(ctx context.Context) ([]Host, error)
+	DeleteHost(ctx context.Context, name string, audit AuditEntry) error
 
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 }

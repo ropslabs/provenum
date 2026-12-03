@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,9 +56,10 @@ func TestOpenCreatesPrivateFileAndMigratesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s2.Close() }()
+	files, _ := fs.Glob(migrations, "migrations/*.sql")
 	var n int
-	if err := s2.r.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil || n != 1 {
-		t.Errorf("migrations recorded: %d (%v)", n, err)
+	if err := s2.r.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil || n != len(files) || n < 2 {
+		t.Errorf("migrations recorded: %d of %d (%v)", n, len(files), err)
 	}
 }
 

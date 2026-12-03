@@ -10,6 +10,7 @@ import (
 
 	"github.com/ropslabs/provenum/internal/server/api"
 	"github.com/ropslabs/provenum/internal/server/config"
+	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/secrets"
 	"github.com/ropslabs/provenum/internal/server/store"
 	"github.com/ropslabs/provenum/internal/version"
@@ -74,7 +75,7 @@ func newServerCmd() *cobra.Command {
 				log.Warn("serving plain HTTP on a non-loopback address (insecure_http: true); tokens travel unencrypted unless a TLS proxy terminates in front")
 			}
 			log.Info("the web UI is not included in this build; serving the API only")
-			err = api.Serve(ctx, log, api.New(st, log, api.Options{}).Handler(), api.ServeOptions{
+			err = api.Serve(ctx, log, api.New(st, log, api.Options{Keys: sshprov.Scanner{Timeout: 10 * time.Second}}).Handler(), api.ServeOptions{
 				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
 			})
 			if err != nil {

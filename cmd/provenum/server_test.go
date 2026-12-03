@@ -134,7 +134,8 @@ func TestInitThenServe(t *testing.T) {
 		t.Errorf("whoami: %s", out)
 	}
 	bad := newRootCmd()
-	bad.SetIn(strings.NewReader(token[1][:len(token[1])-1] + "a\n"))
+	last := map[bool]string{true: "b", false: "a"}[strings.HasSuffix(token[1], "a")]
+	bad.SetIn(strings.NewReader(token[1][:len(token[1])-1] + last + "\n"))
 	bad.SetOut(io.Discard)
 	bad.SetErr(io.Discard)
 	bad.SetArgs([]string{"login", "--server", url})

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	gossh "golang.org/x/crypto/ssh"
+
 	"github.com/ropslabs/provenum/internal/server/auth"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -24,6 +26,7 @@ type fixture struct {
 	st    *store.SQLite
 	admin string // secret of the bootstrap admin token
 	now   *atomic.Int64
+	keys  *fakeKeys
 }
 
 func setup(t *testing.T) *fixture {
@@ -33,7 +36,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	f := &fixture{st: st, now: &atomic.Int64{}}
+	f := &fixture{st: st, now: &atomic.Int64{}, keys: &fakeKeys{offers: map[string][]gossh.PublicKey{}}}
 	f.now.Store(time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC).Unix())
 	now := func() time.Time { return time.Unix(f.now.Load(), 0).UTC() }
 
@@ -52,7 +55,7 @@ func setup(t *testing.T) *fixture {
 	}
 	f.admin = secret
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f.srv = httptest.NewServer(New(st, log, Options{Now: now}).Handler())
+	f.srv = httptest.NewServer(New(st, log, Options{Now: now, Keys: f.keys}).Handler())
 	t.Cleanup(f.srv.Close)
 	return f
 }
