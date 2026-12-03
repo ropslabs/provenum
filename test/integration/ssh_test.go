@@ -63,38 +63,9 @@ func TestSSHInstalledMode(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "-p", "127.0.0.1::22",
-		"-e", "KEYLINE="+keyLine, "-v", bin+":/usr/bin/provenum-collect:ro",
-		"debian:12", "sh", "-c", targetSetup).CombinedOutput()
-	if err != nil {
-		t.Fatalf("docker run: %v\n%s", err, out)
-	}
-	id := strings.TrimSpace(string(out))
-	t.Cleanup(func() { _ = exec.CommandContext(context.Background(), "docker", "rm", "-f", id).Run() })
-	pb, err := exec.CommandContext(ctx, "docker", "port", id, "22/tcp").Output()
-	if err != nil {
-		t.Fatalf("docker port: %v", err)
-	}
-	host, portStr, err := net.SplitHostPort(strings.TrimSpace(strings.Split(string(pb), "\n")[0]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	port, _ := strconv.Atoi(portStr)
-
-	// Wait for sshd (apt-get runs first), then take its Ed25519 key, as an
-	// operator would after comparing fingerprints.
-	var keys []gossh.PublicKey
-	for deadline := time.Now().Add(5 * time.Minute); ; {
-		keys, err = sshprov.Scanner{Timeout: 3 * time.Second}.Scan(ctx, "provenum", host, port)
-		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			logs, _ := exec.CommandContext(ctx, "docker", "logs", id).CombinedOutput()
-			t.Fatalf("sshd did not come up: %v\n%s", err, logs)
-		}
-		time.Sleep(2 * time.Second)
-	}
+	id, host, port := startTarget(ctx, t, targetSetup, keyLine, "-v", bin+":/usr/bin/provenum-collect:ro")
+	portStr := strconv.Itoa(port)
+	keys := waitForKeys(ctx, t, id, "provenum", host, port)
 	if keys[0].Type() != gossh.KeyAlgoED25519 || len(keys) < 2 {
 		t.Fatalf("offered keys: %d, first %s", len(keys), keys[0].Type())
 	}
@@ -212,7 +183,8 @@ func startTarget(ctx context.Context, t *testing.T, script, keyLine string, extr
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}
 	id := strings.TrimSpace(string(out))
-	t.Cleanup(func() { _ = exec.CommandContext(context.Background(), "docker", "rm", "-f", id).Run() })
+	cleanup := context.WithoutCancel(ctx)
+	t.Cleanup(func() { _ = exec.CommandContext(cleanup, "docker", "rm", "-f", id).Run() })
 	pb, err := exec.CommandContext(ctx, "docker", "port", id, "22/tcp").Output()
 	if err != nil {
 		t.Fatalf("docker port: %v", err)
@@ -253,7 +225,7 @@ func TestSSHTemporaryMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name), data, 0o755); err != nil { //nolint:gosec // G306: a collector binary
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(data)
