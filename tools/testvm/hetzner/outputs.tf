@@ -5,5 +5,5 @@ output "ipv4" {
 
 output "ssh" {
   description = "Ready-to-use SSH commands."
-  value       = { for name, s in hcloud_server.host : name => "ssh dev@${s.ipv4_address}" }
+  value       = { for name, s in hcloud_server.host : name => "ssh -i ~/.ssh/provenum_testvm dev@${s.ipv4_address}" }
 }
