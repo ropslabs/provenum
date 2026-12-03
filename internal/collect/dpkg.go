@@ -38,7 +38,7 @@ func ReadDpkg(fsys fs.FS, warnf func(string, ...any)) ([]model.Package, error) {
 	f, err := rootfs.OpenFile(fsys, dpkgStatusPath)
 	if err == nil {
 		defer func() { _ = f.Close() }()
-		return ParseDpkgStatus(f, false, warnf)
+		return ParseDpkgStatus(newBoundedReader(f, dpkgStatusPath, maxStatusSize), false, warnf)
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
@@ -69,6 +69,7 @@ func readStatusD(fsys fs.FS, warnf func(string, ...any)) ([]model.Package, error
 		return nil, fmt.Errorf("read %s: %w", dpkgStatusDPath, err)
 	}
 	var all []model.Package
+	budget := int64(maxStatusSize) // shared by all files in status.d
 	for _, e := range entries {
 		if e.IsDir() || strings.Contains(e.Name(), ".") { // skip *.md5sums etc.
 			continue
@@ -77,7 +78,10 @@ func readStatusD(fsys fs.FS, warnf func(string, ...any)) ([]model.Package, error
 		if err != nil {
 			return nil, fmt.Errorf("open %s/%s: %w", dpkgStatusDPath, e.Name(), err)
 		}
-		pkgs, err := ParseDpkgStatus(f, true, warnf)
+		br := newBoundedReader(f, dpkgStatusDPath, budget)
+		br.limit = maxStatusSize // report the total limit, not what was left
+		pkgs, err := ParseDpkgStatus(br, true, warnf)
+		budget = br.left
 		_ = f.Close()
 		if err != nil {
 			return nil, fmt.Errorf("%s/%s: %w", dpkgStatusDPath, e.Name(), err)
@@ -107,12 +111,12 @@ func ParseDpkgStatus(r io.Reader, implicitInstalled bool, warnf func(string, ...
 		if st := p.Get("Status"); st != "" {
 			f := strings.Fields(st)
 			if len(f) != 3 {
-				warnf("package %s: malformed Status field; skipped", name)
+				warnf("package %s: malformed Status field; skipped", clip(name))
 				return nil
 			}
 			want, state = f[0], f[2]
 		} else if !implicitInstalled {
-			warnf("package %s: no Status field; skipped", name)
+			warnf("package %s: no Status field; skipped", clip(name))
 			return nil
 		}
 		if state == "not-installed" {
@@ -187,3 +191,49 @@ type DpkgResult struct{ Packages []model.Package }
 
 // Apply implements Result.
 func (r *DpkgResult) Apply(s *model.Snapshot) { s.Packages = r.Packages }
+
+// maxStatusSize bounds the dpkg status data read from one root (the status
+// file, or all files in status.d together). Real status files are a few MB;
+// container roots are not trusted, so larger input is an error, never
+// silently truncated (a truncated package list would look complete).
+const maxStatusSize = 128 << 20
+
+// boundedReader fails with an error once more than limit bytes are read.
+type boundedReader struct {
+	r     io.Reader
+	what  string
+	limit int64
+	left  int64
+}
+
+func newBoundedReader(r io.Reader, what string, limit int64) *boundedReader {
+	return &boundedReader{r: r, what: what, limit: limit, left: limit}
+}
+
+func (b *boundedReader) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		var one [1]byte
+		if n, err := b.r.Read(one[:]); n > 0 {
+			return 0, fmt.Errorf("%s is larger than %d bytes", b.what, b.limit)
+		} else if err != nil {
+			return 0, err //nolint:wrapcheck // io.EOF must stay unwrapped
+		}
+		return 0, nil
+	}
+	if int64(len(p)) > b.left {
+		p = p[:b.left]
+	}
+	n, err := b.r.Read(p)
+	b.left -= int64(n)
+	return n, err //nolint:wrapcheck // io.EOF must stay unwrapped
+}
+
+// clip shortens untrusted values (e.g. package names from a container) before
+// they go into warnings.
+func clip(s string) string {
+	const maxLen = 80
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "…"
+}

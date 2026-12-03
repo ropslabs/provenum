@@ -86,10 +86,13 @@ func ReadAptLists(ctx context.Context, fsys fs.FS, installed []model.Package, wa
 		}
 	}
 
-	want := map[string]bool{}
+	want := wantedPackages{} // name -> arch -> installed
 	for _, p := range installed {
 		if p.Status != "config-files" {
-			want[p.Name+"\x00"+p.Arch] = true
+			if want[p.Name] == nil {
+				want[p.Name] = map[string]bool{}
+			}
+			want[p.Name][p.Arch] = true
 		}
 	}
 	versions := map[string]map[string][]string{} // name\0arch -> version -> list ids
@@ -153,7 +156,15 @@ func splitComponent(rest string) (component, arch string) {
 
 const maxListBytes = 512 << 20 // uncompressed; Ubuntu universe is ~100 MB
 
-func readPackagesList(fsys fs.FS, name, compression, id string, want map[string]bool, versions map[string]map[string][]string) error {
+// wantedPackages maps name -> arch -> true. Two levels so that a lookup with
+// byte slices from the parser (want[string(b)]) does not allocate.
+type wantedPackages map[string]map[string]bool
+
+// listFields are the only fields read from Packages lists; every other line
+// of these (large) files is skipped without allocation.
+var listFields = []string{"Package", "Version", "Architecture"}
+
+func readPackagesList(fsys fs.FS, name, compression, id string, want wantedPackages, versions map[string]map[string][]string) error {
 	f, err := fsys.Open(name)
 	if err != nil {
 		return fmt.Errorf("open: %w", err)
@@ -173,12 +184,12 @@ func readPackagesList(fsys fs.FS, name, compression, id string, want map[string]
 		return fmt.Errorf("unsupported compression %s", strings.TrimPrefix(compression, "."))
 	}
 	r = io.LimitReader(r, maxListBytes)
-	err = deb822.Parse(r, []string{"Package", "Version", "Architecture"}, func(p deb822.Paragraph) error {
-		key := p.Get("Package") + "\x00" + p.Get("Architecture")
-		if !want[key] {
-			return nil
+	err = deb822.ParseRaw(r, listFields, func(p deb822.RawParagraph) error {
+		if !want[string(p[0])][string(p[2])] {
+			return nil // not installed: the common case, no allocation
 		}
-		v := p.Get("Version")
+		key := string(p[0]) + "\x00" + string(p[2])
+		v := string(p[1])
 		if versions[key] == nil {
 			versions[key] = map[string][]string{}
 		}
@@ -196,14 +207,14 @@ func availableFrom(versions map[string]map[string][]string) []model.AvailablePac
 	for _, key := range sortedKeys(versions) {
 		name, arch, _ := strings.Cut(key, "\x00")
 		ap := model.AvailablePackage{Name: name, Arch: arch}
+		parsed := make([]*debversion.Version, 0, len(versions[key])) // parse once, not per comparison
 		for _, v := range sortedKeys(versions[key]) {
 			ids := versions[key][v]
 			sort.Strings(ids)
 			ap.Versions = append(ap.Versions, model.AvailableVersion{Version: v, Lists: ids})
+			parsed = append(parsed, parseDebVersion(v))
 		}
-		sort.SliceStable(ap.Versions, func(i, j int) bool {
-			return debVersionLess(ap.Versions[j].Version, ap.Versions[i].Version) // newest first
-		})
+		sort.Stable(newestFirst{ap.Versions, parsed})
 		out = append(out, ap)
 	}
 	return out
@@ -211,12 +222,37 @@ func availableFrom(versions map[string]map[string][]string) []model.AvailablePac
 
 // debVersionLess compares Debian versions; unparsable versions sort as strings.
 func debVersionLess(a, b string) bool {
-	va, errA := debversion.NewVersion(a)
-	vb, errB := debversion.NewVersion(b)
-	if errA != nil || errB != nil {
+	return parsedVersionLess(a, b, parseDebVersion(a), parseDebVersion(b))
+}
+
+func parseDebVersion(s string) *debversion.Version {
+	v, err := debversion.NewVersion(s)
+	if err != nil {
+		return nil
+	}
+	return &v
+}
+
+func parsedVersionLess(a, b string, va, vb *debversion.Version) bool {
+	if va == nil || vb == nil {
 		return a < b
 	}
-	return va.LessThan(vb)
+	return va.LessThan(*vb)
+}
+
+// newestFirst sorts available versions newest first, using versions parsed once.
+type newestFirst struct {
+	v []model.AvailableVersion
+	p []*debversion.Version
+}
+
+func (n newestFirst) Len() int { return len(n.v) }
+func (n newestFirst) Less(i, j int) bool {
+	return parsedVersionLess(n.v[j].Version, n.v[i].Version, n.p[j], n.p[i])
+}
+func (n newestFirst) Swap(i, j int) {
+	n.v[i], n.v[j] = n.v[j], n.v[i]
+	n.p[i], n.p[j] = n.p[j], n.p[i]
 }
 
 type releaseInfo struct {

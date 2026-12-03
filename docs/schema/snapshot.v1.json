@@ -553,6 +553,19 @@
       ],
       "type": "object"
     },
+    "Runtime": {
+      "additionalProperties": false,
+      "properties": {
+        "max_rss_kb": {
+          "description": "Peak resident set size in KiB (getrusage ru_maxrss).",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_rss_kb"
+      ],
+      "type": "object"
+    },
     "Unit": {
       "additionalProperties": false,
       "properties": {
@@ -667,6 +680,10 @@
         "$ref": "#/$defs/ProcessGroup"
       },
       "type": "array"
+    },
+    "runtime": {
+      "$ref": "#/$defs/Runtime",
+      "description": "Resource use of the collect process itself."
     },
     "schema": {
       "description": "Snapshot schema version (1).",

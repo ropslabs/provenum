@@ -28,6 +28,14 @@ type Snapshot struct {
 	// Containers are reported per runtime; see collectors containers.docker and containers.podman.
 	Containers []Container    `json:"containers,omitzero" desc:"Containers of all runtimes whose collector succeeded."`
 	Processes  []ProcessGroup `json:"processes,omitzero" desc:"Files in use by running processes, grouped by workload (collector procmaps)."`
+	Runtime    *Runtime       `json:"runtime,omitempty" desc:"Resource use of the collect process itself."`
+}
+
+// Runtime describes the resource use of the process that produced the
+// snapshot, measured when collection finished (encoding the JSON afterwards
+// is not included).
+type Runtime struct {
+	MaxRSSKB int64 `json:"max_rss_kb" desc:"Peak resident set size in KiB (getrusage ru_maxrss)."`
 }
 
 // Agent identifies the binary that produced the snapshot.

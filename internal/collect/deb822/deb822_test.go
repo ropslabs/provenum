@@ -2,6 +2,7 @@ package deb822
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -109,5 +110,88 @@ func TestParseContinuationOfFilteredField(t *testing.T) {
 	got := parseAll(t, "Package: a\nDescription: x\n continued\nVersion: 1\n", []string{"package", "version"})
 	if got[0]["package"] != "a" || got[0]["version"] != "1" || len(got[0]) != 2 {
 		t.Fatalf("got %#v", got)
+	}
+}
+
+func TestParseRaw(t *testing.T) {
+	in := "Package: a\nversion: 1.0\nDescription: x\n more\nArchitecture: amd64\n\n" +
+		"Package: b\nArchitecture: all\nMulti-Line: x\n\n" +
+		"Package: c\nVersion: 2\nVersion: 3\n"
+	type rec struct{ pkg, ver, arch string }
+	var got []rec
+	var nilVersion []bool
+	err := ParseRaw(strings.NewReader(in), []string{"Package", "Version", "Architecture"}, func(p RawParagraph) error {
+		got = append(got, rec{string(p[0]), string(p[1]), string(p[2])})
+		nilVersion = append(nilVersion, p[1] == nil)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []rec{{"a", "1.0", "amd64"}, {"b", "", "all"}, {"c", "3", ""}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if !reflect.DeepEqual(nilVersion, []bool{false, true, false}) {
+		t.Errorf("missing fields must be nil: %v", nilVersion)
+	}
+}
+
+func TestParseRawContinuation(t *testing.T) {
+	in := "Package: a\nDescription: first\n second\n third\nVersion: 1\n"
+	err := ParseRaw(strings.NewReader(in), []string{"Description", "Version"}, func(p RawParagraph) error {
+		if string(p[0]) != "first\nsecond\nthird" || string(p[1]) != "1" {
+			t.Errorf("got %q %q", p[0], p[1])
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseRawNeedsFields(t *testing.T) {
+	if err := ParseRaw(strings.NewReader("A: b\n"), nil, func(RawParagraph) error { return nil }); err == nil {
+		t.Fatal("expected an error for nil fields")
+	}
+}
+
+// Values must survive the buffer refills that happen between the lines of
+// one paragraph (lines longer than the 64 KiB reader buffer force them).
+func TestParseRawValuesAcrossBufferRefills(t *testing.T) {
+	long := strings.Repeat("y", 100<<10)
+	in := "Package: a\nFiller: " + long + "\nVersion: " + long + "\nArchitecture: amd64\n"
+	err := ParseRaw(strings.NewReader(in), []string{"Package", "Version", "Architecture"}, func(p RawParagraph) error {
+		if string(p[0]) != "a" || string(p[1]) != long || string(p[2]) != "amd64" {
+			t.Errorf("values corrupted: %q %d %q", p[0], len(p[1]), p[2])
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseCaseInsensitiveFilterWithoutAllocatingKeys(t *testing.T) {
+	var got Paragraph
+	err := Parse(strings.NewReader("PACKAGE: a\nversion: 1\n"), []string{"Package", "Version"}, func(p Paragraph) error {
+		got = p
+		return nil
+	})
+	if err != nil || got.Get("package") != "a" || got.Get("VERSION") != "1" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func BenchmarkParseRawSkippedFields(b *testing.B) {
+	var sb strings.Builder
+	for i := range 2000 {
+		fmt.Fprintf(&sb, "Package: p%d\nVersion: 1.%d\nArchitecture: amd64\nDescription: d\n x\nSHA256: %064d\n\n", i, i, i)
+	}
+	in := sb.String()
+	fields := []string{"Package", "Version", "Architecture"}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = ParseRaw(strings.NewReader(in), fields, func(RawParagraph) error { return nil })
 	}
 }

@@ -32,6 +32,15 @@ test: ## Run all tests with the race detector
 integration: ## Run collectors inside disposable distro containers (needs Docker)
 	go test -tags integration -count=1 ./test/integration/...
 
+FUZZTIME ?= 30s
+
+.PHONY: fuzz
+fuzz: ## Fuzz the parsers of untrusted input, FUZZTIME each (default 30s); seeds also run in make test
+	go test ./internal/collect/deb822 -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
+	go test ./internal/collect/deb822 -run '^$$' -fuzz '^FuzzParseRawMatchesParse$$' -fuzztime $(FUZZTIME)
+	go test ./internal/collect -run '^$$' -fuzz '^FuzzParseDpkgStatus$$' -fuzztime $(FUZZTIME)
+	go test ./internal/collect -run '^$$' -fuzz '^FuzzParseOSRelease$$' -fuzztime $(FUZZTIME)
+
 .PHONY: lint
 lint: $(GOLANGCI_LINT) ## Run golangci-lint
 	$(GOLANGCI_LINT) run
