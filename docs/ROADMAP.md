@@ -43,7 +43,33 @@ Debian/Ubuntu host with Docker. This is the first useful thing and the foundatio
 
 **Acceptance:** on a real test host, output lists all packages (count matches `dpkg-query -W | wc -l`), all running services with owning package where resolvable, all containers with their packages, and libraries in use by running services; runtime < 5 s with 50 containers; unit test coverage of parsers ≥ 80 %.
 
-*Acceptance status:* parser coverage met (> 90 % per parser file). Pending until the run on the Debian 12 test VM: package count, services with owning package, containers with packages, libraries in use, runtime with 50 containers (as root).
+*Acceptance status:* **met on 2026-12-03** — commit `d76b177`, run as root on a Hetzner Cloud
+`cx23` VM (2 vCPU, 4 GB RAM; Debian 12, kernel 6.1.0-57-amd64, Docker 29.10.1) created with
+`tools/testvm/hetzner`. Raw outputs stayed on the VM.
+
+| Criterion | Measured |
+|---|---|
+| All packages | 396 in snapshot = 396 from `dpkg-query -W` (name, arch and version identical) |
+| Running services with owning package | 15 of 15 running services, each with binary and unit-file package; binary owner matches `dpkg -S` |
+| All containers with their packages | 50 of 50 `inventory: ok` with digest; 88 packages (`debian:12-slim`) and 92 (`ubuntu:24.04`) = `dpkg-query -W` in the image; 50 of 50 process groups attributed to the right container |
+| Libraries in use by running services | every running service has a process group; 87 mapped files cross-checked with `dpkg -S`, 0 mismatches (42 via merged-`/usr` alias) |
+| Restart needed | `apt-get install --reinstall libnuma1` → `qemu-guest-agent.service` reported with `libnuma.so.1.0.0` (`libnuma1:amd64`); after `systemctl restart` the entry is gone |
+| Runtime < 5 s with 50 containers | 1.94 s / 1.84 s / 1.76 s wall (3 runs, `scripts/bench-containers.sh 50`) |
+| Parser coverage ≥ 80 % | 91.3–98.2 % per parser file, 90.0 % for `internal/collect/...` |
+
+Data point for M2 (not an M1 criterion): 120 containers, 2.71 s / 2.62 s / 2.66 s wall; all 120
+inventories ok. Collector times in run 1: `aptsources` 2,618 ms, `containerpkgs` 1,349 ms,
+`containers.docker` 971 ms, `systemd` 516 ms, `dpkgfiles` 226 ms, `procmaps` 76 ms.
+
+Open points:
+
+- `aptsources` dominates the runtime (1.4–1.9 s with 50 containers, 2.6 s with 120) because it
+  scans every apt list on each run (it keeps only installed packages, but still has to read the
+  lists in full). Candidate fix: cache the parsed result per list, keyed by file size and mtime,
+  since lists change only on `apt-get update`.
+- With 120 containers the container chain (`containers.docker` → `containerpkgs`, about 2.3 s) is
+  nearly as long as `aptsources`; it scales linearly with running containers.
+- Peak memory (RSS) of `provenum collect` was not measured; record it with the M2 benchmarks.
 
 ---
 
