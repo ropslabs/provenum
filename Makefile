@@ -79,9 +79,13 @@ web: ## Build the frontend (no-op until web/package.json exists)
 	fi
 
 .PHONY: run-server
-run-server: build ## Run a local dev server with ./dev.db
-	@echo "run-server: 'provenum server' lands in milestone M2 (see docs/ROADMAP.md)" >&2
-	@exit 1
+DEV_DATA := $(CURDIR)/dev-data
+
+run-server: build ## Run a local dev server on 127.0.0.1:8080 with ./dev-data (initialised on first run)
+	@if [ ! -f "$(DEV_DATA)/provenum.db" ]; then \
+		PROVENUM_DATA_DIR="$(DEV_DATA)" $(BINARY) init --master-key file --config /dev/null; \
+	fi
+	PROVENUM_DATA_DIR="$(DEV_DATA)" PROVENUM_LOG_LEVEL=debug $(BINARY) server --config /dev/null
 
 .PHONY: tools
 tools: $(GOLANGCI_LINT) ## Install pinned dev tools into ./bin/tools (nothing outside the repo)
