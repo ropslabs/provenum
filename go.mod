@@ -8,6 +8,7 @@ require (
 	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/knqyf263/go-deb-version v0.0.0-20241115132648-6f4aee6ccd23
 	github.com/spf13/cobra v1.10.2
+	golang.org/x/crypto v0.59.0
 	modernc.org/sqlite v1.64.0
 )
 
