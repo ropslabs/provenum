@@ -60,6 +60,9 @@ func TestCollectCmdAgainstFixtureRoot(t *testing.T) {
 		} `json:"collectors"`
 		Packages []json.RawMessage `json:"packages"`
 		Units    []json.RawMessage `json:"units"`
+		Runtime  *struct {
+			MaxRSSKB int64 `json:"max_rss_kb"`
+		} `json:"runtime"`
 	}
 	if err := json.Unmarshal([]byte(out), &s); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
@@ -77,6 +80,9 @@ func TestCollectCmdAgainstFixtureRoot(t *testing.T) {
 		if got[name] != st {
 			t.Errorf("%s: %s, want %s", name, got[name], st)
 		}
+	}
+	if s.Runtime == nil || s.Runtime.MaxRSSKB <= 0 {
+		t.Errorf("runtime.max_rss_kb missing: %+v", s.Runtime)
 	}
 	if len(s.Packages) != 133 || s.Units != nil {
 		t.Errorf("packages %d, units %v", len(s.Packages), s.Units)

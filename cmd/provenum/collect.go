@@ -42,6 +42,7 @@ func newCollectCmd() *cobra.Command {
 			snap := runner.Snapshot(cmd.Context(), model.Agent{
 				Name: "provenum", Version: info.Version, Commit: info.Commit, BuildDate: info.Date, Root: root,
 			})
+			snap.Runtime = processRuntime()
 
 			enc := json.NewEncoder(cmd.OutOrStdout())
 			enc.SetEscapeHTML(false)

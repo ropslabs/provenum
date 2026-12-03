@@ -61,6 +61,8 @@ Notes:
 - Stopped containers are listed with image reference and digest; their packages can only be
   read while they run (`inventory.status: skipped`). Non-Debian-based containers are recorded with
   their os-release and `inventory.status: unsupported` — packages are never guessed.
+- `runtime.max_rss_kb` is the peak memory (resident set size, KiB) of the `collect` process when
+  collection finished; writing the JSON afterwards is not included.
 - `processes[]` groups processes by systemd unit, container or `other`. Only executable mappings
   (binaries and shared libraries) are reported. `restart_needed` lists processes that still map a
   deleted file that a package owns today (e.g. a library replaced by an upgrade).

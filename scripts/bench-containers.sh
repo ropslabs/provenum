@@ -42,6 +42,7 @@ time "${BIN}" collect --pretty >"${OUT}"
 echo "containers in snapshot: $(grep -c '"runtime": "docker"' "${OUT}")" >&2
 echo "container inventories ok: $(grep -A1 '"inventory": {' "${OUT}" | grep -c '"status": "ok"')" >&2
 echo "container process groups: $(grep -c '"kind": "container"' "${OUT}")" >&2
+echo "peak RSS of collect: $(grep -o '"max_rss_kb": [0-9]*' "${OUT}" | grep -o '[0-9]*$') KiB" >&2
 echo "collector status:" >&2
 awk '/^  "collectors": \[/{on=1; next} on && /^  \]/{exit} on' "${OUT}" |
 	grep -E '^      "(name|status|error)"' | sed 's/^ *//; s/[",]//g' |
