@@ -117,6 +117,31 @@ func TestInitThenServe(t *testing.T) {
 		t.Fatalf("whoami: %d %v", resp.StatusCode, who)
 	}
 
+	// The CLI: login stores server and token in a 0600 file, whoami uses it.
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	t.Setenv("PROVENUM_TOKEN", "")
+	t.Setenv("PROVENUM_SERVER", "")
+	out = executeIn(t, token[1]+"\n", "login", "--server", url)
+	cliYAML := filepath.Join(cfgHome, "provenum", "cli.yaml")
+	if !strings.Contains(out, "as admin (token bootstrap)") || !strings.Contains(out, cliYAML) {
+		t.Errorf("login: %s", out)
+	}
+	if fi, err := os.Stat(cliYAML); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("cli.yaml: %v %v", fi, err)
+	}
+	if out := execute(t, "whoami"); !strings.Contains(out, "admin (token bootstrap), user token, scopes admin, plan, read at "+url) {
+		t.Errorf("whoami: %s", out)
+	}
+	bad := newRootCmd()
+	bad.SetIn(strings.NewReader(token[1][:len(token[1])-1] + "a\n"))
+	bad.SetOut(io.Discard)
+	bad.SetErr(io.Discard)
+	bad.SetArgs([]string{"login", "--server", url})
+	if err := bad.Execute(); err == nil || !strings.Contains(err.Error(), "not a Provenum API token") {
+		t.Errorf("login with a mistyped token: %v", err)
+	}
+
 	cancel()
 	select {
 	case err := <-done:

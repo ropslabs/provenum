@@ -160,5 +160,26 @@ curl -H "Authorization: Bearer $PROVENUM_TOKEN" -d '{"name":"claude","kind":"ai"
 curl -X DELETE -H "Authorization: Bearer $PROVENUM_TOKEN" http://127.0.0.1:8080/api/v1/tokens/<id>
 ```
 
-`GET /api/v1/whoami` shows the calling token and its user. Token creation and revocation are
+`GET /api/v1/whoami` shows the calling token and its user.
+
+## CLI
+
+CLI commands that call the server (`whoami`, `hosts`, `scan`, …) find it like this:
+
+| Source | Server | Token |
+|---|---|---|
+| Environment (wins) | `PROVENUM_SERVER` | `PROVENUM_TOKEN` |
+| `~/.config/provenum/cli.yaml` (`$XDG_CONFIG_HOME/provenum/cli.yaml`) | `server:` | `token:` |
+| Default | `http://127.0.0.1:8080` | — |
+
+```sh
+provenum login --server https://provenum.example:8443   # asks for the token without echo
+provenum whoami
+```
+
+`provenum login` checks the token against the server and writes `cli.yaml` with mode `0600`
+(directory `0700`); the CLI warns when the file is readable by group or others. `ca_file:` in
+`cli.yaml` names a CA certificate for a server with a private certificate. **Plain `http://` is
+accepted only for a loopback server**; anywhere else the token would cross the network
+unencrypted. Token creation and revocation are
 written to the audit log, never with a secret.
