@@ -3,9 +3,12 @@ package auth
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"slices"
 	"strings"
 	"time"
@@ -27,12 +30,70 @@ const (
 
 var knownScopes = []Scope{ScopeRead, ScopePlan, ScopeApprove, ScopeAdmin, ScopeIngest}
 
-// TokenPrefix starts every token, so that secret scanners and humans can
-// recognise one.
-const TokenPrefix = "prov_"
+// Token format, fixed so that secret scanners (and humans) recognise a
+// leaked token and its kind:
+//
+//	pvn_<kind>_<52 × base32: 256 random bits><7 × base32: CRC-32>
+//
+// kind is usr, ai or ing; base32 is lower-case a–z, 2–7 without padding,
+// so a token is one word to select and matches
+// \bpvn_(usr|ai|ing)_[a-z2-7]{59}\b. The CRC-32 (IEEE) covers everything
+// before it: scanners can tell a real token from a random match offline, and
+// the server rejects mistyped tokens without a database lookup. It adds no
+// security; the 256 random bits do.
+const (
+	tokenBodyLen = 52 // base32 of 32 bytes
+	tokenSumLen  = 7  // base32 of 4 bytes
+	hintBodyLen  = 6  // characters after the prefix kept in clear as a hint
+)
 
-// hintLen is how much of the token is stored in clear to tell tokens apart.
-const hintLen = len(TokenPrefix) + 6
+var tokenPrefixes = map[store.TokenKind]string{
+	store.TokenUser:   "pvn_usr_",
+	store.TokenAI:     "pvn_ai_",
+	store.TokenIngest: "pvn_ing_",
+}
+
+var tokenEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+
+// TokenPrefix returns the prefix of tokens of kind k ("" for an unknown kind).
+func TokenPrefix(k store.TokenKind) string { return tokenPrefixes[k] }
+
+func tokenChecksum(s string) string {
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], crc32.ChecksumIEEE([]byte(s)))
+	return tokenEncoding.EncodeToString(b[:])
+}
+
+// ParseToken checks the shape and checksum of a token and returns its kind.
+// It says nothing about whether the token exists or is valid.
+func ParseToken(s string) (store.TokenKind, bool) {
+	for k, prefix := range tokenPrefixes {
+		rest, ok := strings.CutPrefix(s, prefix)
+		if !ok {
+			continue
+		}
+		if len(rest) != tokenBodyLen+tokenSumLen {
+			return "", false
+		}
+		for _, c := range rest {
+			if (c < 'a' || c > 'z') && (c < '2' || c > '7') {
+				return "", false
+			}
+		}
+		body, sum := s[:len(s)-tokenSumLen], rest[tokenBodyLen:]
+		if tokenChecksum(body) != sum {
+			return "", false
+		}
+		return k, true
+	}
+	return "", false
+}
+
+// LooksLikeToken reports whether s has the shape and checksum of a token.
+func LooksLikeToken(s string) bool {
+	_, ok := ParseToken(s)
+	return ok
+}
 
 // ParseScopes validates scope names.
 func ParseScopes(names []string) ([]Scope, error) {
@@ -109,13 +170,15 @@ func NewToken(req NewTokenRequest, now time.Time) (store.Token, string, error) {
 	}
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw)
-	secret := TokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
+	prefix := TokenPrefix(req.Kind)
+	body := prefix + tokenEncoding.EncodeToString(raw)
+	secret := body + tokenChecksum(body)
 	t := store.Token{
 		ID:         NewID(),
 		Name:       name,
 		Kind:       req.Kind,
 		SecretHash: HashToken(secret),
-		Hint:       secret[:hintLen],
+		Hint:       secret[:len(prefix)+hintBodyLen],
 		UserID:     req.UserID,
 		HostID:     req.HostID,
 		CreatedAt:  now.UTC().Truncate(time.Second),
@@ -135,11 +198,6 @@ func NewToken(req NewTokenRequest, now time.Time) (store.Token, string, error) {
 func HashToken(secret string) []byte {
 	h := sha256.Sum256([]byte(secret))
 	return h[:]
-}
-
-// LooksLikeToken reports whether s has the shape of a Provenum token.
-func LooksLikeToken(s string) bool {
-	return strings.HasPrefix(s, TokenPrefix) && len(s) == len(TokenPrefix)+43
 }
 
 // NewID returns a random identifier (128 bits, URL-safe).

@@ -93,12 +93,13 @@ func callerFrom(ctx context.Context) caller {
 	return c
 }
 
-// authenticate accepts "Authorization: Bearer prov_…" and rejects everything
+// authenticate accepts "Authorization: Bearer pvn_…" and rejects everything
 // else with 401 before any route is matched.
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || !auth.LooksLikeToken(secret) {
+		kind, valid := auth.ParseToken(secret)
+		if !ok || !valid {
 			unauthenticated(w)
 			return
 		}
@@ -114,6 +115,12 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		}
 		now := s.now()
 		p, err := auth.Validate(tok, now)
+		if err == nil && tok.Kind != kind {
+			// The prefix names another kind than the stored token: never
+			// honoured (it cannot happen without tampering).
+			s.log.Warn("token prefix does not match its kind", "token", tok.ID)
+			err = auth.ErrUnauthenticated
+		}
 		if err != nil {
 			unauthenticated(w)
 			return

@@ -119,14 +119,32 @@ requests. This build has no web UI yet; the server says so at start and serves t
 Every endpoint except `GET /healthz` requires `Authorization: Bearer <token>`. The check runs
 before routing: without a valid token every path answers `401`, existing or not.
 
-Tokens look like `prov_` + 43 characters (256 random bits). The server stores only their SHA-256
-and the first 11 characters as a hint. Kinds and scopes:
+Tokens have a fixed format, so that secret scanners recognise a leaked token and its kind:
 
-| Kind | Scopes it may carry | For |
-|---|---|---|
-| `user` | `read`, `plan`, `approve`, `admin` | People using the CLI or scripts |
-| `ai` | `read`, `plan` only; **never** `approve` | AI agents via MCP |
-| `ingest` | exactly `ingest`, bound to one host | A host uploading its own snapshots (created with the host) |
+```
+pvn_<kind>_<52 characters: 256 random bits><7 characters: CRC-32 checksum>
+```
+
+The characters are lower-case base32 (`a`–`z`, `2`–`7`), so a token is one word to copy. Pattern
+for scanners (gitleaks, trufflehog, CI rules):
+
+```
+\bpvn_(usr|ai|ing)_[a-z2-7]{59}\b
+```
+
+The checksum (CRC-32/IEEE over everything before it, base32) lets a scanner tell a real token from
+a random match offline, and lets the server reject a mistyped token without a database lookup. It
+adds no security; the 256 random bits do. The server stores only the SHA-256 of a token and its
+prefix plus 6 characters as a hint (`pvn_usr_k3x9qa`). A token whose prefix names another kind than
+the stored one is rejected.
+
+| Kind | Prefix | Scopes it may carry | For |
+|---|---|---|---|
+| `user` | `pvn_usr_` | `read`, `plan`, `approve`, `admin` | People using the CLI or scripts |
+| `ai` | `pvn_ai_` | `read`, `plan` only; **never** `approve` | AI agents via MCP |
+| `ingest` | `pvn_ing_` | exactly `ingest`, bound to one host | A host uploading its own snapshots (created with the host) |
+
+The prefix names the kind, which never changes; scopes are shown by `whoami` and the token list.
 
 The rules are checked when a token is created, again on every use, and by constraints in the
 database. A token can only create tokens with scopes it carries itself. **No token can approve an
