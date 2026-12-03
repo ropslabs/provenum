@@ -100,6 +100,8 @@ Unknown keys are an error. Environment variables override the file.
 | `master_key_file` | `PROVENUM_MASTER_KEY_FILE` | `/etc/provenum/master.key` | Master key outside systemd credentials; never inside `data_dir` |
 | `tls_cert`, `tls_key` | `PROVENUM_TLS_CERT`, `PROVENUM_TLS_KEY` | — | Serve HTTPS (TLS 1.2 or later) |
 | `insecure_http` | `PROVENUM_INSECURE_HTTP` | `false` | Allow plain HTTP on a non-loopback address |
+| `scan_interval` | `PROVENUM_SCAN_INTERVAL` | `15m` | Scan every host this often (at least `1m`; `0` only on request) |
+| `scan_workers` | `PROVENUM_SCAN_WORKERS` | `32` | Hosts collected at the same time |
 | `log.level` | `PROVENUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `log.format` | `PROVENUM_LOG_FORMAT` | `text` | `text` or `json` (to stderr) |
 

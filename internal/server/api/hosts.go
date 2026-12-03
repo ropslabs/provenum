@@ -43,6 +43,7 @@ type HostInfo struct {
 	HostKey     *HostKeyInfo  `json:"host_key,omitempty"`
 	OfferedKeys []HostKeyInfo `json:"offered_keys"`
 	KeyError    string        `json:"key_error,omitempty"`
+	LastScan    *LastScan     `json:"last_scan,omitempty"`
 	CreatedAt   time.Time     `json:"created_at"`
 	UpdatedAt   time.Time     `json:"updated_at"`
 }
@@ -175,17 +176,37 @@ func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "list hosts failed", err)
 		return
 	}
+	last, err := s.store.LastScans(r.Context())
+	if err != nil {
+		s.internalError(w, "list scans failed", err)
+		return
+	}
 	out := make([]HostInfo, 0, len(hosts))
 	for _, h := range hosts {
-		out = append(out, hostInfo(h))
+		hi := hostInfo(h)
+		if run, ok := last[h.ID]; ok {
+			hi.LastScan = lastScan(run)
+		}
+		out = append(out, hi)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hosts": out})
 }
 
 func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
-	if h, ok := s.hostByName(w, r); ok {
-		writeJSON(w, http.StatusOK, hostInfo(h))
+	h, ok := s.hostByName(w, r)
+	if !ok {
+		return
 	}
+	hi := hostInfo(h)
+	last, err := s.store.LastScans(r.Context())
+	if err != nil {
+		s.internalError(w, "list scans failed", err)
+		return
+	}
+	if run, ok := last[h.ID]; ok {
+		hi.LastScan = lastScan(run)
+	}
+	writeJSON(w, http.StatusOK, hi)
 }
 
 // scanKeys runs a key scan for h and records its outcome in h.OfferedKeys

@@ -14,6 +14,7 @@ import (
 
 	"github.com/ropslabs/provenum/internal/server/api"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
+	"github.com/ropslabs/provenum/internal/server/scan"
 )
 
 // ListHosts returns all hosts.
@@ -121,4 +122,21 @@ func (k *KnownHosts) Match(h api.HostInfo) (string, error) {
 		return "", fmt.Errorf("%s: %w", h.Name, ErrKnownHostsConflict)
 	}
 	return "", nil
+}
+
+// StartScan starts a scan of the named hosts (all if none).
+func (c *Client) StartScan(ctx context.Context, hosts []string) (scan.Job, error) {
+	var j scan.Job
+	if hosts == nil {
+		hosts = []string{}
+	}
+	err := c.Do(ctx, http.MethodPost, "/api/v1/scans", map[string]any{"hosts": hosts}, &j)
+	return j, err
+}
+
+// Scan returns the state of a scan job.
+func (c *Client) Scan(ctx context.Context, id string) (scan.Job, error) {
+	var j scan.Job
+	err := c.Do(ctx, http.MethodGet, "/api/v1/scans/"+url.PathEscape(id), nil, &j)
+	return j, err
 }

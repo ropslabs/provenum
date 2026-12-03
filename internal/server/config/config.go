@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -33,7 +34,11 @@ type Config struct {
 	TLSCert       string `yaml:"tls_cert"`
 	TLSKey        string `yaml:"tls_key"`
 	InsecureHTTP  bool   `yaml:"insecure_http"`
-	Log           Log    `yaml:"log"`
+	// ScanInterval is how often every host is scanned; 0 turns the
+	// schedule off (scans only on request).
+	ScanInterval time.Duration `yaml:"scan_interval"`
+	ScanWorkers  int           `yaml:"scan_workers"`
+	Log          Log           `yaml:"log"`
 }
 
 // Log configures logging to stderr.
@@ -48,6 +53,8 @@ func Default() Config {
 		Listen:        "127.0.0.1:8080",
 		DataDir:       "/var/lib/provenum",
 		MasterKeyFile: secrets.DefaultKeyFile,
+		ScanInterval:  15 * time.Minute,
+		ScanWorkers:   32,
 		Log:           Log{Level: "info", Format: "text"},
 	}
 }
@@ -92,6 +99,20 @@ func (c *Config) applyEnv(env func(string) string) error {
 			*dst = v
 		}
 	}
+	if v := env("PROVENUM_SCAN_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("PROVENUM_SCAN_INTERVAL: %w", err)
+		}
+		c.ScanInterval = d
+	}
+	if v := env("PROVENUM_SCAN_WORKERS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("PROVENUM_SCAN_WORKERS: %w", err)
+		}
+		c.ScanWorkers = n
+	}
 	if v := env("PROVENUM_INSECURE_HTTP"); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -125,6 +146,12 @@ func (c Config) Validate() error {
 	}
 	if err := secrets.CheckKeyLocation(c.MasterKeyFile, c.DataDir); err != nil {
 		return fmt.Errorf("master_key_file: %w", err)
+	}
+	if c.ScanInterval != 0 && c.ScanInterval < time.Minute {
+		return fmt.Errorf("scan_interval %s: at least 1m, or 0 to scan only on request", c.ScanInterval)
+	}
+	if c.ScanWorkers < 1 || c.ScanWorkers > 1024 {
+		return fmt.Errorf("scan_workers %d: want 1 to 1024", c.ScanWorkers)
 	}
 	if _, err := c.Log.SlogLevel(); err != nil {
 		return err

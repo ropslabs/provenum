@@ -26,8 +26,9 @@ const maxBody = 1 << 20
 
 // Options configure the handler.
 type Options struct {
-	Now  func() time.Time // default time.Now
-	Keys KeyScanner       // host key scans; nil: hosts can be listed but not scanned
+	Now   func() time.Time // default time.Now
+	Keys  KeyScanner       // host key scans; nil: hosts can be listed but not scanned
+	Scans Scanner          // collection; nil: no scans
 }
 
 // Server serves the HTTP API.
@@ -36,12 +37,13 @@ type Server struct {
 	log   *slog.Logger
 	now   func() time.Time
 	keys  KeyScanner
+	scans Scanner
 	mux   *http.ServeMux
 }
 
 // New returns the API server.
 func New(st store.Store, log *slog.Logger, o Options) *Server {
-	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, mux: http.NewServeMux()}
+	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux()}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -56,6 +58,9 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("DELETE /api/v1/hosts/{name}", s.require(auth.ScopeAdmin, s.deleteHost))
 	s.mux.Handle("POST /api/v1/hosts/{name}/keyscan", s.require(auth.ScopeAdmin, s.keyscan))
 	s.mux.Handle("POST /api/v1/hosts/{name}/host-key", s.require(auth.ScopeAdmin, s.confirmHostKey))
+	s.mux.Handle("GET /api/v1/hosts/{name}/snapshot", s.require(auth.ScopeRead, s.getSnapshot))
+	s.mux.Handle("POST /api/v1/scans", s.require(auth.ScopeAdmin, s.startScan))
+	s.mux.Handle("GET /api/v1/scans/{id}", s.require(auth.ScopeRead, s.getScan))
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

@@ -119,6 +119,26 @@ type Host struct {
 	UpdatedAt   time.Time
 }
 
+// ScanRun is one collection attempt for a host.
+type ScanRun struct {
+	ID         int64
+	HostID     string
+	Trigger    string // manual, schedule
+	StartedAt  time.Time
+	FinishedAt time.Time
+	Status     string // ok, failed
+	Error      string
+	Duration   time.Duration
+}
+
+// Snapshot is the latest snapshot of a host, as received.
+type Snapshot struct {
+	HostID      string
+	CollectedAt time.Time
+	ReceivedAt  time.Time
+	JSON        []byte // uncompressed
+}
+
 // Store is the server's persistence. Implementations serialise writes.
 type Store interface {
 	Ping(ctx context.Context) error
@@ -150,6 +170,13 @@ type Store interface {
 	HostByName(ctx context.Context, name string) (Host, error)
 	ListHosts(ctx context.Context) ([]Host, error)
 	DeleteHost(ctx context.Context, name string, audit AuditEntry) error
+
+	// RecordScan stores a scan run and, if snap is not nil, replaces the
+	// host's latest snapshot, in one transaction.
+	RecordScan(ctx context.Context, run ScanRun, snap *Snapshot) error
+	// LastScans returns the latest scan run of every host that has one.
+	LastScans(ctx context.Context) (map[string]ScanRun, error)
+	LatestSnapshot(ctx context.Context, hostID string) (Snapshot, error)
 
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 }

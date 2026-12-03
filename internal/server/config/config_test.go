@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -41,6 +42,12 @@ func TestFileAndEnv(t *testing.T) {
 	if c.Listen != "[::1]:9000" || c.DataDir != "/data" || c.Log.Level != "debug" || c.Log.Format != "json" {
 		t.Errorf("%+v", c)
 	}
+	if c.ScanInterval != 15*time.Minute || c.ScanWorkers != 32 {
+		t.Errorf("scan defaults: %v %d", c.ScanInterval, c.ScanWorkers)
+	}
+	if c, err := Load(write(t, "scan_interval: 0s\nscan_workers: 4\n"), true, env(nil)); err != nil || c.ScanInterval != 0 || c.ScanWorkers != 4 {
+		t.Errorf("scan settings: %+v %v", c, err)
+	}
 	if c.MasterKeyFile != "/etc/provenum/master.key" {
 		t.Errorf("master key file %s", c.MasterKeyFile)
 	}
@@ -72,6 +79,9 @@ func TestRejects(t *testing.T) {
 		"bad bool":           {"", map[string]string{"PROVENUM_INSECURE_HTTP": "maybe"}, "PROVENUM_INSECURE_HTTP"},
 		"bad listen":         {"listen: nonsense\n", nil, "listen"},
 		"bad port":           {"listen: 127.0.0.1:http\n", nil, "invalid port"},
+		"short interval":     {"scan_interval: 10s\n", nil, "at least 1m"},
+		"bad interval env":   {"", map[string]string{"PROVENUM_SCAN_INTERVAL": "often"}, "PROVENUM_SCAN_INTERVAL"},
+		"no workers":         {"scan_workers: 0\n", nil, "scan_workers"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(write(t, tt.file), true, env(tt.env))

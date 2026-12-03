@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/ropslabs/provenum/internal/server/api"
 	"github.com/ropslabs/provenum/internal/server/auth"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
+	"github.com/ropslabs/provenum/internal/server/scan"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -46,6 +48,20 @@ func edKey(t *testing.T) gossh.PublicKey {
 // startAPI runs the API in-process and points the CLI at it.
 func startAPI(t *testing.T, keys tableKeys) *store.SQLite {
 	t.Helper()
+	return startAPIWith(t, keys, nil)
+}
+
+type fakeCollector struct{ fail map[string]bool }
+
+func (f fakeCollector) Installed(_ context.Context, tg sshprov.Target) (sshprov.Result, error) {
+	if f.fail[tg.Name] {
+		return sshprov.Result{}, errors.New(tg.Name + ": cannot connect: connection refused")
+	}
+	return sshprov.Result{Snapshot: []byte(`{"schema":1,"collected_at":"2026-12-03T10:00:00Z","collectors":[{"name":"dpkg","status":"ok"}]}`)}, nil
+}
+
+func startAPIWith(t *testing.T, keys tableKeys, coll scan.Collector) *store.SQLite {
+	t.Helper()
 	ctx := context.Background()
 	st, err := store.OpenSQLite(ctx, filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
@@ -64,7 +80,14 @@ func startAPI(t *testing.T, keys tableKeys) *store.SQLite {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(api.New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), api.Options{Keys: keys}).Handler())
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	opts := api.Options{Keys: keys}
+	if coll != nil {
+		svc := scan.New(t.Context(), st, coll, log, scan.Options{})
+		t.Cleanup(svc.Wait)
+		opts.Scans = svc
+	}
+	srv := httptest.NewServer(api.New(st, log, opts).Handler())
 	t.Cleanup(srv.Close)
 	t.Setenv("PROVENUM_SERVER", srv.URL)
 	t.Setenv("PROVENUM_TOKEN", secret)
@@ -220,4 +243,41 @@ func hostPort(addr, port string) string {
 		return addr
 	}
 	return "[" + addr + "]:" + port
+}
+
+func TestScanCmd(t *testing.T) {
+	a, b := edKey(t), edKey(t)
+	startAPIWith(t, tableKeys{"a.example": {a}, "b.example": {b}, "c.example": {edKey(t)}}, fakeCollector{fail: map[string]bool{"b.example": true}})
+	for name, k := range map[string]gossh.PublicKey{"a.example": a, "b.example": b} {
+		if out, err := cli(t, "", "hosts", "add", name, "--fingerprint", sshprov.Fingerprint(k)); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	if out, err := cli(t, "", "hosts", "add", "c.example"); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+
+	out, err := cli(t, "", "scan", "a.example")
+	if err != nil || !strings.Contains(out, "ok       a.example") || !strings.Contains(out, "1 ok, 0 failed, 0 skipped.") {
+		t.Fatalf("scan one: %v\n%s", err, out)
+	}
+	out, err = cli(t, "", "scan")
+	if err == nil || !strings.Contains(err.Error(), "1 of 3 hosts failed") {
+		t.Errorf("scan all: %v", err)
+	}
+	for _, want := range []string{"ok       a.example", "failed   b.example: b.example: cannot connect", "skipped  c.example: host key not confirmed", "1 ok, 1 failed, 1 skipped."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("scan all lacks %q:\n%s", want, out)
+		}
+	}
+	if _, err := cli(t, "", "scan", "nope"); err == nil || !strings.Contains(err.Error(), "unknown host") {
+		t.Errorf("unknown host: %v", err)
+	}
+	out, _ = cli(t, "", "hosts", "list")
+	if !regexp.MustCompile(`a\.example .* ok \ds ago`).MatchString(out) || !regexp.MustCompile(`b\.example .* failed \ds ago`).MatchString(out) || !strings.Contains(out, "never") {
+		t.Errorf("list:\n%s", out)
+	}
+	if out, err := cli(t, "", "hosts", "show", "a.example"); err != nil || !strings.Contains(out, `"last_scan"`) {
+		t.Errorf("show: %v\n%s", err, out)
+	}
 }

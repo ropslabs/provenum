@@ -86,3 +86,43 @@ func TestHostConstraints(t *testing.T) {
 		}
 	}
 }
+
+func TestScansAndSnapshots(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	h := Host{ID: "h1", Name: "web-01", Address: "a", Port: 22, User: "u", Mode: ModeSSHInstalled, KeyStatus: KeyPending, CreatedAt: t0, UpdatedAt: t0}
+	if err := s.CreateHost(ctx, h, AuditEntry{Actor: "t", Action: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LatestSnapshot(ctx, "h1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no snapshot yet: %v", err)
+	}
+	ok := ScanRun{HostID: "h1", Trigger: "manual", StartedAt: t0, FinishedAt: t0.Add(2 * time.Second), Status: "ok", Duration: 2 * time.Second}
+	js := []byte(`{"schema":1,"collectors":[]}`)
+	if err := s.RecordScan(ctx, ok, &Snapshot{HostID: "h1", CollectedAt: t0, ReceivedAt: t0.Add(2 * time.Second), JSON: js}); err != nil {
+		t.Fatal(err)
+	}
+	failed := ScanRun{HostID: "h1", Trigger: "schedule", StartedAt: t0.Add(time.Hour), FinishedAt: t0.Add(time.Hour), Status: "failed", Error: "connection refused"}
+	if err := s.RecordScan(ctx, failed, nil); err != nil {
+		t.Fatal(err)
+	}
+	last, err := s.LastScans(ctx)
+	if err != nil || last["h1"].Status != "failed" || last["h1"].Error != "connection refused" || last["h1"].Trigger != "schedule" {
+		t.Fatalf("last: %+v %v", last, err)
+	}
+	// A failed scan keeps the previous snapshot: unknown is not absent.
+	snap, err := s.LatestSnapshot(ctx, "h1")
+	if err != nil || string(snap.JSON) != string(js) || !snap.CollectedAt.Equal(t0) {
+		t.Fatalf("snapshot: %+v %v", snap, err)
+	}
+	if err := s.DeleteHost(ctx, "web-01", AuditEntry{Actor: "t", Action: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LatestSnapshot(ctx, "h1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("snapshot outlived its host: %v", err)
+	}
+	if last, _ := s.LastScans(ctx); len(last) != 0 {
+		t.Errorf("scan runs outlived their host: %v", last)
+	}
+}

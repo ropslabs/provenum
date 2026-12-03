@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -190,9 +191,13 @@ func newHostsListCmd() *cobra.Command {
 				return nil
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "NAME\tADDRESS\tUSER\tMODE\tHOST KEY\tLABELS")
+			fmt.Fprintln(tw, "NAME\tADDRESS\tUSER\tMODE\tHOST KEY\tLAST SCAN\tLABELS")
 			for _, h := range hosts {
-				fmt.Fprintf(tw, "%s\t%s:%d\t%s\t%s\t%s\t%s\n", h.Name, h.Address, h.Port, h.User, h.Mode, h.KeyStatus, strings.Join(h.Labels, ","))
+				last := "never"
+				if h.LastScan != nil {
+					last = h.LastScan.Status + " " + ago(time.Since(h.LastScan.FinishedAt))
+				}
+				fmt.Fprintf(tw, "%s\t%s:%d\t%s\t%s\t%s\t%s\t%s\n", h.Name, h.Address, h.Port, h.User, h.Mode, h.KeyStatus, last, strings.Join(h.Labels, ","))
 			}
 			if err := tw.Flush(); err != nil {
 				return fmt.Errorf("write: %w", err)
@@ -202,6 +207,20 @@ func newHostsListCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	return cmd
+}
+
+// ago formats an age for tables: "12s ago", "5m ago", "3h ago", "2d ago".
+func ago(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds ago", max(0, int(d.Seconds())))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+	}
 }
 
 func newHostsShowCmd() *cobra.Command {

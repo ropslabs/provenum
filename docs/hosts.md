@@ -72,3 +72,31 @@ unreachable hosts.
 Not supported, and reported as errors instead of guessed: dynamic inventories (export them with
 `ansible-inventory -i inventory.py --list -y > inventory.yml`), templated values (`{{ … }}`),
 vault-encrypted values, and groups that are used but never defined.
+
+## Scans
+
+```sh
+provenum scan                 # all hosts
+provenum scan web-01 db-01    # some hosts; --no-wait returns at once
+```
+
+The server connects with its SSH key (from `provenum init`), accepts only the confirmed host key
+and asks only for its type, and runs `sudo /usr/bin/provenum-collect` (in SSH installed mode the
+forced command in `authorized_keys` runs that anyway, so no arguments ever reach the collector).
+Hosts without a confirmed key are **skipped** with the reason; a host that presents another key
+fails, becomes `host_key_mismatch` (audit log entry with both fingerprints) and is not contacted
+again until a new key is confirmed. `provenum scan` exits with an error if any host failed.
+
+Common failures are explained: the server's key not in `authorized_keys`, sudo asking for a
+password (sudoers rule missing), `provenum-collect` not installed. Limits per host: 15 s to
+connect, 5 min for the whole run, 64 MiB of snapshot.
+
+The server also scans every host with a confirmed key once per `scan_interval` (default 15 min,
+`0` turns it off), at most `scan_workers` (default 32) at a time. Each host has a fixed offset
+within the interval derived from its ID, so the load is spread evenly. A host is never scanned
+twice at the same time.
+
+The latest snapshot of each host is stored (compressed) with the history of scan runs; a failed
+scan keeps the previous snapshot. `provenum hosts list` shows the last scan, and
+`GET /api/v1/hosts/{name}/snapshot` returns the latest snapshot. Turning snapshots into
+inventory, journal and coverage is the next step (ingest).
