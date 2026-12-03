@@ -86,8 +86,11 @@ Open points:
 - [ ] Ingest: upsert assets/workloads/components, diff only `ok` sections, journal, coverage + stale detection; unreachable host → collectors `failed`
 - [ ] Packaging: `.deb` via nfpm (server package with systemd unit; target package = binary only, no service); Ansible role `provenum_target` (user, package, pinned key, sudoers line); install docs
 - [ ] `tools/loadgen`: N simulated hosts posting snapshots via upload (incl. container package sets and random collector failures); small SSH scale test with containers running sshd
+- [ ] `aptsources`: cache the parsed result per apt list, keyed by the list's mtime and size (M1 open point: aptsources dominates the collect runtime)
+- [ ] Container chain (`containers.*` → `containerpkgs`): parallelise, or cache per image digest (M1 open point: scales linearly with running containers)
+- [x] `tools/testvm/hetzner/.terraform.lock.hcl` committed (provider versions pinned)
 
-**Acceptance:** 3 real hosts scanned via SSH installed mode without any service on them; a host from an Ansible inventory import is scanned successfully; the pinned key cannot open a shell (tested); journal shows a package upgrade after the next `provenum scan`; stopping Docker on a host marks container coverage failed/stale and journals **no** container removals; loadgen with 1,000 hosts for 1 hour — record server RSS and latency in `docs/benchmarks.md`.
+**Acceptance:** 3 real hosts scanned via SSH installed mode without any service on them; a host from an Ansible inventory import is scanned successfully; the pinned key cannot open a shell (tested); journal shows a package upgrade after the next `provenum scan`; stopping Docker on a host marks container coverage failed/stale and journals **no** container removals; loadgen with 1,000 hosts for 1 hour — record server RSS and latency in `docs/benchmarks.md`. Peak memory (RSS) of `provenum collect` measured on the test VM with 50 and 120 containers and recorded in `docs/benchmarks.md`.
 
 ---
 
