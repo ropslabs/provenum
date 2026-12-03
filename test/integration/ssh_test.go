@@ -65,7 +65,7 @@ func TestSSHInstalledMode(t *testing.T) {
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}
 	id := strings.TrimSpace(string(out))
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", id).Run() })
+	t.Cleanup(func() { _ = exec.CommandContext(context.Background(), "docker", "rm", "-f", id).Run() })
 	pb, err := exec.CommandContext(ctx, "docker", "port", id, "22/tcp").Output()
 	if err != nil {
 		t.Fatalf("docker port: %v", err)
@@ -85,7 +85,7 @@ func TestSSHInstalledMode(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			logs, _ := exec.Command("docker", "logs", id).CombinedOutput()
+			logs, _ := exec.CommandContext(ctx, "docker", "logs", id).CombinedOutput()
 			t.Fatalf("sshd did not come up: %v\n%s", err, logs)
 		}
 		time.Sleep(2 * time.Second)
