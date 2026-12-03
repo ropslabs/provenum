@@ -77,9 +77,9 @@ Open points:
 
 Decisions taken before starting (2026-12-03) are recorded in the items below.
 
-- [ ] `aptsources` speed-up with `collect` staying strictly read-only: profile with pprof, restrict parsing to the fields that are needed. Only if that is not enough: a per-list cache keyed by path, mtime, size and provenum version, used only when directory and file are owned by root and not group/world-writable, written atomically (temp file + rename). The SSH temporary mode never has a cache
-- [ ] Container chain (`containers.*` → `containerpkgs`): deduplicate package reads per (image ID, size + mtime of the container's dpkg status) **within one run only**; never per digest alone (containers can install packages)
-- [ ] `runtime.max_rss_kb` in the snapshot (peak RSS of the `collect` process); printed by `scripts/bench-containers.sh`
+- [x] `aptsources` speed-up with `collect` staying strictly read-only: profile with pprof, restrict parsing to the fields that are needed. Only if that is not enough: a per-list cache keyed by path, mtime, size and provenum version, used only when directory and file are owned by root and not group/world-writable, written atomically (temp file + rename). The SSH temporary mode never has a cache. *Done without a cache: 4.9× faster on the dev host (610 → 125 ms for 150 MB of lists), output unchanged; VM numbers go into `docs/benchmarks.md` with the M2 acceptance*
+- [x] Container chain (`containers.*` → `containerpkgs`): deduplicate package reads per (image ID, size + mtime of the container's dpkg status) **within one run only**; never per digest alone (containers can install packages)
+- [x] `runtime.max_rss_kb` in the snapshot (peak RSS of the `collect` process); printed by `scripts/bench-containers.sh`
 - [ ] `provenum server` with config file + env, slog, graceful shutdown, `/healthz`; starts without embedded UI and says so. Listens on 127.0.0.1 by default; optional TLS; refuses a non-loopback address without TLS unless `insecure_http: true`
 - [ ] SQLite store behind interface, embedded migrations, WAL, single-writer ingest
 - [ ] **Authentication from day one:** admin bootstrap, API tokens with scopes (`read`, `plan`, `approve`, `admin`, host-bound `ingest`), stored hashed; no unauthenticated endpoints except `/healthz`. CLI takes the token from `PROVENUM_TOKEN` or `~/.config/provenum/cli.yaml` (created 0600; warn if permissions are too open)
