@@ -25,7 +25,7 @@ func newHostsCmd() *cobra.Command {
 			"confirmed: with --fingerprint (from `ssh-keygen -lf` on the host itself), from a\n" +
 			"known_hosts file (--known-hosts), or interactively. There is no trust on first use.",
 	}
-	cmd.AddCommand(newHostsAddCmd(), newHostsListCmd(), newHostsShowCmd(), newHostsRemoveCmd(), newHostsConfirmKeyCmd())
+	cmd.AddCommand(newHostsAddCmd(), newHostsListCmd(), newHostsShowCmd(), newHostsRemoveCmd(), newHostsConfirmKeyCmd(), newHostsImportCmd())
 	return cmd
 }
 

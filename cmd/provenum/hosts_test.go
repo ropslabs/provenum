@@ -152,3 +152,72 @@ func TestAskTrust(t *testing.T) {
 		}
 	}
 }
+
+func TestHostsImport(t *testing.T) {
+	keys := tableKeys{}
+	known := map[string]gossh.PublicKey{}
+	ports := map[string]string{"192.0.2.5": "22", "web01.example.com": "22022", "web02.example.com": "22022", "192.0.2.40": "2222", "db-a.example.com": "22", "192.0.2.61": "2200"}
+	for addr := range ports {
+		k := edKey(t)
+		keys[addr] = []gossh.PublicKey{k}
+		known[addr] = k
+	}
+	// web03 and db-b are unreachable; db-a is listed in known_hosts with another key.
+	var lines []string
+	for addr, k := range known {
+		switch addr {
+		case "db-a.example.com":
+			lines = append(lines, knownhosts.Line([]string{hostPort(addr, ports[addr])}, edKey(t)))
+		case "web02.example.com":
+			// not in known_hosts: stays pending
+		default:
+			// with the port, as OpenSSH writes it ("[192.0.2.40]:2222")
+			lines = append(lines, knownhosts.Line([]string{hostPort(addr, ports[addr])}, k))
+		}
+	}
+	kh := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(kh, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := startAPI(t, keys)
+	inv := filepath.Join("..", "..", "testdata", "ansible", "inventory.ini")
+
+	out, err := cli(t, "", "hosts", "import", "--ansible", inv, "--known-hosts", kh)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"Imported 8 hosts", "8 created",
+		"Host keys: 4 confirmed, 2 pending, 2 unreachable.",
+		"unreachable  db-b.example.com", "unreachable  web03.example.com",
+		"pending      web02.example.com",
+		"warning: db-a.example.com: known_hosts lists other keys",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	h, err := st.HostByName(context.Background(), "web-canary.example.com")
+	if err != nil || h.Address != "192.0.2.40" || h.Port != 2222 || h.User != "provenum" || strings.Join(h.Labels, ",") != "prod,web" || h.KeyStatus != store.KeyConfirmed {
+		t.Errorf("web-canary: %+v %v", h, err)
+	}
+
+	// Again with --ansible-user: users change, keys stay confirmed.
+	out, err = cli(t, "", "hosts", "import", "--ansible", inv, "--ansible-user")
+	if err != nil || !strings.Contains(out, "8 updated") {
+		t.Fatalf("re-import: %v\n%s", err, out)
+	}
+	h, _ = st.HostByName(context.Background(), "web-canary.example.com")
+	if h.User != "webadmin" || h.KeyStatus != store.KeyConfirmed {
+		t.Errorf("after re-import: %+v", h)
+	}
+}
+
+// hostPort is the known_hosts form of a host: "name" for port 22,
+// "[name]:port" otherwise.
+func hostPort(addr, port string) string {
+	if port == "22" {
+		return addr
+	}
+	return "[" + addr + "]:" + port
+}

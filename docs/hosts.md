@@ -1,0 +1,74 @@
+# Hosts
+
+Provenum collects from hosts over SSH (agentless). Each host is a record on the server with an
+address, port, SSH user, collection mode, labels and its **SSH host key**. Commands that change
+hosts need a token with the `admin` scope; `read` can list them. See [server.md](server.md#cli)
+for `provenum login`.
+
+## Host keys: no trust on first use
+
+The server never trusts a host key it has not been told to trust. When a host is added, the
+server fetches the keys it offers (one per type: Ed25519, ECDSA, RSA with SHA-2; never `ssh-rsa`
+with SHA-1); the handshake stops there, nothing is authenticated. The host is
+`pending_host_key` and is **not scanned** until one key is confirmed, in one of three ways:
+
+| How | Command |
+|---|---|
+| Fingerprint you checked on the host itself | `provenum hosts add web-01 --fingerprint SHA256:…` or `provenum hosts confirm-key web-01 --fingerprint SHA256:…` |
+| A known_hosts file you already trust | `--known-hosts ~/.ssh/known_hosts` (on `add`, `import` and `confirm-key`) |
+| Interactively, on a terminal | `provenum hosts add web-01` or `provenum hosts confirm-key web-01` asks `Trust SHA256:… (ssh-ed25519)? [y/N]` |
+
+Get the fingerprint on the host itself (console, or a session you already trust), not over a new
+connection: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+
+known_hosts files are read by the CLI with OpenSSH's rules: hashed names, patterns, `@revoked`,
+and ports. An entry without a port applies to port 22 only; a host on another port needs
+`[address]:port` (as OpenSSH writes it). The CLI looks the host up by address and by name. A
+host that known_hosts lists **with other keys** is never confirmed; the CLI warns (a key change,
+or another machine at that address).
+
+Once confirmed, the server accepts exactly that key and asks only for its type. If a host
+presents another key later, it becomes `host_key_mismatch` and is not contacted again until a
+new key is confirmed with `confirm-key`; the confirmation is written to the audit log with the
+previous fingerprint.
+
+## Commands
+
+```sh
+provenum hosts add web-01 --address 192.0.2.10 --label web --known-hosts ~/.ssh/known_hosts
+provenum hosts list
+provenum hosts show web-01            # JSON with the confirmed and offered keys
+provenum hosts confirm-key web-01     # fetch the keys again and confirm one
+provenum hosts remove web-01
+```
+
+`add` options: `--address` (default: the name), `--port` (22), `--user` (`provenum`), `--mode`
+(`ssh-installed`, or `ssh-temporary` for evaluation), `--label` (repeatable). With
+`--fingerprint`, the host is stored only if it offers that key; if it cannot be reached, nothing
+is stored. Without it, an unreachable host is stored as `pending_host_key` with the reason.
+
+## Import from Ansible
+
+```sh
+provenum hosts import --ansible inventory.yml --known-hosts ~/.ssh/known_hosts
+```
+
+Reads a static inventory, INI or YAML (`.yml`, `.yaml`):
+
+- hosts, including ranges such as `web[01:20].example.com`, `www[01:50:2]` and `db-[a:f]`;
+- `ansible_host` and `ansible_port` (also the legacy `ansible_ssh_host`/`ansible_ssh_port` and
+  `host:port` in INI), with Ansible's precedence: `all` < parent group < child group < host;
+- groups, including parents via `:children`; they become labels (`all` and `ungrouped` do not).
+
+The SSH user is `--user` (default `provenum`, the user the `provenum_target` role creates).
+`ansible_user` is usually an admin account and is used only with `--ansible-user`.
+
+Existing hosts (same name) are updated; their confirmed keys are kept. If a host moved to a
+machine with another key, it shows up as `host_key_mismatch` on its next connection. After the
+import, the CLI asks the server to fetch the keys of every host without a confirmed key (8 at a
+time) and confirms those the known_hosts files list. The summary names the pending and
+unreachable hosts.
+
+Not supported, and reported as errors instead of guessed: dynamic inventories (export them with
+`ansible-inventory -i inventory.py --list -y > inventory.yml`), templated values (`{{ … }}`),
+vault-encrypted values, and groups that are used but never defined.

@@ -1,0 +1,29 @@
+# Anonymised example inventory (YAML), same hosts as inventory.ini.
+all:
+  vars:
+    ansible_port: 22
+    ansible_user: admin
+  hosts:
+    bastion.example.com:
+      ansible_host: 192.0.2.5
+  children:
+    prod:
+      vars:
+        ansible_user: ops
+      children:
+        web:
+          vars:
+            ansible_port: 22022
+            ansible_user: webadmin
+          hosts:
+            web[01:03].example.com:
+            web-canary.example.com:
+              ansible_host: 192.0.2.40
+              ansible_port: 2222
+        db:
+          hosts:
+            db-[a:b].example.com:
+              ansible_user: deploy
+            db-old.example.com:
+              ansible_ssh_host: 192.0.2.61
+              ansible_port: 2200
