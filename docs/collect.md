@@ -79,7 +79,8 @@ The JSON schema is in [`docs/schema/snapshot.v1.json`](schema/snapshot.v1.json).
 `scripts/bench-containers.sh [N] [KEEP.json]` starts N labelled containers (half `debian:12-slim`,
 half `ubuntu:24.04`), times `provenum collect`, prints the collector summary and removes the
 containers again, also on Ctrl-C. With `KEEP.json` the snapshot is kept for analysis; it contains
-host data, so do not commit it. Run it as root on a disposable host, never on a production machine:
+host data, so do not commit it. It reports peak memory twice: measured from outside with `/usr/bin/time -v`
+(package `time`; this is the number limits refer to) and `runtime.max_rss_kb` from the snapshot. Run it as root on a disposable host, never on a production machine:
 
 ```sh
 make build
