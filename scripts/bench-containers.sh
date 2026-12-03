@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Benchmark `provenum collect` with N running containers (default 50),
+# Benchmark `provenum-collect` with N running containers (default 50),
 # half debian:12-slim, half ubuntu:24.04, so containerpkgs reads real dpkg
 # databases. All containers carry the label provenum.bench=1 and are removed
 # on exit, including on Ctrl-C or errors.
@@ -12,7 +12,7 @@ set -euo pipefail
 N="${1:-50}"
 KEEP="${2:-}"
 LABEL="provenum.bench=1"
-BIN="${PROVENUM_BIN:-./bin/provenum}"
+BIN="${PROVENUM_COLLECT_BIN:-./bin/provenum-collect}"
 OUT="$(mktemp -t provenum-bench.XXXXXX.json)"
 TIMES="$(mktemp -t provenum-bench.XXXXXX.time)"
 
@@ -41,16 +41,16 @@ for i in $(seq 1 "${N}"); do
 	docker run -d --label "${LABEL}" --name "provenum-bench-${i}" "${image}" sleep infinity >/dev/null
 done
 
-TIMEFORMAT='provenum collect: %R s wall, %U s user, %S s sys'
-time "${GNU_TIME}" -v -o "${TIMES}" "${BIN}" collect --pretty >"${OUT}"
+TIMEFORMAT='provenum-collect: %R s wall, %U s user, %S s sys'
+time "${GNU_TIME}" -v -o "${TIMES}" "${BIN}" --pretty >"${OUT}"
 
 echo "containers in snapshot: $(grep -c '"runtime": "docker"' "${OUT}")" >&2
 echo "container inventories ok: $(grep -A1 '"inventory": {' "${OUT}" | grep -c '"status": "ok"')" >&2
 echo "container process groups: $(grep -c '"kind": "container"' "${OUT}")" >&2
 RSS_IN="$(grep -o '"max_rss_kb": [0-9]*' "${OUT}" | grep -o '[0-9]*$')"
 RSS_EX="$(awk -F': ' '/Maximum resident set size/ {print $2}' "${TIMES}")"
-echo "peak RSS of collect: ${RSS_EX} KiB (/usr/bin/time -v, whole process; the M2 limit applies to this)" >&2
-echo "peak RSS of collect: ${RSS_IN} KiB (runtime.max_rss_kb, before writing JSON)" >&2
+echo "peak RSS of provenum-collect: ${RSS_EX} KiB (/usr/bin/time -v, whole process; the M2 limit applies to this)" >&2
+echo "peak RSS of provenum-collect: ${RSS_IN} KiB (runtime.max_rss_kb, before writing JSON)" >&2
 # More than 10 % above the internal value means writing the JSON costs real
 # memory; then the snapshot should be streamed instead of encoded at once.
 awk -v i="${RSS_IN}" -v e="${RSS_EX}" 'BEGIN { d = (e - i) * 100 / i;

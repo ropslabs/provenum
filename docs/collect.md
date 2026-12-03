@@ -1,13 +1,18 @@
-# `provenum collect`
+# `provenum-collect`
 
-`provenum collect` inventories the local host and prints one JSON snapshot to stdout. It is the
-single collector entry point for every collection mode: the server runs it over SSH, automation
-uploads its output, and the agent (later) calls the same collectors. It only reads; it never
-changes the system, never runs `apt-get update`, and never executes package manager commands.
+`provenum-collect` inventories the local host and prints one JSON snapshot to stdout. It is a
+separate, small binary (package `provenum-collect`) and the single collector entry point for
+every collection mode: the server runs it over SSH, automation uploads its output, and the agent
+(later) uses the same collectors. It only reads; it never changes the system, never runs
+`apt-get update`, and never executes package manager commands. It contains no server code, no
+database, no SSH or crypto libraries ([ADR 0006](adr/0006-separate-collector-binary.md)).
 
 ```sh
-sudo provenum collect --pretty > snapshot.json
+sudo provenum-collect --pretty > snapshot.json
 ```
+
+It takes no arguments, only flags; in SSH installed mode it runs as a forced command with exactly
+the defaults (see [ARCHITECTURE §4.1](ARCHITECTURE.md#41-collection-modes)).
 
 Run it as **root** for a complete inventory. Without root it still runs, warns on stderr, and the
 collectors that need root (`containerpkgs`, `procmaps`) report `failed` with the reason.
@@ -17,11 +22,39 @@ collectors that need root (`containerpkgs`, `procmaps`) report `failed` with the
 | Flag | Default | Purpose |
 |---|---|---|
 | `--pretty` | off | Indent the JSON |
+| `--version` | — | Print version, commit and build date (`--json` for JSON) and exit |
 | `--root` | `/` | Filesystem root to inventory |
 | `--proc` | `/proc` | procfs of the host |
 | `--docker-socket` | `/run/docker.sock` | Docker Engine API socket |
 | `--podman-socket` | `/run/podman/podman.sock` | Podman API socket (Docker-compatible) |
 | `--timeout` | `60s` | Hard time limit per collector |
+| `--container-budget-mib` | `128` | dpkg data read from all container roots together (see below) |
+
+## Limits for untrusted input
+
+Container filesystems are **not trusted**: anyone who can start a container controls its
+`/var/lib/dpkg`. The collector reads them streaming and within fixed bounds. Exceeding a bound is
+an error for that container (`inventory.status: failed` with the reason), never a silently
+truncated package list, which would look complete.
+
+| Bound | Host | Each container |
+|---|---|---|
+| dpkg status file (or all of `status.d/`) | 32 MiB | 8 MiB |
+| one `.list` file | 16 MiB | 16 MiB |
+| all `.list` files | 128 MiB | 32 MiB |
+
+All containers of one run share **one budget** (`--container-budget-mib`, default 128 MiB) for the
+dpkg data they read, across all 8 parallel workers. It keeps several crafted containers, each
+within its own bounds, from adding up to an out-of-memory condition. The file index keeps about
+1.8 bytes of heap per byte read, so the default bounds the heap used for container inventories to
+roughly 230 MB. A read that fails gives its share back. When the budget runs out, the affected
+containers report `failed` (or, if only the file index did not fit, their packages without a file
+index: `package_index: unavailable` in `processes[]`), and a warning names the flag to raise it.
+
+Measured real data: container images (Debian 11–13, Ubuntu 22.04–26.04, `golang`) have status
+files of 70–200 KB and `.list` files of 0.2–0.8 MB in total; containers of the same image with an
+unchanged dpkg database are read once. A typical host has under 1 MB and a few MB, a full desktop
+about 5 MB and 20 MB.
 
 ## Collectors
 
@@ -61,7 +94,7 @@ Notes:
 - Stopped containers are listed with image reference and digest; their packages can only be
   read while they run (`inventory.status: skipped`). Non-Debian-based containers are recorded with
   their os-release and `inventory.status: unsupported` — packages are never guessed.
-- `runtime.max_rss_kb` is the peak memory (resident set size, KiB) of the `collect` process when
+- `runtime.max_rss_kb` is the peak memory (resident set size, KiB) of the collector process when
   collection finished; writing the JSON afterwards is not included.
 - `processes[]` groups processes by systemd unit, container or `other`. Only executable mappings
   (binaries and shared libraries) are reported. `restart_needed` lists processes that still map a
@@ -77,7 +110,7 @@ The JSON schema is in [`docs/schema/snapshot.v1.json`](schema/snapshot.v1.json).
 ## Benchmark
 
 `scripts/bench-containers.sh [N] [KEEP.json]` starts N labelled containers (half `debian:12-slim`,
-half `ubuntu:24.04`), times `provenum collect`, prints the collector summary and removes the
+half `ubuntu:24.04`), times `provenum-collect`, prints the collector summary and removes the
 containers again, also on Ctrl-C. With `KEEP.json` the snapshot is kept for analysis; it contains
 host data, so do not commit it. It reports peak memory twice: measured from outside with `/usr/bin/time -v`
 (package `time`; this is the number limits refer to) and `runtime.max_rss_kb` from the snapshot. Run it as root on a disposable host, never on a production machine:

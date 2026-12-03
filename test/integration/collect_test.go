@@ -1,6 +1,6 @@
 //go:build integration
 
-// Package integration runs `provenum collect` inside disposable distro
+// Package integration runs provenum-collect inside disposable distro
 // containers against their own filesystem. Nothing on the host is modified.
 // Run with: make integration (requires Docker).
 package integration
@@ -21,8 +21,8 @@ import (
 
 func buildBinary(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "provenum")
-	cmd := exec.CommandContext(context.Background(), "go", "build", "-o", bin, "../../cmd/provenum")
+	bin := filepath.Join(t.TempDir(), "provenum-collect")
+	cmd := exec.CommandContext(context.Background(), "go", "build", "-o", bin, "../../cmd/provenum-collect")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
@@ -50,9 +50,9 @@ func TestCollectInDistroContainers(t *testing.T) {
 			defer cancel()
 			// The container runs as root against its own filesystem; it is
 			// removed afterwards (--rm). dpkg-query gives the reference count.
-			script := "/provenum collect > /out/snapshot.json 2> /out/stderr; dpkg-query -W | wc -l > /out/count"
+			script := "/provenum-collect > /out/snapshot.json 2> /out/stderr; dpkg-query -W | wc -l > /out/count"
 			cmd := exec.CommandContext(ctx, "docker", "run", "--rm",
-				"-v", bin+":/provenum:ro", "-v", out+":/out", im.image, "sh", "-c", script)
+				"-v", bin+":/provenum-collect:ro", "-v", out+":/out", im.image, "sh", "-c", script)
 			if b, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("docker run: %v\n%s", err, b)
 			}

@@ -1,0 +1,160 @@
+// Package config loads the server configuration from a YAML file and
+// PROVENUM_* environment variables (environment wins).
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/ropslabs/provenum/internal/server/secrets"
+)
+
+// DefaultPath is where the packaged server looks for its configuration.
+const DefaultPath = "/etc/provenum/server.yaml"
+
+// Config is the server configuration (docs/server.md).
+type Config struct {
+	Listen  string `yaml:"listen"`
+	DataDir string `yaml:"data_dir"`
+	// MasterKeyFile is the master key outside systemd credentials. It must
+	// not be inside DataDir, so that backups of the data never carry it.
+	MasterKeyFile string `yaml:"master_key_file"`
+	TLSCert       string `yaml:"tls_cert"`
+	TLSKey        string `yaml:"tls_key"`
+	InsecureHTTP  bool   `yaml:"insecure_http"`
+	Log           Log    `yaml:"log"`
+}
+
+// Log configures logging to stderr.
+type Log struct {
+	Level  string `yaml:"level"`  // debug, info, warn, error
+	Format string `yaml:"format"` // text, json
+}
+
+// Default returns the configuration used when nothing is set.
+func Default() Config {
+	return Config{
+		Listen:        "127.0.0.1:8080",
+		DataDir:       "/var/lib/provenum",
+		MasterKeyFile: secrets.DefaultKeyFile,
+		Log:           Log{Level: "info", Format: "text"},
+	}
+}
+
+// Load reads the file at path over the defaults, then applies env.
+// A missing file is an error only if required is true (the path was given
+// explicitly); unknown keys are always an error, so typos do not go unnoticed.
+func Load(path string, required bool, env func(string) string) (Config, error) {
+	c := Default()
+	b, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		dec := yaml.NewDecoder(bytes.NewReader(b))
+		dec.KnownFields(true)
+		if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
+			return Config{}, fmt.Errorf("config %s: %w", path, err)
+		}
+	case errors.Is(err, os.ErrNotExist) && !required:
+	default:
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	if err := c.applyEnv(env); err != nil {
+		return Config{}, err
+	}
+	if err := c.Validate(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+func (c *Config) applyEnv(env func(string) string) error {
+	for name, dst := range map[string]*string{
+		"PROVENUM_LISTEN":          &c.Listen,
+		"PROVENUM_DATA_DIR":        &c.DataDir,
+		"PROVENUM_MASTER_KEY_FILE": &c.MasterKeyFile,
+		"PROVENUM_TLS_CERT":        &c.TLSCert,
+		"PROVENUM_TLS_KEY":         &c.TLSKey,
+		"PROVENUM_LOG_LEVEL":       &c.Log.Level,
+		"PROVENUM_LOG_FORMAT":      &c.Log.Format,
+	} {
+		if v := env(name); v != "" {
+			*dst = v
+		}
+	}
+	if v := env("PROVENUM_INSECURE_HTTP"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("PROVENUM_INSECURE_HTTP: %w", err)
+		}
+		c.InsecureHTTP = b
+	}
+	return nil
+}
+
+// Validate checks the configuration. The server listens on loopback by
+// default; any other address needs TLS, unless insecure_http is set
+// explicitly (e.g. behind a TLS-terminating reverse proxy on the same host).
+func (c Config) Validate() error {
+	host, port, err := net.SplitHostPort(c.Listen)
+	if err != nil {
+		return fmt.Errorf("listen %q: %w", c.Listen, err)
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 0 || p > 65535 {
+		return fmt.Errorf("listen %q: invalid port", c.Listen)
+	}
+	if (c.TLSCert == "") != (c.TLSKey == "") {
+		return errors.New("tls_cert and tls_key must be set together")
+	}
+	if !c.TLS() && !isLoopback(host) && !c.InsecureHTTP {
+		return fmt.Errorf("listen %q is not a loopback address: configure tls_cert and tls_key, or set insecure_http: true if a TLS proxy terminates in front of it", c.Listen)
+	}
+	if c.DataDir == "" || !filepath.IsAbs(c.DataDir) {
+		return fmt.Errorf("data_dir %q must be an absolute path", c.DataDir)
+	}
+	if err := secrets.CheckKeyLocation(c.MasterKeyFile, c.DataDir); err != nil {
+		return fmt.Errorf("master_key_file: %w", err)
+	}
+	if _, err := c.Log.SlogLevel(); err != nil {
+		return err
+	}
+	if c.Log.Format != "text" && c.Log.Format != "json" {
+		return fmt.Errorf("log.format %q: want text or json", c.Log.Format)
+	}
+	return nil
+}
+
+// TLS reports whether the server serves HTTPS itself.
+func (c Config) TLS() bool { return c.TLSCert != "" }
+
+// isLoopback reports whether host only reaches this machine. An empty host
+// or 0.0.0.0 listens on every interface and is not loopback.
+func isLoopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(host)
+	return err == nil && a.IsLoopback()
+}
+
+// SlogLevel parses the log level.
+func (l Log) SlogLevel() (slog.Level, error) {
+	var lv slog.Level
+	if err := lv.UnmarshalText([]byte(l.Level)); err != nil {
+		return 0, fmt.Errorf("log.level %q: want debug, info, warn or error", l.Level)
+	}
+	return lv, nil
+}
+
+// DatabasePath is the SQLite database in the data directory.
+func (c Config) DatabasePath() string { return filepath.Join(c.DataDir, "provenum.db") }

@@ -4,6 +4,9 @@ SHELL := /bin/bash
 BIN_DIR   := bin
 TOOLS_DIR := $(BIN_DIR)/tools
 BINARY    := $(BIN_DIR)/provenum
+COLLECTOR := $(BIN_DIR)/provenum-collect
+COLLECTORS_DIR := $(BIN_DIR)/collectors
+COLLECTOR_ARCHES := amd64 arm64
 
 GOLANGCI_LINT_VERSION := v2.15.0
 GOLANGCI_LINT         := $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)
@@ -21,8 +24,17 @@ LDFLAGS := -s -w \
 export CGO_ENABLED := 0
 
 .PHONY: build
-build: web ## Build the web UI (if present) and the provenum binary into ./bin
+build: web ## Build the web UI (if present), provenum (server/CLI) and provenum-collect into ./bin
 	go build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) ./cmd/provenum
+	go build -trimpath -ldflags '$(LDFLAGS)' -o $(COLLECTOR) ./cmd/provenum-collect
+
+.PHONY: collectors
+collectors: ## Cross-build provenum-collect for every shipped arch into ./bin/collectors, with SHA256SUMS
+	@mkdir -p $(COLLECTORS_DIR)
+	for arch in $(COLLECTOR_ARCHES); do \
+		GOOS=linux GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $(COLLECTORS_DIR)/provenum-collect-linux-$$arch ./cmd/provenum-collect || exit 1; \
+	done
+	cd $(COLLECTORS_DIR) && sha256sum provenum-collect-linux-* > SHA256SUMS
 
 .PHONY: test
 test: ## Run all tests with the race detector
@@ -46,7 +58,12 @@ lint: $(GOLANGCI_LINT) ## Run golangci-lint
 	$(GOLANGCI_LINT) run
 
 .PHONY: vuln
-vuln: ## Run govulncheck (pinned as a Go tool in go.mod)
+vuln: ## Run govulncheck per binary (pinned as a Go tool in go.mod)
+	@echo "== govulncheck: provenum-collect (runs on inventoried hosts)"
+	go tool govulncheck ./cmd/provenum-collect
+	@echo "== govulncheck: provenum (server and admin CLI)"
+	go tool govulncheck ./cmd/provenum
+	@echo "== govulncheck: all other packages (tests, tools)"
 	go tool govulncheck ./...
 
 .PHONY: schema
@@ -62,9 +79,18 @@ web: ## Build the frontend (no-op until web/package.json exists)
 	fi
 
 .PHONY: run-server
-run-server: build ## Run a local dev server with ./dev.db
-	@echo "run-server: 'provenum server' lands in milestone M2 (see docs/ROADMAP.md)" >&2
-	@exit 1
+DEV_DATA := $(CURDIR)/dev-data
+
+# The database lives in dev-data/data, the master key next to it in dev-data:
+# like on a server, never inside the data directory.
+DEV_ENV := PROVENUM_DATA_DIR="$(DEV_DATA)/data" PROVENUM_MASTER_KEY_FILE="$(DEV_DATA)/master.key"
+
+run-server: build ## Run a local dev server on 127.0.0.1:8080 with ./dev-data (initialised on first run)
+	@if [ ! -f "$(DEV_DATA)/data/provenum.db" ]; then \
+		$(DEV_ENV) $(BINARY) init --master-key file --config /dev/null \
+			--credentials-file "$(DEV_DATA)/init-credentials.txt"; \
+	fi
+	$(DEV_ENV) PROVENUM_LOG_LEVEL=debug $(BINARY) server --config /dev/null
 
 .PHONY: tools
 tools: $(GOLANGCI_LINT) ## Install pinned dev tools into ./bin/tools (nothing outside the repo)
@@ -76,7 +102,7 @@ $(GOLANGCI_LINT):
 
 .PHONY: clean
 clean: ## Remove build output
-	rm -rf $(BINARY)
+	rm -rf $(BINARY) $(COLLECTOR) $(COLLECTORS_DIR)
 
 .PHONY: help
 help: ## Show this help

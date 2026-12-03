@@ -3,11 +3,11 @@ package model
 import "time"
 
 // SnapshotSchemaVersion is the version of the snapshot format produced by
-// `provenum collect`. Any incompatible change requires a new version and an ADR.
+// provenum-collect. Any incompatible change requires a new version and an ADR.
 const SnapshotSchemaVersion = 1
 
 // Snapshot is the complete local inventory of one host, produced by
-// `provenum collect` and delivered unchanged by every collection mode
+// provenum-collect and delivered unchanged by every collection mode
 // (SSH, upload, agent).
 //
 // Section rule: a section whose collector did not succeed is omitted, never
@@ -40,7 +40,7 @@ type Runtime struct {
 
 // Agent identifies the binary that produced the snapshot.
 type Agent struct {
-	Name      string `json:"name" desc:"Always \"provenum\"."`
+	Name      string `json:"name" desc:"The collecting binary: always \"provenum-collect\"."`
 	Version   string `json:"version"`
 	Commit    string `json:"commit"`
 	BuildDate string `json:"build_date"`

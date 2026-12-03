@@ -35,15 +35,22 @@ var dpkgFields = []string{"Package", "Status", "Architecture", "Version", "Sourc
 // ReadDpkg reads the dpkg database from a filesystem root. It returns
 // ErrNoDpkg (wrapped) when the root has no dpkg database at all.
 func ReadDpkg(fsys fs.FS, warnf func(string, ...any)) ([]model.Package, error) {
+	return readDpkg(fsys, hostLimits, nil, warnf)
+}
+
+// readDpkg reads the dpkg database within lim, charging what it reads to acct.
+func readDpkg(fsys fs.FS, lim dpkgLimits, acct *account, warnf func(string, ...any)) ([]model.Package, error) {
 	f, err := rootfs.OpenFile(fsys, dpkgStatusPath)
 	if err == nil {
 		defer func() { _ = f.Close() }()
-		return ParseDpkgStatus(newBoundedReader(f, dpkgStatusPath, maxStatusSize), false, warnf)
+		br := newBoundedReader(f, dpkgStatusPath, lim.status)
+		br.acct = acct
+		return ParseDpkgStatus(br, false, warnf)
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if pkgs, derr := readStatusD(fsys, warnf); derr == nil {
+	if pkgs, derr := readStatusD(fsys, lim, acct, warnf); derr == nil {
 		return pkgs, nil
 	} else if !errors.Is(derr, fs.ErrNotExist) {
 		return nil, derr
@@ -59,7 +66,7 @@ var ErrNoDpkg = errors.New("no dpkg database")
 
 // readStatusD parses distroless-style /var/lib/dpkg/status.d/*, where each
 // file holds one package paragraph without a Status field.
-func readStatusD(fsys fs.FS, warnf func(string, ...any)) ([]model.Package, error) {
+func readStatusD(fsys fs.FS, lim dpkgLimits, acct *account, warnf func(string, ...any)) ([]model.Package, error) {
 	dir, err := rootfs.Resolve(fsys, dpkgStatusDPath)
 	if err != nil {
 		return nil, err
@@ -69,7 +76,7 @@ func readStatusD(fsys fs.FS, warnf func(string, ...any)) ([]model.Package, error
 		return nil, fmt.Errorf("read %s: %w", dpkgStatusDPath, err)
 	}
 	var all []model.Package
-	budget := int64(maxStatusSize) // shared by all files in status.d
+	left := lim.status // shared by all files in status.d
 	for _, e := range entries {
 		if e.IsDir() || strings.Contains(e.Name(), ".") { // skip *.md5sums etc.
 			continue
@@ -78,10 +85,11 @@ func readStatusD(fsys fs.FS, warnf func(string, ...any)) ([]model.Package, error
 		if err != nil {
 			return nil, fmt.Errorf("open %s/%s: %w", dpkgStatusDPath, e.Name(), err)
 		}
-		br := newBoundedReader(f, dpkgStatusDPath, budget)
-		br.limit = maxStatusSize // report the total limit, not what was left
+		br := newBoundedReader(f, dpkgStatusDPath, left)
+		br.limit = lim.status // report the total limit, not what was left
+		br.acct = acct
 		pkgs, err := ParseDpkgStatus(br, true, warnf)
-		budget = br.left
+		left = br.left
 		_ = f.Close()
 		if err != nil {
 			return nil, fmt.Errorf("%s/%s: %w", dpkgStatusDPath, e.Name(), err)
@@ -191,49 +199,3 @@ type DpkgResult struct{ Packages []model.Package }
 
 // Apply implements Result.
 func (r *DpkgResult) Apply(s *model.Snapshot) { s.Packages = r.Packages }
-
-// maxStatusSize bounds the dpkg status data read from one root (the status
-// file, or all files in status.d together). Real status files are a few MB;
-// container roots are not trusted, so larger input is an error, never
-// silently truncated (a truncated package list would look complete).
-const maxStatusSize = 128 << 20
-
-// boundedReader fails with an error once more than limit bytes are read.
-type boundedReader struct {
-	r     io.Reader
-	what  string
-	limit int64
-	left  int64
-}
-
-func newBoundedReader(r io.Reader, what string, limit int64) *boundedReader {
-	return &boundedReader{r: r, what: what, limit: limit, left: limit}
-}
-
-func (b *boundedReader) Read(p []byte) (int, error) {
-	if b.left <= 0 {
-		var one [1]byte
-		if n, err := b.r.Read(one[:]); n > 0 {
-			return 0, fmt.Errorf("%s is larger than %d bytes", b.what, b.limit)
-		} else if err != nil {
-			return 0, err //nolint:wrapcheck // io.EOF must stay unwrapped
-		}
-		return 0, nil
-	}
-	if int64(len(p)) > b.left {
-		p = p[:b.left]
-	}
-	n, err := b.r.Read(p)
-	b.left -= int64(n)
-	return n, err //nolint:wrapcheck // io.EOF must stay unwrapped
-}
-
-// clip shortens untrusted values (e.g. package names from a container) before
-// they go into warnings.
-func clip(s string) string {
-	const maxLen = 80
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "…"
-}
