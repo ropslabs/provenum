@@ -15,6 +15,7 @@ import (
 func newCollectCmd() *cobra.Command {
 	opts := collect.DefaultOptions()
 	var pretty bool
+	budgetMiB := opts.ContainerBudget >> 20
 	cmd := &cobra.Command{
 		Use:   "collect",
 		Short: "Inventory this host and print a JSON snapshot to stdout",
@@ -32,6 +33,10 @@ func newCollectCmd() *cobra.Command {
 			if !root {
 				fmt.Fprintln(cmd.ErrOrStderr(), "warning: not running as root; collectors that need root (containerpkgs, procmaps) will report failures. Run with sudo for a complete inventory.")
 			}
+			if budgetMiB <= 0 {
+				return fmt.Errorf("--container-budget-mib must be positive, got %d", budgetMiB)
+			}
+			opts.ContainerBudget = budgetMiB << 20
 			runner, closer, err := collect.NewDefaultRunner(opts)
 			if err != nil {
 				return fmt.Errorf("set up collectors: %w", err)
@@ -62,5 +67,6 @@ func newCollectCmd() *cobra.Command {
 	f.StringVar(&opts.DockerSocket, "docker-socket", opts.DockerSocket, "Docker Engine API socket")
 	f.StringVar(&opts.PodmanSocket, "podman-socket", opts.PodmanSocket, "Podman API socket (Docker-compatible)")
 	f.DurationVar(&opts.Timeout, "timeout", opts.Timeout, "hard time limit per collector")
+	f.Int64Var(&budgetMiB, "container-budget-mib", budgetMiB, "dpkg data read from all container roots together, in MiB")
 	return cmd
 }

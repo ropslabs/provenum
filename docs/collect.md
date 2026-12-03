@@ -22,6 +22,33 @@ collectors that need root (`containerpkgs`, `procmaps`) report `failed` with the
 | `--docker-socket` | `/run/docker.sock` | Docker Engine API socket |
 | `--podman-socket` | `/run/podman/podman.sock` | Podman API socket (Docker-compatible) |
 | `--timeout` | `60s` | Hard time limit per collector |
+| `--container-budget-mib` | `128` | dpkg data read from all container roots together (see below) |
+
+## Limits for untrusted input
+
+Container filesystems are **not trusted**: anyone who can start a container controls its
+`/var/lib/dpkg`. The collector reads them streaming and within fixed bounds. Exceeding a bound is
+an error for that container (`inventory.status: failed` with the reason), never a silently
+truncated package list, which would look complete.
+
+| Bound | Host | Each container |
+|---|---|---|
+| dpkg status file (or all of `status.d/`) | 32 MiB | 8 MiB |
+| one `.list` file | 16 MiB | 16 MiB |
+| all `.list` files | 128 MiB | 32 MiB |
+
+All containers of one run share **one budget** (`--container-budget-mib`, default 128 MiB) for the
+dpkg data they read, across all 8 parallel workers. It keeps several crafted containers, each
+within its own bounds, from adding up to an out-of-memory condition. The file index keeps about
+1.8 bytes of heap per byte read, so the default bounds the heap used for container inventories to
+roughly 230 MB. A read that fails gives its share back. When the budget runs out, the affected
+containers report `failed` (or, if only the file index did not fit, their packages without a file
+index: `package_index: unavailable` in `processes[]`), and a warning names the flag to raise it.
+
+Measured real data: container images (Debian 11–13, Ubuntu 22.04–26.04, `golang`) have status
+files of 70–200 KB and `.list` files of 0.2–0.8 MB in total; containers of the same image with an
+unchanged dpkg database are read once. A typical host has under 1 MB and a few MB, a full desktop
+about 5 MB and 20 MB.
 
 ## Collectors
 

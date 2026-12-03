@@ -17,6 +17,9 @@ type Options struct {
 	DockerSocket string        // Docker Engine API socket
 	PodmanSocket string        // Podman (Docker-compatible) API socket
 	Timeout      time.Duration // hard limit per collector
+	// ContainerBudget bounds the dpkg data read from all container roots
+	// together, in bytes (DefaultContainerBudget if 0).
+	ContainerBudget int64
 }
 
 // DefaultOptions returns the options used by `provenum collect`.
@@ -27,6 +30,8 @@ func DefaultOptions() Options {
 		DockerSocket: "/run/docker.sock",
 		PodmanSocket: "/run/podman/podman.sock",
 		Timeout:      60 * time.Second,
+
+		ContainerBudget: DefaultContainerBudget,
 	}
 }
 
@@ -53,7 +58,7 @@ func NewDefaultRunner(o Options) (*Runner, io.Closer, error) {
 		SystemdCollector{Root: root, Connect: ConnectSystemd},
 		ContainersCollector{Runtime: "docker", Socket: o.DockerSocket, Root: root},
 		ContainersCollector{Runtime: "podman", Socket: o.PodmanSocket, Root: root},
-		ContainerPkgsCollector{OpenRoot: OpenProcRoot(o.ProcPath)},
+		ContainerPkgsCollector{OpenRoot: OpenProcRoot(o.ProcPath), Budget: o.ContainerBudget},
 		ProcMapsCollector{Proc: proc},
 	)
 	if err != nil {

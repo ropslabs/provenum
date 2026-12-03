@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ropslabs/provenum/internal/collect/rootfs"
 	"github.com/ropslabs/provenum/internal/model"
@@ -30,8 +31,12 @@ func OpenProcRoot(procPath string) func(pid int) (fs.FS, io.Closer, error) {
 }
 
 // ContainerPkgsCollector reads OS and packages of every running container.
+// Container roots are not trusted: each is read within containerLimits, and
+// all of them together within Budget bytes (DefaultContainerBudget if 0),
+// shared by all workers of one run.
 type ContainerPkgsCollector struct {
 	OpenRoot func(pid int) (fs.FS, io.Closer, error)
+	Budget   int64
 }
 
 // Name implements Collector.
@@ -61,7 +66,11 @@ func (c ContainerPkgsCollector) Collect(ctx context.Context, run *Run) (Result, 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, containerWorkers)
-	shared := &pkgReads{m: map[pkgReadKey]*pkgRead{}}
+	budget := c.Budget
+	if budget <= 0 {
+		budget = DefaultContainerBudget
+	}
+	shared := &pkgReads{m: map[pkgReadKey]*pkgRead{}, budget: NewBudget(budget)}
 	for _, ct := range containers {
 		wg.Go(func() {
 			sem <- struct{}{}
@@ -84,6 +93,9 @@ func (c ContainerPkgsCollector) Collect(ctx context.Context, run *Run) (Result, 
 		if inv.Status == model.StatusFailed {
 			failed++
 		}
+	}
+	if n := shared.overBudget.Load(); n > 0 {
+		run.Warnf("%d containers were not fully inventoried because the shared memory budget of %d MiB was used up; raise it with --container-budget-mib", n, budget>>20)
 	}
 	if failed > 0 {
 		run.Warnf("packages of %d of %d containers could not be read; see each container's inventory.error", failed, len(containers))
@@ -114,6 +126,9 @@ func (c ContainerPkgsCollector) inspect(ctx context.Context, ct model.Container,
 		return inv, nil
 	}
 	read := shared.get(fsys, ct.ImageID)
+	if errors.Is(read.err, ErrBudgetExhausted) || errors.Is(read.ixErr, ErrBudgetExhausted) {
+		shared.overBudget.Add(1)
+	}
 	switch {
 	case errors.Is(read.err, ErrNoDpkg):
 		inv.Status, inv.Error = model.StatusUnsupported, "Debian-based container without a dpkg database"
@@ -127,14 +142,21 @@ func (c ContainerPkgsCollector) inspect(ctx context.Context, ct model.Container,
 }
 
 // readPackages reads the dpkg database and file index of one container root.
-func readPackages(fsys fs.FS) *pkgRead {
-	pkgs, err := ReadDpkg(fsys, nil)
+// What a failed read took from the budget is given back: its data is gone.
+func readPackages(fsys fs.FS, budget *Budget) *pkgRead {
+	pkgAcct := &account{budget: budget}
+	pkgs, err := readDpkg(fsys, containerLimits, pkgAcct, nil)
 	if err != nil {
+		pkgAcct.refund()
 		return &pkgRead{err: err}
 	}
-	ix, err := BuildFileIndex(fsys, pkgs, nil)
+	ixAcct := &account{budget: budget}
+	ix, err := buildFileIndex(fsys, pkgs, containerLimits, ixAcct, nil)
 	if err != nil {
-		ix = nil // e.g. distroless without .list files: packages known, file ownership not
+		// e.g. distroless without .list files: packages known, file
+		// ownership not (procmaps reports package_index "unavailable").
+		ixAcct.refund()
+		return &pkgRead{pkgs: pkgs, ixErr: err}
 	}
 	return &pkgRead{pkgs: pkgs, ix: ix}
 }
@@ -154,15 +176,18 @@ type pkgReadKey struct {
 }
 
 type pkgRead struct {
-	once sync.Once
-	pkgs []model.Package
-	ix   *FileIndex
-	err  error
+	once  sync.Once
+	pkgs  []model.Package
+	ix    *FileIndex
+	err   error // packages could not be read
+	ixErr error // packages read, file index not
 }
 
 type pkgReads struct {
-	mu sync.Mutex
-	m  map[pkgReadKey]*pkgRead
+	mu         sync.Mutex
+	m          map[pkgReadKey]*pkgRead
+	budget     *Budget
+	overBudget atomic.Int64 // containers that failed on the budget
 }
 
 // get returns the packages of a container root, reading them at most once per
@@ -170,11 +195,11 @@ type pkgReads struct {
 // container is read on its own.
 func (r *pkgReads) get(fsys fs.FS, imageID string) *pkgRead {
 	if imageID == "" {
-		return readPackages(fsys)
+		return readPackages(fsys, r.budget)
 	}
 	fi, err := rootfs.Stat(fsys, dpkgStatusPath)
 	if err != nil {
-		return readPackages(fsys)
+		return readPackages(fsys, r.budget)
 	}
 	key := pkgReadKey{imageID: imageID, size: fi.Size(), mtimeNS: fi.ModTime().UnixNano()}
 	r.mu.Lock()
@@ -185,8 +210,8 @@ func (r *pkgReads) get(fsys fs.FS, imageID string) *pkgRead {
 	}
 	r.mu.Unlock()
 	e.once.Do(func() {
-		res := readPackages(fsys)
-		e.pkgs, e.ix, e.err = res.pkgs, res.ix, res.err
+		res := readPackages(fsys, r.budget)
+		e.pkgs, e.ix, e.err, e.ixErr = res.pkgs, res.ix, res.err, res.ixErr
 	})
 	return e
 }

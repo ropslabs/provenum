@@ -18,15 +18,6 @@ import (
 // Multi-Arch: same packages.
 const dpkgInfoPath = "/var/lib/dpkg/info"
 
-// maxListSize bounds a single .list file (the largest real ones, kernel
-// images, are a few hundred KB); maxIndexSize bounds all .list files of one
-// root together (a full desktop has about 20 MB). Container roots are not
-// trusted: exceeding either is an error, never a silently partial index.
-const (
-	maxListSize  = 64 << 20
-	maxIndexSize = 256 << 20
-)
-
 // mergedUsrDirs are top-level directories that are symlinks into /usr on
 // merged-/usr systems. dpkg may register a file under either spelling
 // (Debian 12 registers /sbin/agetty, Ubuntu 24.04 /usr/sbin/agetty), while
@@ -38,10 +29,10 @@ type FileIndex struct {
 	owners    map[string]int // canonical path -> index into refs
 	refs      []string
 	installed []bool
-	aliases   []string // "/bin/" etc. that are symlinks into /usr
-	read      int64    // bytes of .list files read so far
-	maxList   int64    // per .list file (maxListSize)
-	maxTotal  int64    // all .list files (maxIndexSize)
+	aliases   []string   // "/bin/" etc. that are symlinks into /usr
+	read      int64      // bytes of .list files read so far
+	lim       dpkgLimits // listFile and listTotal bound the .list files
+	acct      *account   // charged for every byte read; nil for the host
 }
 
 // Owner returns the "name:arch" of the package owning path p.
@@ -93,6 +84,11 @@ func (ix *FileIndex) canonical(p string) string {
 // BuildFileIndex reads all .list files under fsys. pkgs (may be nil) is used
 // to arch-qualify packages whose .list file name carries no architecture.
 func BuildFileIndex(fsys fs.FS, pkgs []model.Package, warnf func(string, ...any)) (*FileIndex, error) {
+	return buildFileIndex(fsys, pkgs, hostLimits, nil, warnf)
+}
+
+// buildFileIndex reads all .list files within lim, charging them to acct.
+func buildFileIndex(fsys fs.FS, pkgs []model.Package, lim dpkgLimits, acct *account, warnf func(string, ...any)) (*FileIndex, error) {
 	if warnf == nil {
 		warnf = func(string, ...any) {}
 	}
@@ -104,7 +100,7 @@ func BuildFileIndex(fsys fs.FS, pkgs []model.Package, warnf func(string, ...any)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", dpkgInfoPath, err)
 	}
-	ix := &FileIndex{owners: map[string]int{}, aliases: detectMergedUsr(fsys), maxList: maxListSize, maxTotal: maxIndexSize}
+	ix := &FileIndex{owners: map[string]int{}, aliases: detectMergedUsr(fsys), lim: lim, acct: acct}
 	return ix.build(fsys, dir, entries, pkgs, warnf)
 }
 
@@ -164,13 +160,17 @@ func (ix *FileIndex) addList(fsys fs.FS, name, ref string, installed bool) error
 	var size int64
 	for sc.Scan() {
 		line := sc.Text()
-		size += int64(len(line)) + 1
-		ix.read += int64(len(line)) + 1
-		if size > ix.maxList {
-			return fmt.Errorf("%s: larger than %d bytes", name, ix.maxList)
+		n := int64(len(line)) + 1
+		size += n
+		ix.read += n
+		if size > ix.lim.listFile {
+			return fmt.Errorf("%s: larger than %d bytes", name, ix.lim.listFile)
 		}
-		if ix.read > ix.maxTotal {
-			return fmt.Errorf("%s: .list files larger than %d bytes in total", dpkgInfoPath, ix.maxTotal)
+		if ix.read > ix.lim.listTotal {
+			return fmt.Errorf("%s: .list files larger than %d bytes in total", dpkgInfoPath, ix.lim.listTotal)
+		}
+		if err := ix.acct.take(n); err != nil {
+			return err
 		}
 		if !strings.HasPrefix(line, "/") || line == "/." {
 			continue

@@ -3,8 +3,10 @@ package collect
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -57,7 +59,7 @@ func TestFileIndexLimits(t *testing.T) {
 		{20, 100, "a.list: larger than 20 bytes"},
 		{100, 50, "larger than 50 bytes in total"},
 	} {
-		ix := &FileIndex{owners: map[string]int{}, maxList: tt.maxList, maxTotal: tt.maxTotal}
+		ix := &FileIndex{owners: map[string]int{}, lim: dpkgLimits{listFile: tt.maxList, listTotal: tt.maxTotal}}
 		_, err := ix.build(fsys, "var/lib/dpkg/info", entries, nil, func(string, ...any) {})
 		switch {
 		case tt.want == "" && err != nil:
@@ -127,5 +129,145 @@ func TestAptListsStoreCopiesAcrossBufferReuse(t *testing.T) {
 		if len(a.Versions) != 1 || a.Versions[0].Version != want[a.Name] || a.Arch != "amd64" {
 			t.Errorf("%s: %+v, want version %s", a.Name, a, want[a.Name])
 		}
+	}
+}
+
+func TestBudgetAccount(t *testing.T) {
+	b := NewBudget(100)
+	a, c := &account{budget: b}, &account{budget: b}
+	if err := a.take(60); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.take(50); !errors.Is(err, ErrBudgetExhausted) {
+		t.Fatalf("over budget: %v", err)
+	}
+	if b.Used() != 60 {
+		t.Fatalf("a failed take must leave nothing taken: used %d", b.Used())
+	}
+	if err := c.take(40); err != nil {
+		t.Fatal(err)
+	}
+	a.refund()
+	a.refund() // idempotent
+	if b.Used() != 40 {
+		t.Fatalf("after refund: used %d", b.Used())
+	}
+	var none *account
+	if err := none.take(1 << 40); err != nil {
+		t.Fatalf("nil account charges nothing: %v", err)
+	}
+}
+
+func TestBoundedReaderChargesBudget(t *testing.T) {
+	b := NewBudget(15)
+	br := newBoundedReader(strings.NewReader(strings.Repeat("x", 10)), "status", 100)
+	br.acct = &account{budget: b}
+	if _, err := io.ReadAll(br); err != nil {
+		t.Fatal(err)
+	}
+	br = newBoundedReader(strings.NewReader(strings.Repeat("x", 10)), "status", 100)
+	br.acct = &account{budget: b}
+	if _, err := io.ReadAll(br); !errors.Is(err, ErrBudgetExhausted) {
+		t.Fatalf("second reader must hit the shared budget: %v", err)
+	}
+}
+
+// containerRoot is a Debian container root with n packages and their .list
+// files. Its status file is a few KB, its .list files about 3 KB.
+func containerRoot(n int) fstest.MapFS {
+	var st strings.Builder
+	fsys := fstest.MapFS{"etc/os-release": {Data: []byte("ID=debian\nVERSION_ID=12\n")}}
+	for i := range n {
+		fmt.Fprintf(&st, "Package: p%d\nStatus: install ok installed\nVersion: 1.%d\nArchitecture: amd64\n\n", i, i)
+		fsys[fmt.Sprintf("var/lib/dpkg/info/p%d.list", i)] = &fstest.MapFile{Data: []byte(strings.Repeat(fmt.Sprintf("/usr/share/doc/p%d/file\n", i), 10))}
+	}
+	fsys["var/lib/dpkg/status"] = &fstest.MapFile{Data: []byte(st.String())}
+	return fsys
+}
+
+func TestReadPackagesChargesAndRefundsBudget(t *testing.T) {
+	root := containerRoot(20)
+	statusLen := int64(len(root["var/lib/dpkg/status"].Data))
+
+	b := NewBudget(1 << 20)
+	read := readPackages(root, b)
+	if read.err != nil || read.ixErr != nil || len(read.pkgs) != 20 {
+		t.Fatalf("read: %+v", read)
+	}
+	listLen := b.Used() - statusLen
+	if listLen < int64(20*10*len("/usr/share/doc/p0/file\n")) {
+		t.Fatalf("used %d: status and .list bytes must be charged", b.Used())
+	}
+
+	// Enough for the status file, not for the index: packages are kept,
+	// the index is dropped and what it took is given back.
+	b = NewBudget(statusLen + listLen/2)
+	read = readPackages(root, b)
+	if read.err != nil || len(read.pkgs) != 20 || read.ix != nil || !errors.Is(read.ixErr, ErrBudgetExhausted) {
+		t.Fatalf("index over budget: %+v", read)
+	}
+	if b.Used() != statusLen {
+		t.Fatalf("used %d, want only the status file (%d)", b.Used(), statusLen)
+	}
+
+	// Not even the status file fits: the container fails, nothing stays taken.
+	b = NewBudget(statusLen / 2)
+	read = readPackages(root, b)
+	if !errors.Is(read.err, ErrBudgetExhausted) || read.pkgs != nil {
+		t.Fatalf("status over budget: %+v", read)
+	}
+	if b.Used() != 0 {
+		t.Fatalf("used %d after a failed read", b.Used())
+	}
+}
+
+// Many containers of different images, each within its own limits, must not
+// add up beyond the budget shared by all workers.
+func TestContainerPkgsSharedBudget(t *testing.T) {
+	roots := map[int]fs.FS{}
+	var cts []model.Container
+	for i := range 40 {
+		roots[300+i] = containerRoot(20)
+		cts = append(cts, model.Container{ID: fmt.Sprintf("c%02d", i), PID: 300 + i, ImageID: fmt.Sprintf("sha256:img%d", i)})
+	}
+	open := func(pid int) (fs.FS, io.Closer, error) { return roots[pid], nopCloser{}, nil }
+	collect := func(budget int64) (*ContainerPkgsResult, []string) {
+		run := &Run{results: map[string]Result{"containers.docker": &ContainersResult{Runtime: "docker", Containers: cts}}}
+		res, err := ContainerPkgsCollector{OpenRoot: open, Budget: budget}.Collect(context.Background(), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return as[*ContainerPkgsResult](t, res), run.warnings()
+	}
+
+	r, warns := collect(0) // default budget: plenty
+	if len(r.Indexes) != 40 || len(warns) != 0 {
+		t.Fatalf("default budget: %d indexes, warnings %v", len(r.Indexes), warns)
+	}
+
+	one := NewBudget(1 << 30)
+	readPackages(roots[300], one)
+	r, warns = collect(one.Used() * 10) // about 10 of 40 fit
+	ok, full := 0, 0
+	for id, inv := range r.Inventories {
+		switch {
+		case inv.Status == model.StatusOK:
+			ok++
+			if r.Indexes[id] != nil {
+				full++
+			}
+		case inv.Status == model.StatusFailed && strings.Contains(inv.Error, ErrBudgetExhausted.Error()):
+		default:
+			t.Fatalf("%s: %+v", id, inv)
+		}
+	}
+	if full == 0 || full > 10 {
+		t.Errorf("%d containers fully read within a budget for 10", full)
+	}
+	if ok == 0 {
+		t.Error("no container read at all")
+	}
+	if len(warns) == 0 || !strings.Contains(strings.Join(warns, "\n"), "--container-budget-mib") {
+		t.Errorf("warnings: %v", warns)
 	}
 }
