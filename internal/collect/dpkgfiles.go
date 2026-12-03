@@ -19,8 +19,13 @@ import (
 const dpkgInfoPath = "/var/lib/dpkg/info"
 
 // maxListSize bounds a single .list file (the largest real ones, kernel
-// images, are a few hundred KB).
-const maxListSize = 64 << 20
+// images, are a few hundred KB); maxIndexSize bounds all .list files of one
+// root together (a full desktop has about 20 MB). Container roots are not
+// trusted: exceeding either is an error, never a silently partial index.
+const (
+	maxListSize  = 64 << 20
+	maxIndexSize = 256 << 20
+)
 
 // mergedUsrDirs are top-level directories that are symlinks into /usr on
 // merged-/usr systems. dpkg may register a file under either spelling
@@ -34,6 +39,9 @@ type FileIndex struct {
 	refs      []string
 	installed []bool
 	aliases   []string // "/bin/" etc. that are symlinks into /usr
+	read      int64    // bytes of .list files read so far
+	maxList   int64    // per .list file (maxListSize)
+	maxTotal  int64    // all .list files (maxIndexSize)
 }
 
 // Owner returns the "name:arch" of the package owning path p.
@@ -96,11 +104,15 @@ func BuildFileIndex(fsys fs.FS, pkgs []model.Package, warnf func(string, ...any)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", dpkgInfoPath, err)
 	}
+	ix := &FileIndex{owners: map[string]int{}, aliases: detectMergedUsr(fsys), maxList: maxListSize, maxTotal: maxIndexSize}
+	return ix.build(fsys, dir, entries, pkgs, warnf)
+}
+
+func (ix *FileIndex) build(fsys fs.FS, dir string, entries []fs.DirEntry, pkgs []model.Package, warnf func(string, ...any)) (*FileIndex, error) {
 	byName := map[string][]model.Package{}
 	for _, p := range pkgs {
 		byName[p.Name] = append(byName[p.Name], p)
 	}
-	ix := &FileIndex{owners: map[string]int{}, aliases: detectMergedUsr(fsys)}
 	unqualified := 0
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".list")
@@ -153,8 +165,12 @@ func (ix *FileIndex) addList(fsys fs.FS, name, ref string, installed bool) error
 	for sc.Scan() {
 		line := sc.Text()
 		size += int64(len(line)) + 1
-		if size > maxListSize {
-			return fmt.Errorf("%s: larger than %d bytes", name, maxListSize)
+		ix.read += int64(len(line)) + 1
+		if size > ix.maxList {
+			return fmt.Errorf("%s: larger than %d bytes", name, ix.maxList)
+		}
+		if ix.read > ix.maxTotal {
+			return fmt.Errorf("%s: .list files larger than %d bytes in total", dpkgInfoPath, ix.maxTotal)
 		}
 		if !strings.HasPrefix(line, "/") || line == "/." {
 			continue
