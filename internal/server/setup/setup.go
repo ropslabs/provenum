@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/auth"
@@ -30,7 +31,7 @@ const (
 	KeyAuto             MasterKeyMode = "auto"
 	KeySystemdEncrypted MasterKeyMode = "systemd-encrypted" // LoadCredentialEncrypted= (systemd ≥ 250)
 	KeySystemd          MasterKeyMode = "systemd"           // LoadCredential=, root-only file
-	KeyFile             MasterKeyMode = "file"              // <datadir>/master.key
+	KeyFile             MasterKeyMode = "file"              // Options.KeyFile, outside the data directory
 )
 
 // Paths of the systemd credential files and the unit drop-in, relative to
@@ -99,6 +100,13 @@ type Options struct {
 	AdminName     string
 	AdminPassword string // empty: generate one
 	MasterKey     MasterKeyMode
+	// KeyFile is where the "file" mode stores the master key (normally
+	// /etc/provenum/master.key); never inside DataDir.
+	KeyFile string
+	// CredentialsFile receives the admin password (if generated) and the
+	// bootstrap token, mode 0600. It must not exist yet and must not be
+	// inside DataDir, which is handed to the service user.
+	CredentialsFile string
 	// ServiceUser owns the data directory when init runs as root, so that
 	// the server can run unprivileged. Empty when not running as root.
 	ServiceUser string
@@ -118,6 +126,7 @@ type Result struct {
 	MasterKey         MasterKeyMode
 	MasterKeyLocation string
 	DropIn            string // unit drop-in written, if any ("" for file mode)
+	CredentialsFile   string // holds the password (if generated) and the token
 }
 
 var validName = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
@@ -148,6 +157,14 @@ func Init(ctx context.Context, o Options) (Result, error) {
 	mode, err := o.resolveMode()
 	if err != nil {
 		return Result{}, err
+	}
+	if mode == KeyFile {
+		if err := secrets.CheckKeyLocation(o.KeyFile, o.DataDir); err != nil {
+			return Result{}, err
+		}
+	}
+	if !filepath.IsAbs(o.CredentialsFile) || secrets.WithinDir(o.CredentialsFile, o.DataDir) {
+		return Result{}, fmt.Errorf("credentials file %q: want an absolute path outside the data directory", o.CredentialsFile)
 	}
 	if err := prepareDataDir(o.DataDir); err != nil {
 		return Result{}, err
@@ -180,14 +197,26 @@ func Init(ctx context.Context, o Options) (Result, error) {
 		return Result{}, err
 	}
 
-	// The key is stored before the database is written: a failure in
-	// between leaves a key without users, which the next init reports,
-	// instead of users whose secrets no key can open.
 	res := Result{AdminName: o.AdminName, Token: secret, TokenScopes: tok.Scopes, MasterKey: mode,
-		AuthorizedKeys: secrets.AuthorizedKeysLine(sshKey)}
+		AuthorizedKeys: secrets.AuthorizedKeysLine(sshKey), CredentialsFile: o.CredentialsFile}
 	if generated {
 		res.GeneratedPassword = password
 	}
+	// The credentials file is written first, so that the secrets cannot be
+	// lost once the database holds their hashes; it is removed again if
+	// init fails later.
+	if err := writeCredentials(o.CredentialsFile, res, now); err != nil {
+		return Result{}, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(o.CredentialsFile)
+		}
+	}()
+	// The key is stored before the database is written: a failure in
+	// between leaves a key without users, which the next init reports,
+	// instead of users whose secrets no key can open.
 	if res.MasterKeyLocation, res.DropIn, err = o.storeMasterKey(ctx, mode, masterKey, uid, gid); err != nil {
 		return Result{}, err
 	}
@@ -217,7 +246,44 @@ func Init(ctx context.Context, o Options) (Result, error) {
 			return Result{}, err
 		}
 	}
+	ok = true
 	return res, nil
+}
+
+// writeCredentials writes the secrets init shows once into a new file with
+// mode 0600. A password the admin chose is not written.
+func writeCredentials(path string, r Result, now time.Time) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Provenum initial credentials, written by `provenum init` at %s.\n", now.Format(time.RFC3339))
+	fmt.Fprintf(&b, "# Move them into a password manager, then delete this file.\n")
+	fmt.Fprintf(&b, "admin_user: %s\n", r.AdminName)
+	if r.GeneratedPassword != "" {
+		fmt.Fprintf(&b, "admin_password: %s\n", r.GeneratedPassword)
+	}
+	fmt.Fprintf(&b, "admin_token: %s\n", r.Token)
+	fmt.Fprintf(&b, "admin_token_scopes: %s\n", strings.Join(r.TokenScopes, ","))
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("credentials file %s already exists; move it away or name another with --credentials-file", path)
+	}
+	if err != nil {
+		return fmt.Errorf("credentials file: %w", err)
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return fmt.Errorf("credentials file: %w", err)
+	}
+	if _, err := f.WriteString(b.String()); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return fmt.Errorf("credentials file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("credentials file: %w", err)
+	}
+	return nil
 }
 
 // owner returns the uid/gid that should own the data directory, or -1 to
@@ -287,15 +353,25 @@ func (o Options) storeMasterKey(ctx context.Context, mode MasterKeyMode, key []b
 	sys := o.Sys
 	switch mode {
 	case KeyFile:
-		p := filepath.Join(o.DataDir, secrets.KeyFileName)
-		if err := secrets.WriteKeyFile(p, key); err != nil {
+		// As root the key is root:<service group> 0640: the server reads it
+		// through its group but cannot change it. Otherwise it is the
+		// current user's, 0600.
+		p := o.KeyFile
+		perm, dirPerm := os.FileMode(0o600), os.FileMode(0o700)
+		if uid >= 0 {
+			perm, dirPerm = 0o640, 0o755
+		}
+		if err := os.MkdirAll(filepath.Dir(p), dirPerm); err != nil {
+			return "", "", fmt.Errorf("create %s: %w (choose another place with --master-key-file)", filepath.Dir(p), err)
+		}
+		if err := secrets.WriteKeyFile(p, key, perm); err != nil {
 			if errors.Is(err, fs.ErrExist) {
 				return "", "", fmt.Errorf("%s already exists but the database is not initialised: remove it if it is left over from a failed init", p)
 			}
 			return "", "", err
 		}
 		if uid >= 0 {
-			if err := sys.Chown(p, uid, gid); err != nil {
+			if err := sys.Chown(p, 0, gid); err != nil {
 				return "", "", fmt.Errorf("chown master key: %w", err)
 			}
 		}
@@ -305,7 +381,7 @@ func (o Options) storeMasterKey(ctx context.Context, mode MasterKeyMode, key []b
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			return "", "", fmt.Errorf("create %s: %w", filepath.Dir(p), err)
 		}
-		if err := secrets.WriteKeyFile(p, key); err != nil {
+		if err := secrets.WriteKeyFile(p, key, 0o600); err != nil {
 			if errors.Is(err, fs.ErrExist) {
 				return "", "", fmt.Errorf("%s already exists: remove it if it is left over from a failed init", p)
 			}

@@ -49,42 +49,76 @@ func TestSealOpen(t *testing.T) {
 }
 
 func TestLoadMasterKey(t *testing.T) {
-	data, creds := t.TempDir(), t.TempDir()
-	if _, _, err := LoadMasterKey(data, ""); !errors.Is(err, ErrNoMasterKey) {
+	dir, creds := t.TempDir(), t.TempDir()
+	file := filepath.Join(dir, "master.key")
+	if _, _, err := LoadMasterKey(file, ""); !errors.Is(err, ErrNoMasterKey) {
 		t.Fatalf("no key: %v", err)
 	}
 
 	key := GenerateKey()
-	if err := WriteKeyFile(filepath.Join(data, KeyFileName), key); err != nil {
+	if err := WriteKeyFile(file, key, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteKeyFile(filepath.Join(data, KeyFileName), GenerateKey()); err == nil {
+	if err := WriteKeyFile(file, GenerateKey(), 0o600); err == nil {
 		t.Fatal("existing key file overwritten")
 	}
-	got, src, err := LoadMasterKey(data, creds) // empty credentials dir: falls back to the file
-	if err != nil || !bytes.Equal(got, key) || !strings.HasSuffix(src, KeyFileName) {
+	got, src, err := LoadMasterKey(file, creds) // empty credentials dir: falls back to the file
+	if err != nil || !bytes.Equal(got, key) || src != file {
 		t.Fatalf("file key: %v %q", err, src)
 	}
 
-	if err := os.Chmod(filepath.Join(data, KeyFileName), 0o640); err != nil {
+	for perm, ok := range map[os.FileMode]bool{0o600: true, 0o400: true, 0o640: true, 0o440: true, 0o660: false, 0o644: false, 0o604: false, 0o650: false} {
+		if err := os.Chmod(file, perm); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := LoadMasterKey(file, ""); (err == nil) != ok {
+			t.Errorf("mode %04o: %v", perm, err)
+		}
+	}
+	if err := os.Chmod(file, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := LoadMasterKey(data, ""); err == nil || !strings.Contains(err.Error(), "chmod 600") {
-		t.Errorf("group-readable key accepted: %v", err)
+	if err := WriteKeyFile(filepath.Join(dir, "other.key"), key, 0o644); err == nil {
+		t.Error("key written world-readable")
 	}
 
 	credKey := GenerateKey()
 	if err := os.WriteFile(filepath.Join(creds, CredentialName), credKey, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	got, src, err = LoadMasterKey(data, creds) // the systemd credential wins
+	got, src, err = LoadMasterKey(file, creds) // the systemd credential wins
 	if err != nil || !bytes.Equal(got, credKey) || !strings.Contains(src, "systemd credential") {
 		t.Fatalf("credential: %v %q", err, src)
 	}
 
 	if err := os.WriteFile(filepath.Join(creds, CredentialName), []byte("short"), 0o400); err == nil {
-		if _, _, err := LoadMasterKey(data, creds); err == nil {
+		if _, _, err := LoadMasterKey(file, creds); err == nil {
 			t.Error("short credential accepted")
+		}
+	}
+}
+
+func TestCheckKeyLocation(t *testing.T) {
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+	if err := os.MkdirAll(filepath.Join(data, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(data, "sub"), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for p, ok := range map[string]bool{
+		"/etc/provenum/master.key":                  true,
+		filepath.Join(root, "master.key"):           true,
+		filepath.Join(root, "data-keys/master.key"): true, // a sibling with a common name prefix
+		filepath.Join(data, "master.key"):           false,
+		filepath.Join(data, "sub/master.key"):       false,
+		filepath.Join(data, "../data/master.key"):   false,
+		filepath.Join(root, "link/master.key"):      false, // a symlink into the data directory
+		"master.key":                                false, // relative
+	} {
+		if err := CheckKeyLocation(p, data); (err == nil) != ok {
+			t.Errorf("%s: %v", p, err)
 		}
 	}
 }

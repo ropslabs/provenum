@@ -18,13 +18,16 @@ var cheap = auth.Argon2Params{Memory: 64, Time: 1, Threads: 1}
 
 func opts(t *testing.T, sys System) Options {
 	t.Helper()
+	base := t.TempDir()
 	return Options{
-		DataDir:   filepath.Join(t.TempDir(), "data"),
-		AdminName: "admin",
-		MasterKey: KeyAuto,
-		Argon2:    cheap,
-		Now:       func() time.Time { return time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC) },
-		Sys:       sys,
+		DataDir:         filepath.Join(base, "data"),
+		KeyFile:         filepath.Join(base, "etc", "master.key"),
+		CredentialsFile: filepath.Join(base, "init-credentials.txt"),
+		AdminName:       "admin",
+		MasterKey:       KeyAuto,
+		Argon2:          cheap,
+		Now:             func() time.Time { return time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC) },
+		Sys:             sys,
 	}
 }
 
@@ -55,15 +58,33 @@ func TestInitFileModeAsUser(t *testing.T) {
 	if m := mode(t, o.DataDir); m != 0o700 {
 		t.Errorf("data dir mode %v", m)
 	}
-	for _, f := range []string{"master.key", "provenum.db"} {
-		if m := mode(t, filepath.Join(o.DataDir, f)); m != 0o600 {
+	for _, f := range []string{o.KeyFile, filepath.Join(o.DataDir, "provenum.db"), o.CredentialsFile} {
+		if m := mode(t, f); m != 0o600 {
 			t.Errorf("%s mode %v", f, m)
+		}
+	}
+	if res.MasterKeyLocation != o.KeyFile || res.CredentialsFile != o.CredentialsFile {
+		t.Errorf("locations: %+v", res)
+	}
+	entries, _ := os.ReadDir(o.DataDir)
+	for _, e := range entries {
+		if e.Name() != "provenum.db" && !strings.HasPrefix(e.Name(), "provenum.db-") {
+			t.Errorf("unexpected file in the data directory: %s", e.Name())
+		}
+	}
+	creds, err := os.ReadFile(o.CredentialsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"admin_user: admin\n", "admin_password: " + res.GeneratedPassword + "\n", "admin_token: " + res.Token + "\n"} {
+		if !strings.Contains(string(creds), want) {
+			t.Errorf("credentials file lacks %q:\n%s", want, creds)
 		}
 	}
 
 	// Everything init stored works together.
 	ctx := context.Background()
-	key, _, err := secrets.LoadMasterKey(o.DataDir, "")
+	key, _, err := secrets.LoadMasterKey(o.KeyFile, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,22 +127,58 @@ func TestInitRefusesSecondRun(t *testing.T) {
 	if _, err := Init(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.ReadFile(filepath.Join(o.DataDir, "master.key"))
+	before, _ := os.ReadFile(o.KeyFile)
+	creds, _ := os.ReadFile(o.CredentialsFile)
 	if _, err := Init(context.Background(), o); !errors.Is(err, ErrAlreadyInitialised) {
 		t.Fatalf("second init: %v", err)
 	}
-	after, _ := os.ReadFile(filepath.Join(o.DataDir, "master.key"))
+	after, _ := os.ReadFile(o.KeyFile)
 	if string(before) != string(after) {
 		t.Fatal("second init replaced the master key")
+	}
+	if c, _ := os.ReadFile(o.CredentialsFile); string(c) != string(creds) {
+		t.Fatal("second init touched the credentials file")
+	}
+}
+
+func TestInitKeepsGivenPasswordOutOfFile(t *testing.T) {
+	o := opts(t, System{Root: t.TempDir()})
+	o.AdminPassword = "correct horse battery"
+	res, err := Init(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, _ := os.ReadFile(o.CredentialsFile)
+	if res.GeneratedPassword != "" || strings.Contains(string(creds), o.AdminPassword) || strings.Contains(string(creds), "admin_password") {
+		t.Errorf("chosen password written:\n%s", creds)
+	}
+	if !strings.Contains(string(creds), res.Token) {
+		t.Errorf("token missing:\n%s", creds)
+	}
+}
+
+func TestInitRemovesCredentialsOnFailure(t *testing.T) {
+	o := opts(t, System{Root: t.TempDir()})
+	if err := os.MkdirAll(filepath.Dir(o.KeyFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.WriteKeyFile(o.KeyFile, secrets.GenerateKey(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Init(context.Background(), o); err == nil {
+		t.Fatal("init succeeded over a leftover key")
+	}
+	if _, err := os.Stat(o.CredentialsFile); !errors.Is(err, os.ErrNotExist) {
+		t.Error("credentials of a failed init left behind")
 	}
 }
 
 func TestInitReportsLeftoverKey(t *testing.T) {
 	o := opts(t, System{Root: t.TempDir()})
-	if err := os.MkdirAll(o.DataDir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(o.KeyFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := secrets.WriteKeyFile(filepath.Join(o.DataDir, "master.key"), secrets.GenerateKey()); err != nil {
+	if err := secrets.WriteKeyFile(o.KeyFile, secrets.GenerateKey(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Init(context.Background(), o); err == nil || !strings.Contains(err.Error(), "failed init") {
@@ -134,12 +191,15 @@ func TestInitRejects(t *testing.T) {
 		edit func(*Options)
 		want string
 	}{
-		"admin name":        {func(o *Options) { o.AdminName = "Admin User" }, "admin name"},
-		"short password":    {func(o *Options) { o.AdminPassword = "short" }, "at least 12"},
-		"relative data dir": {func(o *Options) { o.DataDir = "data" }, "absolute path"},
-		"unknown key mode":  {func(o *Options) { o.MasterKey = "tpm" }, "--master-key"},
-		"systemd as user":   {func(o *Options) { o.MasterKey = KeySystemd }, "needs root"},
-		"service user":      {func(o *Options) { o.ServiceUser = "provenum" }, "needs root"},
+		"admin name":              {func(o *Options) { o.AdminName = "Admin User" }, "admin name"},
+		"short password":          {func(o *Options) { o.AdminPassword = "short" }, "at least 12"},
+		"relative data dir":       {func(o *Options) { o.DataDir = "data" }, "absolute path"},
+		"unknown key mode":        {func(o *Options) { o.MasterKey = "tpm" }, "--master-key"},
+		"systemd as user":         {func(o *Options) { o.MasterKey = KeySystemd }, "needs root"},
+		"service user":            {func(o *Options) { o.ServiceUser = "provenum" }, "needs root"},
+		"key in data dir":         {func(o *Options) { o.KeyFile = filepath.Join(o.DataDir, "master.key") }, "inside the data directory"},
+		"credentials in data dir": {func(o *Options) { o.CredentialsFile = filepath.Join(o.DataDir, "c.txt") }, "outside the data directory"},
+		"existing credentials":    {func(o *Options) { _ = os.WriteFile(o.CredentialsFile, []byte("old"), 0o600) }, "already exists"},
 		"open data dir": {func(o *Options) {
 			_ = os.MkdirAll(o.DataDir, 0o700)
 			_ = os.Chmod(o.DataDir, 0o755)
@@ -192,8 +252,8 @@ func TestInitAsRootUsesEncryptedCredential(t *testing.T) {
 	if res.MasterKey != KeySystemdEncrypted || len(f.encrypted) != 1 || f.encrypted[0] != "master.key" {
 		t.Fatalf("%+v %v", res, f.encrypted)
 	}
-	if _, err := os.Stat(filepath.Join(o.DataDir, "master.key")); !errors.Is(err, os.ErrNotExist) {
-		t.Error("plain master key written next to the database although systemd-creds is available")
+	if _, err := os.Stat(o.KeyFile); !errors.Is(err, os.ErrNotExist) {
+		t.Error("plain master key written although systemd-creds is available")
 	}
 	drop, err := os.ReadFile(filepath.Join(o.Sys.Root, DropInPath))
 	if err != nil || !strings.Contains(string(drop), "\nLoadCredentialEncrypted=master.key:/etc/credstore.encrypted/provenum-master.key\n") {
@@ -209,7 +269,7 @@ func TestInitAsRootUsesEncryptedCredential(t *testing.T) {
 		}
 	}
 	for p := range f.chowned {
-		if !strings.HasPrefix(p, o.DataDir) {
+		if !secrets.WithinDir(p, o.DataDir) {
 			t.Errorf("chowned outside the data directory: %s", p)
 		}
 	}
@@ -241,6 +301,30 @@ func TestInitAsRootWithoutSystemdCreds(t *testing.T) {
 	drop, _ := os.ReadFile(filepath.Join(o.Sys.Root, DropInPath))
 	if !strings.Contains(string(drop), "\nLoadCredential=master.key:/etc/credstore/provenum-master.key\n") {
 		t.Errorf("drop-in: %q", drop)
+	}
+}
+
+func TestInitAsRootFileMode(t *testing.T) {
+	var f fakeRoot
+	o := opts(t, f.system(t, false))
+	o.ServiceUser = "provenum"
+	o.MasterKey = KeyFile
+	res, err := Init(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.MasterKey != KeyFile || res.MasterKeyLocation != o.KeyFile || res.DropIn != "" {
+		t.Fatalf("%+v", res)
+	}
+	// root:provenum 0640: the server reads it through its group, cannot change it.
+	if m := mode(t, o.KeyFile); m != 0o640 {
+		t.Errorf("key mode %v", m)
+	}
+	if f.chowned[o.KeyFile] != [2]int{0, 997} {
+		t.Errorf("key owner %v", f.chowned[o.KeyFile])
+	}
+	if _, ok := f.chowned[o.CredentialsFile]; ok {
+		t.Error("credentials file handed to the service user")
 	}
 }
 

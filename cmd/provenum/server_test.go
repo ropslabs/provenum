@@ -29,10 +29,13 @@ func freeAddr(t *testing.T) string {
 // End to end: init a data directory, start the server, use the printed
 // token, stop the server with a cancelled context (as on SIGTERM).
 func TestInitThenServe(t *testing.T) {
-	data := filepath.Join(t.TempDir(), "data")
-	cfg := filepath.Join(t.TempDir(), "server.yaml")
+	base := t.TempDir()
+	data := filepath.Join(base, "data")
+	keyFile := filepath.Join(base, "etc", "master.key")
+	credsFile := filepath.Join(base, "init-credentials.txt")
+	cfg := filepath.Join(base, "server.yaml")
 	addr := freeAddr(t)
-	if err := os.WriteFile(cfg, []byte("listen: "+addr+"\ndata_dir: "+data+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfg, []byte("listen: "+addr+"\ndata_dir: "+data+"\nmaster_key_file: "+keyFile+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CREDENTIALS_DIRECTORY", "")
@@ -46,14 +49,26 @@ func TestInitThenServe(t *testing.T) {
 		t.Fatalf("server before init: %v", err)
 	}
 
-	out := execute(t, "init", "--config", cfg, "--master-key", "file")
-	token := regexp.MustCompile(`Admin token:\s+(prov_\S+)`).FindStringSubmatch(out)
-	if token == nil || !strings.Contains(out, "Admin password:") || !strings.Contains(out, `restrict,command="sudo /usr/bin/provenum-collect" ssh-ed25519 `) {
+	out := execute(t, "init", "--config", cfg, "--master-key", "file", "--credentials-file", credsFile)
+	creds, err := os.ReadFile(credsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := regexp.MustCompile(`admin_token: (\S+)`).FindStringSubmatch(string(creds))
+	password := regexp.MustCompile(`admin_password: (\S+)`).FindStringSubmatch(string(creds))
+	if token == nil || password == nil {
+		t.Fatalf("credentials file:\n%s", creds)
+	}
+	// Not a terminal: the output names the file but carries no secret.
+	if !strings.Contains(out, credsFile) || !strings.Contains(out, keyFile) || !strings.Contains(out, `restrict,command="sudo /usr/bin/provenum-collect" ssh-ed25519 `) {
 		t.Fatalf("init output:\n%s", out)
+	}
+	if strings.Contains(out, token[1]) || strings.Contains(out, password[1]) {
+		t.Fatalf("secret printed to a non-terminal:\n%s", out)
 	}
 
 	second := newRootCmd()
-	second.SetArgs([]string{"init", "--config", cfg})
+	second.SetArgs([]string{"init", "--config", cfg, "--credentials-file", filepath.Join(base, "other.txt")})
 	second.SetOut(io.Discard)
 	second.SetErr(io.Discard)
 	if err := second.Execute(); err == nil || !strings.Contains(err.Error(), "already initialised") {
@@ -70,10 +85,10 @@ func TestInitThenServe(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- srv.ExecuteContext(ctx) }()
 
-	base := "http://" + addr
+	url := "http://" + addr
 	var resp *http.Response
 	for range 100 {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/healthz", nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"/healthz", nil)
 		var err error
 		if resp, err = http.DefaultClient.Do(req); err == nil {
 			break
@@ -85,9 +100,9 @@ func TestInitThenServe(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/whoami", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"/api/v1/whoami", nil)
 	req.Header.Set("Authorization", "Bearer "+token[1])
-	resp, err := http.DefaultClient.Do(req)
+	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,5 +147,50 @@ func TestServerRefusesPublicPlainHTTP(t *testing.T) {
 	cmd.SetErr(io.Discard)
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "not a loopback address") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestInitRefusesKeyInDataDir(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "data")
+	cmd := newRootCmd()
+	cmd.SetArgs([]string{"init", "--config", "/dev/null", "--data-dir", data, "--master-key", "file",
+		"--master-key-file", filepath.Join(data, "master.key"), "--credentials-file", filepath.Join(t.TempDir(), "c.txt")})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "inside the data directory") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := os.Stat(data); !os.IsNotExist(err) {
+		t.Error("data directory created although the key location was refused")
+	}
+}
+
+func TestPromptPassword(t *testing.T) {
+	answers := func(a ...string) func() ([]byte, error) {
+		return func() ([]byte, error) {
+			if len(a) == 0 {
+				return nil, io.EOF
+			}
+			s := a[0]
+			a = a[1:]
+			return []byte(s), nil
+		}
+	}
+	var w bytes.Buffer
+	pw, err := promptPassword(&w, answers("correct horse battery", "correct horse battery"))
+	if err != nil || pw != "correct horse battery" {
+		t.Fatalf("%q %v", pw, err)
+	}
+	if strings.Contains(w.String(), pw) {
+		t.Error("password echoed")
+	}
+	for name, a := range map[string][]string{
+		"mismatch": {"correct horse battery", "correct horse batterz"},
+		"short":    {"short"},
+		"eof":      {},
+	} {
+		if _, err := promptPassword(io.Discard, answers(a...)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
 	}
 }

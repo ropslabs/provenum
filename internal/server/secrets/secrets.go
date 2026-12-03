@@ -3,9 +3,10 @@
 //
 // The master key is 32 random bytes. It is loaded, in this order, from
 // the systemd credential "master.key" ($CREDENTIALS_DIRECTORY, provided by
-// LoadCredentialEncrypted= or LoadCredential=), or from <datadir>/master.key
-// (mode 0600, never readable by group or others). It is never stored in the
-// database, so a copy of the database alone does not reveal the secrets.
+// LoadCredentialEncrypted= or LoadCredential=), or from a key file outside the
+// data directory (default /etc/provenum/master.key, root:provenum 0640). It is
+// never stored in the database or next to it, so a backup of the data
+// directory alone does not reveal the secrets.
 package secrets
 
 import (
@@ -16,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // KeySize is the size of the master key in bytes (AES-256).
@@ -24,9 +26,9 @@ const KeySize = 32
 // CredentialName is the systemd credential name of the master key.
 const CredentialName = "master.key"
 
-// KeyFileName is the master key file in the data directory, used where
-// systemd credentials are not available.
-const KeyFileName = "master.key"
+// DefaultKeyFile is the master key file used where systemd credentials are
+// not available. It lives outside the data directory on purpose.
+const DefaultKeyFile = "/etc/provenum/master.key"
 
 // sealVersion prefixes sealed data, so the format can change later.
 const sealVersion = 1
@@ -90,8 +92,9 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 var ErrNoMasterKey = errors.New("no master key found")
 
 // LoadMasterKey returns the master key and where it came from.
-// credentialsDir is $CREDENTIALS_DIRECTORY ("" outside systemd).
-func LoadMasterKey(dataDir, credentialsDir string) (key []byte, source string, err error) {
+// credentialsDir is $CREDENTIALS_DIRECTORY ("" outside systemd); keyFile is
+// the fallback key file.
+func LoadMasterKey(keyFile, credentialsDir string) (key []byte, source string, err error) {
 	if credentialsDir != "" {
 		p := filepath.Join(credentialsDir, CredentialName)
 		key, err := os.ReadFile(p)
@@ -105,35 +108,71 @@ func LoadMasterKey(dataDir, credentialsDir string) (key []byte, source string, e
 			return nil, "", fmt.Errorf("systemd credential %s: %w", CredentialName, err)
 		}
 	}
-	p := filepath.Join(dataDir, KeyFileName)
-	fi, err := os.Stat(p)
+	fi, err := os.Stat(keyFile)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, "", fmt.Errorf("%w: neither the systemd credential %q nor %s exists; run `provenum init` first", ErrNoMasterKey, CredentialName, p)
+		return nil, "", fmt.Errorf("%w: neither the systemd credential %q nor %s exists; run `provenum init` first", ErrNoMasterKey, CredentialName, keyFile)
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("master key: %w", err)
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, "", fmt.Errorf("master key %s is not a regular file", p)
+		return nil, "", fmt.Errorf("master key %s is not a regular file", keyFile)
 	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return nil, "", fmt.Errorf("master key %s has mode %04o; it must not be accessible by group or others (chmod 600)", p, fi.Mode().Perm())
+	// 0640 lets the service read a root-owned key through its group without
+	// being able to change it; group write and any access by others are refused.
+	if fi.Mode().Perm()&0o037 != 0 {
+		return nil, "", fmt.Errorf("master key %s has mode %04o; it must not be writable by group or accessible by others (chmod 640, owner root, group of the service user)", keyFile, fi.Mode().Perm())
 	}
-	key, err = os.ReadFile(p)
+	key, err = os.ReadFile(keyFile)
 	if err != nil {
 		return nil, "", fmt.Errorf("master key: %w", err)
 	}
 	if len(key) != KeySize {
-		return nil, "", fmt.Errorf("master key %s: %d bytes, want %d", p, len(key), KeySize)
+		return nil, "", fmt.Errorf("master key %s: %d bytes, want %d", keyFile, len(key), KeySize)
 	}
-	return key, p, nil
+	return key, keyFile, nil
 }
 
-// WriteKeyFile writes key to path with mode 0600. It never overwrites an
+// CheckKeyLocation refuses a key file inside the data directory: every backup
+// of the data directory would then hold the database and the key that opens
+// its secrets. Symbolic links are resolved where the paths exist.
+func CheckKeyLocation(keyFile, dataDir string) error {
+	if !filepath.IsAbs(keyFile) {
+		return fmt.Errorf("master key file %q must be an absolute path", keyFile)
+	}
+	inside := WithinDir
+	bad := inside(filepath.Clean(keyFile), filepath.Clean(dataDir))
+	if !bad {
+		kd, err1 := filepath.EvalSymlinks(filepath.Dir(keyFile))
+		dd, err2 := filepath.EvalSymlinks(dataDir)
+		bad = err1 == nil && err2 == nil && inside(filepath.Join(kd, filepath.Base(keyFile)), dd)
+	}
+	if bad {
+		return fmt.Errorf("master key file %s is inside the data directory %s: keep it apart, so a backup of the data does not carry the key (default %s)", keyFile, dataDir, DefaultKeyFile)
+	}
+	return nil
+}
+
+// WithinDir reports whether path p lies inside dir (lexically, both cleaned).
+func WithinDir(p, dir string) bool {
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(p))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
+// WriteKeyFile writes key to path with the given mode (0600, or 0640 when a
+// root-owned key is readable by the service's group). It never overwrites an
 // existing file: losing the old key would make every sealed secret unreadable.
-func WriteKeyFile(path string, key []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+func WriteKeyFile(path string, key []byte, perm os.FileMode) error {
+	if perm&0o037 != 0 {
+		return fmt.Errorf("master key mode %04o is too open", perm)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
+		return fmt.Errorf("write master key: %w", err)
+	}
+	// The umask may have removed bits; set exactly what was asked for.
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
 		return fmt.Errorf("write master key: %w", err)
 	}
 	if _, err := f.Write(key); err != nil {

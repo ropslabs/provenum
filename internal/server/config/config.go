@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/ropslabs/provenum/internal/server/secrets"
 )
 
 // DefaultPath is where the packaged server looks for its configuration.
@@ -23,12 +25,15 @@ const DefaultPath = "/etc/provenum/server.yaml"
 
 // Config is the server configuration (docs/server.md).
 type Config struct {
-	Listen       string `yaml:"listen"`
-	DataDir      string `yaml:"data_dir"`
-	TLSCert      string `yaml:"tls_cert"`
-	TLSKey       string `yaml:"tls_key"`
-	InsecureHTTP bool   `yaml:"insecure_http"`
-	Log          Log    `yaml:"log"`
+	Listen  string `yaml:"listen"`
+	DataDir string `yaml:"data_dir"`
+	// MasterKeyFile is the master key outside systemd credentials. It must
+	// not be inside DataDir, so that backups of the data never carry it.
+	MasterKeyFile string `yaml:"master_key_file"`
+	TLSCert       string `yaml:"tls_cert"`
+	TLSKey        string `yaml:"tls_key"`
+	InsecureHTTP  bool   `yaml:"insecure_http"`
+	Log           Log    `yaml:"log"`
 }
 
 // Log configures logging to stderr.
@@ -40,9 +45,10 @@ type Log struct {
 // Default returns the configuration used when nothing is set.
 func Default() Config {
 	return Config{
-		Listen:  "127.0.0.1:8080",
-		DataDir: "/var/lib/provenum",
-		Log:     Log{Level: "info", Format: "text"},
+		Listen:        "127.0.0.1:8080",
+		DataDir:       "/var/lib/provenum",
+		MasterKeyFile: secrets.DefaultKeyFile,
+		Log:           Log{Level: "info", Format: "text"},
 	}
 }
 
@@ -74,12 +80,13 @@ func Load(path string, required bool, env func(string) string) (Config, error) {
 
 func (c *Config) applyEnv(env func(string) string) error {
 	for name, dst := range map[string]*string{
-		"PROVENUM_LISTEN":     &c.Listen,
-		"PROVENUM_DATA_DIR":   &c.DataDir,
-		"PROVENUM_TLS_CERT":   &c.TLSCert,
-		"PROVENUM_TLS_KEY":    &c.TLSKey,
-		"PROVENUM_LOG_LEVEL":  &c.Log.Level,
-		"PROVENUM_LOG_FORMAT": &c.Log.Format,
+		"PROVENUM_LISTEN":          &c.Listen,
+		"PROVENUM_DATA_DIR":        &c.DataDir,
+		"PROVENUM_MASTER_KEY_FILE": &c.MasterKeyFile,
+		"PROVENUM_TLS_CERT":        &c.TLSCert,
+		"PROVENUM_TLS_KEY":         &c.TLSKey,
+		"PROVENUM_LOG_LEVEL":       &c.Log.Level,
+		"PROVENUM_LOG_FORMAT":      &c.Log.Format,
 	} {
 		if v := env(name); v != "" {
 			*dst = v
@@ -114,6 +121,9 @@ func (c Config) Validate() error {
 	}
 	if c.DataDir == "" || !filepath.IsAbs(c.DataDir) {
 		return fmt.Errorf("data_dir %q must be an absolute path", c.DataDir)
+	}
+	if err := secrets.CheckKeyLocation(c.MasterKeyFile, c.DataDir); err != nil {
+		return fmt.Errorf("master_key_file: %w", err)
 	}
 	if _, err := c.Log.SlogLevel(); err != nil {
 		return err

@@ -112,7 +112,7 @@ make test       # go test ./... -race
 make lint       # golangci-lint run
 make vuln       # govulncheck per binary, then ./...
 make web        # builds the frontend
-make run-server # runs a local dev server with ./dev-data (initialised on first run)
+make run-server # runs a local dev server with ./dev-data (initialised on first run; key outside the data dir)
 ```
 
 ## How to work

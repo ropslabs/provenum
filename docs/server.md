@@ -14,7 +14,7 @@ sudo systemctl start provenum
 For a development setup without root:
 
 ```sh
-make run-server          # init into ./dev-data on first run, then serve on 127.0.0.1:8080
+make run-server          # init on first run (database in ./dev-data/data, key in ./dev-data), then serve on 127.0.0.1:8080
 ```
 
 `provenum init`:
@@ -22,16 +22,24 @@ make run-server          # init into ./dev-data on first run, then serve on 127.
 1. creates the data directory with mode `0700` (it refuses an existing one that group or others
    can access) and the SQLite database (`provenum.db`, `0600`);
 2. creates the **master key** (32 random bytes, see below);
-3. creates the admin user with an argon2id password hash: from `--admin-password-file` (at least
-   12 characters) or generated (24 random characters);
+3. creates the admin user with an argon2id password hash: typed in without echo
+   (`--ask-password`), read from `--admin-password-file` (at least 12 characters each), or
+   generated (24 random characters);
 4. creates a **bootstrap API token** with the scopes `read`, `plan` and `admin`, not `approve`;
 5. creates the server's **SSH key** (Ed25519), sealed with the master key;
-6. prints the admin password (if generated), the token and the `authorized_keys` line for SSH
-   installed mode, **once**. Only hashes and sealed values are stored.
+6. writes the generated admin password and the token to a **new file with mode `0600`**
+   (`--credentials-file`, default `~/provenum-init-credentials.txt`, never inside the data
+   directory) and prints its path. A password you chose is not written. The secrets themselves
+   are printed only when standard output is a terminal, so they never end up in a pipe, a log
+   or a CI transcript. Move them into a password manager and delete the file. The database
+   stores only hashes and sealed values.
+
+It also prints the `authorized_keys` line for SSH installed mode (a public key, not a secret).
 
 All database changes happen in one transaction. `init` refuses to run on an initialised data
-directory and changes nothing then. When run as root it needs `--service-user` (normally
-`provenum`); the data directory is handed to that user, credentials stay root's.
+directory and changes nothing then; it also refuses an existing credentials file. When run as
+root it needs `--service-user` (normally `provenum`); the data directory is handed to that user,
+the master key and the credentials file stay root's.
 
 ### Master key
 
@@ -43,16 +51,42 @@ credentials). It is never stored in the database. `--master-key` chooses where i
 |---|---|---|
 | `systemd-encrypted` | `systemd-creds encrypt` → `/etc/credstore.encrypted/provenum-master.key`, drop-in `/etc/systemd/system/provenum.service.d/master-key.conf` with `LoadCredentialEncrypted=master.key:…` | root, systemd ≥ 250 (Debian 12, Ubuntu 24.04) |
 | `systemd` | `/etc/credstore/provenum-master.key` (`0600` root), drop-in with `LoadCredential=master.key:…` | root, systemd |
-| `file` | `<data dir>/master.key` (`0600`) | — |
+| `file` | `master_key_file`, default `/etc/provenum/master.key`: as root `root:<service group>` `0640`, otherwise `0600` | — |
 
 The server reads the systemd credential `master.key` from `$CREDENTIALS_DIRECTORY` first, then
-`<data dir>/master.key`, which it refuses if group or others can access it. With
-`systemd-encrypted` the key on disk is bound to the host (and the TPM, if there is one); a copy of
-the disk or a backup alone does not reveal it. With `file`, back up the key **separately** from
-the database: without it, the sealed secrets cannot be opened.
+`master_key_file`. It refuses a key file that is writable by its group or accessible by others;
+`0640` with owner root lets the server read the key through its group without being able to
+change it. **The key file must not be inside the data directory**: configuration and `init`
+refuse that, so a backup or copy of the data directory never carries the key that opens its
+secrets.
 
 If `init` fails after storing the key but before writing the database, the next `init` names the
 leftover key file; remove it and run `init` again.
+
+## Backup
+
+Back up two things, **separately**: the data directory and the master key. Kept together, a
+stolen backup reveals every sealed secret; without the key, a restored database cannot open the
+SSH key (and later the registry credentials).
+
+- **Data directory** (`/var/lib/provenum`): stop the server and copy the directory, or take a
+  consistent online copy with `sqlite3 /var/lib/provenum/provenum.db ".backup /backup/provenum.db"`.
+  Copying `provenum.db` alone while the server runs is not consistent (WAL mode).
+- **Master key**, once after `init`, to a different place than the data backups (a password
+  manager or an offline medium):
+
+  | Mode | Back up |
+  |---|---|
+  | `file` | `/etc/provenum/master.key` (`base64 /etc/provenum/master.key`) |
+  | `systemd` | `/etc/credstore/provenum-master.key` |
+  | `systemd-encrypted` | The file in `/etc/credstore.encrypted/` only opens on this host (and its TPM). For a restore elsewhere, export the plain key as root: `systemd-creds decrypt --name=master.key /etc/credstore.encrypted/provenum-master.key - \| base64` |
+
+  To restore on another host, put the key back as `/etc/provenum/master.key`
+  (`root:provenum`, `0640`), or encrypt it there again with
+  `systemd-creds encrypt --name=master.key <file> /etc/credstore.encrypted/provenum-master.key`
+  and the unit drop-in from above.
+- If `/etc` is versioned (etckeeper), exclude `/etc/provenum/master.key` and `/etc/credstore/`,
+  or the key ends up in the history of `/etc/.git`.
 
 ## Configuration
 
@@ -62,7 +96,8 @@ Unknown keys are an error. Environment variables override the file.
 | Key | Environment | Default | Meaning |
 |---|---|---|---|
 | `listen` | `PROVENUM_LISTEN` | `127.0.0.1:8080` | Address to listen on |
-| `data_dir` | `PROVENUM_DATA_DIR` | `/var/lib/provenum` | Database and (in `file` mode) master key |
+| `data_dir` | `PROVENUM_DATA_DIR` | `/var/lib/provenum` | Database |
+| `master_key_file` | `PROVENUM_MASTER_KEY_FILE` | `/etc/provenum/master.key` | Master key outside systemd credentials; never inside `data_dir` |
 | `tls_cert`, `tls_key` | `PROVENUM_TLS_CERT`, `PROVENUM_TLS_KEY` | — | Serve HTTPS (TLS 1.2 or later) |
 | `insecure_http` | `PROVENUM_INSECURE_HTTP` | `false` | Allow plain HTTP on a non-loopback address |
 | `log.level` | `PROVENUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |

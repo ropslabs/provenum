@@ -40,6 +40,9 @@ func TestFileAndEnv(t *testing.T) {
 	if c.Listen != "[::1]:9000" || c.DataDir != "/data" || c.Log.Level != "debug" || c.Log.Format != "json" {
 		t.Errorf("%+v", c)
 	}
+	if c.MasterKeyFile != "/etc/provenum/master.key" {
+		t.Errorf("master key file %s", c.MasterKeyFile)
+	}
 	if c.DatabasePath() != "/data/provenum.db" {
 		t.Errorf("db %s", c.DatabasePath())
 	}
@@ -60,6 +63,9 @@ func TestRejects(t *testing.T) {
 		"public via env":     {"", map[string]string{"PROVENUM_LISTEN": "192.0.2.10:443"}, "not a loopback address"},
 		"half tls":           {"tls_cert: /c.pem\n", nil, "set together"},
 		"relative data dir":  {"data_dir: data\n", nil, "absolute path"},
+		"key in data dir":    {"data_dir: /srv/p\nmaster_key_file: /srv/p/master.key\n", nil, "inside the data directory"},
+		"key below data dir": {"", map[string]string{"PROVENUM_DATA_DIR": "/srv/p", "PROVENUM_MASTER_KEY_FILE": "/srv/p/keys/k"}, "inside the data directory"},
+		"relative key":       {"master_key_file: master.key\n", nil, "absolute path"},
 		"bad level":          {"log:\n  level: loud\n", nil, "log.level"},
 		"bad format":         {"log:\n  format: xml\n", nil, "log.format"},
 		"bad bool":           {"", map[string]string{"PROVENUM_INSECURE_HTTP": "maybe"}, "PROVENUM_INSECURE_HTTP"},

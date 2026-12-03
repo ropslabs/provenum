@@ -50,7 +50,7 @@ func newServerCmd() *cobra.Command {
 			}
 			// The master key is needed to open the SSH key; check it now
 			// instead of at the first scan.
-			_, keySource, err := secrets.LoadMasterKey(cfg.DataDir, os.Getenv("CREDENTIALS_DIRECTORY"))
+			_, keySource, err := secrets.LoadMasterKey(cfg.MasterKeyFile, os.Getenv("CREDENTIALS_DIRECTORY"))
 			if err != nil {
 				return err
 			}
