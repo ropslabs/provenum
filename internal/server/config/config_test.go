@@ -1,0 +1,88 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func write(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "server.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestDefaultsWithoutFile(t *testing.T) {
+	c, err := Load(filepath.Join(t.TempDir(), "missing.yaml"), false, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c != Default() || c.Listen != "127.0.0.1:8080" || c.TLS() {
+		t.Errorf("%+v", c)
+	}
+	if _, err := Load(filepath.Join(t.TempDir(), "missing.yaml"), true, env(nil)); err == nil {
+		t.Error("explicit missing file accepted")
+	}
+}
+
+func TestFileAndEnv(t *testing.T) {
+	p := write(t, "listen: \"[::1]:9000\"\ndata_dir: /srv/provenum\nlog:\n  level: debug\n  format: json\n")
+	c, err := Load(p, true, env(map[string]string{"PROVENUM_DATA_DIR": "/data"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Listen != "[::1]:9000" || c.DataDir != "/data" || c.Log.Level != "debug" || c.Log.Format != "json" {
+		t.Errorf("%+v", c)
+	}
+	if c.DatabasePath() != "/data/provenum.db" {
+		t.Errorf("db %s", c.DatabasePath())
+	}
+	if _, err := Load(write(t, ""), true, env(nil)); err != nil {
+		t.Errorf("empty file: %v", err)
+	}
+}
+
+func TestRejects(t *testing.T) {
+	for name, tt := range map[string]struct {
+		file string
+		env  map[string]string
+		want string
+	}{
+		"unknown key":        {"listn: 1.2.3.4:80\n", nil, "field listn not found"},
+		"public without tls": {"listen: 0.0.0.0:8080\n", nil, "not a loopback address"},
+		"all interfaces":     {"listen: \":8080\"\n", nil, "not a loopback address"},
+		"public via env":     {"", map[string]string{"PROVENUM_LISTEN": "192.0.2.10:443"}, "not a loopback address"},
+		"half tls":           {"tls_cert: /c.pem\n", nil, "set together"},
+		"relative data dir":  {"data_dir: data\n", nil, "absolute path"},
+		"bad level":          {"log:\n  level: loud\n", nil, "log.level"},
+		"bad format":         {"log:\n  format: xml\n", nil, "log.format"},
+		"bad bool":           {"", map[string]string{"PROVENUM_INSECURE_HTTP": "maybe"}, "PROVENUM_INSECURE_HTTP"},
+		"bad listen":         {"listen: nonsense\n", nil, "listen"},
+		"bad port":           {"listen: 127.0.0.1:http\n", nil, "invalid port"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(write(t, tt.file), true, env(tt.env))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestPublicAddressAllowedWithTLSOrExplicitOptOut(t *testing.T) {
+	if _, err := Load(write(t, "listen: 0.0.0.0:8443\ntls_cert: /c.pem\ntls_key: /k.pem\n"), true, env(nil)); err != nil {
+		t.Errorf("with TLS: %v", err)
+	}
+	if _, err := Load(write(t, "listen: 0.0.0.0:8080\ninsecure_http: true\n"), true, env(nil)); err != nil {
+		t.Errorf("insecure_http: %v", err)
+	}
+	if _, err := Load(write(t, "listen: localhost:8080\n"), true, env(nil)); err != nil {
+		t.Errorf("localhost: %v", err)
+	}
+}

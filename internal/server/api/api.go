@@ -1,0 +1,207 @@
+// Package api contains the HTTP handlers for the UI, agent and MCP-facing APIs.
+//
+// Every endpoint except GET /healthz requires authentication. The check runs
+// before routing, so an unauthenticated caller cannot even tell which paths
+// exist.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/server/auth"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// touchInterval bounds how often a token's last use is written.
+const touchInterval = time.Minute
+
+// maxBody bounds JSON request bodies of the management API.
+const maxBody = 1 << 20
+
+// Options configure the handler.
+type Options struct {
+	Now func() time.Time // default time.Now
+}
+
+// Server serves the HTTP API.
+type Server struct {
+	store store.Store
+	log   *slog.Logger
+	now   func() time.Time
+	mux   *http.ServeMux
+}
+
+// New returns the API server.
+func New(st store.Store, log *slog.Logger, o Options) *Server {
+	s := &Server{store: st, log: log, now: o.Now, mux: http.NewServeMux()}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	s.mux.HandleFunc("GET /api/v1/whoami", s.whoami)
+	s.mux.Handle("GET /api/v1/tokens", s.require(auth.ScopeAdmin, s.listTokens))
+	s.mux.Handle("POST /api/v1/tokens", s.require(auth.ScopeAdmin, s.createToken))
+	s.mux.Handle("DELETE /api/v1/tokens/{id}", s.require(auth.ScopeAdmin, s.revokeToken))
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "not found")
+	})
+	return s
+}
+
+// Handler returns the root handler: logging, security headers, /healthz and
+// authentication in front of every other route.
+func (s *Server) Handler() http.Handler {
+	return s.logRequests(securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			s.healthz(w, r)
+			return
+		}
+		s.authenticate(s.mux).ServeHTTP(w, r)
+	})))
+}
+
+func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.store.Ping(ctx); err != nil {
+		s.log.Error("health check failed", "err", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type ctxKey struct{}
+
+type caller struct {
+	principal auth.Principal
+	token     store.Token
+}
+
+func callerFrom(ctx context.Context) caller {
+	c, _ := ctx.Value(ctxKey{}).(caller)
+	return c
+}
+
+// authenticate accepts "Authorization: Bearer prov_…" and rejects everything
+// else with 401 before any route is matched.
+func (s *Server) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || !auth.LooksLikeToken(secret) {
+			unauthenticated(w)
+			return
+		}
+		tok, err := s.store.TokenByHash(r.Context(), auth.HashToken(secret))
+		if errors.Is(err, store.ErrNotFound) {
+			unauthenticated(w)
+			return
+		}
+		if err != nil {
+			s.log.Error("token lookup failed", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		now := s.now()
+		p, err := auth.Validate(tok, now)
+		if err != nil {
+			unauthenticated(w)
+			return
+		}
+		if err := s.store.TouchToken(r.Context(), tok.ID, now, touchInterval); err != nil {
+			s.log.Warn("could not record token use", "token", tok.ID, "err", err)
+		}
+		if lw, ok := w.(*statusWriter); ok {
+			lw.token = tok.ID
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, caller{principal: p, token: tok})))
+	})
+}
+
+// require wraps a handler that needs scope.
+func (s *Server) require(scope auth.Scope, h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !callerFrom(r.Context()).principal.Has(scope) {
+			writeError(w, http.StatusForbidden, "this token lacks the "+string(scope)+" scope")
+			return
+		}
+		h(w, r)
+	})
+}
+
+// unauthenticated answers 401: no valid credentials.
+func unauthenticated(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="provenum"`)
+	writeError(w, http.StatusUnauthorized, "missing, invalid, expired or revoked token")
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	token  string
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (s *Server) logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(sw, r)
+		attrs := []any{"method", r.Method, "path", r.URL.Path, "status", sw.status, "duration_ms", time.Since(start).Milliseconds()}
+		if sw.token != "" {
+			attrs = append(attrs, "token", sw.token)
+		}
+		level := slog.LevelDebug
+		if sw.status >= 500 {
+			level = slog.LevelError
+		} else if sw.status == http.StatusUnauthorized || sw.status == http.StatusForbidden {
+			level = slog.LevelInfo
+		}
+		s.log.Log(r.Context(), level, "request", attrs...)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return false
+	}
+	return true
+}
