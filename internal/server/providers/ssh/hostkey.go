@@ -90,7 +90,7 @@ func (s Scanner) Scan(ctx context.Context, user, address string, port int) ([]go
 	return keys, nil
 }
 
-var errUnreachable = errors.New("unreachable")
+var errUnreachable = errors.New("cannot reach the host")
 
 func (s Scanner) offered(ctx context.Context, user, address string, port int, algos []string) (gossh.PublicKey, error) {
 	timeout := s.Timeout
@@ -133,7 +133,7 @@ func (s Scanner) dial(ctx context.Context, addr string) (net.Conn, error) {
 	}
 	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("dial: %w", err)
+		return nil, fmt.Errorf("%w", err)
 	}
 	return c, nil
 }
