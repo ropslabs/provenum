@@ -102,6 +102,8 @@ Unknown keys are an error. Environment variables override the file.
 | `insecure_http` | `PROVENUM_INSECURE_HTTP` | `false` | Allow plain HTTP on a non-loopback address |
 | `scan_interval` | `PROVENUM_SCAN_INTERVAL` | `15m` | Scan every host this often (at least `1m`; `0` only on request) |
 | `scan_workers` | `PROVENUM_SCAN_WORKERS` | `32` | Hosts collected at the same time |
+| `collectors_dir` | `PROVENUM_COLLECTORS_DIR` | `/usr/lib/provenum/collectors` | Collectors for SSH temporary mode (`provenum-collect-linux-<arch>`, `SHA256SUMS`) |
+| `ssh_temp_dir` | `PROVENUM_SSH_TEMP_DIR` | the SSH user's home | Where SSH temporary mode creates its private run directory on a host |
 | `log.level` | `PROVENUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `log.format` | `PROVENUM_LOG_FORMAT` | `text` | `text` or `json` (to stderr) |
 

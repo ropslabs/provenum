@@ -83,9 +83,10 @@ DEV_DATA := $(CURDIR)/dev-data
 
 # The database lives in dev-data/data, the master key next to it in dev-data:
 # like on a server, never inside the data directory.
-DEV_ENV := PROVENUM_DATA_DIR="$(DEV_DATA)/data" PROVENUM_MASTER_KEY_FILE="$(DEV_DATA)/master.key"
+DEV_ENV := PROVENUM_DATA_DIR="$(DEV_DATA)/data" PROVENUM_MASTER_KEY_FILE="$(DEV_DATA)/master.key" \
+	PROVENUM_COLLECTORS_DIR="$(CURDIR)/$(COLLECTORS_DIR)"
 
-run-server: build ## Run a local dev server on 127.0.0.1:8080 with ./dev-data (initialised on first run)
+run-server: build collectors ## Run a local dev server on 127.0.0.1:8080 with ./dev-data (initialised on first run)
 	@if [ ! -f "$(DEV_DATA)/data/provenum.db" ]; then \
 		$(DEV_ENV) $(BINARY) init --master-key file --config /dev/null \
 			--credentials-file "$(DEV_DATA)/init-credentials.txt"; \

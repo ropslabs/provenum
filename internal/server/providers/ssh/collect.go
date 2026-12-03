@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"strconv"
@@ -38,6 +39,11 @@ type Collector struct {
 	Timeout        time.Duration // whole run; default 5m
 	MaxOutput      int64         // snapshot size limit; default 64 MiB
 	Dial           func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Binaries and TempDir are for SSH temporary mode: the collectors to
+	// copy, and the directory on the host for the private run directory
+	// ("" = the SSH user's home).
+	Binaries *Binaries
+	TempDir  string
 }
 
 // Result is the outcome of one collection.
@@ -61,20 +67,31 @@ func (c Collector) Installed(ctx context.Context, t Target) (Result, error) {
 }
 
 func (c Collector) run(ctx context.Context, t Target, command string) (Result, error) {
-	var res Result
-	timeout, connect, limit := c.Timeout, c.ConnectTimeout, c.MaxOutput
+	return c.session(ctx, t, func(cl *gossh.Client) (Result, error) {
+		return c.exec(ctx, cl, t, command, nil)
+	})
+}
+
+func (c Collector) limits() (timeout, connect time.Duration, output int64) {
+	timeout, connect, output = c.Timeout, c.ConnectTimeout, c.MaxOutput
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
 	if connect <= 0 {
 		connect = 15 * time.Second
 	}
-	if limit <= 0 {
-		limit = 64 << 20
+	if output <= 0 {
+		output = 64 << 20
 	}
+	return timeout, connect, output
+}
+
+// session connects to t and calls fn within the run's time limit.
+func (c Collector) session(ctx context.Context, t Target, fn func(*gossh.Client) (Result, error)) (Result, error) {
+	var res Result
+	timeout, connect, _ := c.limits()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
 	client, err := c.connect(ctx, t, connect, &res.Presented)
 	if err != nil {
 		return res, err
@@ -82,22 +99,32 @@ func (c Collector) run(ctx context.Context, t Target, command string) (Result, e
 	defer func() { _ = client.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
 	defer stop()
+	r, err := fn(client)
+	if err != nil && ctx.Err() != nil {
+		return r, fmt.Errorf("%s: provenum-collect did not finish within %s", t.Name, timeout)
+	}
+	return r, err
+}
 
-	sess, err := client.NewSession()
+// exec runs command (with stdin, if not nil) and returns its snapshot.
+func (c Collector) exec(ctx context.Context, cl *gossh.Client, t Target, command string, stdin io.Reader) (Result, error) {
+	var res Result
+	_, _, limit := c.limits()
+	sess, err := cl.NewSession()
 	if err != nil {
 		return res, fmt.Errorf("%s: open session: %w", t.Name, err)
 	}
 	defer func() { _ = sess.Close() }()
 	stdout := &limitBuffer{limit: limit}
 	stderr := &limitBuffer{limit: maxStderr, truncate: true}
-	sess.Stdout, sess.Stderr = stdout, stderr
+	sess.Stdout, sess.Stderr, sess.Stdin = stdout, stderr, stdin
 	err = sess.Run(command)
 	res.Stderr = strings.TrimSpace(stderr.String())
 	switch {
 	case stdout.over:
 		return res, fmt.Errorf("%s: %w (%d MiB)", t.Name, ErrOutputTooLarge, limit>>20)
 	case ctx.Err() != nil:
-		return res, fmt.Errorf("%s: provenum-collect did not finish within %s", t.Name, timeout)
+		return res, fmt.Errorf("%s: %w", t.Name, ctx.Err())
 	case err != nil:
 		return res, runError(t.Name, err, res.Stderr)
 	}
@@ -165,7 +192,7 @@ func runError(name string, err error, stderr string) error {
 	if len(stderr) > 500 {
 		stderr = stderr[len(stderr)-500:]
 	}
-	return fmt.Errorf("%s: provenum-collect exited with status %d%s; stderr: %s", name, exit.ExitStatus(), hint, stderr)
+	return fmt.Errorf("%s: provenum-collect exited with status %d%s; stderr: %s: %w", name, exit.ExitStatus(), hint, stderr, err)
 }
 
 // checkSnapshot makes sure the output is a snapshot this server understands.

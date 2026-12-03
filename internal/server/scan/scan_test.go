@@ -54,6 +54,10 @@ func (f *fakeCollector) Installed(_ context.Context, t sshprov.Target) (sshprov.
 	return sshprov.Result{Snapshot: []byte(snap)}, nil
 }
 
+func (f *fakeCollector) Temporary(ctx context.Context, t sshprov.Target) (sshprov.Result, error) {
+	return f.Installed(ctx, t)
+}
+
 func key(t *testing.T) gossh.PublicKey {
 	t.Helper()
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)

@@ -23,6 +23,7 @@ import (
 // Collector runs provenum-collect on one host (providers/ssh.Collector).
 type Collector interface {
 	Installed(ctx context.Context, t sshprov.Target) (sshprov.Result, error)
+	Temporary(ctx context.Context, t sshprov.Target) (sshprov.Result, error)
 }
 
 // Host states in a job.
@@ -253,6 +254,8 @@ func (s *Service) collect(h store.Host) (sshprov.Result, error) {
 	switch h.Mode {
 	case store.ModeSSHInstalled:
 		return s.coll.Installed(s.ctx, t)
+	case store.ModeSSHTemporary:
+		return s.coll.Temporary(s.ctx, t)
 	default:
 		return sshprov.Result{}, fmt.Errorf("%s: collection mode %s is not supported by this server", h.Name, h.Mode)
 	}

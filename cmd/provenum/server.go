@@ -64,7 +64,13 @@ func newServerCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("server SSH key: %w", err)
 			}
-			scans := scan.New(ctx, st, sshprov.Collector{Signer: signer}, log, scan.Options{
+			coll := sshprov.Collector{Signer: signer, TempDir: cfg.SSHTempDir}
+			if coll.Binaries, err = sshprov.LoadBinaries(cfg.CollectorsDir); err != nil {
+				log.Warn("SSH temporary mode is unavailable; hosts in that mode will fail", "err", err)
+			} else {
+				log.Info("collectors for SSH temporary mode", "dir", cfg.CollectorsDir, "arches", coll.Binaries.Arches())
+			}
+			scans := scan.New(ctx, st, coll, log, scan.Options{
 				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval,
 			})
 

@@ -6,9 +6,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -179,4 +184,118 @@ func TestSSHInstalledMode(t *testing.T) {
 			}
 		}
 	})
+}
+
+// evalSetup prepares a host for SSH temporary mode (evaluation): a user
+// with passwordless sudo and a plain key; /tmp is mounted noexec.
+const evalSetup = `set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends openssh-server sudo >/dev/null
+useradd --create-home --shell /bin/bash eval
+install -d -m 700 -o eval -g eval /home/eval/.ssh
+printf '%s\n' "$KEYLINE" > /home/eval/.ssh/authorized_keys
+chown eval:eval /home/eval/.ssh/authorized_keys
+printf '%s\n' 'eval ALL=(root) NOPASSWD: ALL' > /etc/sudoers.d/eval
+chmod 440 /etc/sudoers.d/eval
+mkdir -p /run/sshd
+ssh-keygen -A
+exec /usr/sbin/sshd -D -e
+`
+
+// startTarget runs a Debian container with sshd and returns its id and port.
+func startTarget(ctx context.Context, t *testing.T, script, keyLine string, extra ...string) (string, string, int) {
+	t.Helper()
+	args := append([]string{"run", "-d", "--rm", "-p", "127.0.0.1::22", "-e", "KEYLINE=" + keyLine}, extra...)
+	out, err := exec.CommandContext(ctx, "docker", append(args, "debian:12", "sh", "-c", script)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("docker run: %v\n%s", err, out)
+	}
+	id := strings.TrimSpace(string(out))
+	t.Cleanup(func() { _ = exec.CommandContext(context.Background(), "docker", "rm", "-f", id).Run() })
+	pb, err := exec.CommandContext(ctx, "docker", "port", id, "22/tcp").Output()
+	if err != nil {
+		t.Fatalf("docker port: %v", err)
+	}
+	host, portStr, err := net.SplitHostPort(strings.TrimSpace(strings.Split(string(pb), "\n")[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, _ := strconv.Atoi(portStr)
+	return id, host, port
+}
+
+func waitForKeys(ctx context.Context, t *testing.T, id, user, host string, port int) []gossh.PublicKey {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Minute); ; {
+		keys, err := sshprov.Scanner{Timeout: 3 * time.Second}.Scan(ctx, user, host, port)
+		if err == nil {
+			return keys
+		}
+		if time.Now().After(deadline) {
+			logs, _ := exec.CommandContext(ctx, "docker", "logs", id).CombinedOutput()
+			t.Fatalf("sshd did not come up: %v\n%s", err, logs)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// TestSSHTemporaryMode copies the collector to a host whose /tmp is noexec,
+// runs it and checks that nothing of Provenum remains afterwards.
+func TestSSHTemporaryMode(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker not available")
+	}
+	bin := buildBinary(t)
+	dir := t.TempDir()
+	name := "provenum-collect-linux-" + runtime.GOARCH
+	data, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o755); err != nil { //nolint:gosec // G306: a collector binary
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(hex.EncodeToString(sum[:])+"  "+name+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bins, err := sshprov.LoadBinaries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := gossh.NewSignerFromKey(priv)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	id, host, port := startTarget(ctx, t, evalSetup, strings.TrimSpace(string(gossh.MarshalAuthorizedKey(signer.PublicKey()))),
+		"--tmpfs", "/tmp:rw,noexec,nosuid")
+	keys := waitForKeys(ctx, t, id, "eval", host, port)
+	target := sshprov.Target{Name: "eval-target", Address: host, Port: port, User: "eval", HostKey: keys[0]}
+
+	res, err := sshprov.Collector{Signer: signer, Binaries: bins}.Temporary(ctx, target)
+	if err != nil {
+		t.Fatalf("%v\nstderr: %s", err, res.Stderr)
+	}
+	var s model.Snapshot
+	if err := json.Unmarshal(res.Snapshot, &s); err != nil || !s.Agent.Root || s.Host == nil || len(s.Packages) == 0 {
+		t.Fatalf("snapshot: %v root=%v", err, s.Agent.Root)
+	}
+	ls := func(args ...string) string {
+		b, _ := exec.CommandContext(ctx, "docker", append([]string{"exec", id}, args...)...).CombinedOutput()
+		return string(b)
+	}
+	if out := ls("sh", "-c", "ls -A /home/eval /tmp; find / -xdev -name 'provenum-collect*' 2>/dev/null"); strings.Contains(out, "provenum") {
+		t.Errorf("something of Provenum remains on the host:\n%s", out)
+	}
+
+	// With /tmp as the run directory the noexec mount is detected.
+	_, err = sshprov.Collector{Signer: signer, Binaries: bins, TempDir: "/tmp"}.Temporary(ctx, target)
+	if err == nil || !strings.Contains(err.Error(), "noexec") {
+		t.Errorf("noexec /tmp: %v", err)
+	}
+	if out := ls("ls", "-A", "/tmp"); strings.TrimSpace(out) != "" {
+		t.Errorf("left in /tmp: %s", out)
+	}
 }

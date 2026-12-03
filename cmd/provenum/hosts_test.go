@@ -60,6 +60,10 @@ func (f fakeCollector) Installed(_ context.Context, tg sshprov.Target) (sshprov.
 	return sshprov.Result{Snapshot: []byte(`{"schema":1,"collected_at":"2026-12-03T10:00:00Z","collectors":[{"name":"dpkg","status":"ok"}]}`)}, nil
 }
 
+func (f fakeCollector) Temporary(ctx context.Context, tg sshprov.Target) (sshprov.Result, error) {
+	return f.Installed(ctx, tg)
+}
+
 func startAPIWith(t *testing.T, keys tableKeys, coll scan.Collector) *store.SQLite {
 	t.Helper()
 	ctx := context.Background()

@@ -38,7 +38,12 @@ type Config struct {
 	// schedule off (scans only on request).
 	ScanInterval time.Duration `yaml:"scan_interval"`
 	ScanWorkers  int           `yaml:"scan_workers"`
-	Log          Log           `yaml:"log"`
+	// CollectorsDir holds the collectors copied in SSH temporary mode.
+	CollectorsDir string `yaml:"collectors_dir"`
+	// SSHTempDir is where SSH temporary mode creates its private run
+	// directory on a host; "" is the SSH user's home (/tmp is often noexec).
+	SSHTempDir string `yaml:"ssh_temp_dir"`
+	Log        Log    `yaml:"log"`
 }
 
 // Log configures logging to stderr.
@@ -55,6 +60,7 @@ func Default() Config {
 		MasterKeyFile: secrets.DefaultKeyFile,
 		ScanInterval:  15 * time.Minute,
 		ScanWorkers:   32,
+		CollectorsDir: "/usr/lib/provenum/collectors",
 		Log:           Log{Level: "info", Format: "text"},
 	}
 }
@@ -90,6 +96,8 @@ func (c *Config) applyEnv(env func(string) string) error {
 		"PROVENUM_LISTEN":          &c.Listen,
 		"PROVENUM_DATA_DIR":        &c.DataDir,
 		"PROVENUM_MASTER_KEY_FILE": &c.MasterKeyFile,
+		"PROVENUM_COLLECTORS_DIR":  &c.CollectorsDir,
+		"PROVENUM_SSH_TEMP_DIR":    &c.SSHTempDir,
 		"PROVENUM_TLS_CERT":        &c.TLSCert,
 		"PROVENUM_TLS_KEY":         &c.TLSKey,
 		"PROVENUM_LOG_LEVEL":       &c.Log.Level,
@@ -149,6 +157,9 @@ func (c Config) Validate() error {
 	}
 	if c.ScanInterval != 0 && c.ScanInterval < time.Minute {
 		return fmt.Errorf("scan_interval %s: at least 1m, or 0 to scan only on request", c.ScanInterval)
+	}
+	if c.SSHTempDir != "" && (!filepath.IsAbs(c.SSHTempDir) || strings.ContainsAny(c.SSHTempDir, "'\n")) {
+		return fmt.Errorf("ssh_temp_dir %q must be an absolute path without quotes", c.SSHTempDir)
 	}
 	if c.ScanWorkers < 1 || c.ScanWorkers > 1024 {
 		return fmt.Errorf("scan_workers %d: want 1 to 1024", c.ScanWorkers)

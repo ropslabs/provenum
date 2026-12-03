@@ -73,6 +73,21 @@ Not supported, and reported as errors instead of guessed: dynamic inventories (e
 `ansible-inventory -i inventory.py --list -y > inventory.yml`), templated values (`{{ … }}`),
 vault-encrypted values, and groups that are used but never defined.
 
+## Collection modes
+
+| Mode | On the host | Use |
+|---|---|---|
+| `ssh-installed` (default) | Package `provenum-collect`, user `provenum` with the key line `restrict,command="sudo /usr/bin/provenum-collect"` and the sudoers rule `provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""` (the `provenum_target` role sets this up) | Production: the server key yields inventory only, no shell, no arguments |
+| `ssh-temporary` | Only an SSH user that may run commands with sudo without a password | Evaluation: nothing installed; but the server key can run anything that user can |
+
+In **SSH temporary mode** the server asks `uname -m`, picks its own collector for that
+architecture (amd64 or arm64, shipped in `collectors_dir` with `SHA256SUMS` and verified at
+start), and in one shell session: creates a private directory with `umask 077` and `mktemp -d`
+under the user's home (`ssh_temp_dir` to choose another place; `/tmp` is often mounted
+`noexec`), copies the binary, checks its SHA-256 **on the host**, runs it with `sudo -n`, and
+removes the directory on every exit, also when the connection drops. Other architectures, a
+failed checksum, a `noexec` directory and a sudo password prompt are reported with the reason.
+
 ## Scans
 
 ```sh
