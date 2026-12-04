@@ -111,13 +111,44 @@ func (s *SQLite) ListHosts(ctx context.Context) ([]Host, error) {
 // DeleteHost implements Store.
 func (s *SQLite) DeleteHost(ctx context.Context, name string, audit AuditEntry) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, "DELETE FROM hosts WHERE name = ?", name)
+		var id string
+		err := tx.QueryRowContext(ctx, "DELETE FROM hosts WHERE name = ? RETURNING id", name).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
 		if err != nil {
 			return fmt.Errorf("delete host: %w", err)
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrNotFound
+		// Its ingest tokens die with it.
+		if _, err := tx.ExecContext(ctx, "UPDATE api_tokens SET revoked_at = ? WHERE host_id = ? AND revoked_at IS NULL",
+			audit.At.Unix(), id); err != nil {
+			return fmt.Errorf("delete host: revoke its tokens: %w", err)
 		}
 		return insertAudit(ctx, tx, audit)
 	})
+}
+
+// HostByID implements Store.
+func (s *SQLite) HostByID(ctx context.Context, id string) (Host, error) {
+	return scanHost(s.r.QueryRowContext(ctx, "SELECT "+hostCols+" FROM hosts WHERE id = ?", id))
+}
+
+// ReplaceIngestToken implements Store.
+func (s *SQLite) ReplaceIngestToken(ctx context.Context, t Token, audit AuditEntry) (int, error) {
+	var revoked int64
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "UPDATE api_tokens SET revoked_at = ? WHERE host_id = ? AND kind = 'ingest' AND revoked_at IS NULL",
+			t.CreatedAt.Unix(), t.HostID)
+		if err != nil {
+			return fmt.Errorf("revoke ingest tokens: %w", err)
+		}
+		if revoked, err = res.RowsAffected(); err != nil {
+			return fmt.Errorf("revoke ingest tokens: %w", err)
+		}
+		if err := insertToken(ctx, tx, t); err != nil {
+			return err
+		}
+		return insertAudit(ctx, tx, audit)
+	})
+	return int(revoked), err
 }
