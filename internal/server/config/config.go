@@ -41,6 +41,13 @@ type Config struct {
 	// ScanHistory is how long scan runs are kept; each host's latest run
 	// (and its latest snapshot) is kept regardless.
 	ScanHistory time.Duration `yaml:"scan_history"`
+	// JournalRetention is how long inventory changes are kept.
+	JournalRetention time.Duration `yaml:"journal_retention"`
+	// StaleAfterRuns: a collector is stale after this many consecutive runs
+	// without success. AssetStaleAfter: a host is stale when not collected
+	// for this long.
+	StaleAfterRuns  int           `yaml:"stale_after_runs"`
+	AssetStaleAfter time.Duration `yaml:"asset_stale_after"`
 	// CollectorsDir holds the collectors copied in SSH temporary mode.
 	CollectorsDir string `yaml:"collectors_dir"`
 	// SSHTempDir is where SSH temporary mode creates its private run
@@ -58,14 +65,17 @@ type Log struct {
 // Default returns the configuration used when nothing is set.
 func Default() Config {
 	return Config{
-		Listen:        "127.0.0.1:8080",
-		DataDir:       "/var/lib/provenum",
-		MasterKeyFile: secrets.DefaultKeyFile,
-		ScanInterval:  15 * time.Minute,
-		ScanWorkers:   32,
-		ScanHistory:   7 * 24 * time.Hour,
-		CollectorsDir: "/usr/lib/provenum/collectors",
-		Log:           Log{Level: "info", Format: "text"},
+		Listen:           "127.0.0.1:8080",
+		DataDir:          "/var/lib/provenum",
+		MasterKeyFile:    secrets.DefaultKeyFile,
+		ScanInterval:     15 * time.Minute,
+		ScanWorkers:      32,
+		ScanHistory:      7 * 24 * time.Hour,
+		JournalRetention: 400 * 24 * time.Hour,
+		StaleAfterRuns:   3,
+		AssetStaleAfter:  24 * time.Hour,
+		CollectorsDir:    "/usr/lib/provenum/collectors",
+		Log:              Log{Level: "info", Format: "text"},
 	}
 }
 
@@ -118,12 +128,25 @@ func (c *Config) applyEnv(env func(string) string) error {
 		}
 		c.ScanInterval = d
 	}
-	if v := env("PROVENUM_SCAN_HISTORY"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return fmt.Errorf("PROVENUM_SCAN_HISTORY: %w", err)
+	for name, dst := range map[string]*time.Duration{
+		"PROVENUM_SCAN_HISTORY":      &c.ScanHistory,
+		"PROVENUM_JOURNAL_RETENTION": &c.JournalRetention,
+		"PROVENUM_ASSET_STALE_AFTER": &c.AssetStaleAfter,
+	} {
+		if v := env(name); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			*dst = d
 		}
-		c.ScanHistory = d
+	}
+	if v := env("PROVENUM_STALE_AFTER_RUNS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("PROVENUM_STALE_AFTER_RUNS: %w", err)
+		}
+		c.StaleAfterRuns = n
 	}
 	if v := env("PROVENUM_SCAN_WORKERS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -174,6 +197,15 @@ func (c Config) Validate() error {
 	}
 	if c.ScanHistory < time.Hour {
 		return fmt.Errorf("scan_history %s: at least 1h (the latest run of each host is always kept)", c.ScanHistory)
+	}
+	if c.JournalRetention < 24*time.Hour {
+		return fmt.Errorf("journal_retention %s: at least 24h", c.JournalRetention)
+	}
+	if c.StaleAfterRuns < 1 {
+		return fmt.Errorf("stale_after_runs %d: at least 1", c.StaleAfterRuns)
+	}
+	if c.AssetStaleAfter < time.Hour {
+		return fmt.Errorf("asset_stale_after %s: at least 1h", c.AssetStaleAfter)
 	}
 	if c.ScanWorkers < 1 || c.ScanWorkers > 1024 {
 		return fmt.Errorf("scan_workers %d: want 1 to 1024", c.ScanWorkers)
