@@ -71,7 +71,8 @@ func newServerCmd() *cobra.Command {
 			} else {
 				log.Info("collectors for SSH temporary mode", "dir", cfg.CollectorsDir, "arches", coll.Binaries.Arches())
 			}
-			ingester := ingest.New(st, log, ingest.Options{JournalRetention: cfg.JournalRetention})
+			ingester := ingest.New(st, log, ingest.Options{JournalRetention: cfg.JournalRetention,
+				ClockSkewTolerance: cfg.ClockSkewTolerance})
 			scans := scan.New(ctx, st, coll, log, scan.Options{
 				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval, History: cfg.ScanHistory, Ingest: ingester,
 			})
@@ -105,7 +106,7 @@ func newServerCmd() *cobra.Command {
 			err = api.Serve(ctx, log, api.New(st, log, api.Options{
 				Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans,
 				StaleAfterRuns: cfg.StaleAfterRuns, AssetStaleAfter: cfg.AssetStaleAfter,
-				Ingest: ingester, ScanHistory: cfg.ScanHistory,
+				ClockSkewTolerance: cfg.ClockSkewTolerance, Ingest: ingester, ScanHistory: cfg.ScanHistory,
 			}).Handler(), api.ServeOptions{
 				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
 			})

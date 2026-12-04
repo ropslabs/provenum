@@ -26,7 +26,7 @@ func (u *upgradingHost) Installed(_ context.Context, _ sshprov.Target) (sshprov.
 	u.runs++
 	ok := func(n string) model.CollectorRun { return model.CollectorRun{Name: n, Status: model.StatusOK} }
 	snap := model.Snapshot{
-		Schema: 1, CollectedAt: time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC).Add(time.Duration(u.runs) * 15 * time.Minute),
+		Schema: 1, CollectedAt: time.Now().UTC(), // a correct clock: the server orders by receipt anyway
 		Agent:      model.Agent{Name: "provenum-collect", Version: "0.1.0"},
 		Collectors: []model.CollectorRun{ok("osrelease"), ok("dpkg"), {Name: "containers.docker", Status: model.StatusFailed, Error: "socket not available"}},
 		Host:       &model.Host{OS: &model.OSRelease{ID: "debian", VersionID: "12", PrettyName: "Debian GNU/Linux 12 (bookworm)"}},
@@ -75,8 +75,11 @@ func TestScanJournalAndInventory(t *testing.T) {
 	if _, err := cli(t, "", "journal", "--host", "nope"); err == nil || !strings.Contains(err.Error(), "no host named") {
 		t.Errorf("unknown host: %v", err)
 	}
-	if out, err := cli(t, "", "journal", "--since", "2026-12-04T08:20:00Z", "--json"); err != nil || strings.Count(out, `"change"`) != 1 {
-		t.Errorf("since a time: %v\n%s", err, out)
+	if out, err := cli(t, "", "journal", "--since", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), "--json"); err != nil || strings.Count(out, `"change"`) != 3 {
+		t.Errorf("since an hour ago: %v\n%s", err, out)
+	}
+	if out, err := cli(t, "", "journal", "--since", time.Now().Add(time.Hour).UTC().Format(time.RFC3339)); err != nil || !strings.Contains(out, "No changes recorded.") {
+		t.Errorf("since in an hour: %v\n%s", err, out)
 	}
 	if out, _ := cli(t, "", "journal", "--name", "bash:amd64"); !strings.Contains(out, "No changes recorded.") {
 		t.Errorf("bash did not change:\n%s", out)

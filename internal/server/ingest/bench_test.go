@@ -59,25 +59,27 @@ func BenchmarkIngest(b *testing.B) {
 	b.Run("first", func(b *testing.B) {
 		raw := bigSnapshot(t0, "1")
 		for i := 0; b.Loop(); i++ {
-			if _, err := in.Ingest(ctx, newHost(i), raw); err != nil {
+			if _, err := in.Ingest(ctx, newHost(i), raw, t0); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 	id := newHost(-1)
-	if _, err := in.Ingest(ctx, id, bigSnapshot(t0, "1")); err != nil {
+	if _, err := in.Ingest(ctx, id, bigSnapshot(t0, "1"), t0); err != nil {
 		b.Fatal(err)
 	}
 	b.Run("unchanged", func(b *testing.B) {
 		for i := 0; b.Loop(); i++ {
-			if _, err := in.Ingest(ctx, id, bigSnapshot(t0.Add(time.Duration(i+1)*time.Minute), "1")); err != nil {
+			at := t0.Add(time.Duration(i+1) * time.Minute)
+			if _, err := in.Ingest(ctx, id, bigSnapshot(at, "1"), at); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 	b.Run("all-upgraded", func(b *testing.B) {
 		for i := 0; b.Loop(); i++ {
-			if _, err := in.Ingest(ctx, id, bigSnapshot(t0.Add(time.Duration(i+1)*time.Hour), fmt.Sprint(i+2))); err != nil {
+			at := t0.Add(time.Duration(i+1) * time.Hour)
+			if _, err := in.Ingest(ctx, id, bigSnapshot(at, fmt.Sprint(i+2)), at); err != nil {
 				b.Fatal(err)
 			}
 		}

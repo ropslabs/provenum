@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,13 +93,19 @@ func (e *env) snapshot(at time.Time) *model.Snapshot {
 	}
 }
 
+// ingest ingests s as received when the host collected it (a correct clock).
 func (e *env) ingest(host string, s *model.Snapshot) (Summary, error) {
+	e.t.Helper()
+	return e.ingestAt(host, s, s.CollectedAt)
+}
+
+func (e *env) ingestAt(host string, s *model.Snapshot, received time.Time) (Summary, error) {
 	e.t.Helper()
 	raw, err := json.Marshal(s)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return e.in.Ingest(context.Background(), "id-"+host, raw)
+	return e.in.Ingest(context.Background(), "id-"+host, raw, received)
 }
 
 func (e *env) mustIngest(host string, s *model.Snapshot) Summary {
@@ -457,28 +464,80 @@ func TestUnitsKernelAndOS(t *testing.T) {
 	}
 }
 
-func TestOlderAndInvalidSnapshotsAreRefused(t *testing.T) {
+// Snapshots are ordered by the server's receipt time; the host's clock is
+// only checked for plausibility, and a duplicate changes nothing.
+func TestSnapshotOrderByReceipt(t *testing.T) {
 	e := newEnv(t)
 	t0 := e.now
 	e.mustIngest("web-01", e.snapshot(t0))
-	if _, err := e.ingest("web-01", e.snapshot(t0.Add(-time.Minute))); !errors.Is(err, ErrOlderSnapshot) {
-		t.Errorf("older snapshot: %v", err)
+
+	// The same snapshot again (a resent upload): nothing is written, and the
+	// host does not count as seen again.
+	sum, err := e.ingestAt("web-01", e.snapshot(t0), t0.Add(time.Minute))
+	if err != nil || !sum.Duplicate || sum.Journal != 0 {
+		t.Errorf("duplicate: %+v %v", sum, err)
 	}
-	// The same snapshot again is harmless.
-	if sum, err := e.ingest("web-01", e.snapshot(t0)); err != nil || sum.Journal != 0 {
-		t.Errorf("same snapshot: %+v %v", sum, err)
+	if a, _ := e.st.AssetByHost(context.Background(), "id-web-01"); !a.LastSeen.Equal(t0) {
+		t.Errorf("a duplicate moved last_seen to %s", a.LastSeen)
 	}
+
+	// The host's clock jumped back an hour. Its snapshot is accepted, by
+	// receipt, with a warning; the host does not go stale.
+	t1 := t0.Add(15 * time.Minute)
+	s := e.snapshot(t1.Add(-time.Hour))
+	s.Packages = s.Packages[1:]
+	sum, err = e.ingestAt("web-01", s, t1)
+	if err != nil || sum.ClockSkew != -3600 || len(sum.Warnings) != 1 || sum.Warnings[0] != "the host's clock is 1h0m0s behind the server's" {
+		t.Fatalf("clock back: %+v %v", sum, err)
+	}
+	a, _ := e.st.AssetByHost(context.Background(), "id-web-01")
+	if !a.LastSeen.Equal(t1) || !a.CollectedAt.Equal(t1.Add(-time.Hour)) || a.ClockSkew != -time.Hour {
+		t.Errorf("asset %+v", a)
+	}
+	if c := e.coverage("web-01")["dpkg"]; !c.LastRun.Equal(t1) || !c.LastSuccess.Equal(t1) {
+		t.Errorf("coverage by receipt: %+v", c)
+	}
+	// The change is journaled at receipt, not at the host's wrong time.
+	if got := e.journal("web-01", t1); len(got) != 1 || !strings.HasPrefix(got[0], "removed package") {
+		t.Errorf("journal %v", got)
+	}
+
+	// A clock far ahead, then corrected: both accepted in receipt order.
+	t2 := t1.Add(15 * time.Minute)
+	if sum, err := e.ingestAt("web-01", e.snapshot(t2.Add(3*time.Hour)), t2); err != nil || sum.ClockSkew != 3*3600 ||
+		len(sum.Warnings) != 1 || !strings.Contains(sum.Warnings[0], "3h0m0s ahead") {
+		t.Errorf("clock ahead: %+v %v", sum, err)
+	}
+	t3 := t2.Add(15 * time.Minute)
+	if sum, err := e.ingestAt("web-01", e.snapshot(t3), t3); err != nil || sum.ClockSkew != 0 || len(sum.Warnings) != 0 {
+		t.Errorf("clock corrected: %+v %v", sum, err)
+	}
+	// Within the tolerance: no warning.
+	t4 := t3.Add(15 * time.Minute)
+	if sum, err := e.ingestAt("web-01", e.snapshot(t4.Add(-4*time.Minute)), t4); err != nil || sum.ClockSkew != -240 || len(sum.Warnings) != 0 {
+		t.Errorf("small skew: %+v %v", sum, err)
+	}
+
+	// Received before the last ingest (two ingests raced): refused.
+	if _, err := e.ingestAt("web-01", e.snapshot(t4.Add(time.Second)), t4.Add(-time.Second)); !errors.Is(err, ErrOlderSnapshot) {
+		t.Errorf("earlier receipt: %v", err)
+	}
+}
+
+func TestInvalidSnapshotsAreRefused(t *testing.T) {
+	e := newEnv(t)
+	t0 := e.now
 	for name, raw := range map[string]string{
 		"not json":      "nope",
 		"schema 2":      `{"schema":2,"collected_at":"2026-12-04T08:00:00Z","collectors":[{"name":"dpkg","status":"ok"}]}`,
 		"no collectors": `{"schema":1,"collected_at":"2026-12-04T08:00:00Z","collectors":[]}`,
 		"no time":       `{"schema":1,"collectors":[{"name":"dpkg","status":"ok"}]}`,
 	} {
-		if _, err := e.in.Ingest(context.Background(), "id-web-01", []byte(raw)); !errors.Is(err, ErrInvalidSnapshot) {
+		if _, err := e.in.Ingest(context.Background(), "id-web-01", []byte(raw), t0); !errors.Is(err, ErrInvalidSnapshot) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := e.in.Ingest(context.Background(), "id-nope", mustJSON(t, e.snapshot(t0))); !errors.Is(err, store.ErrNotFound) {
+	if _, err := e.in.Ingest(context.Background(), "id-nope", mustJSON(t, e.snapshot(t0)), t0); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown host: %v", err)
 	}
 }
@@ -515,7 +574,7 @@ func TestCollectFailedMarksEveryCollector(t *testing.T) {
 	}
 }
 
-func TestSharedMachineIDAndHostRemoval(t *testing.T) {
+func TestSharedMachineIDArchiveAndPurge(t *testing.T) {
 	e := newEnv(t)
 	e.mustIngest("web-01", e.snapshot(e.now))
 	e.mustIngest("web-02", e.snapshot(e.now)) // a clone: same machine ID
@@ -527,10 +586,23 @@ func TestSharedMachineIDAndHostRemoval(t *testing.T) {
 		t.Error("assets merged")
 	}
 
-	if err := e.st.DeleteHost(context.Background(), "web-02", store.AuditEntry{Actor: "t", Action: "host.delete"}); err != nil {
+	ctx := context.Background()
+	journal := len(e.journal("web-02", time.Time{}))
+	if _, err := e.st.PurgeHost(ctx, "web-02", purgeAudit); !errors.Is(err, store.ErrNotArchived) {
+		t.Fatalf("purge of an active host: %v", err)
+	}
+	// Archived: no data is lost, the journal stays queryable.
+	if _, err := e.st.ArchiveHost(ctx, "web-02", store.AuditEntry{At: e.now, Actor: "t", Action: "host.archive"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.AssetByHost(context.Background(), "id-web-02"); !errors.Is(err, store.ErrNotFound) {
+	if got := len(e.journal("web-02", time.Time{})); got != journal || journal == 0 || len(e.components("web-02", 0)) == 0 {
+		t.Errorf("archive lost data: journal %d -> %d", journal, got)
+	}
+	p, err := e.st.PurgeHost(ctx, "web-02", purgeAudit)
+	if err != nil || p.JournalEntries != int64(journal) || p.Components == 0 || p.Workloads != 3 {
+		t.Fatalf("purge: %+v %v", p, err)
+	}
+	if _, err := e.st.AssetByHost(ctx, "id-web-02"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("asset outlived its host: %v", err)
 	}
 	if n := len(e.components("web-02", 0)) + len(e.workloads("web-02")) + len(e.journal("web-02", time.Time{})) + len(e.coverage("web-02")); n != 0 {
@@ -539,6 +611,10 @@ func TestSharedMachineIDAndHostRemoval(t *testing.T) {
 	if len(e.components("web-01", 0)) == 0 {
 		t.Error("the other host lost its data")
 	}
+}
+
+func purgeAudit(p store.Purged) store.AuditEntry {
+	return store.AuditEntry{Actor: "t", Action: "host.purge", Target: "host:web-02", Detail: strconv.FormatInt(p.JournalEntries, 10)}
 }
 
 func TestPruneJournal(t *testing.T) {

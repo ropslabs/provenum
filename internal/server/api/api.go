@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/auth"
+	"github.com/ropslabs/provenum/internal/server/ingest"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -33,6 +34,9 @@ type Options struct {
 	// shown as stale; defaults 3 and 24h.
 	StaleAfterRuns  int
 	AssetStaleAfter time.Duration
+	// ClockSkewTolerance: a host clock further off is shown in its coverage;
+	// default ingest.DefaultClockSkewTolerance.
+	ClockSkewTolerance time.Duration
 	// Ingest takes uploaded snapshots; nil: uploads are refused.
 	Ingest Ingester
 	// ScanHistory is how long upload runs are kept, like scan_history.
@@ -50,6 +54,7 @@ type Server struct {
 
 	staleAfterRuns  int
 	assetStaleAfter time.Duration
+	clockSkew       time.Duration
 	ingest          Ingester
 	scanHistory     time.Duration
 }
@@ -57,7 +62,7 @@ type Server struct {
 // New returns the API server.
 func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux(),
-		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, ingest: o.Ingest, scanHistory: o.ScanHistory}
+		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, clockSkew: o.ClockSkewTolerance, ingest: o.Ingest, scanHistory: o.ScanHistory}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -66,6 +71,9 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	}
 	if s.assetStaleAfter <= 0 {
 		s.assetStaleAfter = 24 * time.Hour
+	}
+	if s.clockSkew <= 0 {
+		s.clockSkew = ingest.DefaultClockSkewTolerance
 	}
 	if s.scanHistory <= 0 {
 		s.scanHistory = 7 * 24 * time.Hour
@@ -78,7 +86,9 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("POST /api/v1/hosts", s.require(auth.ScopeAdmin, s.createHost))
 	s.mux.Handle("POST /api/v1/hosts/import", s.require(auth.ScopeAdmin, s.importHosts))
 	s.mux.Handle("GET /api/v1/hosts/{name}", s.require(auth.ScopeRead, s.getHost))
-	s.mux.Handle("DELETE /api/v1/hosts/{name}", s.require(auth.ScopeAdmin, s.deleteHost))
+	s.mux.Handle("POST /api/v1/hosts/{name}/archive", s.require(auth.ScopeAdmin, s.archiveHost))
+	s.mux.Handle("POST /api/v1/hosts/{name}/restore", s.require(auth.ScopeAdmin, s.restoreHost))
+	s.mux.Handle("DELETE /api/v1/hosts/{name}", s.require(auth.ScopeAdmin, s.purgeHost))
 	s.mux.Handle("POST /api/v1/hosts/{name}/keyscan", s.require(auth.ScopeAdmin, s.keyscan))
 	s.mux.Handle("POST /api/v1/hosts/{name}/host-key", s.require(auth.ScopeAdmin, s.confirmHostKey))
 	s.mux.Handle("GET /api/v1/hosts/{name}/snapshot", s.require(auth.ScopeRead, s.getSnapshot))

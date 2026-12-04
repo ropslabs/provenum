@@ -27,7 +27,14 @@ type Asset struct {
 	CollectorVersion string
 	CollectorRoot    bool
 	FirstSeen        time.Time
-	LastSeen         time.Time // collected_at of the latest ingested snapshot
+	// LastSeen is when the server received the latest ingested snapshot.
+	LastSeen time.Time
+	// CollectedAt is the latest snapshot's collected_at, by the host's
+	// clock; ClockSkew is CollectedAt - LastSeen (plausibility only).
+	CollectedAt time.Time
+	ClockSkew   time.Duration
+	// SnapshotHash is the sha256 of the raw snapshot last ingested.
+	SnapshotHash []byte
 }
 
 // Workload kinds.
@@ -106,8 +113,8 @@ const (
 type JournalEntry struct {
 	ID         int64
 	HostID     string
-	HostName   string // filled on read
-	ObservedAt time.Time
+	HostName   string    // filled on read
+	ObservedAt time.Time // when the server received the snapshot that showed the change
 	RecordedAt time.Time
 	Subject    string
 	Workload   string // container name for container packages
@@ -235,16 +242,17 @@ func (s *SQLite) Ingest(ctx context.Context, hostID string, fn func(Inventory) (
 
 func applyInventory(ctx context.Context, tx *sql.Tx, hostID string, ch *InventoryChanges) error {
 	a := ch.Asset
-	_, err := tx.ExecContext(ctx, `INSERT INTO assets (`+assetCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO assets (`+assetCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (host_id) DO UPDATE SET hostname = excluded.hostname, machine_id = excluded.machine_id,
 		boot_id = excluded.boot_id, arch = excluded.arch, os_id = excluded.os_id, os_version_id = excluded.os_version_id,
 		os_codename = excluded.os_codename, os_pretty_name = excluded.os_pretty_name, kernel_running = excluded.kernel_running,
 		kernel_newest = excluded.kernel_newest, running_is_newest = excluded.running_is_newest,
 		reboot_required = excluded.reboot_required, collector_version = excluded.collector_version,
-		collector_root = excluded.collector_root, last_seen = excluded.last_seen`,
+		collector_root = excluded.collector_root, last_seen = excluded.last_seen, collected_at = excluded.collected_at,
+		clock_skew = excluded.clock_skew, snapshot_hash = excluded.snapshot_hash`,
 		hostID, a.Hostname, a.MachineID, a.BootID, a.Arch, a.OSID, a.OSVersionID, a.OSCodename, a.OSPrettyName,
 		a.KernelRunning, a.KernelNewest, nullBool(a.RunningIsNewest), a.RebootRequired, a.CollectorVersion,
-		a.CollectorRoot, a.FirstSeen.Unix(), a.LastSeen.Unix())
+		a.CollectorRoot, a.FirstSeen.Unix(), a.LastSeen.Unix(), a.CollectedAt.Unix(), int64(a.ClockSkew/time.Second), a.SnapshotHash)
 	if err != nil {
 		return fmt.Errorf("ingest asset: %w", err)
 	}
@@ -380,15 +388,16 @@ func (s *SQLite) RecordCollectFailure(ctx context.Context, hostID string, at tim
 }
 
 const assetCols = `host_id, hostname, machine_id, boot_id, arch, os_id, os_version_id, os_codename, os_pretty_name,
-	kernel_running, kernel_newest, running_is_newest, reboot_required, collector_version, collector_root, first_seen, last_seen`
+	kernel_running, kernel_newest, running_is_newest, reboot_required, collector_version, collector_root, first_seen, last_seen,
+	collected_at, clock_skew, snapshot_hash`
 
 func scanAsset(row scanner) (Asset, error) {
 	var a Asset
 	var newest sql.NullBool
-	var first, last int64
+	var first, last, collected, skew int64
 	err := row.Scan(&a.HostID, &a.Hostname, &a.MachineID, &a.BootID, &a.Arch, &a.OSID, &a.OSVersionID, &a.OSCodename,
 		&a.OSPrettyName, &a.KernelRunning, &a.KernelNewest, &newest, &a.RebootRequired, &a.CollectorVersion,
-		&a.CollectorRoot, &first, &last)
+		&a.CollectorRoot, &first, &last, &collected, &skew, &a.SnapshotHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Asset{}, ErrNotFound
 	}
@@ -399,6 +408,7 @@ func scanAsset(row scanner) (Asset, error) {
 		a.RunningIsNewest = &newest.Bool
 	}
 	a.FirstSeen, a.LastSeen = time.Unix(first, 0).UTC(), time.Unix(last, 0).UTC()
+	a.CollectedAt, a.ClockSkew = time.Unix(collected, 0).UTC(), time.Duration(skew)*time.Second
 	return a, nil
 }
 

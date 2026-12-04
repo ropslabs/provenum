@@ -159,11 +159,37 @@ func TestHostsAddListRemove(t *testing.T) {
 	if strings.Contains(out, "web-02") {
 		t.Error("host with a wrong fingerprint was stored")
 	}
-	if out, err := cli(t, "", "hosts", "remove", "gone-01"); err != nil || !strings.Contains(out, "Removed gone-01") {
+	// remove archives: out of the list, kept until purged.
+	if out, err := cli(t, "", "hosts", "remove", "gone-01"); err != nil || !strings.Contains(out, "Archived gone-01") {
 		t.Fatalf("remove: %v %s", err, out)
 	}
-	if _, err := cli(t, "", "hosts", "remove", "gone-01"); err == nil || !strings.Contains(err.Error(), "no host named") {
+	if _, err := cli(t, "", "hosts", "remove", "gone-01"); err == nil || !strings.Contains(err.Error(), "already archived") {
 		t.Errorf("remove twice: %v", err)
+	}
+	if out, _ := cli(t, "", "hosts", "list"); strings.Contains(out, "gone-01") {
+		t.Errorf("archived host listed:\n%s", out)
+	}
+	if out, _ := cli(t, "", "hosts", "list", "--archived"); !strings.Contains(out, "gone-01") {
+		t.Errorf("archived list:\n%s", out)
+	}
+	if out, err := cli(t, "", "hosts", "restore", "gone-01"); err != nil || !strings.Contains(out, "Restored gone-01") {
+		t.Errorf("restore: %v %s", err, out)
+	}
+	if _, err := cli(t, "", "hosts", "purge", "gone-01", "--yes"); err == nil || !strings.Contains(err.Error(), "archive it first") {
+		t.Errorf("purge of an active host: %v", err)
+	}
+	if _, err := cli(t, "", "hosts", "remove", "gone-01"); err != nil {
+		t.Fatal(err)
+	}
+	// Not on a terminal: --yes is required.
+	if _, err := cli(t, "", "hosts", "purge", "gone-01"); err == nil || !strings.Contains(err.Error(), "--yes") {
+		t.Errorf("purge without --yes: %v", err)
+	}
+	if out, err := cli(t, "", "hosts", "purge", "gone-01", "--yes"); err != nil || !strings.Contains(out, "Purged gone-01: 0 journal entries") {
+		t.Errorf("purge: %v %s", err, out)
+	}
+	if out, _ := cli(t, "", "hosts", "list", "--archived"); !strings.Contains(out, "No archived hosts.") {
+		t.Errorf("purged host still archived:\n%s", out)
 	}
 }
 

@@ -109,6 +109,7 @@ Unknown keys are an error. Environment variables override the file.
 | `journal_retention` | `PROVENUM_JOURNAL_RETENTION` | `9600h` (400 days) | Keep inventory changes this long (at least `24h`) |
 | `stale_after_runs` | `PROVENUM_STALE_AFTER_RUNS` | `3` | A collector is shown as stale after this many failed runs in a row |
 | `asset_stale_after` | `PROVENUM_ASSET_STALE_AFTER` | `24h` | A host is shown as stale when it has not been collected for this long (at least `1h`) |
+| `clock_skew_tolerance` | `PROVENUM_CLOCK_SKEW_TOLERANCE` | `5m` | A host whose clock is further off the server's is shown with `clock_skew` in its coverage and logged (at least `10s`). Snapshots are ordered by the server's receipt time either way |
 | `collectors_dir` | `PROVENUM_COLLECTORS_DIR` | `/usr/lib/provenum/collectors` | Collectors for SSH temporary mode (`provenum-collect-linux-<arch>`, `SHA256SUMS`) |
 | `ssh_temp_dir` | `PROVENUM_SSH_TEMP_DIR` | the SSH user's home | Where SSH temporary mode creates its private run directory on a host |
 | `log.level` | `PROVENUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |

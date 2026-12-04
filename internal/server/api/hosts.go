@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,6 +52,9 @@ type HostInfo struct {
 	Coverage        []CoverageInfo   `json:"coverage,omitempty"` // single host only
 	CreatedAt       time.Time        `json:"created_at"`
 	UpdatedAt       time.Time        `json:"updated_at"`
+	// ArchivedAt is set for an archived host: not collected, no uploads,
+	// inventory and journal kept until it is purged.
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
 }
 
 func keyInfo(s string) (HostKeyInfo, bool) {
@@ -68,6 +73,10 @@ func hostInfo(h store.Host) HostInfo {
 	}
 	if out.Labels == nil {
 		out.Labels = []string{}
+	}
+	if h.Archived() {
+		t := h.ArchivedAt
+		out.ArchivedAt = &t
 	}
 	if k, ok := keyInfo(h.HostKey); ok {
 		out.HostKey = &k
@@ -176,8 +185,14 @@ func (s *Server) audit(r *http.Request, action, target string, detail map[string
 	return store.AuditEntry{At: s.now().UTC(), Actor: callerFrom(r.Context()).principal.Actor(), Action: action, Target: target, Detail: string(b)}
 }
 
+// listHosts lists the active hosts, or with ?archived=true the archived ones.
 func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
-	hosts, err := s.store.ListHosts(r.Context())
+	archived, err := strconv.ParseBool(cmp.Or(r.URL.Query().Get("archived"), "false"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "archived: want true or false")
+		return
+	}
+	all, err := s.store.ListHosts(r.Context())
 	if err != nil {
 		s.internalError(w, "list hosts failed", err)
 		return
@@ -202,16 +217,20 @@ func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "machine ids failed", err)
 		return
 	}
-	out := make([]HostInfo, 0, len(hosts))
-	for _, h := range hosts {
+	out := make([]HostInfo, 0, len(all))
+	for _, h := range all {
+		if h.Archived() != archived {
+			continue
+		}
 		hi := hostInfo(h)
 		if run, ok := last[h.ID]; ok {
 			hi.LastScan = lastScan(run)
 		}
-		if a, ok := assets[h.ID]; ok {
-			hi.Asset = s.assetInfo(a, hostNames(hosts, shared[h.ID]))
+		a, hasAsset := assets[h.ID]
+		if hasAsset {
+			hi.Asset = s.assetInfo(a, hostNames(all, shared[h.ID]))
 		}
-		hi.CoverageSummary = s.coverageSummary(coverage[h.ID])
+		hi.CoverageSummary = s.coverageSummary(coverage[h.ID], a)
 		out = append(out, hi)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hosts": out})
@@ -287,8 +306,12 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err := s.store.HostByName(r.Context(), req.Name); err == nil {
-		writeError(w, http.StatusConflict, "a host named "+req.Name+" already exists")
+	if h, err := s.store.HostByName(r.Context(), req.Name); err == nil {
+		msg := "a host named " + req.Name + " already exists"
+		if h.Archived() {
+			msg += " (archived): restore it with `provenum hosts restore " + h.Name + "`, or purge it first"
+		}
+		writeError(w, http.StatusConflict, msg)
 		return
 	} else if !errors.Is(err, store.ErrNotFound) {
 		s.internalError(w, "host lookup failed", err)
@@ -342,6 +365,9 @@ func (s *Server) keyscan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, h.Name+" is an upload host; the server never connects to it")
 		return
 	}
+	if !s.activeHost(w, h) {
+		return
+	}
 	_ = s.scanKeys(r.Context(), &h) // the outcome is in h.KeyError
 	h.UpdatedAt = s.now().UTC().Truncate(time.Second)
 	if err := s.store.UpdateHost(r.Context(), h, nil); err != nil {
@@ -374,6 +400,9 @@ func (s *Server) confirmHostKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, h.Name+" is an upload host; it has no SSH host key")
 		return
 	}
+	if !s.activeHost(w, h) {
+		return
+	}
 	key, found := matchFingerprint(h.OfferedKeys, req.Fingerprint)
 	if !found {
 		if err := s.scanKeys(r.Context(), &h); err != nil {
@@ -399,18 +428,80 @@ func (s *Server) confirmHostKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, hostInfo(h))
 }
 
-func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
+// activeHost writes 409 and returns false for an archived host: the server
+// never contacts one.
+func (s *Server) activeHost(w http.ResponseWriter, h store.Host) bool {
+	if h.Archived() {
+		writeError(w, http.StatusConflict, h.Name+" is archived and is not contacted; restore it with `provenum hosts restore "+h.Name+"`")
+		return false
+	}
+	return true
+}
+
+// archiveHost stops collecting a host and revokes its tokens; its
+// inventory and journal stay (purgeHost removes them).
+func (s *Server) archiveHost(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	err := s.store.DeleteHost(r.Context(), name, s.audit(r, "host.delete", "host:"+name, nil))
-	if errors.Is(err, store.ErrNotFound) {
+	h, err := s.store.ArchiveHost(r.Context(), name, s.audit(r, "host.archive", "host:"+name, nil))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "no host named "+name)
-		return
+	case errors.Is(err, store.ErrArchived):
+		writeError(w, http.StatusConflict, name+" is already archived")
+	case err != nil:
+		s.internalError(w, "archive host failed", err)
+	default:
+		s.log.Info("host archived", "host", name, "by", callerFrom(r.Context()).principal.Actor())
+		writeJSON(w, http.StatusOK, hostInfo(h))
 	}
-	if err != nil {
-		s.internalError(w, "delete host failed", err)
-		return
+}
+
+// restoreHost makes an archived host active again.
+func (s *Server) restoreHost(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	h, err := s.store.RestoreHost(r.Context(), name, s.audit(r, "host.restore", "host:"+name, nil))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "no host named "+name)
+	case errors.Is(err, store.ErrNotArchived):
+		writeError(w, http.StatusConflict, name+" is not archived")
+	case err != nil:
+		s.internalError(w, "restore host failed", err)
+	default:
+		s.log.Info("host restored", "host", name, "by", callerFrom(r.Context()).principal.Actor())
+		writeJSON(w, http.StatusOK, hostInfo(h))
 	}
-	w.WriteHeader(http.StatusNoContent)
+}
+
+// PurgeResult says what purging a host removed.
+type PurgeResult struct {
+	Host           string `json:"host"`
+	JournalEntries int64  `json:"journal_entries"`
+	Workloads      int64  `json:"workloads"`
+	Packages       int64  `json:"packages"`
+	ScanRuns       int64  `json:"scan_runs"`
+}
+
+// purgeHost removes an archived host for good, with its inventory, journal
+// and snapshot. The audit log keeps the record of it.
+func (s *Server) purgeHost(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	p, err := s.store.PurgeHost(r.Context(), name, func(p store.Purged) store.AuditEntry {
+		return s.audit(r, "host.purge", "host:"+name, map[string]any{"host_id": p.HostID, "journal_entries": p.JournalEntries,
+			"workloads": p.Workloads, "packages": p.Components, "scan_runs": p.ScanRuns})
+	})
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "no host named "+name)
+	case errors.Is(err, store.ErrNotArchived):
+		writeError(w, http.StatusConflict, name+" is active; archive it first with `provenum hosts remove "+name+"`")
+	case err != nil:
+		s.internalError(w, "purge host failed", err)
+	default:
+		s.log.Warn("host purged", "host", name, "journal_entries", p.JournalEntries, "by", callerFrom(r.Context()).principal.Actor())
+		writeJSON(w, http.StatusOK, PurgeResult{Host: name, JournalEntries: p.JournalEntries, Workloads: p.Workloads,
+			Packages: p.Components, ScanRuns: p.ScanRuns})
+	}
 }
 
 // maxImport bounds the hosts of one import request.
@@ -418,7 +509,7 @@ const maxImport = 10000
 
 // ImportResult is one host of an import answer.
 type ImportResult struct {
-	Result string   `json:"result"` // created, updated, unchanged
+	Result string   `json:"result"` // created, updated, unchanged, archived (left as it is)
 	Host   HostInfo `json:"host"`
 }
 
@@ -466,8 +557,8 @@ func (s *Server) importHosts(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, "host lookup failed", err)
 			return
 		}
-		if (h.Mode == store.ModeUpload) != (store.HostMode(hr.Mode) == store.ModeUpload) {
-			writeError(w, http.StatusConflict, fmt.Sprintf("host %s: cannot change mode from %s to %s; remove the host and add it again", h.Name, h.Mode, hr.Mode))
+		if !h.Archived() && (h.Mode == store.ModeUpload) != (store.HostMode(hr.Mode) == store.ModeUpload) {
+			writeError(w, http.StatusConflict, fmt.Sprintf("host %s: cannot change mode from %s to %s; remove and purge the host, then add it again", h.Name, h.Mode, hr.Mode))
 			return
 		}
 	}
@@ -490,6 +581,10 @@ func (s *Server) importHosts(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			s.internalError(w, "host lookup failed", err)
 			return
+		case h.Archived():
+			// An import never brings an archived host back; that is a
+			// decision of its own (hosts restore).
+			out = append(out, ImportResult{Result: "archived", Host: hostInfo(h)})
 		case h.Address == hr.Address && h.Port == hr.Port && h.User == hr.User && string(h.Mode) == hr.Mode && slices.Equal(h.Labels, hr.Labels):
 			out = append(out, ImportResult{Result: "unchanged", Host: hostInfo(h)})
 		default:

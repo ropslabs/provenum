@@ -124,8 +124,7 @@ func TestRunAgainstServer(t *testing.T) {
 	// A second run reuses the hosts (new tokens) and sends newer snapshots.
 	o.cleanup = true
 	out.Reset()
-	time.Sleep(1100 * time.Millisecond) // collected_at has second resolution
-	if err := run(ctx, o, &out); err != nil || !strings.Contains(out.String(), "removed 12 simulated hosts") {
+	if err := run(ctx, o, &out); err != nil || !strings.Contains(out.String(), "purged 12 simulated hosts") {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	if hosts, _ := st.ListHosts(ctx); len(hosts) != 0 {

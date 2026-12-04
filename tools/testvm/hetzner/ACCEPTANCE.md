@@ -101,6 +101,16 @@ On one target: a user `eval` with passwordless sudo, the server key as a plain k
 - [ ] Start Docker again: coverage is `ok`, and no removals or re-additions are journaled for the
       containers that kept running.
 
+## 5b. Host clock, archive and purge (ADR 0007, amended)
+
+- [ ] On one target: `sudo timedatectl set-ntp false && sudo date -s '-2 hours'`, then `provenum scan`.
+      The scan is `ok`, `hosts list` shows `clock 2h behind` in COVERAGE, the host is not stale, and the
+      server logs a warning. Afterwards: `sudo timedatectl set-ntp true`; the next scan shows no skew.
+- [ ] `provenum hosts remove <target>`: gone from `hosts list`, shown by `hosts list --archived`, skipped
+      by `provenum scan`, and `provenum journal --host <target>` still shows its entries.
+      `provenum hosts restore <target>` and a scan bring it back. (Purge only a throwaway host, e.g. a
+      second name for the same address; the audit log shows `host.purge` with the counts.)
+
 ## 6. Upload host
 
 Use the role with `provenum_target_mode: upload` on the server VM itself (host `provenum-server`,
@@ -109,6 +119,8 @@ Use the role with `provenum_target_mode: upload` on the server VM itself (host `
 
 - [ ] `systemctl start provenum-upload.service` succeeds, and the journal shows the baseline.
 - [ ] `ps -ef` while it runs shows no token.
+- [ ] Sending the same snapshot twice (`curl … --data-binary @snap.json` two times) answers
+      `"duplicate": true` the second time.
 
 ## 7. Benchmarks → docs/benchmarks.md
 

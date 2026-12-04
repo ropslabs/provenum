@@ -24,7 +24,12 @@ type AssetInfo struct {
 	RebootRequired   bool      `json:"reboot_required"`
 	CollectorVersion string    `json:"collector_version,omitempty"`
 	FirstSeen        time.Time `json:"first_seen"`
-	LastSeen         time.Time `json:"last_seen"`
+	// LastSeen is when the server received the latest snapshot;
+	// CollectedAt is that snapshot's time by the host's clock.
+	LastSeen    time.Time `json:"last_seen"`
+	CollectedAt time.Time `json:"collected_at"`
+	// ClockSkew is collected_at - last_seen in seconds.
+	ClockSkew int64 `json:"clock_skew_seconds"`
 	// Stale: not collected for longer than asset_stale_after.
 	Stale bool `json:"stale"`
 	// SharesMachineIDWith names other hosts reporting the same machine ID
@@ -51,6 +56,10 @@ type CoverageSummary struct {
 	Failed int `json:"failed"` // failed, but not stale yet
 	Stale  int `json:"stale"`
 	Other  int `json:"other"` // unsupported or skipped
+	// ClockSkew is set when the host's clock was further off the server's
+	// than clock_skew_tolerance at the latest snapshot: collected_at -
+	// receipt, in seconds. Snapshots are ordered by receipt regardless.
+	ClockSkew int64 `json:"clock_skew_seconds,omitempty"`
 }
 
 func (s *Server) assetInfo(a store.Asset, shared []string) *AssetInfo {
@@ -58,7 +67,8 @@ func (s *Server) assetInfo(a store.Asset, shared []string) *AssetInfo {
 		Hostname: a.Hostname, MachineID: a.MachineID, Arch: a.Arch, OS: a.OSPrettyName, OSID: a.OSID,
 		OSVersionID: a.OSVersionID, KernelRunning: a.KernelRunning, KernelNewest: a.KernelNewest,
 		RunningIsNewest: a.RunningIsNewest, RebootRequired: a.RebootRequired, CollectorVersion: a.CollectorVersion,
-		FirstSeen: a.FirstSeen, LastSeen: a.LastSeen, Stale: s.now().Sub(a.LastSeen) > s.assetStaleAfter,
+		FirstSeen: a.FirstSeen, LastSeen: a.LastSeen, CollectedAt: a.CollectedAt, ClockSkew: int64(a.ClockSkew / time.Second),
+		Stale:               s.now().Sub(a.LastSeen) > s.assetStaleAfter,
 		SharesMachineIDWith: shared,
 	}
 }
@@ -76,11 +86,16 @@ func (s *Server) coverageInfo(c store.Coverage) CoverageInfo {
 	return out
 }
 
-func (s *Server) coverageSummary(list []store.Coverage) *CoverageSummary {
+// coverageSummary sums up the coverage of a host with asset a (zero if it
+// has none).
+func (s *Server) coverageSummary(list []store.Coverage, a store.Asset) *CoverageSummary {
 	if len(list) == 0 {
 		return nil
 	}
 	var sum CoverageSummary
+	if a.ClockSkew > s.clockSkew || -a.ClockSkew > s.clockSkew {
+		sum.ClockSkew = int64(a.ClockSkew / time.Second)
+	}
 	for _, c := range list {
 		switch s.coverageInfo(c).Status {
 		case "ok":
@@ -122,7 +137,7 @@ func (s *Server) addInventory(r *http.Request, h store.Host, hi *HostInfo) error
 	if err != nil {
 		return err
 	}
-	hi.CoverageSummary = s.coverageSummary(cov)
+	hi.CoverageSummary = s.coverageSummary(cov, a)
 	for _, c := range cov {
 		hi.Coverage = append(hi.Coverage, s.coverageInfo(c))
 	}
