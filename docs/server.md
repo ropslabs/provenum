@@ -103,6 +103,9 @@ Unknown keys are an error. Environment variables override the file.
 | `scan_interval` | `PROVENUM_SCAN_INTERVAL` | `15m` | Scan every host this often (at least `1m`; `0` only on request) |
 | `scan_workers` | `PROVENUM_SCAN_WORKERS` | `32` | Hosts collected at the same time |
 | `scan_history` | `PROVENUM_SCAN_HISTORY` | `168h` (7 days) | Keep scan runs this long (at least `1h`); each host's latest run and latest snapshot are always kept |
+| `journal_retention` | `PROVENUM_JOURNAL_RETENTION` | `9600h` (400 days) | Keep inventory changes this long (at least `24h`) |
+| `stale_after_runs` | `PROVENUM_STALE_AFTER_RUNS` | `3` | A collector is shown as stale after this many failed runs in a row |
+| `asset_stale_after` | `PROVENUM_ASSET_STALE_AFTER` | `24h` | A host is shown as stale when it has not been collected for this long (at least `1h`) |
 | `collectors_dir` | `PROVENUM_COLLECTORS_DIR` | `/usr/lib/provenum/collectors` | Collectors for SSH temporary mode (`provenum-collect-linux-<arch>`, `SHA256SUMS`) |
 | `ssh_temp_dir` | `PROVENUM_SSH_TEMP_DIR` | the SSH user's home | Where SSH temporary mode creates its private run directory on a host |
 | `log.level` | `PROVENUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |

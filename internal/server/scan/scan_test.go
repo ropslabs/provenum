@@ -16,6 +16,7 @@ import (
 
 	gossh "golang.org/x/crypto/ssh"
 
+	"github.com/ropslabs/provenum/internal/server/ingest"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -239,5 +240,60 @@ func TestScanPrunesHistory(t *testing.T) {
 	// Failed runs are pruned too; skipped hosts record no run.
 	if len(rec.cuts) != 2 || !rec.cuts["id-ok-01"].Equal(want) || !rec.cuts["id-down-01"].Equal(want) {
 		t.Errorf("cut-offs %v, want %s for ok-01 and down-01", rec.cuts, want)
+	}
+}
+
+func TestScanIngests(t *testing.T) {
+	st, coll, _ := setup(t, map[string]store.KeyStatus{"ok-01": store.KeyConfirmed, "down-01": store.KeyConfirmed})
+	ctx := context.Background()
+	s := New(ctx, st, coll, quiet, Options{Ingest: ingest.New(st, quiet, ingest.Options{})})
+	job, _ := s.Start(ctx, nil, "manual")
+	wait(t, s, job.ID)
+	for _, id := range []string{"id-ok-01", "id-down-01"} {
+		if a, err := st.AssetByHost(ctx, id); err != nil || a.LastSeen.Format(time.RFC3339) != "2026-12-03T10:00:00Z" {
+			t.Fatalf("%s: asset %+v %v", id, a, err)
+		}
+	}
+
+	// down-01 becomes unreachable: its coverage fails, its data stays.
+	coll.mu.Lock()
+	coll.fail["down-01"] = errors.New("down-01: cannot reach the host: connection refused")
+	coll.mu.Unlock()
+	job, _ = s.Start(ctx, nil, "manual")
+	r := byName(wait(t, s, job.ID))
+	if r["down-01"].Status != StatusFailed {
+		t.Fatalf("results %+v", r)
+	}
+	cov, _ := st.CoverageByHost(ctx, "id-down-01")
+	if len(cov) != 1 || cov[0].Status != "failed" || cov[0].Failures != 1 || !strings.Contains(cov[0].Error, "host not collected: down-01: cannot reach") {
+		t.Errorf("coverage %+v", cov)
+	}
+	// ok-01 delivered the same snapshot again: harmless, not older.
+	if r["ok-01"].Status != StatusOK {
+		t.Errorf("ok-01 %+v", r["ok-01"])
+	}
+}
+
+func TestScanRefusesAnOlderSnapshot(t *testing.T) {
+	st, coll, _ := setup(t, map[string]store.KeyStatus{"ok-01": store.KeyConfirmed})
+	ctx := context.Background()
+	newer := []byte(strings.Replace(snap, "2026-12-03T10:00:00Z", "2026-12-03T11:00:00Z", 1))
+	in := ingest.New(st, quiet, ingest.Options{})
+	if _, err := in.Ingest(ctx, "id-ok-01", newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordScan(ctx, store.ScanRun{HostID: "id-ok-01", Trigger: "manual", Status: "ok"},
+		&store.Snapshot{HostID: "id-ok-01", JSON: newer}); err != nil {
+		t.Fatal(err)
+	}
+	s := New(ctx, st, coll, quiet, Options{Ingest: in})
+	job, _ := s.Start(ctx, nil, "manual")
+	r := byName(wait(t, s, job.ID))
+	if r["ok-01"].Status != StatusFailed || !strings.Contains(r["ok-01"].Error, "older than the last one ingested") {
+		t.Errorf("result %+v", r["ok-01"])
+	}
+	got, _ := st.LatestSnapshot(ctx, "id-ok-01")
+	if string(got.JSON) != string(newer) {
+		t.Error("the older snapshot replaced the newer one")
 	}
 }

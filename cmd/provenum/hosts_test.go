@@ -21,6 +21,7 @@ import (
 
 	"github.com/ropslabs/provenum/internal/server/api"
 	"github.com/ropslabs/provenum/internal/server/auth"
+	"github.com/ropslabs/provenum/internal/server/ingest"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/scan"
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -87,7 +88,7 @@ func startAPIWith(t *testing.T, keys tableKeys, coll scan.Collector) *store.SQLi
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	opts := api.Options{Keys: keys}
 	if coll != nil {
-		svc := scan.New(t.Context(), st, coll, log, scan.Options{})
+		svc := scan.New(t.Context(), st, coll, log, scan.Options{Ingest: ingest.New(st, log, ingest.Options{})})
 		t.Cleanup(svc.Wait)
 		opts.Scans = svc
 	}
@@ -265,7 +266,7 @@ func TestScanCmd(t *testing.T) {
 	}
 
 	out, err := cli(t, "", "scan", "a.example")
-	if err != nil || !strings.Contains(out, "ok       a.example") || !strings.Contains(out, "1 ok, 0 failed, 0 skipped.") {
+	if err != nil || !strings.Contains(out, "ok       a.example (") || !strings.Contains(out, "1 ok, 0 failed, 0 skipped.") {
 		t.Fatalf("scan one: %v\n%s", err, out)
 	}
 	out, err = cli(t, "", "scan")

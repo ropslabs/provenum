@@ -44,8 +44,12 @@ type HostInfo struct {
 	OfferedKeys []HostKeyInfo `json:"offered_keys"`
 	KeyError    string        `json:"key_error,omitempty"`
 	LastScan    *LastScan     `json:"last_scan,omitempty"`
-	CreatedAt   time.Time     `json:"created_at"`
-	UpdatedAt   time.Time     `json:"updated_at"`
+	// Asset is absent until a snapshot of the host has been ingested.
+	Asset           *AssetInfo       `json:"asset,omitempty"`
+	CoverageSummary *CoverageSummary `json:"coverage_summary,omitempty"`
+	Coverage        []CoverageInfo   `json:"coverage,omitempty"` // single host only
+	CreatedAt       time.Time        `json:"created_at"`
+	UpdatedAt       time.Time        `json:"updated_at"`
 }
 
 func keyInfo(s string) (HostKeyInfo, bool) {
@@ -181,12 +185,31 @@ func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "list scans failed", err)
 		return
 	}
+	assets, err := s.store.ListAssets(r.Context())
+	if err != nil {
+		s.internalError(w, "list assets failed", err)
+		return
+	}
+	coverage, err := s.store.ListCoverage(r.Context())
+	if err != nil {
+		s.internalError(w, "list coverage failed", err)
+		return
+	}
+	shared, err := s.store.SharedMachineIDs(r.Context())
+	if err != nil {
+		s.internalError(w, "machine ids failed", err)
+		return
+	}
 	out := make([]HostInfo, 0, len(hosts))
 	for _, h := range hosts {
 		hi := hostInfo(h)
 		if run, ok := last[h.ID]; ok {
 			hi.LastScan = lastScan(run)
 		}
+		if a, ok := assets[h.ID]; ok {
+			hi.Asset = s.assetInfo(a, hostNames(hosts, shared[h.ID]))
+		}
+		hi.CoverageSummary = s.coverageSummary(coverage[h.ID])
 		out = append(out, hi)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hosts": out})
@@ -205,6 +228,10 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 	}
 	if run, ok := last[h.ID]; ok {
 		hi.LastScan = lastScan(run)
+	}
+	if err := s.addInventory(r, h, &hi); err != nil {
+		s.internalError(w, "host inventory failed", err)
+		return
 	}
 	writeJSON(w, http.StatusOK, hi)
 }

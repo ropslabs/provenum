@@ -123,9 +123,47 @@ The server also scans every host with a confirmed key once per `scan_interval` (
 within the interval derived from its ID, so the load is spread evenly. A host is never scanned
 twice at the same time.
 
-The latest raw snapshot of each host is stored (compressed) and kept for as long as the host
-exists. A failed scan keeps the previous snapshot, and ingest does not consume it, so findings
+Every snapshot is ingested right after the scan (see [Inventory, journal and
+coverage](#inventory-journal-and-coverage)). The latest raw snapshot of each host is stored
+(compressed) and kept for as long as the host exists. A failed scan keeps the previous snapshot, and ingest does not consume it, so findings
 can be recomputed from it later (for example after a matcher fix) without contacting the host.
 Scan runs (time, trigger, status, error, duration) are kept for `scan_history` (default 7 days).
 Each host's latest run is always kept. `provenum hosts list` shows the last scan, and
 `GET /api/v1/hosts/{name}/snapshot` returns the latest snapshot.
+
+## Inventory, journal and coverage
+
+Each snapshot updates the host's inventory: OS, kernel, packages, systemd units, containers and
+the packages inside running containers ([ADR 0007](adr/0007-ingest.md)). **Only sections whose
+collector succeeded change anything.** If a collector failed, was skipped or is unsupported, its
+previous data stays as it was and nothing is recorded as removed. For example, when Docker is
+stopped, the host's containers stay listed and no removals are journaled; the coverage shows
+`containers.docker` failing.
+
+```sh
+provenum hosts list                      # COVERAGE: ok, "1 failed", "2 stale", "host stale"
+provenum hosts show web-01               # JSON: asset (OS, kernel, last seen) and coverage per collector
+provenum hosts packages web-01           # packages; --container NAME for a container's packages
+provenum hosts workloads web-01          # systemd units and containers
+provenum journal --since 24h             # what changed; --host, --name openssl:amd64, --limit, --json
+```
+
+**Journal.** Packages added, removed or changed (old → new version), units and containers added
+or removed, OS and running kernel changed. The first successful scan of a host records one
+**baseline** entry per section ("1532 packages"), not one entry per package: nothing was seen
+being installed. A new container is one entry (with its image), and its packages are its
+baseline. A container recreated by Compose gets a new ID, so it shows as removed and added. Unit
+state changes (active → failed) are current state, not journal entries. Entries are kept for
+`journal_retention` (400 days) and are removed with their host.
+
+**Coverage.** For each collector the server keeps the last status, error, last success and the
+number of failed runs in a row. A collector is **stale** after `stale_after_runs` (3) failed runs.
+A host is **stale** when it has not been collected for `asset_stale_after` (24 h). If a host
+cannot be collected at all (unreachable, authentication, timeout), every collector counts a failed
+run with the reason, and its data stays. `unsupported` and `skipped` are definite answers (for
+example Podman not installed), not failures.
+
+**Identity.** The machine ID a host reports is shown, and hosts that share one (cloned VMs, golden
+images) are listed in `shares_machine_id_with`. They are never merged. A snapshot collected
+before the last one already ingested (by the host's clock) is refused, so the inventory never
+moves backwards.

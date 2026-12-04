@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ropslabs/provenum/internal/server/ingest"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -24,6 +25,12 @@ import (
 type Collector interface {
 	Installed(ctx context.Context, t sshprov.Target) (sshprov.Result, error)
 	Temporary(ctx context.Context, t sshprov.Target) (sshprov.Result, error)
+}
+
+// Ingester turns a collected snapshot into inventory (ingest.Ingester).
+type Ingester interface {
+	Ingest(ctx context.Context, hostID string, raw []byte) (ingest.Summary, error)
+	CollectFailed(ctx context.Context, hostID string, at time.Time, cause string) error
 }
 
 // Host states in a job.
@@ -41,6 +48,7 @@ type HostResult struct {
 	Status   string `json:"status"`
 	Error    string `json:"error,omitempty"`
 	Duration int64  `json:"duration_ms,omitempty"`
+	Changes  int    `json:"changes,omitempty"` // journal entries written by ingest
 }
 
 // Job is a set of hosts scanned together.
@@ -57,6 +65,7 @@ type Options struct {
 	Workers  int           // concurrent collections; default 32
 	Interval time.Duration // schedule; 0 disables it
 	History  time.Duration // scan runs older than this are removed; default 7 days
+	Ingest   Ingester      // nil: snapshots are only stored
 	Now      func() time.Time
 }
 
@@ -236,6 +245,24 @@ func (s *Service) scanHost(h store.Host, trigger string, report func(HostResult)
 		_ = json.Unmarshal(res.Snapshot, &head) // checked by the provider
 		snap = &store.Snapshot{HostID: h.ID, CollectedAt: head.CollectedAt, ReceivedAt: finished.UTC(), JSON: res.Snapshot}
 	}
+	if s.opt.Ingest != nil {
+		ctx := context.WithoutCancel(s.ctx)
+		switch {
+		case snap != nil:
+			sum, ierr := s.opt.Ingest.Ingest(ctx, h.ID, res.Snapshot)
+			if ierr != nil {
+				run.Status, run.Error = StatusFailed, "collected, but not ingested: "+ierr.Error()
+				if errors.Is(ierr, ingest.ErrOlderSnapshot) {
+					snap = nil // keep the newer snapshot (is the host's clock wrong?)
+				}
+			}
+			r.Changes = sum.Journal
+		default:
+			if ierr := s.opt.Ingest.CollectFailed(ctx, h.ID, finished.UTC(), err.Error()); ierr != nil {
+				s.log.Error("record coverage failed", "host", h.Name, "err", ierr)
+			}
+		}
+	}
 	// Recording uses the server context: a cancelled request must not lose it.
 	if rerr := s.store.RecordScan(context.WithoutCancel(s.ctx), run, snap); rerr != nil {
 		s.log.Error("record scan failed", "host", h.Name, "err", rerr)
@@ -243,10 +270,11 @@ func (s *Service) scanHost(h store.Host, trigger string, report func(HostResult)
 		s.log.Error("prune scan history failed", "host", h.Name, "err", perr)
 	}
 	level := slog.LevelInfo
-	if err != nil {
+	if run.Status != StatusOK {
 		level = slog.LevelWarn
 	}
-	s.log.Log(s.ctx, level, "scan", "host", h.Name, "trigger", trigger, "status", run.Status, "duration_ms", run.Duration.Milliseconds(), "err", run.Error)
+	s.log.Log(s.ctx, level, "scan", "host", h.Name, "trigger", trigger, "status", run.Status, "duration_ms", run.Duration.Milliseconds(),
+		"changes", r.Changes, "err", run.Error)
 	r.Status, r.Error, r.Duration = run.Status, run.Error, run.Duration.Milliseconds()
 	report(r)
 }

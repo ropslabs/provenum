@@ -42,6 +42,9 @@ func TestFileAndEnv(t *testing.T) {
 	if c.Listen != "[::1]:9000" || c.DataDir != "/data" || c.Log.Level != "debug" || c.Log.Format != "json" {
 		t.Errorf("%+v", c)
 	}
+	if c.JournalRetention != 400*24*time.Hour || c.StaleAfterRuns != 3 || c.AssetStaleAfter != 24*time.Hour {
+		t.Errorf("ingest defaults: %v %d %v", c.JournalRetention, c.StaleAfterRuns, c.AssetStaleAfter)
+	}
 	if c.ScanInterval != 15*time.Minute || c.ScanWorkers != 32 || c.ScanHistory != 7*24*time.Hour {
 		t.Errorf("scan defaults: %v %d %v", c.ScanInterval, c.ScanWorkers, c.ScanHistory)
 	}
@@ -83,6 +86,10 @@ func TestRejects(t *testing.T) {
 		"bad interval env":   {"", map[string]string{"PROVENUM_SCAN_INTERVAL": "often"}, "PROVENUM_SCAN_INTERVAL"},
 		"no workers":         {"scan_workers: 0\n", nil, "scan_workers"},
 		"short history":      {"scan_history: 10m\n", nil, "scan_history"},
+		"short journal":      {"journal_retention: 1h\n", nil, "journal_retention"},
+		"no stale runs":      {"stale_after_runs: 0\n", nil, "stale_after_runs"},
+		"bad stale runs env": {"", map[string]string{"PROVENUM_STALE_AFTER_RUNS": "x"}, "PROVENUM_STALE_AFTER_RUNS"},
+		"short asset stale":  {"asset_stale_after: 5m\n", nil, "asset_stale_after"},
 		"bad history env":    {"", map[string]string{"PROVENUM_SCAN_HISTORY": "forever"}, "PROVENUM_SCAN_HISTORY"},
 	} {
 		t.Run(name, func(t *testing.T) {

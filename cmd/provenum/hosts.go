@@ -26,7 +26,8 @@ func newHostsCmd() *cobra.Command {
 			"confirmed: with --fingerprint (from `ssh-keygen -lf` on the host itself), from a\n" +
 			"known_hosts file (--known-hosts), or interactively. There is no trust on first use.",
 	}
-	cmd.AddCommand(newHostsAddCmd(), newHostsListCmd(), newHostsShowCmd(), newHostsRemoveCmd(), newHostsConfirmKeyCmd(), newHostsImportCmd())
+	cmd.AddCommand(newHostsAddCmd(), newHostsListCmd(), newHostsShowCmd(), newHostsRemoveCmd(), newHostsConfirmKeyCmd(), newHostsImportCmd(),
+		newHostsPackagesCmd(), newHostsWorkloadsCmd())
 	return cmd
 }
 
@@ -172,7 +173,7 @@ func newHostsListCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List hosts with their key status",
+		Short: "List hosts with their key status, last scan and coverage",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := loadClient(cmd)
@@ -191,13 +192,18 @@ func newHostsListCmd() *cobra.Command {
 				return nil
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "NAME\tADDRESS\tUSER\tMODE\tHOST KEY\tLAST SCAN\tLABELS")
+			fmt.Fprintln(tw, "NAME\tADDRESS\tUSER\tMODE\tHOST KEY\tLAST SCAN\tCOVERAGE\tOS\tLABELS")
 			for _, h := range hosts {
 				last := "never"
 				if h.LastScan != nil {
 					last = h.LastScan.Status + " " + ago(time.Since(h.LastScan.FinishedAt))
 				}
-				fmt.Fprintf(tw, "%s\t%s:%d\t%s\t%s\t%s\t%s\t%s\n", h.Name, h.Address, h.Port, h.User, h.Mode, h.KeyStatus, last, strings.Join(h.Labels, ","))
+				osName := "-"
+				if h.Asset != nil && h.Asset.OS != "" {
+					osName = h.Asset.OS
+				}
+				fmt.Fprintf(tw, "%s\t%s:%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, h.Address, h.Port, h.User, h.Mode, h.KeyStatus,
+					last, coverageText(h), osName, strings.Join(h.Labels, ","))
 			}
 			if err := tw.Flush(); err != nil {
 				return fmt.Errorf("write: %w", err)
@@ -207,6 +213,28 @@ func newHostsListCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	return cmd
+}
+
+// coverageText sums up what is known about a host: "ok", "2 failed",
+// "1 stale", or "host stale" when it has not been collected for too long.
+func coverageText(h api.HostInfo) string {
+	if h.CoverageSummary == nil {
+		return "-"
+	}
+	var parts []string
+	if h.Asset != nil && h.Asset.Stale {
+		parts = append(parts, "host stale")
+	}
+	if n := h.CoverageSummary.Stale; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d stale", n))
+	}
+	if n := h.CoverageSummary.Failed; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d failed", n))
+	}
+	if len(parts) == 0 {
+		return "ok"
+	}
+	return strings.Join(parts, ", ")
 }
 
 // ago formats an age for tables: "12s ago", "5m ago", "3h ago", "2d ago".

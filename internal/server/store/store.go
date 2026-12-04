@@ -184,5 +184,24 @@ type Store interface {
 	// except its latest run, and returns how many it removed.
 	PruneScanRuns(ctx context.Context, hostID string, before time.Time) (int64, error)
 
+	// Ingest runs fn in one write transaction with read access to the host's
+	// current inventory and writes the changes it returns (none if nil). It
+	// fails with ErrNotFound if the host does not exist.
+	Ingest(ctx context.Context, hostID string, fn func(Inventory) (*InventoryChanges, error)) error
+	// RecordCollectFailure marks every collector of the host failed with msg
+	// (the host could not be collected at all); no inventory data changes.
+	RecordCollectFailure(ctx context.Context, hostID string, at time.Time, msg string) error
+	AssetByHost(ctx context.Context, hostID string) (Asset, error)
+	ListAssets(ctx context.Context) (map[string]Asset, error)
+	CoverageByHost(ctx context.Context, hostID string) ([]Coverage, error)
+	ListCoverage(ctx context.Context) (map[string][]Coverage, error)
+	WorkloadsByHost(ctx context.Context, hostID string) ([]Workload, error)
+	ComponentsByHost(ctx context.Context, hostID string, scope int64) ([]Component, error)
+	// SharedMachineIDs maps each host to the other hosts reporting the same
+	// machine ID (cloned VMs, golden images).
+	SharedMachineIDs(ctx context.Context) (map[string][]string, error)
+	Journal(ctx context.Context, q JournalQuery) ([]JournalEntry, error)
+	PruneJournal(ctx context.Context, before time.Time) (int64, error)
+
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 }

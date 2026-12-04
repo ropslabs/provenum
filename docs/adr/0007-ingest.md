@@ -1,0 +1,98 @@
+# ADR 0007: Ingest: inventory, journal and coverage from snapshots
+
+- Status: accepted
+- Date: 2026-12-04
+
+## Context
+
+Every collection mode delivers the same snapshot (§4.4). The server keeps the latest raw
+snapshot of each host for the life of the host. Ingest turns snapshots into the inventory that
+matching (M3) works on: assets, workloads and components. It also records what changed (the
+journal) and what is known and how well (coverage).
+
+Two principles shape it. **Unknown is not absent**: a section whose collector did not succeed
+must never delete data or journal removals. **Correct before complete**: the journal must be
+usable as evidence ("when was openssl patched on web-01?"), so it records only changes that were
+actually observed.
+
+Scale target: 1,000 hosts and 5,000 containers on one small server, scanned every 15 minutes
+(about 1.1 snapshots per second). Most snapshots are unchanged.
+
+## Decision
+
+**Asset = host record.** Each host has at most one asset row, keyed by the host ID and removed
+with the host. It holds the identity the host reports (hostname, machine ID, boot ID, arch), the
+OS release, the kernel facts and `last_seen` (the `collected_at` of the latest ingested
+snapshot). A machine ID shared with another asset is shown as an identity warning. Assets are
+never merged.
+
+**Sections and their collectors.** Ingest handles each section only if its collector reported
+`ok`:
+
+| Section | Collector | Stored as |
+|---|---|---|
+| host identity | `host` | asset columns |
+| OS release | `osrelease` | asset columns |
+| kernel | `kernel` | asset columns |
+| packages | `dpkg` | components of the host (no workload) |
+| units | `systemd` | workloads `unit` |
+| containers of one runtime | `containers.docker`, `containers.podman` | workloads `container` (key: runtime + container ID) |
+| container packages | `containerpkgs` **and** the container's own `inventory.status` = `ok` | components of that container |
+
+`aptsources`, `procmaps` and `dpkgfiles` feed matching and priority in M3. Until then they are
+used from the raw snapshot, which is kept, and they still get coverage rows.
+
+A section whose collector failed, was skipped or unsupported keeps its previous rows unchanged.
+This includes containers when Docker is stopped (`failed`) or no longer installed (`skipped`).
+Nothing is deleted and nothing is journaled. The same holds per container: a container whose
+inventory failed or was skipped (for example, a stopped container) keeps its previous packages.
+
+**Diff in one write transaction per snapshot.** Ingest loads the asset's current rows, compares
+them with the snapshot and writes only the differences (inserts, version updates, deletes) with
+their journal entries. A per-section hash of the normalised section is stored with the coverage
+row. An unchanged section is not diffed again, and only `last_success` moves. A snapshot older
+than the last ingested one (by `collected_at`) is refused, so a delayed upload cannot roll the
+inventory back. `collected_at` comes from the host's clock: a clock that jumps back by more than
+the scan interval shows up as a failed scan with this reason, and the newer stored snapshot stays.
+
+**Journal.** Entries are `added`, `removed` or `changed` (old → new version) for packages,
+units and containers, with `observed_at` = the snapshot's `collected_at`. To keep the journal
+honest and small:
+
+- The **first** successful run of a section records one `baseline` entry ("1,532 packages
+  observed"), not one `added` entry per item. Nothing was observed being added.
+- A **new container** is journaled once (`added`, with image). Its packages form its baseline.
+  A **removed container** is journaled once. Package changes inside a container are journaled
+  only while it keeps its ID (rare; `apt-get` inside a running container). A recreated container
+  (new ID, as compose does) shows as removed plus added. Its image is the part that changed.
+- Unit state changes (active → failed) are current state, not journal entries.
+
+Journal entries are kept 400 days (`journal_retention`). They go with their host when it is
+removed. Exporting evidence before removal is a later feature.
+
+**Coverage.** One row per asset and collector holds: the last status and error, `last_run`,
+`last_success`, the consecutive failed runs, and the section hash. `unsupported` and `skipped`
+are definite answers, not failures. How current a workload is follows from the coverage of its
+collector (`systemd`, `containers.<runtime>`), so workloads carry no per-scan timestamp that
+would cost a write per container and scan. A collector is shown
+as `stale` after `stale_after_runs` (default 3) consecutive runs without success. An asset is
+stale when it has not been seen for `asset_stale_after` (default 24 h). Both are computed when
+read, never stored. A scan that fails before any snapshot (host unreachable, authentication,
+timeout) records a failed run for every collector the asset has a coverage row for. The error
+says the host could not be collected, and no data changes.
+
+**Where ingest runs.** It runs right after a successful SSH scan, in the scan worker. It runs in
+the upload handler too, before the response, so the uploader learns about rejected snapshots.
+Ingest errors are logged and returned to the caller. The raw snapshot is still stored, so a fixed
+server can re-ingest it.
+
+## Consequences
+
+- Matching (M3) reads components and workloads from tables, not from snapshots. Data that M2
+  does not ingest (apt lists, in-use files) comes from the kept raw snapshot until M3 adds tables.
+- The journal starts with a baseline per host and section. "Installed since" before the first
+  scan is unknown, and that is shown as such.
+- A container that is often recreated produces two journal entries per recreate, not one per
+  package.
+- Containers of an uninstalled runtime stay as stale rows until the host is removed or a later
+  decision adds explicit cleanup. They are never silently dropped.

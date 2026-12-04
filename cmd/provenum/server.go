@@ -10,6 +10,7 @@ import (
 
 	"github.com/ropslabs/provenum/internal/server/api"
 	"github.com/ropslabs/provenum/internal/server/config"
+	"github.com/ropslabs/provenum/internal/server/ingest"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/scan"
 	"github.com/ropslabs/provenum/internal/server/secrets"
@@ -70,8 +71,9 @@ func newServerCmd() *cobra.Command {
 			} else {
 				log.Info("collectors for SSH temporary mode", "dir", cfg.CollectorsDir, "arches", coll.Binaries.Arches())
 			}
+			ingester := ingest.New(st, log, ingest.Options{JournalRetention: cfg.JournalRetention})
 			scans := scan.New(ctx, st, coll, log, scan.Options{
-				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval, History: cfg.ScanHistory,
+				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval, History: cfg.ScanHistory, Ingest: ingester,
 			})
 
 			ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
@@ -99,7 +101,11 @@ func newServerCmd() *cobra.Command {
 				log.Info("scheduled scans are off (scan_interval: 0); scans run only on request")
 			}
 			go scans.Run(ctx)
-			err = api.Serve(ctx, log, api.New(st, log, api.Options{Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans}).Handler(), api.ServeOptions{
+			go ingester.Maintain(ctx)
+			err = api.Serve(ctx, log, api.New(st, log, api.Options{
+				Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans,
+				StaleAfterRuns: cfg.StaleAfterRuns, AssetStaleAfter: cfg.AssetStaleAfter,
+			}).Handler(), api.ServeOptions{
 				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
 			})
 			scans.Wait() // running collections end with the context
