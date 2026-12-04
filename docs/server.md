@@ -5,6 +5,9 @@
 
 ## First start
 
+Install the `provenum` package first ([install.md](install.md)). It brings the systemd unit and
+the `provenum` user.
+
 ```sh
 sudo provenum init --service-user provenum   # once
 sudo systemctl daemon-reload                  # if init wrote a unit drop-in

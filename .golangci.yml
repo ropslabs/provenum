@@ -37,6 +37,8 @@ linters:
         - G304 # collectors read files from a configured root by design
     misspell:
       locale: UK # docs and user-facing strings use British spelling
+      ignore-rules:
+        - analyze # systemd-analyze is a command name
     nolintlint:
       require-explanation: true
       require-specific: true

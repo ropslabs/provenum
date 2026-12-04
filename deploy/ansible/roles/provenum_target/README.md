@@ -1,0 +1,40 @@
+# Ansible role `provenum_target`
+
+Prepares a Debian or Ubuntu host for [Provenum](../../../../docs/install.md) collection. It needs
+only `ansible-core`, no collections.
+
+- **SSH installed mode** (`provenum_target_mode: ssh-installed`, the default): installs
+  `provenum-collect`, creates the system user `provenum` (home `/var/lib/provenum-collect`, no
+  password), and lets the server's key run exactly `sudo /usr/bin/provenum-collect`:
+  `restrict,command="sudo /usr/bin/provenum-collect"` in `authorized_keys`, and the sudoers rule
+  `provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""` (no arguments; checked with
+  `visudo -cf` before it is installed).
+- **Upload** (`provenum_target_mode: upload`): installs `provenum-collect`, the host's ingest token
+  as `/etc/provenum/ingest.header` (`0600`) and a systemd timer that uploads a snapshot every
+  `provenum_target_upload_interval`.
+
+```yaml
+- hosts: linux
+  become: true
+  roles:
+    - role: provenum_target
+      vars:
+        provenum_target_deb: "packages/provenum-collect_0.1.0_{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}.deb"
+        provenum_target_server_key: "ssh-ed25519 AAAAC3Nza... provenum"   # as `provenum init` prints it
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `provenum_target_mode` | `ssh-installed` | `ssh-installed` or `upload` |
+| `provenum_target_deb` | `""` | `provenum-collect` .deb on the controller for the host's architecture; empty: install `provenum-collect` from a configured apt repository |
+| `provenum_target_user` | `provenum` | SSH user of the server (ssh-installed) |
+| `provenum_target_home` | `/var/lib/provenum-collect` | Its home, holding `.ssh/authorized_keys` |
+| `provenum_target_server_key` | `""` | The server's public key (ssh-installed), without options |
+| `provenum_target_upload_url` | `""` | `https://<server>/api/v1/snapshots` (upload) |
+| `provenum_target_ingest_header` | `""` | File on the controller from `provenum hosts ingest-token NAME --as-header --output FILE` (upload) |
+| `provenum_target_upload_interval` | `15min` | Upload interval (upload) |
+
+The role is tested in `test/integration` (`make integration`): applied twice to a Debian 12
+container (the second run must change nothing). The server then collects over SSH, and the test
+checks that the key can run nothing else: no other command, no PTY, no forwarding, and no sudo
+arguments.

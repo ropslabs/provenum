@@ -11,6 +11,13 @@ COLLECTOR_ARCHES := amd64 arm64
 GOLANGCI_LINT_VERSION := v2.15.0
 GOLANGCI_LINT         := $(TOOLS_DIR)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 
+NFPM_VERSION := v2.49.0
+NFPM         := $(TOOLS_DIR)/nfpm-$(NFPM_VERSION)
+PACKAGES_DIR := $(BIN_DIR)/packages
+DEB_ARCHES   ?= amd64 arm64
+# The Maintainer field of the packages.
+PACKAGE_MAINTAINER ?= Provenum maintainers <maintainers@provenum.invalid>
+
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -20,6 +27,11 @@ LDFLAGS := -s -w \
 	-X $(VERSION_PKG).Version=$(VERSION) \
 	-X $(VERSION_PKG).Commit=$(COMMIT) \
 	-X $(VERSION_PKG).Date=$(DATE)
+
+# Debian version of the packages (see scripts/deb-version.sh).
+DEB_VERSION ?= $(shell scripts/deb-version.sh '$(VERSION)')
+# File times inside packages: the commit time, for reproducible builds.
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date +%s)
 
 export CGO_ENABLED := 0
 
@@ -36,6 +48,21 @@ collectors: ## Cross-build provenum-collect for every shipped arch into ./bin/co
 	done
 	cd $(COLLECTORS_DIR) && sha256sum provenum-collect-linux-* > SHA256SUMS
 
+.PHONY: debs
+debs: collectors $(NFPM) ## Build .deb packages (provenum, provenum-collect) for DEB_ARCHES into ./bin/packages
+	@test -n '$(DEB_VERSION)' || { echo "debs: no valid Debian version" >&2; exit 1; }
+	@mkdir -p $(PACKAGES_DIR)
+	@# Packages of earlier versions would sit next to the new ones.
+	find $(PACKAGES_DIR) -maxdepth 1 -name '*.deb' -type f -delete
+	for arch in $(DEB_ARCHES); do \
+		GOOS=linux GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN_DIR)/linux-$$arch/provenum ./cmd/provenum || exit 1; \
+		for pkg in provenum provenum-collect; do \
+			GOARCH=$$arch DEB_VERSION='$(DEB_VERSION)' PACKAGE_MAINTAINER='$(PACKAGE_MAINTAINER)' SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+				$(NFPM) package --config packaging/$$pkg.yaml --packager deb --target $(PACKAGES_DIR) || exit 1; \
+		done; \
+	done
+	cd $(PACKAGES_DIR) && sha256sum *.deb > SHA256SUMS
+
 .PHONY: test
 test: ## Run all tests with the race detector
 	CGO_ENABLED=1 go test -race ./...
@@ -51,8 +78,9 @@ hooks: ## Use the repository's git hooks (pre-commit runs make check)
 	git config core.hooksPath .githooks
 
 .PHONY: integration
-integration: ## Run collectors inside disposable distro containers (needs Docker)
-	go test -tags integration -count=1 ./test/integration/...
+integration: ## Run collectors, SSH modes, packages and the Ansible role in disposable containers (needs Docker)
+	$(MAKE) --no-print-directory debs DEB_ARCHES=$(shell go env GOARCH)
+	go test -tags integration -count=1 -timeout 30m ./test/integration/...
 
 FUZZTIME ?= 30s
 
@@ -104,7 +132,12 @@ run-server: build collectors ## Run a local dev server on 127.0.0.1:8080 with ./
 	$(DEV_ENV) PROVENUM_LOG_LEVEL=debug $(BINARY) server --config /dev/null
 
 .PHONY: tools
-tools: $(GOLANGCI_LINT) ## Install pinned dev tools into ./bin/tools (nothing outside the repo)
+tools: $(GOLANGCI_LINT) $(NFPM) ## Install pinned dev tools into ./bin/tools (nothing outside the repo)
+
+$(NFPM):
+	@mkdir -p $(TOOLS_DIR)
+	GOBIN=$(CURDIR)/$(TOOLS_DIR) CGO_ENABLED=0 go install github.com/goreleaser/nfpm/v2/cmd/nfpm@$(NFPM_VERSION)
+	mv $(TOOLS_DIR)/nfpm $(NFPM)
 
 $(GOLANGCI_LINT):
 	@mkdir -p $(TOOLS_DIR)

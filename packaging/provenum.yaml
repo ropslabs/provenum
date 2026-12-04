@@ -1,0 +1,52 @@
+# nfpm configuration of the provenum package (server and admin CLI).
+# Built by `make debs`; format: https://nfpm.goreleaser.com/docs/configuration/ (nfpm v2.49).
+name: provenum
+arch: ${GOARCH}
+platform: linux
+version: ${DEB_VERSION}
+version_schema: none
+section: admin
+priority: optional
+maintainer: ${PACKAGE_MAINTAINER}
+description: |-
+  Tells Linux operators what to do next to keep their fleet secure
+  Provenum inventories Linux hosts, systemd units and containers (over SSH,
+  without an agent, or from uploaded snapshots) and turns vulnerability,
+  end-of-life and version data into a short, prioritised queue of actions.
+  This package contains the server and admin CLI, and the collectors it copies
+  to hosts in SSH temporary mode. Hosts need only the provenum-collect package.
+homepage: https://github.com/ropslabs/provenum
+license: Apache-2.0
+depends:
+  - adduser
+contents:
+  - src: ./bin/linux-${GOARCH}/provenum
+    dst: /usr/bin/provenum
+    expand: true
+    file_info: {mode: 0755}
+  - src: ./bin/collectors/provenum-collect-linux-amd64
+    dst: /usr/lib/provenum/collectors/provenum-collect-linux-amd64
+    file_info: {mode: 0755}
+  - src: ./bin/collectors/provenum-collect-linux-arm64
+    dst: /usr/lib/provenum/collectors/provenum-collect-linux-arm64
+    file_info: {mode: 0755}
+  - src: ./bin/collectors/SHA256SUMS
+    dst: /usr/lib/provenum/collectors/SHA256SUMS
+    file_info: {mode: 0644}
+  - src: ./packaging/provenum.service
+    dst: /usr/lib/systemd/system/provenum.service
+    file_info: {mode: 0644}
+  - src: ./packaging/server.yaml
+    dst: /etc/provenum/server.yaml
+    type: config|noreplace
+    file_info: {mode: 0644}
+  - dst: /etc/provenum
+    type: dir
+    file_info: {mode: 0755}
+  - src: ./LICENSE
+    dst: /usr/share/doc/provenum/LICENSE
+    file_info: {mode: 0644}
+scripts:
+  postinstall: ./packaging/scripts/provenum.postinst
+  preremove: ./packaging/scripts/provenum.prerm
+  postremove: ./packaging/scripts/provenum.postrm

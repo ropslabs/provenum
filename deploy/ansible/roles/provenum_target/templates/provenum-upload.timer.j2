@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Send a Provenum snapshot regularly
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec={{ provenum_target_upload_interval }}
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

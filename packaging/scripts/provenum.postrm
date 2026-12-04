@@ -1,0 +1,12 @@
+#!/bin/sh
+# postrm of provenum. The data directory, the master key, the user and the
+# credentials are never removed, not even on purge: they hold the inventory
+# and the key that opens it. Remove them by hand if you mean to.
+set -e
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+if [ "$1" = purge ]; then
+    echo "Kept: /var/lib/provenum (data), /etc/provenum (master key, if any), user provenum."
+fi
+exit 0

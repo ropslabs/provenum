@@ -1,0 +1,23 @@
+---
+# How the Provenum server gets this host's inventory:
+#   ssh-installed: the server connects over SSH; its key can only run provenum-collect.
+#   upload:        a timer on the host uploads snapshots; the server never connects.
+provenum_target_mode: ssh-installed
+
+# The provenum-collect package: a .deb on the controller, for this host's
+# architecture (provenum_target_deb_arch is amd64 or arm64). Empty: install
+# "provenum-collect" from an apt repository already configured on the host.
+provenum_target_deb: ""
+
+# ssh-installed: the user the server logs in as, and the server's public key
+# as `provenum init` prints it (the part starting with ssh-ed25519; the role
+# adds the restrictions).
+provenum_target_user: provenum
+provenum_target_home: /var/lib/provenum-collect
+provenum_target_server_key: ""
+
+# upload: the server's snapshot URL, and the file from
+# `provenum hosts ingest-token NAME --as-header --output FILE` on the controller.
+provenum_target_upload_url: ""
+provenum_target_ingest_header: ""
+provenum_target_upload_interval: 15min

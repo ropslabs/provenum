@@ -1,0 +1,43 @@
+---
+- name: Check the settings
+  ansible.builtin.assert:
+    that:
+      - provenum_target_mode in ['ssh-installed', 'upload']
+      - provenum_target_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+    fail_msg: "provenum_target_mode must be ssh-installed or upload; provenum_target_user a login name"
+    quiet: true
+
+- name: Install the provenum-collect package from the controller
+  when: provenum_target_deb | length > 0
+  block:
+    # Kept, so that a run with the same package changes nothing.
+    - name: Create the package cache directory
+      ansible.builtin.file:
+        path: /var/cache/provenum-collect
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+    - name: Copy the package
+      ansible.builtin.copy:
+        src: "{{ provenum_target_deb }}"
+        dest: /var/cache/provenum-collect/provenum-collect.deb
+        owner: root
+        group: root
+        mode: "0600"
+    - name: Install the package
+      ansible.builtin.apt:
+        deb: /var/cache/provenum-collect/provenum-collect.deb
+
+- name: Install the provenum-collect package from apt
+  when: provenum_target_deb | length == 0
+  ansible.builtin.apt:
+    name: provenum-collect
+
+- name: Set up SSH installed mode
+  when: provenum_target_mode == 'ssh-installed'
+  ansible.builtin.include_tasks: ssh_installed.yml
+
+- name: Set up upload mode
+  when: provenum_target_mode == 'upload'
+  ansible.builtin.include_tasks: upload.yml

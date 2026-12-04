@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  role_name: provenum_target
+  author: Provenum
+  description: Prepare a host for Provenum collection (SSH installed mode or upload)
+  license: Apache-2.0
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Debian
+      versions: [bookworm, trixie]
+    - name: Ubuntu
+      versions: [jammy, noble]
+dependencies: []

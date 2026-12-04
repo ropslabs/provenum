@@ -1,0 +1,29 @@
+#!/bin/sh
+# postinst of provenum: the system user the server runs as.
+set -e
+
+if [ "$1" = configure ]; then
+    if ! getent group provenum >/dev/null; then
+        addgroup --system --quiet provenum
+    fi
+    if ! getent passwd provenum >/dev/null; then
+        adduser --system --quiet --ingroup provenum --home /var/lib/provenum --no-create-home \
+            --shell /usr/sbin/nologin --gecos "Provenum server" provenum
+    fi
+fi
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null || true
+    # An upgrade restarts a running server; a new install is not started:
+    # it needs `provenum init` first.
+    if [ -n "$2" ]; then
+        systemctl try-restart provenum.service >/dev/null || true
+    fi
+fi
+
+if [ "$1" = configure ] && [ -z "$2" ]; then
+    echo "Provenum is installed. Set it up once, then start it:"
+    echo "  sudo provenum init --service-user provenum"
+    echo "  sudo systemctl daemon-reload && sudo systemctl enable --now provenum"
+fi
+exit 0
