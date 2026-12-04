@@ -160,7 +160,6 @@ func TestHostValidation(t *testing.T) {
 		"address option": {Name: "x", Address: "-oProxyCommand=sh"},
 		"bad port":       {Name: "x", Port: 70000},
 		"bad user":       {Name: "x", User: "Root;"},
-		"upload mode":    {Name: "x", Mode: "upload"},
 		"unknown mode":   {Name: "x", Mode: "telnet"},
 		"bad label":      {Name: "x", Labels: []string{"has space"}},
 		"bad fp":         {Name: "x", Fingerprint: "SHA256:short"},

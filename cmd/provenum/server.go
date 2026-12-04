@@ -105,6 +105,7 @@ func newServerCmd() *cobra.Command {
 			err = api.Serve(ctx, log, api.New(st, log, api.Options{
 				Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans,
 				StaleAfterRuns: cfg.StaleAfterRuns, AssetStaleAfter: cfg.AssetStaleAfter,
+				Ingest: ingester, ScanHistory: cfg.ScanHistory,
 			}).Handler(), api.ServeOptions{
 				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
 			})

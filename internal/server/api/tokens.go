@@ -94,7 +94,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		kind = store.TokenUser
 	}
 	if kind == store.TokenIngest {
-		writeError(w, http.StatusBadRequest, "ingest tokens are bound to a host and are created together with it")
+		writeError(w, http.StatusBadRequest, "ingest tokens are bound to a host: create one with POST /api/v1/hosts/{name}/ingest-token")
 		return
 	}
 	scopes, err := auth.ParseScopes(req.Scopes)

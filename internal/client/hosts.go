@@ -193,3 +193,11 @@ func (c *Client) Packages(ctx context.Context, host, container string) ([]api.Pa
 	err := c.Do(ctx, http.MethodGet, path, nil, &out)
 	return out.Packages, err
 }
+
+// IngestToken creates a new ingest token for an upload host; the host's
+// previous ingest tokens stop working.
+func (c *Client) IngestToken(ctx context.Context, host string) (api.CreateTokenResponse, error) {
+	var out api.CreateTokenResponse
+	err := c.Do(ctx, http.MethodPost, "/api/v1/hosts/"+url.PathEscape(host)+"/ingest-token", nil, &out)
+	return out, err
+}

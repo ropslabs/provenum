@@ -82,6 +82,7 @@ vault-encrypted values, and groups that are used but never defined.
 |---|---|---|
 | `ssh-installed` (default) | Package `provenum-collect`, user `provenum` with the key line `restrict,command="sudo /usr/bin/provenum-collect"` and the sudoers rule `provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""` (the `provenum_target` role sets this up) | Production: the server key yields inventory only, no shell, no arguments |
 | `ssh-temporary` | Only an SSH user that may run **any** command with sudo without a password | Evaluation only: nothing installed, but **the server key is root on the host** |
+| `upload` | Package `provenum-collect`, an ingest token and a timer that uploads ([below](#upload-hosts)) | Hosts the server cannot reach; the server never connects |
 
 > **Warning: in SSH temporary mode the server's SSH key has full root access to the host.**
 > The SSH user must be allowed to run any command with `sudo` without a password, because the
@@ -130,6 +131,65 @@ can be recomputed from it later (for example after a matcher fix) without contac
 Scan runs (time, trigger, status, error, duration) are kept for `scan_history` (default 7 days).
 Each host's latest run is always kept. `provenum hosts list` shows the last scan, and
 `GET /api/v1/hosts/{name}/snapshot` returns the latest snapshot.
+
+## Upload hosts
+
+For a host the server cannot reach, or when you already run jobs on your hosts, the host sends
+its own snapshots. The server never connects to an upload host and never runs anything on it.
+
+```sh
+provenum hosts add db-01 --mode upload
+provenum hosts ingest-token db-01 --as-header --output db-01.header
+```
+
+The ingest token (`pvn_ing_…`) can do exactly one thing: upload snapshots **for this host**. It
+cannot read anything and cannot upload for another host. `ingest-token` again creates a new token
+and revokes the old one. Removing the host revokes its token. Copy the file to the host as
+`/etc/provenum/ingest.header` (`root:root`, `0600`), then delete your copy. With `--as-header`
+the file holds `Authorization: Bearer …`, which `curl -H @FILE` reads. Do not put the token on
+the curl command line: process arguments are visible to every local user.
+
+On the host, with the `provenum-collect` package installed, run as root:
+
+```sh
+provenum-collect | gzip | curl --fail-with-body --silent --show-error --max-time 120 \
+  -H @/etc/provenum/ingest.header -H 'Content-Type: application/json' -H 'Content-Encoding: gzip' \
+  --data-binary @- https://provenum.example.org/api/v1/snapshots
+```
+
+For example, as a systemd timer:
+
+```ini
+# /etc/systemd/system/provenum-upload.service
+[Unit]
+Description=Send a Provenum snapshot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'set -o pipefail; /usr/bin/provenum-collect | gzip | curl --fail-with-body --silent --show-error --max-time 120 -H @/etc/provenum/ingest.header -H "Content-Type: application/json" -H "Content-Encoding: gzip" --data-binary @- https://provenum.example.org/api/v1/snapshots'
+
+# /etc/systemd/system/provenum-upload.timer
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+```
+
+The server accepts up to 64 MiB of snapshot (uncompressed, the same limit as over SSH), plain or
+with `Content-Encoding: gzip`. It answers with what changed. A snapshot older than the last one
+it ingested is refused (`409`), and an invalid one (`400`) counts as a failed run in the host's
+coverage. Every upload is a run in `provenum hosts list` (trigger `upload`). A host that stops
+sending turns stale after `asset_stale_after`. Use HTTPS (see [server.md](server.md)): the token
+travels with every upload.
+
+`hosts import --mode upload` creates upload hosts from an inventory, without tokens. Create one
+per host with `ingest-token`, for example in the play that installs the timer. A host cannot
+switch between SSH and upload collection; remove it and add it again.
 
 ## Inventory, journal and coverage
 

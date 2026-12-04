@@ -18,6 +18,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/ropslabs/provenum/internal/server/auth"
+	"github.com/ropslabs/provenum/internal/server/ingest"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -55,7 +56,8 @@ func setup(t *testing.T) *fixture {
 	}
 	f.admin = secret
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f.srv = httptest.NewServer(New(st, log, Options{Now: now, Keys: f.keys}).Handler())
+	f.srv = httptest.NewServer(New(st, log, Options{Now: now, Keys: f.keys,
+		Ingest: ingest.New(st, log, ingest.Options{Now: now})}).Handler())
 	t.Cleanup(f.srv.Close)
 	return f
 }

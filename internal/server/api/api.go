@@ -33,6 +33,10 @@ type Options struct {
 	// shown as stale; defaults 3 and 24h.
 	StaleAfterRuns  int
 	AssetStaleAfter time.Duration
+	// Ingest takes uploaded snapshots; nil: uploads are refused.
+	Ingest Ingester
+	// ScanHistory is how long upload runs are kept, like scan_history.
+	ScanHistory time.Duration
 }
 
 // Server serves the HTTP API.
@@ -46,12 +50,14 @@ type Server struct {
 
 	staleAfterRuns  int
 	assetStaleAfter time.Duration
+	ingest          Ingester
+	scanHistory     time.Duration
 }
 
 // New returns the API server.
 func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux(),
-		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter}
+		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, ingest: o.Ingest, scanHistory: o.ScanHistory}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -60,6 +66,9 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	}
 	if s.assetStaleAfter <= 0 {
 		s.assetStaleAfter = 24 * time.Hour
+	}
+	if s.scanHistory <= 0 {
+		s.scanHistory = 7 * 24 * time.Hour
 	}
 	s.mux.HandleFunc("GET /api/v1/whoami", s.whoami)
 	s.mux.Handle("GET /api/v1/tokens", s.require(auth.ScopeAdmin, s.listTokens))
@@ -76,6 +85,8 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("GET /api/v1/hosts/{name}/workloads", s.require(auth.ScopeRead, s.getWorkloads))
 	s.mux.Handle("GET /api/v1/hosts/{name}/packages", s.require(auth.ScopeRead, s.getPackages))
 	s.mux.Handle("GET /api/v1/journal", s.require(auth.ScopeRead, s.getJournal))
+	s.mux.Handle("POST /api/v1/hosts/{name}/ingest-token", s.require(auth.ScopeAdmin, s.createIngestToken))
+	s.mux.Handle("POST /api/v1/snapshots", s.require(auth.ScopeIngest, s.postSnapshot))
 	s.mux.Handle("POST /api/v1/scans", s.require(auth.ScopeAdmin, s.startScan))
 	s.mux.Handle("GET /api/v1/scans/{id}", s.require(auth.ScopeRead, s.getScan))
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {

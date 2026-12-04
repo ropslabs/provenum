@@ -90,7 +90,7 @@ func newHostsImportCmd() *cobra.Command {
 			var scan []api.HostInfo
 			for _, r := range res {
 				counts[r.Result]++
-				if r.Host.KeyStatus != "confirmed" {
+				if r.Host.KeyStatus != "confirmed" && r.Host.KeyStatus != "none" { // none: upload hosts
 					scan = append(scan, r.Host)
 				}
 			}
@@ -120,7 +120,7 @@ func newHostsImportCmd() *cobra.Command {
 	f.StringVar(&file, "ansible", "", "Ansible inventory file (INI, or YAML with .yml/.yaml)")
 	f.StringVar(&user, "user", "provenum", "SSH user for all imported hosts")
 	f.BoolVar(&useAnsibleUser, "ansible-user", false, "use ansible_user where the inventory sets it")
-	f.StringVar(&mode, "mode", "ssh-installed", "collection mode: ssh-installed or ssh-temporary")
+	f.StringVar(&mode, "mode", "ssh-installed", "collection mode: ssh-installed, ssh-temporary or upload")
 	f.StringArrayVar(&knownHosts, "known-hosts", nil, "confirm host keys listed in this known_hosts file (repeatable)")
 	return cmd
 }

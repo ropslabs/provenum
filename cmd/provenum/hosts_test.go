@@ -86,9 +86,10 @@ func startAPIWith(t *testing.T, keys tableKeys, coll scan.Collector) *store.SQLi
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	opts := api.Options{Keys: keys}
+	in := ingest.New(st, log, ingest.Options{})
+	opts := api.Options{Keys: keys, Ingest: in}
 	if coll != nil {
-		svc := scan.New(t.Context(), st, coll, log, scan.Options{Ingest: ingest.New(st, log, ingest.Options{})})
+		svc := scan.New(t.Context(), st, coll, log, scan.Options{Ingest: in})
 		t.Cleanup(svc.Wait)
 		opts.Scans = svc
 	}

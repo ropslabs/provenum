@@ -131,9 +131,11 @@ func (r *HostRequest) normalise() error {
 		r.Mode = string(store.ModeSSHInstalled)
 	case store.ModeSSHInstalled, store.ModeSSHTemporary:
 	case store.ModeUpload:
-		return fmt.Errorf("host %s: mode upload comes with the upload provider; use ssh-installed or ssh-temporary", r.Name)
+		if r.Fingerprint != "" {
+			return fmt.Errorf("host %s: an upload host has no SSH host key to confirm", r.Name)
+		}
 	default:
-		return fmt.Errorf("host %s: mode %q: want ssh-installed or ssh-temporary", r.Name, r.Mode)
+		return fmt.Errorf("host %s: mode %q: want ssh-installed, ssh-temporary or upload", r.Name, r.Mode)
 	}
 	if len(r.Labels) > maxLabels {
 		return fmt.Errorf("host %s: at most %d labels", r.Name, maxLabels)
@@ -295,9 +297,12 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 	now := s.now().UTC().Truncate(time.Second)
 	h := store.Host{
 		ID: auth.NewID(), Name: req.Name, Address: req.Address, Port: req.Port, User: req.User,
-		Mode: store.HostMode(req.Mode), Labels: req.Labels, KeyStatus: store.KeyPending, CreatedAt: now, UpdatedAt: now,
+		Mode: store.HostMode(req.Mode), Labels: req.Labels, KeyStatus: initialKeyStatus(req.Mode), CreatedAt: now, UpdatedAt: now,
 	}
-	scanErr := s.scanKeys(r.Context(), &h)
+	var scanErr error
+	if h.Mode != store.ModeUpload {
+		scanErr = s.scanKeys(r.Context(), &h)
+	}
 	if req.Fingerprint != "" {
 		if scanErr != nil {
 			writeError(w, http.StatusBadGateway, fmt.Sprintf("cannot verify the fingerprint: %v; nothing was stored", scanErr))
@@ -449,6 +454,23 @@ func (s *Server) importHosts(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[req.Hosts[i].Name] = true
 	}
+	// Moving a host between SSH and upload collection would change what
+	// identifies it (host key or ingest token): refused before anything is
+	// written.
+	for _, hr := range req.Hosts {
+		h, err := s.store.HostByName(r.Context(), hr.Name)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			s.internalError(w, "host lookup failed", err)
+			return
+		}
+		if (h.Mode == store.ModeUpload) != (store.HostMode(hr.Mode) == store.ModeUpload) {
+			writeError(w, http.StatusConflict, fmt.Sprintf("host %s: cannot change mode from %s to %s; remove the host and add it again", h.Name, h.Mode, hr.Mode))
+			return
+		}
+	}
 	now := s.now().UTC().Truncate(time.Second)
 	out := make([]ImportResult, 0, len(req.Hosts))
 	for _, hr := range req.Hosts {
@@ -457,7 +479,7 @@ func (s *Server) importHosts(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, store.ErrNotFound):
 			h = store.Host{
 				ID: auth.NewID(), Name: hr.Name, Address: hr.Address, Port: hr.Port, User: hr.User,
-				Mode: store.HostMode(hr.Mode), Labels: hr.Labels, KeyStatus: store.KeyPending, CreatedAt: now, UpdatedAt: now,
+				Mode: store.HostMode(hr.Mode), Labels: hr.Labels, KeyStatus: initialKeyStatus(hr.Mode), CreatedAt: now, UpdatedAt: now,
 			}
 			detail := map[string]any{"address": h.Address, "port": h.Port, "user": h.User, "mode": h.Mode, "via": "import"}
 			if err := s.store.CreateHost(r.Context(), h, s.audit(r, "host.create", "host:"+h.Name, detail)); err != nil {
@@ -482,4 +504,13 @@ func (s *Server) importHosts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hosts": out})
+}
+
+// initialKeyStatus: an SSH host waits for its key to be confirmed; an upload
+// host has no SSH key at all.
+func initialKeyStatus(mode string) store.KeyStatus {
+	if store.HostMode(mode) == store.ModeUpload {
+		return store.KeyNone
+	}
+	return store.KeyPending
 }
