@@ -1,0 +1,50 @@
+---
+# The server's key may run exactly `sudo /usr/bin/provenum-collect`, with no
+# arguments, no PTY and no forwarding (docs/hosts.md, collection modes).
+- name: Check the server key
+  ansible.builtin.assert:
+    that:
+      - provenum_target_server_key is match('^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/]+={0,3}( [^"\n]*)?$')
+    fail_msg: >-
+      Set provenum_target_server_key to the server's public key as `provenum init` prints it,
+      starting with the key type (for example ssh-ed25519 AAAA...), without options.
+    quiet: true
+
+- name: Install sudo
+  ansible.builtin.apt:
+    name: sudo
+
+- name: Create the user the server logs in as
+  ansible.builtin.user:
+    name: "{{ provenum_target_user }}"
+    system: true
+    home: "{{ provenum_target_home }}"
+    create_home: true
+    shell: /bin/sh                # sshd runs the forced command through the login shell
+    password: "*"                 # no password; key login only (not "!", which locks it for sshd without PAM)
+    comment: Provenum collection over SSH
+
+- name: Create the .ssh directory
+  ansible.builtin.file:
+    path: "{{ provenum_target_home }}/.ssh"
+    state: directory
+    owner: "{{ provenum_target_user }}"
+    group: "{{ provenum_target_user }}"
+    mode: "0700"
+
+- name: Allow the server key to run only provenum-collect
+  ansible.builtin.copy:
+    dest: "{{ provenum_target_home }}/.ssh/authorized_keys"
+    content: "restrict,command=\"sudo /usr/bin/provenum-collect\" {{ provenum_target_server_key }}\n"
+    owner: "{{ provenum_target_user }}"
+    group: "{{ provenum_target_user }}"
+    mode: "0600"
+
+- name: Allow the user to run provenum-collect as root, without arguments
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/provenum-collect
+    content: "{{ provenum_target_user }} ALL=(root) NOPASSWD: /usr/bin/provenum-collect \"\"\n"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -cf %s

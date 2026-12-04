@@ -1,0 +1,47 @@
+---
+- name: Check the upload settings
+  ansible.builtin.assert:
+    that:
+      - provenum_target_upload_url is match('^https://[^ ]+/api/v1/snapshots$')
+      - provenum_target_ingest_header | length > 0
+    fail_msg: >-
+      Set provenum_target_upload_url to https://<server>/api/v1/snapshots and
+      provenum_target_ingest_header to the file from `provenum hosts ingest-token NAME --as-header --output FILE`.
+    quiet: true
+
+- name: Install curl and gzip
+  ansible.builtin.apt:
+    name: [curl, gzip]
+
+- name: Create /etc/provenum
+  ansible.builtin.file:
+    path: /etc/provenum
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the ingest token
+  ansible.builtin.copy:
+    src: "{{ provenum_target_ingest_header }}"
+    dest: /etc/provenum/ingest.header
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Install the upload service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [provenum-upload.service, provenum-upload.timer]
+
+- name: Enable the upload timer
+  ansible.builtin.systemd:
+    name: provenum-upload.timer
+    enabled: true
+    state: started
+    daemon_reload: true
