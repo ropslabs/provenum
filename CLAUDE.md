@@ -108,6 +108,8 @@ Keep these working at all times (provide a `Makefile`):
 ```
 make build      # builds web (if present), provenum and provenum-collect into ./bin
 make collectors # cross-builds provenum-collect (amd64, arm64) + SHA256SUMS into ./bin/collectors
+make check      # required before every commit: lint (incl. integration tag), then test; stops at the first failure
+make hooks      # enables .githooks/pre-commit, which runs make check
 make test       # go test ./... -race
 make lint       # golangci-lint run
 make vuln       # govulncheck per binary, then ./...
@@ -121,7 +123,9 @@ make run-server # runs a local dev server with ./dev-data (initialised on first 
   milestone before the current one meets its acceptance criteria.
 - At the start of a task, state which roadmap item you are working on. At the end, tick the
   checkbox in `docs/ROADMAP.md` and summarise what changed.
-- Small, focused commits with descriptive messages. Each commit builds and passes tests.
+- Small, focused commits with descriptive messages. Each commit builds and passes tests:
+  run `make check` before every commit (the pre-commit hook from `make hooks` enforces it), and
+  chain commands only with `&&`, never with `;`, so that a failing step stops everything after it.
 - **Tests are mandatory** for collectors, version comparison, matching and action grouping.
   Use real-world fixtures in `testdata/` (e.g. real `/var/lib/dpkg/status` excerpts) and
   table-driven tests. Golden files for matcher output.

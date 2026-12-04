@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs `make check` (lint incl. the integration tag, tests with -race) before
+# every commit and refuses the commit if it fails. Enable with `make hooks`.
+set -e
+exec make --no-print-directory check

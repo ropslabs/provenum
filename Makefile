@@ -40,6 +40,16 @@ collectors: ## Cross-build provenum-collect for every shipped arch into ./bin/co
 test: ## Run all tests with the race detector
 	CGO_ENABLED=1 go test -race ./...
 
+.PHONY: check
+check: ## Required before every commit: lint (incl. the integration tag), then tests with -race; stops at the first failure
+	$(MAKE) --no-print-directory lint
+	$(MAKE) --no-print-directory test
+	@echo "check: ok"
+
+.PHONY: hooks
+hooks: ## Use the repository's git hooks (pre-commit runs make check)
+	git config core.hooksPath .githooks
+
 .PHONY: integration
 integration: ## Run collectors inside disposable distro containers (needs Docker)
 	go test -tags integration -count=1 ./test/integration/...
