@@ -121,7 +121,7 @@ func ReadAptLists(ctx context.Context, fsys fs.FS, installed []model.Package, wa
 		if fi, err := fs.Stat(fsys, full); err == nil {
 			al.ModifiedAt = fi.ModTime().UTC()
 		}
-		if err := readPackagesList(fsys, full, lf.compression, lf.id, want, versions); err != nil {
+		if err := readPackagesList(fsys, full, lf.compression, lf.id, maxListBytes, want, versions); err != nil {
 			al.Error = err.Error()
 			warnf("list %s unreadable, its versions are missing: %v", lf.id, err)
 		}
@@ -164,7 +164,7 @@ type wantedPackages map[string]map[string]bool
 // of these (large) files is skipped without allocation.
 var listFields = []string{"Package", "Version", "Architecture"}
 
-func readPackagesList(fsys fs.FS, name, compression, id string, want wantedPackages, versions map[string]map[string][]string) error {
+func readPackagesList(fsys fs.FS, name, compression, id string, limit int64, want wantedPackages, versions map[string]map[string][]string) error {
 	f, err := fsys.Open(name)
 	if err != nil {
 		return fmt.Errorf("open: %w", err)
@@ -183,7 +183,9 @@ func readPackagesList(fsys fs.FS, name, compression, id string, want wantedPacka
 	default:
 		return fmt.Errorf("unsupported compression %s", strings.TrimPrefix(compression, "."))
 	}
-	r = io.LimitReader(r, maxListBytes)
+	// A list over the limit fails instead of being cut off: io.LimitReader
+	// would end it early and silently drop the packages after the cut.
+	r = newBoundedReader(r, "list (uncompressed)", limit)
 	err = deb822.ParseRaw(r, listFields, func(p deb822.RawParagraph) error {
 		if !want[string(p[0])][string(p[2])] {
 			return nil // not installed: the common case, no allocation

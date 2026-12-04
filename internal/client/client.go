@@ -19,9 +19,10 @@ import (
 
 // Client calls the Provenum API with a bearer token.
 type Client struct {
-	base  *url.URL
-	token string
-	http  *http.Client
+	base        *url.URL
+	token       string
+	http        *http.Client
+	maxResponse int64
 }
 
 // ErrNoToken means neither PROVENUM_TOKEN nor cli.yaml provides a token.
@@ -55,7 +56,7 @@ func New(c Config) (*Client, error) {
 		}
 		tr.TLSClientConfig.RootCAs = pool
 	}
-	return &Client{base: u, token: c.Token, http: &http.Client{Transport: tr, Timeout: 60 * time.Second}}, nil
+	return &Client{base: u, token: c.Token, http: &http.Client{Transport: tr, Timeout: 60 * time.Second}, maxResponse: maxResponse}, nil
 }
 
 func isLoopback(host string) bool {
@@ -110,9 +111,12 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 		return fmt.Errorf("cannot reach the server at %s: %w", c.base, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, c.maxResponse+1))
 	if err != nil {
 		return fmt.Errorf("read response: %w", err)
+	}
+	if int64(len(raw)) > c.maxResponse {
+		return fmt.Errorf("read response: larger than %d bytes", c.maxResponse)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e struct {

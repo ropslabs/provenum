@@ -114,6 +114,11 @@ func TestDo(t *testing.T) {
 	if err := c.Do(ctx, http.MethodGet, "/api/v1/broken", nil, nil); !errors.As(err, &apiErr) || apiErr.Status != 502 || apiErr.Message != "proxy error" {
 		t.Errorf("plain-text error: %v", err)
 	}
+	// A response over the limit fails as such, not as broken JSON.
+	c.maxResponse = 10
+	if _, err := c.WhoAmI(ctx); err == nil || !strings.Contains(err.Error(), "larger than 10 bytes") {
+		t.Errorf("oversized response: %v", err)
+	}
 	c, _ = New(Config{Server: srv.URL, Token: "pvn_usr_bad"})
 	if _, err := c.WhoAmI(ctx); !errors.As(err, &apiErr) || apiErr.Status != 401 || !strings.Contains(err.Error(), "revoked token") {
 		t.Errorf("401: %v", err)
