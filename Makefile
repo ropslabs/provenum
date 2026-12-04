@@ -16,7 +16,7 @@ NFPM         := $(TOOLS_DIR)/nfpm-$(NFPM_VERSION)
 PACKAGES_DIR := $(BIN_DIR)/packages
 DEB_ARCHES   ?= amd64 arm64
 # The Maintainer field of the packages.
-PACKAGE_MAINTAINER ?= Provenum maintainers <maintainers@provenum.invalid>
+PACKAGE_MAINTAINER ?= ropsdrops <ropsdrops@proton.me>
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
