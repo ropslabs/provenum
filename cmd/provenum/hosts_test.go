@@ -234,6 +234,9 @@ func TestHostsImport(t *testing.T) {
 	if err != nil || !strings.Contains(out, "8 updated") {
 		t.Fatalf("re-import: %v\n%s", err, out)
 	}
+	if !strings.Contains(out, "warning: --ansible-user:") || !strings.Contains(out, "webadmin (") || strings.Contains(out, "root on these hosts") {
+		t.Errorf("no --ansible-user warning:\n%s", out)
+	}
 	h, _ = st.HostByName(context.Background(), "web-canary.example.com")
 	if h.User != "webadmin" || h.KeyStatus != store.KeyConfirmed {
 		t.Errorf("after re-import: %+v", h)
@@ -283,5 +286,14 @@ func TestScanCmd(t *testing.T) {
 	}
 	if out, err := cli(t, "", "hosts", "show", "a.example"); err != nil || !strings.Contains(out, `"last_scan"`) {
 		t.Errorf("show: %v\n%s", err, out)
+	}
+}
+
+func TestAnsibleUserWarning(t *testing.T) {
+	msg := ansibleUserWarning(map[string]int{"ops": 2, "admin": 1}, "ssh-temporary")
+	for _, want := range []string{"3 hosts", "admin (1 host), ops (2 hosts)", "everything that account can", "root on these hosts"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("warning lacks %q: %s", want, msg)
+		}
 	}
 }

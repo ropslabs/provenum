@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -62,10 +63,12 @@ func newHostsImportCmd() *cobra.Command {
 			}
 			out, warn := cmd.OutOrStdout(), warnf(cmd)
 			reqs := make([]api.HostRequest, 0, len(hosts))
+			fromInventory := map[string]int{}
 			for _, h := range hosts {
 				r := api.HostRequest{Name: h.Name, Address: h.Address, Port: h.Port, User: user, Mode: mode}
 				if useAnsibleUser && h.User != "" {
 					r.User = h.User
+					fromInventory[h.User]++
 				}
 				for _, g := range h.Groups {
 					if labelRe.MatchString(g) {
@@ -75,6 +78,9 @@ func newHostsImportCmd() *cobra.Command {
 					}
 				}
 				reqs = append(reqs, r)
+			}
+			if len(fromInventory) > 0 {
+				warn(ansibleUserWarning(fromInventory, mode))
 			}
 			res, err := c.ImportHosts(cmd.Context(), reqs)
 			if err != nil {
@@ -167,4 +173,30 @@ func scanAndConfirm(cmd *cobra.Command, c *client.Client, hosts []api.HostInfo, 
 		slices.SortFunc(s, func(a, b api.HostInfo) int { return strings.Compare(a.Name, b.Name) })
 	}
 	return confirmed, pending, unreachable
+}
+
+// ansibleUserWarning says what --ansible-user hands the server's SSH key:
+// ansible_user is usually an admin account, not the restricted provenum user.
+func ansibleUserWarning(users map[string]int, mode string) string {
+	names := slices.Sorted(maps.Keys(users))
+	parts := make([]string, len(names))
+	n := 0
+	for i, u := range names {
+		parts[i] = fmt.Sprintf("%s (%s)", u, hostCount(users[u]))
+		n += users[u]
+	}
+	msg := fmt.Sprintf("--ansible-user: %s use the SSH user from the inventory: %s. "+
+		"That is usually an admin account: once its authorized_keys lists the server's key, the server "+
+		"key can do everything that account can, not only run provenum-collect.", hostCount(n), strings.Join(parts, ", "))
+	if mode == "ssh-temporary" {
+		msg += " In SSH temporary mode that account needs sudo without a password, so the server key is root on these hosts."
+	}
+	return msg
+}
+
+func hostCount(n int) string {
+	if n == 1 {
+		return "1 host"
+	}
+	return fmt.Sprintf("%d hosts", n)
 }

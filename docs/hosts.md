@@ -61,7 +61,10 @@ Reads a static inventory, INI or YAML (`.yml`, `.yaml`):
 - groups, including parents via `:children`; they become labels (`all` and `ungrouped` do not).
 
 The SSH user is `--user` (default `provenum`, the user the `provenum_target` role creates).
-`ansible_user` is usually an admin account and is used only with `--ansible-user`.
+`ansible_user` is usually an admin account and is used only with `--ansible-user`; the CLI then
+warns and names the accounts. Once such an account lists the server's key in `authorized_keys`,
+the server key can do everything that account can, not only collect. With `--mode
+ssh-temporary` that means root (see below).
 
 Existing hosts (same name) are updated; their confirmed keys are kept. If a host moved to a
 machine with another key, it shows up as `host_key_mismatch` on its next connection. After the
@@ -78,7 +81,16 @@ vault-encrypted values, and groups that are used but never defined.
 | Mode | On the host | Use |
 |---|---|---|
 | `ssh-installed` (default) | Package `provenum-collect`, user `provenum` with the key line `restrict,command="sudo /usr/bin/provenum-collect"` and the sudoers rule `provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""` (the `provenum_target` role sets this up) | Production: the server key yields inventory only, no shell, no arguments |
-| `ssh-temporary` | Only an SSH user that may run commands with sudo without a password | Evaluation: nothing installed; but the server key can run anything that user can |
+| `ssh-temporary` | Only an SSH user that may run **any** command with sudo without a password | Evaluation only: nothing installed, but **the server key is root on the host** |
+
+> **Warning: in SSH temporary mode the server's SSH key has full root access to the host.**
+> The SSH user must be allowed to run any command with `sudo` without a password, because the
+> collector is copied to a new path on every run. Anyone who obtains the server's SSH key
+> (or the master key that encrypts it, or a database backup together with that master key) can
+> log in as that user and become root on every host in this mode. There is no forced command and
+> no sudoers rule limiting it. Use this mode only to evaluate Provenum on a few hosts, and move to
+> `ssh-installed` before production. There the same key can only run `provenum-collect` with no
+> arguments.
 
 In **SSH temporary mode** the server asks `uname -m`, picks its own collector for that
 architecture (amd64 or arm64, shipped in `collectors_dir` with `SHA256SUMS` and verified at
@@ -111,7 +123,9 @@ The server also scans every host with a confirmed key once per `scan_interval` (
 within the interval derived from its ID, so the load is spread evenly. A host is never scanned
 twice at the same time.
 
-The latest snapshot of each host is stored (compressed) with the history of scan runs; a failed
-scan keeps the previous snapshot. `provenum hosts list` shows the last scan, and
-`GET /api/v1/hosts/{name}/snapshot` returns the latest snapshot. Turning snapshots into
-inventory, journal and coverage is the next step (ingest).
+The latest raw snapshot of each host is stored (compressed) and kept for as long as the host
+exists. A failed scan keeps the previous snapshot, and ingest does not consume it, so findings
+can be recomputed from it later (for example after a matcher fix) without contacting the host.
+Scan runs (time, trigger, status, error, duration) are kept for `scan_history` (default 7 days).
+Each host's latest run is always kept. `provenum hosts list` shows the last scan, and
+`GET /api/v1/hosts/{name}/snapshot` returns the latest snapshot.
