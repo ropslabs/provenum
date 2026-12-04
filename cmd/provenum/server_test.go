@@ -133,6 +133,19 @@ func TestInitThenServe(t *testing.T) {
 	if out := execute(t, "whoami"); !strings.Contains(out, "admin (token bootstrap), user token, scopes admin, plan, read at "+url) {
 		t.Errorf("whoami: %s", out)
 	}
+	// --ca-file is stored (absolute) and used: a file without certificates fails.
+	notPEM := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(notPEM, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	caCmd := newRootCmd()
+	caCmd.SetIn(strings.NewReader(token[1] + "\n"))
+	caCmd.SetOut(io.Discard)
+	caCmd.SetErr(io.Discard)
+	caCmd.SetArgs([]string{"login", "--server", url, "--ca-file", notPEM})
+	if err := caCmd.Execute(); err == nil || !strings.Contains(err.Error(), "no PEM certificates") {
+		t.Errorf("login with a bad CA file: %v", err)
+	}
 	bad := newRootCmd()
 	last := map[bool]string{true: "b", false: "a"}[strings.HasSuffix(token[1], "a")]
 	bad.SetIn(strings.NewReader(token[1][:len(token[1])-1] + last + "\n"))
