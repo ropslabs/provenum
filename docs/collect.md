@@ -51,6 +51,15 @@ roughly 230 MB. A read that fails gives its share back. When the budget runs out
 containers report `failed` (or, if only the file index did not fit, their packages without a file
 index: `package_index: unavailable` in `processes[]`), and a warning names the flag to raise it.
 
+Which containers are left out is **the same on every run**, not a matter of which worker came
+first, so coverage does not flip between runs. The collector first measures each container's dpkg
+data from file sizes alone (no reading), then admits containers **in order of name, then ID**:
+first fit against the budget, with the file index if it fits, else packages only. Only then are
+the admitted containers read in parallel; the budget is still charged while reading, as a hard
+bound in case files grow in between. Containers of the same image with an unchanged dpkg database
+share one read and one decision. A container over its own bounds is refused from its sizes,
+without reading it.
+
 Measured real data: container images (Debian 11–13, Ubuntu 22.04–26.04, `golang`) have status
 files of 70–200 KB and `.list` files of 0.2–0.8 MB in total; containers of the same image with an
 unchanged dpkg database are read once. A typical host has under 1 MB and a few MB, a full desktop

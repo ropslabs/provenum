@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -42,9 +41,10 @@ const (
 
 // EngineClient talks to a Docker-compatible Engine API on a unix socket.
 type EngineClient struct {
-	socket string
-	http   *http.Client
-	api    string
+	socket      string
+	http        *http.Client
+	api         string
+	maxResponse int64 // bytes per response; over it the request fails
 }
 
 // NewEngineClient returns a client for the unix socket at path.
@@ -56,7 +56,7 @@ func NewEngineClient(path string) *EngineClient {
 		},
 		MaxIdleConnsPerHost: inspectWorkers,
 	}
-	return &EngineClient{socket: path, http: &http.Client{Transport: tr}}
+	return &EngineClient{socket: path, http: &http.Client{Transport: tr}, maxResponse: maxResponseBytes}
 }
 
 // Close releases idle connections.
@@ -74,7 +74,8 @@ func (c *EngineClient) get(ctx context.Context, path string, out any) error {
 		return fmt.Errorf("GET %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body := io.LimitReader(resp.Body, maxResponseBytes)
+	// Over the limit the decoder gets an error, not a body cut short.
+	body := newBoundedReader(resp.Body, "GET "+path+" response", c.maxResponse)
 	if resp.StatusCode == http.StatusNotFound {
 		return fmt.Errorf("GET %s: %w", path, errNotFound)
 	}

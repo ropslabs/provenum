@@ -282,3 +282,14 @@ func TestContainersApplyMergesRuntimes(t *testing.T) {
 		t.Error("shortID")
 	}
 }
+
+func TestEngineResponseOverLimitFails(t *testing.T) {
+	fe := startFakeEngine(t)
+	c := NewEngineClient(fe.socket)
+	defer c.Close()
+	c.maxResponse = 20 // the /version body is longer
+	err := c.negotiate(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "larger than 20 bytes") {
+		t.Errorf("got %v, want a size error", err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,7 @@ func bootstrap() Bootstrap {
 	return Bootstrap{
 		Admin: User{ID: "u1", Name: "admin", PasswordHash: "$argon2id$x", IsAdmin: true, CreatedAt: t0},
 		Token: Token{ID: "t1", Name: "bootstrap", Kind: TokenUser, Scopes: []string{"read", "admin", "plan"},
-			SecretHash: []byte("hash-1"), Hint: "prov_abc", UserID: "u1", CreatedAt: t0},
+			SecretHash: []byte("hash-1"), Hint: "pvn_usr_abcdef", UserID: "u1", CreatedAt: t0},
 		SSHKey: SSHKey{ID: "k1", Name: "default", PublicKey: "ssh-ed25519 AAAA provenum", PrivateEnc: []byte{1, 2, 3}, CreatedAt: t0},
 		Audit:  []AuditEntry{{At: t0, Actor: "system", Action: "init", Target: "user:admin"}},
 	}
@@ -55,9 +56,10 @@ func TestOpenCreatesPrivateFileAndMigratesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = s2.Close() }()
+	files, _ := fs.Glob(migrations, "migrations/*.sql")
 	var n int
-	if err := s2.r.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil || n != 1 {
-		t.Errorf("migrations recorded: %d (%v)", n, err)
+	if err := s2.r.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil || n != len(files) || n < 2 {
+		t.Errorf("migrations recorded: %d of %d (%v)", n, len(files), err)
 	}
 }
 
@@ -159,7 +161,7 @@ func TestTokenLifecycle(t *testing.T) {
 	}
 	exp := t0.Add(24 * time.Hour)
 	ai := Token{ID: "t2", Name: "claude", Kind: TokenAI, Scopes: []string{"read", "plan"}, SecretHash: []byte("hash-2"),
-		Hint: "prov_def", UserID: "u1", CreatedAt: t0, ExpiresAt: exp}
+		Hint: "pvn_usr_defghi", UserID: "u1", CreatedAt: t0, ExpiresAt: exp}
 	if err := s.CreateToken(ctx, ai, AuditEntry{At: t0, Actor: "user:admin", Action: "token.create", Target: "t2"}); err != nil {
 		t.Fatal(err)
 	}

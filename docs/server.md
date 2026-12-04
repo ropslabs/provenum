@@ -100,12 +100,21 @@ Unknown keys are an error. Environment variables override the file.
 | `master_key_file` | `PROVENUM_MASTER_KEY_FILE` | `/etc/provenum/master.key` | Master key outside systemd credentials; never inside `data_dir` |
 | `tls_cert`, `tls_key` | `PROVENUM_TLS_CERT`, `PROVENUM_TLS_KEY` | — | Serve HTTPS (TLS 1.2 or later) |
 | `insecure_http` | `PROVENUM_INSECURE_HTTP` | `false` | Allow plain HTTP on a non-loopback address |
+| `scan_interval` | `PROVENUM_SCAN_INTERVAL` | `15m` | Scan every host this often (at least `1m`; `0` only on request) |
+| `scan_workers` | `PROVENUM_SCAN_WORKERS` | `32` | Hosts collected at the same time |
+| `scan_history` | `PROVENUM_SCAN_HISTORY` | `168h` (7 days) | Keep scan runs this long (at least `1h`); each host's latest run and latest snapshot are always kept |
+| `collectors_dir` | `PROVENUM_COLLECTORS_DIR` | `/usr/lib/provenum/collectors` | Collectors for SSH temporary mode (`provenum-collect-linux-<arch>`, `SHA256SUMS`) |
+| `ssh_temp_dir` | `PROVENUM_SSH_TEMP_DIR` | the SSH user's home | Where SSH temporary mode creates its private run directory on a host |
 | `log.level` | `PROVENUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `log.format` | `PROVENUM_LOG_FORMAT` | `text` | `text` or `json` (to stderr) |
 
-The server listens on loopback by default. Any other address requires `tls_cert` and `tls_key`,
-or an explicit `insecure_http: true` (for a TLS-terminating proxy on the same host); it refuses
-to start otherwise.
+The server listens on loopback by default. Plain HTTP is allowed **only on loopback**
+(`127.0.0.0/8`, `::1`, `localhost`). Every other address requires `tls_cert` and `tls_key`,
+**private networks included** (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, link-local,
+`fd00::/8`), as are `0.0.0.0`, `::` and any other hostname. Otherwise the server refuses to start.
+It also checks the address it actually bound to, in case `localhost` resolves elsewhere.
+`insecure_http: true` is the explicit exception for a TLS-terminating proxy in front of it,
+such as a reverse proxy container on a Docker network; the server then warns at every start.
 
 On SIGINT or SIGTERM the server stops accepting connections and waits up to 15 s for running
 requests. This build has no web UI yet; the server says so at start and serves the API only.
@@ -115,14 +124,32 @@ requests. This build has no web UI yet; the server says so at start and serves t
 Every endpoint except `GET /healthz` requires `Authorization: Bearer <token>`. The check runs
 before routing: without a valid token every path answers `401`, existing or not.
 
-Tokens look like `prov_` + 43 characters (256 random bits). The server stores only their SHA-256
-and the first 11 characters as a hint. Kinds and scopes:
+Tokens have a fixed format, so that secret scanners recognise a leaked token and its kind:
 
-| Kind | Scopes it may carry | For |
-|---|---|---|
-| `user` | `read`, `plan`, `approve`, `admin` | People using the CLI or scripts |
-| `ai` | `read`, `plan` only; **never** `approve` | AI agents via MCP |
-| `ingest` | exactly `ingest`, bound to one host | A host uploading its own snapshots (created with the host) |
+```
+pvn_<kind>_<52 characters: 256 random bits><7 characters: CRC-32 checksum>
+```
+
+The characters are lower-case base32 (`a`–`z`, `2`–`7`), so a token is one word to copy. Pattern
+for scanners (gitleaks, trufflehog, CI rules):
+
+```
+\bpvn_(usr|ai|ing)_[a-z2-7]{59}\b
+```
+
+The checksum (CRC-32/IEEE over everything before it, base32) lets a scanner tell a real token from
+a random match offline, and lets the server reject a mistyped token without a database lookup. It
+adds no security; the 256 random bits do. The server stores only the SHA-256 of a token and its
+prefix plus 6 characters as a hint (`pvn_usr_k3x9qa`). A token whose prefix names another kind than
+the stored one is rejected.
+
+| Kind | Prefix | Scopes it may carry | For |
+|---|---|---|---|
+| `user` | `pvn_usr_` | `read`, `plan`, `approve`, `admin` | People using the CLI or scripts |
+| `ai` | `pvn_ai_` | `read`, `plan` only; **never** `approve` | AI agents via MCP |
+| `ingest` | `pvn_ing_` | exactly `ingest`, bound to one host | A host uploading its own snapshots (created with the host) |
+
+The prefix names the kind, which never changes; scopes are shown by `whoami` and the token list.
 
 The rules are checked when a token is created, again on every use, and by constraints in the
 database. A token can only create tokens with scopes it carries itself. **No token can approve an
@@ -138,5 +165,26 @@ curl -H "Authorization: Bearer $PROVENUM_TOKEN" -d '{"name":"claude","kind":"ai"
 curl -X DELETE -H "Authorization: Bearer $PROVENUM_TOKEN" http://127.0.0.1:8080/api/v1/tokens/<id>
 ```
 
-`GET /api/v1/whoami` shows the calling token and its user. Token creation and revocation are
+`GET /api/v1/whoami` shows the calling token and its user.
+
+## CLI
+
+CLI commands that call the server (`whoami`, `hosts`, `scan`, …) find it like this:
+
+| Source | Server | Token |
+|---|---|---|
+| Environment (wins) | `PROVENUM_SERVER` | `PROVENUM_TOKEN` |
+| `~/.config/provenum/cli.yaml` (`$XDG_CONFIG_HOME/provenum/cli.yaml`) | `server:` | `token:` |
+| Default | `http://127.0.0.1:8080` | — |
+
+```sh
+provenum login --server https://provenum.example:8443   # asks for the token without echo
+provenum whoami
+```
+
+`provenum login` checks the token against the server and writes `cli.yaml` with mode `0600`
+(directory `0700`); the CLI warns when the file is readable by group or others. `ca_file:` in
+`cli.yaml` names a CA certificate for a server with a private certificate. **Plain `http://` is
+accepted only for a loopback server**; anywhere else the token would cross the network
+unencrypted. Token creation and revocation are
 written to the audit log, never with a secret.

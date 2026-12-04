@@ -40,6 +40,16 @@ collectors: ## Cross-build provenum-collect for every shipped arch into ./bin/co
 test: ## Run all tests with the race detector
 	CGO_ENABLED=1 go test -race ./...
 
+.PHONY: check
+check: ## Required before every commit: lint (incl. the integration tag), then tests with -race; stops at the first failure
+	$(MAKE) --no-print-directory lint
+	$(MAKE) --no-print-directory test
+	@echo "check: ok"
+
+.PHONY: hooks
+hooks: ## Use the repository's git hooks (pre-commit runs make check)
+	git config core.hooksPath .githooks
+
 .PHONY: integration
 integration: ## Run collectors inside disposable distro containers (needs Docker)
 	go test -tags integration -count=1 ./test/integration/...
@@ -83,9 +93,10 @@ DEV_DATA := $(CURDIR)/dev-data
 
 # The database lives in dev-data/data, the master key next to it in dev-data:
 # like on a server, never inside the data directory.
-DEV_ENV := PROVENUM_DATA_DIR="$(DEV_DATA)/data" PROVENUM_MASTER_KEY_FILE="$(DEV_DATA)/master.key"
+DEV_ENV := PROVENUM_DATA_DIR="$(DEV_DATA)/data" PROVENUM_MASTER_KEY_FILE="$(DEV_DATA)/master.key" \
+	PROVENUM_COLLECTORS_DIR="$(CURDIR)/$(COLLECTORS_DIR)"
 
-run-server: build ## Run a local dev server on 127.0.0.1:8080 with ./dev-data (initialised on first run)
+run-server: build collectors ## Run a local dev server on 127.0.0.1:8080 with ./dev-data (initialised on first run)
 	@if [ ! -f "$(DEV_DATA)/data/provenum.db" ]; then \
 		$(DEV_ENV) $(BINARY) init --master-key file --config /dev/null \
 			--credentials-file "$(DEV_DATA)/init-credentials.txt"; \

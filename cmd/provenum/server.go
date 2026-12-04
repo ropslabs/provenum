@@ -10,6 +10,8 @@ import (
 
 	"github.com/ropslabs/provenum/internal/server/api"
 	"github.com/ropslabs/provenum/internal/server/config"
+	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
+	"github.com/ropslabs/provenum/internal/server/scan"
 	"github.com/ropslabs/provenum/internal/server/secrets"
 	"github.com/ropslabs/provenum/internal/server/store"
 	"github.com/ropslabs/provenum/internal/version"
@@ -48,16 +50,37 @@ func newServerCmd() *cobra.Command {
 			} else if !ok {
 				return fmt.Errorf("%s is not initialised: run `provenum init` first", cfg.DataDir)
 			}
-			// The master key is needed to open the SSH key; check it now
-			// instead of at the first scan.
-			_, keySource, err := secrets.LoadMasterKey(cfg.MasterKeyFile, os.Getenv("CREDENTIALS_DIRECTORY"))
+			// The master key opens the server's SSH key; both are needed
+			// for scans, so a problem shows at start, not at the first scan.
+			masterKey, keySource, err := secrets.LoadMasterKey(cfg.MasterKeyFile, os.Getenv("CREDENTIALS_DIRECTORY"))
 			if err != nil {
 				return err
 			}
+			sshKey, err := st.SSHKeyByName(ctx, "default")
+			if err != nil {
+				return fmt.Errorf("server SSH key: %w", err)
+			}
+			signer, err := secrets.SSHSigner(masterKey, sshKey)
+			if err != nil {
+				return fmt.Errorf("server SSH key: %w", err)
+			}
+			coll := sshprov.Collector{Signer: signer, TempDir: cfg.SSHTempDir}
+			if coll.Binaries, err = sshprov.LoadBinaries(cfg.CollectorsDir); err != nil {
+				log.Warn("SSH temporary mode is unavailable; hosts in that mode will fail", "err", err)
+			} else {
+				log.Info("collectors for SSH temporary mode", "dir", cfg.CollectorsDir, "arches", coll.Binaries.Arches())
+			}
+			scans := scan.New(ctx, st, coll, log, scan.Options{
+				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval, History: cfg.ScanHistory,
+			})
 
 			ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
 			if err != nil {
 				return fmt.Errorf("listen: %w", err)
+			}
+			if err := cfg.CheckListener(ln.Addr()); err != nil {
+				_ = ln.Close()
+				return err
 			}
 			scheme := "http"
 			if cfg.TLS() {
@@ -70,9 +93,16 @@ func newServerCmd() *cobra.Command {
 				log.Warn("serving plain HTTP on a non-loopback address (insecure_http: true); tokens travel unencrypted unless a TLS proxy terminates in front")
 			}
 			log.Info("the web UI is not included in this build; serving the API only")
-			err = api.Serve(ctx, log, api.New(st, log, api.Options{}).Handler(), api.ServeOptions{
+			if cfg.ScanInterval > 0 {
+				log.Info("scanning every host on a schedule", "interval", cfg.ScanInterval, "workers", cfg.ScanWorkers)
+			} else {
+				log.Info("scheduled scans are off (scan_interval: 0); scans run only on request")
+			}
+			go scans.Run(ctx)
+			err = api.Serve(ctx, log, api.New(st, log, api.Options{Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans}).Handler(), api.ServeOptions{
 				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
 			})
+			scans.Wait() // running collections end with the context
 			if err != nil {
 				return err
 			}

@@ -12,6 +12,9 @@ import (
 // ErrNotFound is returned when a requested record does not exist.
 var ErrNotFound = errors.New("not found")
 
+// ErrExists is returned when a record with the same name already exists.
+var ErrExists = errors.New("already exists")
+
 // ErrAlreadyInitialised is returned by Bootstrap when users already exist.
 var ErrAlreadyInitialised = errors.New("already initialised")
 
@@ -78,6 +81,64 @@ type Bootstrap struct {
 	Audit  []AuditEntry
 }
 
+// HostMode is how the server collects a host's inventory.
+type HostMode string
+
+// Collection modes (ARCHITECTURE §4.1).
+const (
+	ModeSSHInstalled HostMode = "ssh-installed" // forced command, provenum-collect package on the host
+	ModeSSHTemporary HostMode = "ssh-temporary" // binary copied per run (evaluation)
+	ModeUpload       HostMode = "upload"        // the host posts snapshots with an ingest token
+)
+
+// KeyStatus is the state of a host's SSH host key.
+type KeyStatus string
+
+// Host key states. Only "confirmed" hosts are ever scanned.
+const (
+	KeyConfirmed KeyStatus = "confirmed"
+	KeyPending   KeyStatus = "pending_host_key"  // no key confirmed yet
+	KeyMismatch  KeyStatus = "host_key_mismatch" // the host offered another key than the confirmed one
+	KeyNone      KeyStatus = "none"              // upload hosts: no SSH
+)
+
+// Host is a configured host record.
+type Host struct {
+	ID          string
+	Name        string
+	Address     string
+	Port        int
+	User        string
+	Mode        HostMode
+	Labels      []string
+	HostKey     string   // the confirmed host key (authorized_keys format); "" if none
+	OfferedKeys []string // keys the host offered at the last key scan or mismatch
+	KeyStatus   KeyStatus
+	KeyError    string // why the last key scan failed
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// ScanRun is one collection attempt for a host.
+type ScanRun struct {
+	ID         int64
+	HostID     string
+	Trigger    string // manual, schedule
+	StartedAt  time.Time
+	FinishedAt time.Time
+	Status     string // ok, failed
+	Error      string
+	Duration   time.Duration
+}
+
+// Snapshot is the latest snapshot of a host, as received.
+type Snapshot struct {
+	HostID      string
+	CollectedAt time.Time
+	ReceivedAt  time.Time
+	JSON        []byte // uncompressed
+}
+
 // Store is the server's persistence. Implementations serialise writes.
 type Store interface {
 	Ping(ctx context.Context) error
@@ -100,6 +161,28 @@ type Store interface {
 	TouchToken(ctx context.Context, id string, at time.Time, interval time.Duration) error
 
 	SSHKeyByName(ctx context.Context, name string) (SSHKey, error)
+
+	// CreateHost fails with ErrExists if the name is taken.
+	CreateHost(ctx context.Context, h Host, audit AuditEntry) error
+	// UpdateHost replaces the record with h.ID; audit is optional (key scan
+	// results are not audited, key confirmations are).
+	UpdateHost(ctx context.Context, h Host, audit *AuditEntry) error
+	HostByName(ctx context.Context, name string) (Host, error)
+	ListHosts(ctx context.Context) ([]Host, error)
+	DeleteHost(ctx context.Context, name string, audit AuditEntry) error
+
+	// RecordScan stores a scan run and, if snap is not nil, replaces the
+	// host's latest snapshot, in one transaction.
+	RecordScan(ctx context.Context, run ScanRun, snap *Snapshot) error
+	// LastScans returns the latest scan run of every host that has one.
+	LastScans(ctx context.Context) (map[string]ScanRun, error)
+	// LatestSnapshot returns the host's latest raw snapshot. It is kept for
+	// the life of the host (ingest does not consume it), so that findings can
+	// be recomputed from it.
+	LatestSnapshot(ctx context.Context, hostID string) (Snapshot, error)
+	// PruneScanRuns removes the host's scan runs that started before before,
+	// except its latest run, and returns how many it removed.
+	PruneScanRuns(ctx context.Context, hostID string, before time.Time) (int64, error)
 
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 }

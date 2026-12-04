@@ -9,7 +9,14 @@ import (
 
 func execute(t *testing.T, args ...string) string {
 	t.Helper()
+	return executeIn(t, "", args...)
+}
+
+// executeIn runs the CLI with stdin as standard input.
+func executeIn(t *testing.T, stdin string, args ...string) string {
+	t.Helper()
 	cmd := newRootCmd()
+	cmd.SetIn(strings.NewReader(stdin))
 	var out, stderr bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&stderr) // warnings go to stderr, never into the JSON on stdout

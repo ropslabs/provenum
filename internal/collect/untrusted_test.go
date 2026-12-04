@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -190,7 +191,7 @@ func TestReadPackagesChargesAndRefundsBudget(t *testing.T) {
 	statusLen := int64(len(root["var/lib/dpkg/status"].Data))
 
 	b := NewBudget(1 << 20)
-	read := readPackages(root, b)
+	read := readPackages(root, b, true, nil)
 	if read.err != nil || read.ixErr != nil || len(read.pkgs) != 20 {
 		t.Fatalf("read: %+v", read)
 	}
@@ -202,7 +203,7 @@ func TestReadPackagesChargesAndRefundsBudget(t *testing.T) {
 	// Enough for the status file, not for the index: packages are kept,
 	// the index is dropped and what it took is given back.
 	b = NewBudget(statusLen + listLen/2)
-	read = readPackages(root, b)
+	read = readPackages(root, b, true, nil)
 	if read.err != nil || len(read.pkgs) != 20 || read.ix != nil || !errors.Is(read.ixErr, ErrBudgetExhausted) {
 		t.Fatalf("index over budget: %+v", read)
 	}
@@ -212,7 +213,7 @@ func TestReadPackagesChargesAndRefundsBudget(t *testing.T) {
 
 	// Not even the status file fits: the container fails, nothing stays taken.
 	b = NewBudget(statusLen / 2)
-	read = readPackages(root, b)
+	read = readPackages(root, b, true, nil)
 	if !errors.Is(read.err, ErrBudgetExhausted) || read.pkgs != nil {
 		t.Fatalf("status over budget: %+v", read)
 	}
@@ -222,13 +223,15 @@ func TestReadPackagesChargesAndRefundsBudget(t *testing.T) {
 }
 
 // Many containers of different images, each within its own limits, must not
-// add up beyond the budget shared by all workers.
+// add up beyond the budget shared by all workers. Which containers are left
+// out depends only on their names, never on how the workers are scheduled.
 func TestContainerPkgsSharedBudget(t *testing.T) {
 	roots := map[int]fs.FS{}
 	var cts []model.Container
 	for i := range 40 {
 		roots[300+i] = containerRoot(20)
-		cts = append(cts, model.Container{ID: fmt.Sprintf("c%02d", i), PID: 300 + i, ImageID: fmt.Sprintf("sha256:img%d", i)})
+		// Name order is the reverse of ID order.
+		cts = append(cts, model.Container{ID: fmt.Sprintf("c%02d", i), Name: fmt.Sprintf("app-%02d", 39-i), PID: 300 + i, ImageID: fmt.Sprintf("sha256:img%d", i)})
 	}
 	open := func(pid int) (fs.FS, io.Closer, error) { return roots[pid], nopCloser{}, nil }
 	collect := func(budget int64) (*ContainerPkgsResult, []string) {
@@ -246,28 +249,83 @@ func TestContainerPkgsSharedBudget(t *testing.T) {
 	}
 
 	one := NewBudget(1 << 30)
-	readPackages(roots[300], one)
-	r, warns = collect(one.Used() * 10) // about 10 of 40 fit
-	ok, full := 0, 0
-	for id, inv := range r.Inventories {
-		switch {
-		case inv.Status == model.StatusOK:
-			ok++
-			if r.Indexes[id] != nil {
-				full++
+	readPackages(roots[300], one, true, nil)
+	budget := one.Used() * 10 // about 10 of 40 fit
+	// outcome per container in name order: F full, P packages only, X failed
+	outcome := func(r *ContainerPkgsResult) string {
+		var b strings.Builder
+		for i := 39; i >= 0; i-- { // app-00 is c39
+			id := fmt.Sprintf("c%02d", i)
+			inv := r.Inventories[id]
+			switch {
+			case inv.Status == model.StatusOK && r.Indexes[id] != nil:
+				b.WriteByte('F')
+			case inv.Status == model.StatusOK:
+				b.WriteByte('P')
+			case inv.Status == model.StatusFailed && strings.Contains(inv.Error, ErrBudgetExhausted.Error()):
+				b.WriteByte('X')
+			default:
+				t.Fatalf("%s: %+v", id, inv)
 			}
-		case inv.Status == model.StatusFailed && strings.Contains(inv.Error, ErrBudgetExhausted.Error()):
-		default:
-			t.Fatalf("%s: %+v", id, inv)
 		}
+		return b.String()
 	}
-	if full == 0 || full > 10 {
-		t.Errorf("%d containers fully read within a budget for 10", full)
-	}
-	if ok == 0 {
-		t.Error("no container read at all")
+	r, warns = collect(budget)
+	first := outcome(r)
+	t.Logf("outcome in name order: %s", first)
+	if !regexp.MustCompile(`^F{5,10}P*X+$`).MatchString(first) {
+		t.Errorf("outcome in name order %s: want full reads first, then packages only, then failed", first)
 	}
 	if len(warns) == 0 || !strings.Contains(strings.Join(warns, "\n"), "--container-budget-mib") {
 		t.Errorf("warnings: %v", warns)
+	}
+	for range 20 {
+		if r, _ := collect(budget); outcome(r) != first {
+			t.Fatalf("outcome changed between runs:\n%s\n%s", first, outcome(r))
+		}
+	}
+}
+
+// Containers of one image share a read and the decision about it: they are
+// all in or all out, and count against the budget once.
+func TestContainerPkgsAdmitsSharedReadOnce(t *testing.T) {
+	root := containerRoot(20)
+	var cts []model.Container
+	for i := range 30 {
+		cts = append(cts, model.Container{ID: fmt.Sprintf("c%02d", i), Name: fmt.Sprintf("web-%02d", i), PID: 400 + i, ImageID: "sha256:same"})
+	}
+	open := func(int) (fs.FS, io.Closer, error) { return root, nopCloser{}, nil }
+	one := NewBudget(1 << 30)
+	readPackages(root, one, true, nil)
+	run := &Run{results: map[string]Result{"containers.docker": &ContainersResult{Runtime: "docker", Containers: cts}}}
+	res, err := ContainerPkgsCollector{OpenRoot: open, Budget: one.Used() + 64}.Collect(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := as[*ContainerPkgsResult](t, res)
+	if len(r.Indexes) != 30 || len(run.warnings()) != 0 {
+		t.Fatalf("%d of 30 indexed, warnings %v", len(r.Indexes), run.warnings())
+	}
+}
+
+// A container over its own limit is refused from its sizes alone, without
+// reading it and without taking budget from the others.
+func TestContainerPkgsRefusesOversizeWithoutReading(t *testing.T) {
+	big := containerRoot(1)
+	big["var/lib/dpkg/status"] = &fstest.MapFile{Data: make([]byte, containerLimits.status+1)}
+	big["var/lib/dpkg/info/huge.list"] = &fstest.MapFile{Data: make([]byte, 0)}
+	sz := measureDpkg(big)
+	if sz.status != containerLimits.status+1 || sz.statusFile == nil {
+		t.Fatalf("measure: %+v", sz)
+	}
+	probes := []probe{{inv: &model.ContainerInventory{}, size: sz}, {inv: &model.ContainerInventory{}, size: dpkgSize{status: 100, lists: 100}}}
+	if over := admit(probes, 300); over != 0 {
+		t.Errorf("over %d", over)
+	}
+	if probes[0].inv.Status != model.StatusFailed || !strings.Contains(probes[0].inv.Error, "larger than") {
+		t.Errorf("oversize: %+v", probes[0].inv)
+	}
+	if !probes[1].index || probes[1].inv.Status != "" {
+		t.Errorf("small one: %+v", probes[1])
 	}
 }

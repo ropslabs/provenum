@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	gossh "golang.org/x/crypto/ssh"
+
 	"github.com/ropslabs/provenum/internal/server/auth"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -24,6 +26,7 @@ type fixture struct {
 	st    *store.SQLite
 	admin string // secret of the bootstrap admin token
 	now   *atomic.Int64
+	keys  *fakeKeys
 }
 
 func setup(t *testing.T) *fixture {
@@ -33,7 +36,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	f := &fixture{st: st, now: &atomic.Int64{}}
+	f := &fixture{st: st, now: &atomic.Int64{}, keys: &fakeKeys{offers: map[string][]gossh.PublicKey{}}}
 	f.now.Store(time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC).Unix())
 	now := func() time.Time { return time.Unix(f.now.Load(), 0).UTC() }
 
@@ -52,7 +55,7 @@ func setup(t *testing.T) *fixture {
 	}
 	f.admin = secret
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f.srv = httptest.NewServer(New(st, log, Options{Now: now}).Handler())
+	f.srv = httptest.NewServer(New(st, log, Options{Now: now, Keys: f.keys}).Handler())
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -129,7 +132,8 @@ func TestRejectedTokens(t *testing.T) {
 	f := setup(t)
 	for name, tok := range map[string]string{
 		"garbage":   "hello",
-		"shape":     auth.TokenPrefix + strings.Repeat("A", 43),
+		"checksum":  f.admin[:len(f.admin)-7] + "aaaaaaa",
+		"old shape": "prov_" + strings.Repeat("A", 43),
 		"truncated": f.admin[:len(f.admin)-1],
 	} {
 		if code, _, _ := f.do(t, http.MethodGet, "/api/v1/whoami", tok, nil); code != http.StatusUnauthorized {
@@ -247,7 +251,7 @@ func TestTokenLifecycleAndScopes(t *testing.T) {
 	var actions []string
 	for _, a := range audit {
 		actions = append(actions, a.Action)
-		if strings.Contains(a.Detail, "prov_") {
+		if strings.Contains(a.Detail, "pvn_") {
 			t.Errorf("secret in audit log: %+v", a)
 		}
 	}
@@ -321,4 +325,22 @@ func field[T any](t *testing.T, v any, path ...string) T {
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// A stored token whose kind differs from the kind its prefix names is never
+// honoured (it would take tampering with the database).
+func TestTokenPrefixMustMatchKind(t *testing.T) {
+	f := setup(t)
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	tok, secret, err := auth.NewToken(auth.NewTokenRequest{Name: "user", Kind: store.TokenUser, Scopes: []auth.Scope{auth.ScopeRead}, UserID: "u1"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok.Kind = store.TokenAI // pvn_usr_ secret stored as an AI token
+	if err := f.st.CreateToken(context.Background(), tok, store.AuditEntry{At: now, Actor: "test", Action: "token.create"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := f.do(t, http.MethodGet, "/api/v1/whoami", secret, nil); code != http.StatusUnauthorized {
+		t.Errorf("mismatched kind: %d", code)
+	}
 }

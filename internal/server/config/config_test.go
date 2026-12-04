@@ -1,10 +1,12 @@
 package config
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -40,6 +42,12 @@ func TestFileAndEnv(t *testing.T) {
 	if c.Listen != "[::1]:9000" || c.DataDir != "/data" || c.Log.Level != "debug" || c.Log.Format != "json" {
 		t.Errorf("%+v", c)
 	}
+	if c.ScanInterval != 15*time.Minute || c.ScanWorkers != 32 || c.ScanHistory != 7*24*time.Hour {
+		t.Errorf("scan defaults: %v %d %v", c.ScanInterval, c.ScanWorkers, c.ScanHistory)
+	}
+	if c, err := Load(write(t, "scan_interval: 0s\nscan_workers: 4\nscan_history: 720h\n"), true, env(nil)); err != nil || c.ScanInterval != 0 || c.ScanWorkers != 4 || c.ScanHistory != 720*time.Hour {
+		t.Errorf("scan settings: %+v %v", c, err)
+	}
 	if c.MasterKeyFile != "/etc/provenum/master.key" {
 		t.Errorf("master key file %s", c.MasterKeyFile)
 	}
@@ -71,6 +79,11 @@ func TestRejects(t *testing.T) {
 		"bad bool":           {"", map[string]string{"PROVENUM_INSECURE_HTTP": "maybe"}, "PROVENUM_INSECURE_HTTP"},
 		"bad listen":         {"listen: nonsense\n", nil, "listen"},
 		"bad port":           {"listen: 127.0.0.1:http\n", nil, "invalid port"},
+		"short interval":     {"scan_interval: 10s\n", nil, "at least 1m"},
+		"bad interval env":   {"", map[string]string{"PROVENUM_SCAN_INTERVAL": "often"}, "PROVENUM_SCAN_INTERVAL"},
+		"no workers":         {"scan_workers: 0\n", nil, "scan_workers"},
+		"short history":      {"scan_history: 10m\n", nil, "scan_history"},
+		"bad history env":    {"", map[string]string{"PROVENUM_SCAN_HISTORY": "forever"}, "PROVENUM_SCAN_HISTORY"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(write(t, tt.file), true, env(tt.env))
@@ -90,5 +103,64 @@ func TestPublicAddressAllowedWithTLSOrExplicitOptOut(t *testing.T) {
 	}
 	if _, err := Load(write(t, "listen: localhost:8080\n"), true, env(nil)); err != nil {
 		t.Errorf("localhost: %v", err)
+	}
+}
+
+// Plain HTTP is allowed on loopback only; every other address needs TLS or
+// an explicit insecure_http, private networks included.
+func TestPlainHTTPOnlyOnLoopback(t *testing.T) {
+	for listen, ok := range map[string]bool{
+		"127.0.0.1:8080":            true,
+		"127.0.0.53:8080":           true,
+		"[::1]:8080":                true,
+		"[::ffff:127.0.0.1]:8080":   true,
+		"localhost:8080":            true,
+		"LOCALHOST:8080":            true,
+		":8080":                     false,
+		"0.0.0.0:8080":              false,
+		"[::]:8080":                 false,
+		"10.0.0.5:8080":             false,
+		"172.16.3.4:8080":           false,
+		"192.168.1.10:8080":         false,
+		"100.64.0.1:8080":           false, // CGNAT, e.g. Tailscale
+		"169.254.10.1:8080":         false,
+		"[fd00::1]:8080":            false,
+		"[fe80::1%eth0]:8080":       false,
+		"[::ffff:192.168.1.1]:8080": false,
+		"provenum.lan:8080":         false,
+		"localhost.:8080":           false,
+		"localhost.example:8080":    false,
+	} {
+		_, err := Load(write(t, ""), true, env(map[string]string{"PROVENUM_LISTEN": listen}))
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", listen, err)
+		}
+		if !ok {
+			if _, err := Load(write(t, ""), true, env(map[string]string{"PROVENUM_LISTEN": listen, "PROVENUM_INSECURE_HTTP": "true"})); err != nil {
+				t.Errorf("%s with insecure_http: %v", listen, err)
+			}
+			if _, err := Load(write(t, "tls_cert: /c.pem\ntls_key: /k.pem\n"), true, env(map[string]string{"PROVENUM_LISTEN": listen})); err != nil {
+				t.Errorf("%s with TLS: %v", listen, err)
+			}
+		}
+	}
+}
+
+func TestCheckListener(t *testing.T) {
+	c := Default()
+	for addr, ok := range map[net.Addr]bool{
+		&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080}:    true,
+		&net.TCPAddr{IP: net.ParseIP("::1"), Port: 8080}:          true,
+		&net.TCPAddr{IP: net.ParseIP("192.168.1.10"), Port: 8080}: false, // e.g. localhost mapped in /etc/hosts
+		&net.TCPAddr{IP: net.IPv4zero, Port: 8080}:                false,
+		&net.UnixAddr{Name: "/run/provenum.sock", Net: "unix"}:    false,
+	} {
+		if err := c.CheckListener(addr); (err == nil) != ok {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	c.InsecureHTTP = true
+	if err := c.CheckListener(&net.TCPAddr{IP: net.ParseIP("10.0.0.1")}); err != nil {
+		t.Errorf("insecure_http: %v", err)
 	}
 }

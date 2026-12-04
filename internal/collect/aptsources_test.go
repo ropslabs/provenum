@@ -225,3 +225,24 @@ func TestReleaseHelpers(t *testing.T) {
 		t.Error("fallback compare")
 	}
 }
+
+// A list over the limit must fail, not be cut off: the packages after the
+// cut would silently look unavailable.
+func TestReadPackagesListOverLimitFails(t *testing.T) {
+	list := "Package: curl\nVersion: 8.0-1\nArchitecture: amd64\n\nPackage: tzdata\nVersion: 2026a-1\nArchitecture: all\n"
+	fsys := fstest.MapFS{"Packages": {Data: []byte(list)}}
+	want := wantedPackages{"curl": {"amd64": true}, "tzdata": {"all": true}}
+	for _, tt := range []struct {
+		limit int64
+		fail  bool
+	}{{int64(len(list)), false}, {int64(len(list)) - 1, true}, {60, true}} {
+		versions := map[string]map[string][]string{}
+		err := readPackagesList(fsys, "Packages", "", "x", tt.limit, want, versions)
+		if tt.fail != (err != nil) || (tt.fail && !strings.Contains(err.Error(), "larger than")) {
+			t.Errorf("limit %d: %v", tt.limit, err)
+		}
+		if !tt.fail && len(versions) != 2 {
+			t.Errorf("limit %d: %v", tt.limit, versions)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -111,7 +112,7 @@ func TestNewTokenAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !LooksLikeToken(secret) || !strings.HasPrefix(secret, tok.Hint) || len(tok.Hint) != 11 {
+	if !LooksLikeToken(secret) || !strings.HasPrefix(secret, tok.Hint) || tok.Hint != secret[:len("pvn_usr_")+6] {
 		t.Fatalf("secret %q hint %q", secret, tok.Hint)
 	}
 	if string(tok.SecretHash) != string(HashToken(secret)) || strings.Contains(string(tok.SecretHash), secret) {
@@ -163,5 +164,54 @@ func TestValidateDefenceInDepth(t *testing.T) {
 	p.Interactive = true
 	if !p.CanApprove() {
 		t.Error("interactive human with approve cannot approve")
+	}
+}
+
+// Tokens carry a fixed, kind-specific prefix and a checksum, so that secret
+// scanners find them and can tell real ones from random matches.
+func TestTokenFormat(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	scanner := regexp.MustCompile(`\bpvn_(usr|ai|ing)_[a-z2-7]{59}\b`)
+	for kind, req := range map[store.TokenKind]NewTokenRequest{
+		store.TokenUser:   {Name: "u", Kind: store.TokenUser, Scopes: []Scope{ScopeRead}},
+		store.TokenAI:     {Name: "a", Kind: store.TokenAI, Scopes: []Scope{ScopeRead, ScopePlan}},
+		store.TokenIngest: {Name: "i", Kind: store.TokenIngest, Scopes: []Scope{ScopeIngest}, HostID: "h1"},
+	} {
+		_, secret, err := NewToken(req, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(secret, TokenPrefix(kind)) || len(secret) != len(TokenPrefix(kind))+59 {
+			t.Errorf("%s: %q", kind, secret)
+		}
+		if m := scanner.FindString("export PROVENUM_TOKEN=" + secret + "\n"); m != secret {
+			t.Errorf("%s: scanner pattern found %q in %q", kind, m, secret)
+		}
+		if k, ok := ParseToken(secret); !ok || k != kind {
+			t.Errorf("%s: parsed as %q %v", kind, k, ok)
+		}
+		// Any single changed character breaks the checksum.
+		for i := len(TokenPrefix(kind)); i < len(secret); i++ {
+			b := []byte(secret)
+			b[i] = map[bool]byte{true: 'b', false: 'a'}[b[i] == 'a']
+			if LooksLikeToken(string(b)) {
+				t.Errorf("%s: changed character %d not detected", kind, i)
+			}
+		}
+		for name, bad := range map[string]string{
+			"upper case": strings.ToUpper(secret[:4]) + secret[4:],
+			"body upper": secret[:10] + strings.ToUpper(secret[10:]),
+			"short":      secret[:len(secret)-1],
+			"long":       secret + "a",
+			"no prefix":  secret[len(TokenPrefix(kind)):],
+			"old format": "prov_" + secret[len(TokenPrefix(kind)):],
+		} {
+			if LooksLikeToken(bad) {
+				t.Errorf("%s: %s accepted", kind, name)
+			}
+		}
+	}
+	if _, _, err := NewToken(NewTokenRequest{Name: "x", Kind: "robot", Scopes: []Scope{ScopeRead}}, now); err == nil {
+		t.Error("unknown kind accepted")
 	}
 }

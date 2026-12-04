@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -33,7 +34,19 @@ type Config struct {
 	TLSCert       string `yaml:"tls_cert"`
 	TLSKey        string `yaml:"tls_key"`
 	InsecureHTTP  bool   `yaml:"insecure_http"`
-	Log           Log    `yaml:"log"`
+	// ScanInterval is how often every host is scanned; 0 turns the
+	// schedule off (scans only on request).
+	ScanInterval time.Duration `yaml:"scan_interval"`
+	ScanWorkers  int           `yaml:"scan_workers"`
+	// ScanHistory is how long scan runs are kept; each host's latest run
+	// (and its latest snapshot) is kept regardless.
+	ScanHistory time.Duration `yaml:"scan_history"`
+	// CollectorsDir holds the collectors copied in SSH temporary mode.
+	CollectorsDir string `yaml:"collectors_dir"`
+	// SSHTempDir is where SSH temporary mode creates its private run
+	// directory on a host; "" is the SSH user's home (/tmp is often noexec).
+	SSHTempDir string `yaml:"ssh_temp_dir"`
+	Log        Log    `yaml:"log"`
 }
 
 // Log configures logging to stderr.
@@ -48,6 +61,10 @@ func Default() Config {
 		Listen:        "127.0.0.1:8080",
 		DataDir:       "/var/lib/provenum",
 		MasterKeyFile: secrets.DefaultKeyFile,
+		ScanInterval:  15 * time.Minute,
+		ScanWorkers:   32,
+		ScanHistory:   7 * 24 * time.Hour,
+		CollectorsDir: "/usr/lib/provenum/collectors",
 		Log:           Log{Level: "info", Format: "text"},
 	}
 }
@@ -83,6 +100,8 @@ func (c *Config) applyEnv(env func(string) string) error {
 		"PROVENUM_LISTEN":          &c.Listen,
 		"PROVENUM_DATA_DIR":        &c.DataDir,
 		"PROVENUM_MASTER_KEY_FILE": &c.MasterKeyFile,
+		"PROVENUM_COLLECTORS_DIR":  &c.CollectorsDir,
+		"PROVENUM_SSH_TEMP_DIR":    &c.SSHTempDir,
 		"PROVENUM_TLS_CERT":        &c.TLSCert,
 		"PROVENUM_TLS_KEY":         &c.TLSKey,
 		"PROVENUM_LOG_LEVEL":       &c.Log.Level,
@@ -91,6 +110,27 @@ func (c *Config) applyEnv(env func(string) string) error {
 		if v := env(name); v != "" {
 			*dst = v
 		}
+	}
+	if v := env("PROVENUM_SCAN_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("PROVENUM_SCAN_INTERVAL: %w", err)
+		}
+		c.ScanInterval = d
+	}
+	if v := env("PROVENUM_SCAN_HISTORY"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("PROVENUM_SCAN_HISTORY: %w", err)
+		}
+		c.ScanHistory = d
+	}
+	if v := env("PROVENUM_SCAN_WORKERS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("PROVENUM_SCAN_WORKERS: %w", err)
+		}
+		c.ScanWorkers = n
 	}
 	if v := env("PROVENUM_INSECURE_HTTP"); v != "" {
 		b, err := strconv.ParseBool(v)
@@ -103,8 +143,9 @@ func (c *Config) applyEnv(env func(string) string) error {
 }
 
 // Validate checks the configuration. The server listens on loopback by
-// default; any other address needs TLS, unless insecure_http is set
-// explicitly (e.g. behind a TLS-terminating reverse proxy on the same host).
+// default; every other address needs TLS, private networks included (tokens
+// cross the network there too), unless insecure_http is set explicitly for
+// a TLS-terminating proxy in front of it.
 func (c Config) Validate() error {
 	host, port, err := net.SplitHostPort(c.Listen)
 	if err != nil {
@@ -125,6 +166,18 @@ func (c Config) Validate() error {
 	if err := secrets.CheckKeyLocation(c.MasterKeyFile, c.DataDir); err != nil {
 		return fmt.Errorf("master_key_file: %w", err)
 	}
+	if c.ScanInterval != 0 && c.ScanInterval < time.Minute {
+		return fmt.Errorf("scan_interval %s: at least 1m, or 0 to scan only on request", c.ScanInterval)
+	}
+	if c.SSHTempDir != "" && (!filepath.IsAbs(c.SSHTempDir) || strings.ContainsAny(c.SSHTempDir, "'\n")) {
+		return fmt.Errorf("ssh_temp_dir %q must be an absolute path without quotes", c.SSHTempDir)
+	}
+	if c.ScanHistory < time.Hour {
+		return fmt.Errorf("scan_history %s: at least 1h (the latest run of each host is always kept)", c.ScanHistory)
+	}
+	if c.ScanWorkers < 1 || c.ScanWorkers > 1024 {
+		return fmt.Errorf("scan_workers %d: want 1 to 1024", c.ScanWorkers)
+	}
 	if _, err := c.Log.SlogLevel(); err != nil {
 		return err
 	}
@@ -134,11 +187,27 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// CheckListener checks the address the server actually bound to, after name
+// resolution ("localhost" could resolve to anything in /etc/hosts): plain
+// HTTP only on loopback, unless insecure_http is set.
+func (c Config) CheckListener(addr net.Addr) error {
+	if c.TLS() || c.InsecureHTTP {
+		return nil
+	}
+	ta, ok := addr.(*net.TCPAddr)
+	if !ok || !ta.IP.IsLoopback() {
+		return fmt.Errorf("listen %q bound to %s, which is not a loopback address: configure tls_cert and tls_key, or set insecure_http: true if a TLS proxy terminates in front of it", c.Listen, addr)
+	}
+	return nil
+}
+
 // TLS reports whether the server serves HTTPS itself.
 func (c Config) TLS() bool { return c.TLSCert != "" }
 
-// isLoopback reports whether host only reaches this machine. An empty host
-// or 0.0.0.0 listens on every interface and is not loopback.
+// isLoopback reports whether host only reaches this machine: 127.0.0.0/8,
+// ::1 (also IPv4-mapped) or the name localhost. An empty host, 0.0.0.0 and
+// :: listen on every interface; private, link-local and other hostnames are
+// not loopback either.
 func isLoopback(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
