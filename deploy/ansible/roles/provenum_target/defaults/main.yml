@@ -21,3 +21,6 @@ provenum_target_server_key: ""
 provenum_target_upload_url: ""
 provenum_target_ingest_header: ""
 provenum_target_upload_interval: 15min
+# upload: CA certificate (on the controller) for a server with a private
+# certificate; empty: the system's CAs.
+provenum_target_ca_file: ""

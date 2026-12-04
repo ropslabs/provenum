@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -36,7 +37,7 @@ func warnf(cmd *cobra.Command) func(string) {
 }
 
 func newLoginCmd() *cobra.Command {
-	var server string
+	var server, caFile string
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Store the server address and an API token for the CLI",
@@ -57,6 +58,11 @@ func newLoginCmd() *cobra.Command {
 			}
 			if server != "" {
 				cfg.Server = server
+			}
+			if caFile != "" {
+				if cfg.CAFile, err = filepath.Abs(caFile); err != nil {
+					return fmt.Errorf("ca-file: %w", err)
+				}
 			}
 			token, err := readToken(cmd)
 			if err != nil {
@@ -85,6 +91,7 @@ func newLoginCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&server, "server", "", "server URL (default: PROVENUM_SERVER, cli.yaml or "+client.DefaultServer+")")
+	cmd.Flags().StringVar(&caFile, "ca-file", "", "CA certificate for a server with a private certificate (stored as ca_file)")
 	return cmd
 }
 

@@ -189,8 +189,8 @@ provenum whoami
 ```
 
 `provenum login` checks the token against the server and writes `cli.yaml` with mode `0600`
-(directory `0700`); the CLI warns when the file is readable by group or others. `ca_file:` in
-`cli.yaml` names a CA certificate for a server with a private certificate. **Plain `http://` is
+(directory `0700`); the CLI warns when the file is readable by group or others. For a server with
+a private certificate, `--ca-file ca.pem` stores its CA certificate as `ca_file:` in `cli.yaml`. **Plain `http://` is
 accepted only for a loopback server**; anywhere else the token would cross the network
 unencrypted. Token creation and revocation are
 written to the audit log, never with a secret.

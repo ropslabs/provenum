@@ -33,6 +33,7 @@ only `ansible-core`, no collections.
 | `provenum_target_upload_url` | `""` | `https://<server>/api/v1/snapshots` (upload) |
 | `provenum_target_ingest_header` | `""` | File on the controller from `provenum hosts ingest-token NAME --as-header --output FILE` (upload) |
 | `provenum_target_upload_interval` | `15min` | Upload interval (upload) |
+| `provenum_target_ca_file` | `""` | CA certificate on the controller for a server with a private certificate (upload); empty: the system's CAs |
 
 The role is tested in `test/integration` (`make integration`): applied twice to a Debian 12
 container (the second run must change nothing). The server then collects over SSH, and the test

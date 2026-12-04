@@ -7,4 +7,4 @@ After=network-online.target
 [Service]
 Type=oneshot
 # The token is read by curl from the header file; it never appears in process arguments.
-ExecStart=/bin/bash -c 'set -o pipefail; /usr/bin/provenum-collect | gzip | curl --fail-with-body --silent --show-error --max-time 120 -H @/etc/provenum/ingest.header -H "Content-Type: application/json" -H "Content-Encoding: gzip" --data-binary @- {{ provenum_target_upload_url }}'
+ExecStart=/bin/bash -c 'set -o pipefail; /usr/bin/provenum-collect | gzip | curl --fail-with-body --silent --show-error --max-time 120 {{ '--cacert /etc/provenum/ca.pem ' if provenum_target_ca_file | length > 0 else '' }}-H @/etc/provenum/ingest.header -H "Content-Type: application/json" -H "Content-Encoding: gzip" --data-binary @- {{ provenum_target_upload_url }}'
