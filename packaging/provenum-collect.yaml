@@ -1,0 +1,29 @@
+# nfpm configuration of the provenum-collect package: the only Provenum
+# binary on inventoried hosts. No service, no user, no network access of its
+# own (ADR 0006). Format: https://nfpm.goreleaser.com/docs/configuration/ (nfpm v2.49).
+name: provenum-collect
+arch: ${GOARCH}
+platform: linux
+version: ${DEB_VERSION}
+version_schema: none
+section: admin
+priority: optional
+maintainer: ${PACKAGE_MAINTAINER}
+description: |-
+  Read-only inventory collector for Provenum
+  Prints a snapshot of the host (OS, packages, apt lists, kernel, systemd
+  units, containers and their packages, files in use) as JSON. It changes
+  nothing on the host. The Provenum server runs it over SSH, or a timer
+  uploads its output.
+homepage: https://github.com/ropslabs/provenum
+license: Apache-2.0
+suggests:
+  - curl
+contents:
+  - src: ./bin/collectors/provenum-collect-linux-${GOARCH}
+    dst: /usr/bin/provenum-collect
+    expand: true
+    file_info: {mode: 0755}
+  - src: ./LICENSE
+    dst: /usr/share/doc/provenum-collect/LICENSE
+    file_info: {mode: 0644}

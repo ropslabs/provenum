@@ -1,0 +1,24 @@
+# Provenum server configuration. Every key is optional; the values shown are
+# the defaults. Environment variables PROVENUM_<KEY> override this file.
+# Reference: https://github.com/ropslabs/provenum/blob/main/docs/server.md
+
+# listen: 127.0.0.1:8080          # any other address needs tls_cert/tls_key (or insecure_http)
+# tls_cert: /etc/provenum/tls/cert.pem
+# tls_key: /etc/provenum/tls/key.pem
+# insecure_http: false            # only behind a TLS-terminating proxy
+# data_dir: /var/lib/provenum
+# master_key_file: /etc/provenum/master.key   # if not loaded as a systemd credential
+
+# scan_interval: 15m              # 0: scan only on request
+# scan_workers: 32
+# scan_history: 168h
+# collectors_dir: /usr/lib/provenum/collectors
+# ssh_temp_dir: ""                # SSH temporary mode: run directory on hosts (default: home)
+
+# journal_retention: 9600h        # 400 days
+# stale_after_runs: 3
+# asset_stale_after: 24h
+
+# log:
+#   level: info                   # debug, info, warn, error
+#   format: text                  # text, json
