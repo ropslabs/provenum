@@ -30,6 +30,15 @@
     mode: "0600"
   no_log: true
 
+- name: Install the CA certificate of the server
+  when: provenum_target_ca_file | length > 0
+  ansible.builtin.copy:
+    src: "{{ provenum_target_ca_file }}"
+    dest: /etc/provenum/ca.pem
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Install the upload service and timer
   ansible.builtin.template:
     src: "{{ item }}.j2"
