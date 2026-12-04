@@ -176,7 +176,13 @@ type Store interface {
 	RecordScan(ctx context.Context, run ScanRun, snap *Snapshot) error
 	// LastScans returns the latest scan run of every host that has one.
 	LastScans(ctx context.Context) (map[string]ScanRun, error)
+	// LatestSnapshot returns the host's latest raw snapshot. It is kept for
+	// the life of the host (ingest does not consume it), so that findings can
+	// be recomputed from it.
 	LatestSnapshot(ctx context.Context, hostID string) (Snapshot, error)
+	// PruneScanRuns removes the host's scan runs that started before before,
+	// except its latest run, and returns how many it removed.
+	PruneScanRuns(ctx context.Context, hostID string, before time.Time) (int64, error)
 
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 }

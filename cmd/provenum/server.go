@@ -71,7 +71,7 @@ func newServerCmd() *cobra.Command {
 				log.Info("collectors for SSH temporary mode", "dir", cfg.CollectorsDir, "arches", coll.Binaries.Arches())
 			}
 			scans := scan.New(ctx, st, coll, log, scan.Options{
-				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval,
+				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval, History: cfg.ScanHistory,
 			})
 
 			ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)

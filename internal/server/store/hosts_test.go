@@ -126,3 +126,49 @@ func TestScansAndSnapshots(t *testing.T) {
 		t.Errorf("scan runs outlived their host: %v", last)
 	}
 }
+
+func TestPruneScanRunsKeepsTheLatest(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	for _, id := range []string{"h1", "h2"} {
+		h := Host{ID: id, Name: "host-" + id, Address: "a", Port: 22, User: "u", Mode: ModeSSHInstalled, KeyStatus: KeyPending, CreatedAt: t0, UpdatedAt: t0}
+		if err := s.CreateHost(ctx, h, AuditEntry{Actor: "t", Action: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(host string, at time.Time) {
+		t.Helper()
+		run := ScanRun{HostID: host, Trigger: "schedule", StartedAt: at, FinishedAt: at, Status: "ok"}
+		if err := s.RecordScan(ctx, run, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 5 {
+		record("h1", t0.Add(time.Duration(i)*time.Hour))
+	}
+	record("h2", t0) // only one run, and an old one
+	count := func(host string) int {
+		t.Helper()
+		var n int
+		if err := s.r.QueryRowContext(ctx, "SELECT count(*) FROM scan_runs WHERE host_id = ?", host).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	n, err := s.PruneScanRuns(ctx, "h1", t0.Add(3*time.Hour))
+	if err != nil || n != 3 || count("h1") != 2 {
+		t.Fatalf("pruned %d (%v), %d left; want 3 pruned, 2 left", n, err, count("h1"))
+	}
+	// Everything is older than the cut-off: the latest run stays.
+	if n, err := s.PruneScanRuns(ctx, "h1", t0.Add(24*time.Hour)); err != nil || n != 1 || count("h1") != 1 {
+		t.Fatalf("pruned %d (%v), %d left; want 1 pruned, 1 left", n, err, count("h1"))
+	}
+	if last, _ := s.LastScans(ctx); !last["h1"].StartedAt.Equal(t0.Add(4 * time.Hour)) {
+		t.Errorf("latest run of h1 not kept: %+v", last["h1"])
+	}
+	if n, err := s.PruneScanRuns(ctx, "h2", t0.Add(24*time.Hour)); err != nil || n != 0 || count("h2") != 1 {
+		t.Errorf("h2: pruned %d (%v), %d left; the only run must stay", n, err, count("h2"))
+	}
+}

@@ -56,6 +56,7 @@ type Job struct {
 type Options struct {
 	Workers  int           // concurrent collections; default 32
 	Interval time.Duration // schedule; 0 disables it
+	History  time.Duration // scan runs older than this are removed; default 7 days
 	Now      func() time.Time
 }
 
@@ -85,6 +86,9 @@ func New(ctx context.Context, st store.Store, c Collector, log *slog.Logger, o O
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.History <= 0 {
+		o.History = 7 * 24 * time.Hour
 	}
 	return &Service{store: st, coll: c, log: log, opt: o, sem: make(chan struct{}, o.Workers), ctx: ctx,
 		jobs: map[string]*Job{}, running: map[string]bool{}}
@@ -235,6 +239,8 @@ func (s *Service) scanHost(h store.Host, trigger string, report func(HostResult)
 	// Recording uses the server context: a cancelled request must not lose it.
 	if rerr := s.store.RecordScan(context.WithoutCancel(s.ctx), run, snap); rerr != nil {
 		s.log.Error("record scan failed", "host", h.Name, "err", rerr)
+	} else if _, perr := s.store.PruneScanRuns(context.WithoutCancel(s.ctx), h.ID, finished.Add(-s.opt.History)); perr != nil {
+		s.log.Error("prune scan history failed", "host", h.Name, "err", perr)
 	}
 	level := slog.LevelInfo
 	if err != nil {

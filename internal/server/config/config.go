@@ -38,6 +38,9 @@ type Config struct {
 	// schedule off (scans only on request).
 	ScanInterval time.Duration `yaml:"scan_interval"`
 	ScanWorkers  int           `yaml:"scan_workers"`
+	// ScanHistory is how long scan runs are kept; each host's latest run
+	// (and its latest snapshot) is kept regardless.
+	ScanHistory time.Duration `yaml:"scan_history"`
 	// CollectorsDir holds the collectors copied in SSH temporary mode.
 	CollectorsDir string `yaml:"collectors_dir"`
 	// SSHTempDir is where SSH temporary mode creates its private run
@@ -60,6 +63,7 @@ func Default() Config {
 		MasterKeyFile: secrets.DefaultKeyFile,
 		ScanInterval:  15 * time.Minute,
 		ScanWorkers:   32,
+		ScanHistory:   7 * 24 * time.Hour,
 		CollectorsDir: "/usr/lib/provenum/collectors",
 		Log:           Log{Level: "info", Format: "text"},
 	}
@@ -114,6 +118,13 @@ func (c *Config) applyEnv(env func(string) string) error {
 		}
 		c.ScanInterval = d
 	}
+	if v := env("PROVENUM_SCAN_HISTORY"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("PROVENUM_SCAN_HISTORY: %w", err)
+		}
+		c.ScanHistory = d
+	}
 	if v := env("PROVENUM_SCAN_WORKERS"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
@@ -160,6 +171,9 @@ func (c Config) Validate() error {
 	}
 	if c.SSHTempDir != "" && (!filepath.IsAbs(c.SSHTempDir) || strings.ContainsAny(c.SSHTempDir, "'\n")) {
 		return fmt.Errorf("ssh_temp_dir %q must be an absolute path without quotes", c.SSHTempDir)
+	}
+	if c.ScanHistory < time.Hour {
+		return fmt.Errorf("scan_history %s: at least 1h (the latest run of each host is always kept)", c.ScanHistory)
 	}
 	if c.ScanWorkers < 1 || c.ScanWorkers > 1024 {
 		return fmt.Errorf("scan_workers %d: want 1 to 1024", c.ScanWorkers)

@@ -91,10 +91,33 @@ func (s *SQLite) LatestSnapshot(ctx context.Context, hostID string) (Snapshot, e
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("read snapshot: %w", err)
 	}
-	snap.JSON, err = io.ReadAll(io.LimitReader(zr, maxSnapshotJSON))
+	// Read one byte more than allowed: a cut-off snapshot must fail, not
+	// arrive as shorter (invalid or, worse, smaller) data.
+	snap.JSON, err = io.ReadAll(io.LimitReader(zr, maxSnapshotJSON+1))
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("read snapshot: %w", err)
 	}
+	if len(snap.JSON) > maxSnapshotJSON {
+		return Snapshot{}, fmt.Errorf("read snapshot: larger than %d bytes", maxSnapshotJSON)
+	}
 	snap.CollectedAt, snap.ReceivedAt = time.Unix(collected, 0).UTC(), time.Unix(received, 0).UTC()
 	return snap, nil
+}
+
+// PruneScanRuns implements Store.
+func (s *SQLite) PruneScanRuns(ctx context.Context, hostID string, before time.Time) (int64, error) {
+	var n int64
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM scan_runs WHERE host_id = ? AND started_at < ?
+			AND id < (SELECT max(id) FROM scan_runs WHERE host_id = ?)`, hostID, before.Unix(), hostID)
+		if err != nil {
+			return fmt.Errorf("prune scan runs: %w", err)
+		}
+		n, err = res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("prune scan runs: %w", err)
+		}
+		return nil
+	})
+	return n, err
 }

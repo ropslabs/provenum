@@ -208,3 +208,36 @@ func TestSchedule(t *testing.T) {
 		}
 	}
 }
+
+// pruneRecorder records the history cut-offs the service asks for.
+type pruneRecorder struct {
+	store.Store
+	mu   sync.Mutex
+	cuts map[string]time.Time
+}
+
+func (p *pruneRecorder) PruneScanRuns(ctx context.Context, hostID string, before time.Time) (int64, error) {
+	p.mu.Lock()
+	p.cuts[hostID] = before
+	p.mu.Unlock()
+	return p.Store.PruneScanRuns(ctx, hostID, before)
+}
+
+func TestScanPrunesHistory(t *testing.T) {
+	st, coll, _ := setup(t, map[string]store.KeyStatus{"ok-01": store.KeyConfirmed, "down-01": store.KeyConfirmed, "new-01": store.KeyPending})
+	coll.fail["down-01"] = errors.New("down-01: connection refused")
+	rec := &pruneRecorder{Store: st, cuts: map[string]time.Time{}}
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	s := New(ctx, rec, coll, quiet, Options{History: 48 * time.Hour, Now: func() time.Time { return now }})
+	job, err := s.Start(ctx, nil, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(t, s, job.ID)
+	want := now.Add(-48 * time.Hour)
+	// Failed runs are pruned too; skipped hosts record no run.
+	if len(rec.cuts) != 2 || !rec.cuts["id-ok-01"].Equal(want) || !rec.cuts["id-down-01"].Equal(want) {
+		t.Errorf("cut-offs %v, want %s for ok-01 and down-01", rec.cuts, want)
+	}
+}

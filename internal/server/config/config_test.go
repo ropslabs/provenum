@@ -42,10 +42,10 @@ func TestFileAndEnv(t *testing.T) {
 	if c.Listen != "[::1]:9000" || c.DataDir != "/data" || c.Log.Level != "debug" || c.Log.Format != "json" {
 		t.Errorf("%+v", c)
 	}
-	if c.ScanInterval != 15*time.Minute || c.ScanWorkers != 32 {
-		t.Errorf("scan defaults: %v %d", c.ScanInterval, c.ScanWorkers)
+	if c.ScanInterval != 15*time.Minute || c.ScanWorkers != 32 || c.ScanHistory != 7*24*time.Hour {
+		t.Errorf("scan defaults: %v %d %v", c.ScanInterval, c.ScanWorkers, c.ScanHistory)
 	}
-	if c, err := Load(write(t, "scan_interval: 0s\nscan_workers: 4\n"), true, env(nil)); err != nil || c.ScanInterval != 0 || c.ScanWorkers != 4 {
+	if c, err := Load(write(t, "scan_interval: 0s\nscan_workers: 4\nscan_history: 720h\n"), true, env(nil)); err != nil || c.ScanInterval != 0 || c.ScanWorkers != 4 || c.ScanHistory != 720*time.Hour {
 		t.Errorf("scan settings: %+v %v", c, err)
 	}
 	if c.MasterKeyFile != "/etc/provenum/master.key" {
@@ -82,6 +82,8 @@ func TestRejects(t *testing.T) {
 		"short interval":     {"scan_interval: 10s\n", nil, "at least 1m"},
 		"bad interval env":   {"", map[string]string{"PROVENUM_SCAN_INTERVAL": "often"}, "PROVENUM_SCAN_INTERVAL"},
 		"no workers":         {"scan_workers: 0\n", nil, "scan_workers"},
+		"short history":      {"scan_history: 10m\n", nil, "scan_history"},
+		"bad history env":    {"", map[string]string{"PROVENUM_SCAN_HISTORY": "forever"}, "PROVENUM_SCAN_HISTORY"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(write(t, tt.file), true, env(tt.env))

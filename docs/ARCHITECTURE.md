@@ -256,7 +256,10 @@ SQLite (WAL, `busy_timeout`, single writer goroutine for ingest). Tables (indica
 eol_cycles, registry_tags, findings, actions, action_targets, operations, operation_steps,
 events, users, sessions, api_tokens, agent_certs, settings`.
 
-Retention: journal kept 400 days by default; events 30 days.
+Retention: journal kept 400 days by default; events 30 days; scan runs 7 days (`scan_history`,
+each host's latest run always kept). The **latest raw snapshot of every host is kept for the
+life of the host**, also after ingest: findings and actions can be recomputed from it (matcher
+fixes, new feed data, M3) without contacting the host. A failed scan never replaces it.
 
 **Ingest rules:** diff and journal only the sections whose collector reported `ok`. For `failed`
 sections keep the previous state and update coverage. A section becomes `stale` after 3 missed
