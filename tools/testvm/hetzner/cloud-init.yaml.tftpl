@@ -1,5 +1,6 @@
 #cloud-config
-# Throwaway test VM for Provenum: user "dev" with passwordless sudo, Docker, rsync.
+# Throwaway test VM for Provenum: user "dev" with passwordless sudo, rsync,
+# and Docker where requested.
 users:
   - default
   - name: dev
@@ -16,7 +17,9 @@ packages:
   - rsync
   - sudo
   - time # /usr/bin/time -v for scripts/bench-containers.sh
+%{ if docker ~}
 
 runcmd:
   - curl -fsSL https://get.docker.com | sh
   - usermod -aG docker dev
+%{ endif ~}

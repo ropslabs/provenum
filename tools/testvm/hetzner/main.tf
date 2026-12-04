@@ -13,6 +13,15 @@ provider "hcloud" {}
 
 locals {
   ssh_public_key = trimspace(file(pathexpand(var.ssh_public_key_path)))
+  # The server and the targets, with their fixed private addresses.
+  machines = merge(
+    { (var.server.name) = merge(var.server, { docker = false, private_ip = cidrhost(var.subnet_cidr, 10), role = "server" }) },
+    { for i, name in sort(keys(var.targets)) : name => merge(var.targets[name], {
+      name       = name
+      private_ip = cidrhost(var.subnet_cidr, 20 + i)
+      role       = "target"
+    }) },
+  )
 }
 
 resource "hcloud_ssh_key" "this" {
@@ -20,8 +29,11 @@ resource "hcloud_ssh_key" "this" {
   public_key = local.ssh_public_key
 }
 
-resource "hcloud_firewall" "ssh_only" {
-  name = "provenum-testvm-ssh"
+# Public interfaces: SSH and ping from the operator only. Hetzner Cloud
+# firewalls do not filter the private network, so the server reaches the
+# targets' SSH (and they reach its API) only there.
+resource "hcloud_firewall" "operator_only" {
+  name = "provenum-testvm-operator"
 
   rule {
     direction  = "in"
@@ -37,18 +49,31 @@ resource "hcloud_firewall" "ssh_only" {
   }
 }
 
-resource "hcloud_server" "host" {
-  for_each = var.hosts
+resource "hcloud_network" "this" {
+  name     = "provenum-testvm"
+  ip_range = var.network_cidr
+}
+
+resource "hcloud_network_subnet" "this" {
+  network_id   = hcloud_network.this.id
+  type         = "cloud"
+  network_zone = var.network_zone
+  ip_range     = var.subnet_cidr
+}
+
+resource "hcloud_server" "machine" {
+  for_each = local.machines
 
   name         = each.key
-  server_type  = var.server_type
+  server_type  = each.value.server_type
   image        = each.value.image
   location     = var.location
   ssh_keys     = [hcloud_ssh_key.this.id]
-  firewall_ids = [hcloud_firewall.ssh_only.id]
+  firewall_ids = [hcloud_firewall.operator_only.id]
 
   user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
     ssh_public_key = local.ssh_public_key
+    docker         = each.value.docker
   })
 
   public_net {
@@ -56,8 +81,16 @@ resource "hcloud_server" "host" {
     ipv6_enabled = true
   }
 
+  network {
+    network_id = hcloud_network.this.id
+    ip         = each.value.private_ip
+  }
+
   labels = {
     project = "provenum"
     purpose = "testvm"
+    role    = each.value.role
   }
+
+  depends_on = [hcloud_network_subnet.this]
 }

@@ -1,0 +1,122 @@
+# M2 acceptance run
+
+The acceptance criteria of milestone M2 ([ROADMAP](../../../docs/ROADMAP.md)), step by step, on the
+VMs from this directory. Nothing from the VMs is committed. Only the numbers go into
+`docs/benchmarks.md`, with the anonymised context they need.
+
+Below, `$S` is the server VM's public address, `$T1` to `$T3` the targets' (from `terraform output`), and
+`KEY=~/.ssh/provenum_testvm`.
+
+## 0. Prepare
+
+On the development machine:
+
+```sh
+make debs                                   # amd64 and arm64
+rsync -e "ssh -i $KEY" bin/packages/*.deb dev@$S:/tmp/
+```
+
+## 1. Server (Debian 12, cx33)
+
+```sh
+sudo apt install /tmp/provenum_*_amd64.deb
+# TLS for the private network: a self-signed certificate for 10.42.1.10.
+sudo install -d -m 750 -o root -g provenum /etc/provenum/tls
+sudo openssl req -x509 -newkey ed25519 -days 30 -nodes -subj /CN=provenum-server \
+  -addext subjectAltName=IP:10.42.1.10 -keyout /etc/provenum/tls/key.pem -out /etc/provenum/tls/cert.pem
+sudo chgrp provenum /etc/provenum/tls/key.pem && sudo chmod 640 /etc/provenum/tls/key.pem
+printf 'listen: 10.42.1.10:8443\ntls_cert: /etc/provenum/tls/cert.pem\ntls_key: /etc/provenum/tls/key.pem\n' | sudo tee -a /etc/provenum/server.yaml
+sudo provenum init --service-user provenum        # auto: systemd-encrypted master key
+sudo systemctl daemon-reload && sudo systemctl enable --now provenum
+```
+
+Check:
+
+- [ ] `init` chose `systemd-encrypted`, the server starts and logs `master_key="systemd credential master.key"`. The
+      container tests cannot check this: there, the service user cannot read `/run/credentials`.
+- [ ] `systemd-analyze security provenum.service` reports at most 2.5.
+- [ ] `provenum login --server https://10.42.1.10:8443 --ca-file /etc/provenum/tls/cert.pem` works with
+      the token from the credentials file, and so does `provenum whoami`.
+
+## 2. Targets with the Ansible role (SSH installed mode)
+
+From the development machine, with Ansible in a container (nothing is installed locally):
+
+```sh
+terraform output -raw ansible_inventory > /tmp/inventory.ini
+docker run --rm -v "$PWD/../../..":/repo:ro -v /tmp/inventory.ini:/inventory.ini:ro -v "$KEY":/key:ro \
+  -v "$PWD/../../../bin/packages":/pkg:ro debian:12 sh -c '
+  apt-get update -qq && apt-get install -y -qq ansible-core openssh-client >/dev/null &&
+  ANSIBLE_ROLES_PATH=/repo/deploy/ansible/roles ANSIBLE_HOST_KEY_CHECKING=False \
+  ansible-playbook -i /inventory.ini --private-key /key -b /dev/stdin <<PLAY
+- hosts: targets
+  roles: [provenum_target]
+  vars:
+    provenum_target_deb: "/pkg/{{ lookup(\"fileglob\", \"/pkg/provenum-collect_*_\" ~ (\"arm64\" if ansible_architecture == \"aarch64\" else \"amd64\") ~ \".deb\") | basename }}"
+    provenum_target_server_key: "<the key line from provenum init, without the restrict,command= part>"
+PLAY'
+```
+
+Check:
+
+- [ ] A second run reports `changed=0` on every target.
+- [ ] On each target: `systemctl list-units --type=service | grep -i provenum` shows nothing (no
+      service installed). `sudo -u provenum sudo -n /usr/bin/provenum-collect -version` is refused.
+
+## 3. Import, host keys, scans (server VM)
+
+Write an inventory with the private addresses (`ansible_host=10.42.1.2x`). Collect the targets'
+host keys over the private network into a known_hosts file, then import:
+
+```sh
+ssh-keyscan -t ed25519 10.42.1.20 10.42.1.21 10.42.1.22 > /tmp/known_hosts  # compare with each target's own `ssh-keygen -lf`
+provenum hosts import --ansible /tmp/inventory.ini --known-hosts /tmp/known_hosts
+provenum scan
+provenum hosts list
+```
+
+- [ ] All three targets are `ok`, including the arm64 one. The OS column shows Debian 12, Debian 13 and
+      Ubuntu 24.04.
+- [ ] The imported hosts are scanned (Ansible import acceptance).
+- [ ] `provenum hosts workloads provenum-debian12` lists containers. Start some first, for example
+      `docker run -d --name web nginx:1.27`, `docker run -d --name db -e POSTGRES_PASSWORD=x postgres:16`.
+
+## 4. SSH temporary mode with /tmp noexec
+
+On one target: a user `eval` with passwordless sudo, the server key as a plain key line, and
+`sudo mount -o remount,noexec /tmp` (or a tmpfs with noexec). Add the host as
+`--mode ssh-temporary --user eval`, then scan.
+
+- [ ] The scan is `ok`.
+- [ ] `find / -xdev -name 'provenum-collect*'` and `ls -A ~eval` show nothing of Provenum.
+- [ ] With `ssh_temp_dir: /tmp` the noexec mount is reported with the reason.
+
+## 5. Journal and coverage
+
+- [ ] Upgrade or install a package on a target (`sudo apt-get install -y jq`), then `provenum scan`.
+      `provenum journal --since 1h` shows the change.
+- [ ] `sudo systemctl stop docker docker.socket` on a Docker target, then scan three times.
+      `hosts list` shows `containers.docker` failed and then stale, and `provenum journal` has **no**
+      container removals.
+- [ ] Start Docker again: coverage is `ok`, and no removals or re-additions are journaled for the
+      containers that kept running.
+
+## 6. Upload host
+
+Use the role with `provenum_target_mode: upload` on the server VM itself (host `provenum-server`,
+`provenum_target_ca_file` = the certificate, URL `https://10.42.1.10:8443/api/v1/snapshots`), after
+`provenum hosts add provenum-server --mode upload` and `hosts ingest-token … --as-header`.
+
+- [ ] `systemctl start provenum-upload.service` succeeds, and the journal shows the baseline.
+- [ ] `ps -ef` while it runs shows no token.
+
+## 7. Benchmarks → docs/benchmarks.md
+
+- [ ] On the server VM: `loadgen -server https://10.42.1.10:8443 -ca-file … -hosts 1000 -duration 1h
+      -server-pid $(pidof provenum)`. Record the server RSS (peak) and the upload latency per interval.
+- [ ] On the Docker target: `scripts/bench-containers.sh` with 50 and 120 containers. Record the
+      external peak RSS (`/usr/bin/time -v`) next to `runtime.max_rss_kb`, and set a limit for future
+      runs. If they differ by more than 10 %, the snapshot JSON is streamed instead (ROADMAP).
+- [ ] `PROVENUM_SSH_SCALE=50` for `TestSSHScale` on the server VM (optional; needs Docker there).
+
+When done: `terraform destroy` (the user does this).
