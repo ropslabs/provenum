@@ -37,9 +37,13 @@ jobs:
           ls -l bin/provenum bin/provenum-collect bin/collectors/
       - name: Test
         run: make test
+      - name: Packages (amd64, arm64)
+        run: |
+          make debs
+          for f in bin/packages/*.deb; do dpkg-deb --info "$f" | grep -E '^ (Package|Version|Architecture):'; done
 
   integration:
-    name: Integration (collectors in debian/ubuntu containers)
+    name: Integration (collectors, SSH modes, packages, Ansible role in containers)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

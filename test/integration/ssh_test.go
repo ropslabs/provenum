@@ -64,7 +64,6 @@ func TestSSHInstalledMode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	id, host, port := startTarget(ctx, t, targetSetup, keyLine, "-v", bin+":/usr/bin/provenum-collect:ro")
-	portStr := strconv.Itoa(port)
 	keys := waitForKeys(ctx, t, id, "provenum", host, port)
 	if keys[0].Type() != gossh.KeyAlgoED25519 || len(keys) < 2 {
 		t.Fatalf("offered keys: %d, first %s", len(keys), keys[0].Type())
@@ -95,15 +94,22 @@ func TestSSHInstalledMode(t *testing.T) {
 		}
 	})
 
-	client, err := gossh.Dial("tcp", net.JoinHostPort(host, portStr), &gossh.ClientConfig{
-		User: "provenum", Auth: []gossh.AuthMethod{gossh.PublicKeys(signer)},
-		HostKeyCallback: gossh.FixedHostKey(keys[0]), HostKeyAlgorithms: []string{gossh.KeyAlgoED25519}, Timeout: 10 * time.Second,
+	assertOnlyCollect(ctx, t, id, "provenum", signer, host, port, keys[0])
+}
+
+// assertOnlyCollect checks that the server key yields inventory only: no
+// other command, no PTY, no forwarding, and sudo for provenum-collect only
+// without arguments.
+func assertOnlyCollect(ctx context.Context, t *testing.T, id, user string, signer gossh.Signer, host string, port int, hostKey gossh.PublicKey) {
+	t.Helper()
+	client, err := gossh.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(port)), &gossh.ClientConfig{
+		User: user, Auth: []gossh.AuthMethod{gossh.PublicKeys(signer)},
+		HostKeyCallback: gossh.FixedHostKey(hostKey), HostKeyAlgorithms: []string{hostKey.Type()}, Timeout: 10 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = client.Close() }()
-
 	t.Run("no other command", func(t *testing.T) {
 		for _, cmd := range []string{"echo PWNED; id", "sudo /usr/bin/provenum-collect -root /tmp -version", "/bin/sh"} {
 			sess, err := client.NewSession()
@@ -139,7 +145,7 @@ func TestSSHInstalledMode(t *testing.T) {
 
 	t.Run("sudo only without arguments", func(t *testing.T) {
 		run := func(args ...string) (string, error) {
-			b, err := exec.CommandContext(ctx, "docker", append([]string{"exec", "-u", "provenum", id}, args...)...).CombinedOutput()
+			b, err := exec.CommandContext(ctx, "docker", append([]string{"exec", "-u", user, id}, args...)...).CombinedOutput()
 			return string(b), err
 		}
 		if out, err := run("sh", "-c", "sudo -n /usr/bin/provenum-collect > /dev/null"); err != nil {
@@ -199,7 +205,7 @@ func startTarget(ctx context.Context, t *testing.T, script, keyLine string, extr
 
 func waitForKeys(ctx context.Context, t *testing.T, id, user, host string, port int) []gossh.PublicKey {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Minute); ; {
+	for deadline := time.Now().Add(10 * time.Minute); ; {
 		keys, err := sshprov.Scanner{Timeout: 3 * time.Second}.Scan(ctx, user, host, port)
 		if err == nil {
 			return keys
