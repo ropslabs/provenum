@@ -27,7 +27,7 @@ func newHostsCmd() *cobra.Command {
 			"known_hosts file (--known-hosts), or interactively. There is no trust on first use.",
 	}
 	cmd.AddCommand(newHostsAddCmd(), newHostsListCmd(), newHostsShowCmd(), newHostsRemoveCmd(), newHostsConfirmKeyCmd(), newHostsImportCmd(),
-		newHostsPackagesCmd(), newHostsWorkloadsCmd())
+		newHostsPackagesCmd(), newHostsWorkloadsCmd(), newHostsIngestTokenCmd())
 	return cmd
 }
 
@@ -47,7 +47,7 @@ func newHostsAddCmd() *cobra.Command {
 	var keys keyFlags
 	cmd := &cobra.Command{
 		Use:   "add NAME",
-		Short: "Add a host; the server fetches its SSH host keys",
+		Short: "Add a host; the server fetches its SSH host keys (not for --mode upload)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := loadClient(cmd)
@@ -70,6 +70,11 @@ func newHostsAddCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if h.Mode == "upload" {
+				fmt.Fprintf(out, "Added %s (upload: it sends its own snapshots; the server never connects to it).\n", h.Name)
+				fmt.Fprintf(out, "Create its ingest token: provenum hosts ingest-token %s --output FILE\n", h.Name)
+				return nil
+			}
 			fmt.Fprintf(out, "Added %s (%s:%d, user %s, %s).\n", h.Name, h.Address, h.Port, h.User, h.Mode)
 			return confirmKey(cmd, c, h, kh)
 		},
@@ -78,7 +83,7 @@ func newHostsAddCmd() *cobra.Command {
 	f.StringVar(&req.Address, "address", "", "DNS name or IP to connect to (default: NAME)")
 	f.IntVar(&req.Port, "port", 22, "SSH port")
 	f.StringVar(&req.User, "user", "provenum", "SSH user")
-	f.StringVar(&req.Mode, "mode", "ssh-installed", "collection mode: ssh-installed or ssh-temporary")
+	f.StringVar(&req.Mode, "mode", "ssh-installed", "collection mode: ssh-installed, ssh-temporary or upload")
 	f.StringArrayVar(&req.Labels, "label", nil, "label (repeatable)")
 	keys.register(cmd)
 	return cmd

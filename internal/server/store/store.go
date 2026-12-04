@@ -168,7 +168,12 @@ type Store interface {
 	// results are not audited, key confirmations are).
 	UpdateHost(ctx context.Context, h Host, audit *AuditEntry) error
 	HostByName(ctx context.Context, name string) (Host, error)
+	HostByID(ctx context.Context, id string) (Host, error)
+	// ReplaceIngestToken revokes the host's active ingest tokens and stores
+	// t (bound to t.HostID) in one transaction; it returns how many it revoked.
+	ReplaceIngestToken(ctx context.Context, t Token, audit AuditEntry) (int, error)
 	ListHosts(ctx context.Context) ([]Host, error)
+	// DeleteHost removes the host with all its data and revokes its tokens.
 	DeleteHost(ctx context.Context, name string, audit AuditEntry) error
 
 	// RecordScan stores a scan run and, if snap is not nil, replaces the

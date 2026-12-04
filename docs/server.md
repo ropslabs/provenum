@@ -150,7 +150,7 @@ the stored one is rejected.
 |---|---|---|---|
 | `user` | `pvn_usr_` | `read`, `plan`, `approve`, `admin` | People using the CLI or scripts |
 | `ai` | `pvn_ai_` | `read`, `plan` only; **never** `approve` | AI agents via MCP |
-| `ingest` | `pvn_ing_` | exactly `ingest`, bound to one host | A host uploading its own snapshots (created with the host) |
+| `ingest` | `pvn_ing_` | exactly `ingest`, bound to one host | A host uploading its own snapshots: `provenum hosts ingest-token NAME` ([hosts.md](hosts.md#upload-hosts)) |
 
 The prefix names the kind, which never changes; scopes are shown by `whoami` and the token list.
 
