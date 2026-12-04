@@ -45,7 +45,7 @@ func newScanCmd() *cobra.Command {
 					reported[h.Name] = true
 					switch h.Status {
 					case scan.StatusOK:
-						fmt.Fprintf(out, "ok       %s (%.1fs)\n", h.Name, float64(h.Duration)/1000)
+						fmt.Fprintf(out, "ok       %s (%.1fs, %s)\n", h.Name, float64(h.Duration)/1000, changes(h.Changes))
 					default:
 						fmt.Fprintf(out, "%-8s %s: %s\n", h.Status, h.Name, h.Error)
 					}
@@ -75,4 +75,14 @@ func newScanCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "start the scan and return")
 	return cmd
+}
+
+func changes(n int) string {
+	switch n {
+	case 0:
+		return "no changes"
+	case 1:
+		return "1 change"
+	}
+	return fmt.Sprintf("%d changes", n)
 }

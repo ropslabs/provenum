@@ -141,6 +141,8 @@ last_success), `failed` (with error), `unsupported` (e.g. unknown distro in a co
 ### Journal
 
 Every inventory change is stored as a journal entry: `(asset, workload?, component, change: added|removed|changed, old_version, new_version, observed_at)`.
+The first successful run of a section records one `baseline` entry instead of one `added` entry
+per item ([ADR 0007](adr/0007-ingest.md)).
 This powers "what changed since yesterday?", "when was openssl patched everywhere?", and
 compliance evidence export (e.g. for NIS2 audits) later.
 
@@ -261,7 +263,7 @@ each host's latest run always kept). The **latest raw snapshot of every host is 
 life of the host**, also after ingest: findings and actions can be recomputed from it (matcher
 fixes, new feed data, M3) without contacting the host. A failed scan never replaces it.
 
-**Ingest rules:** diff and journal only the sections whose collector reported `ok`. For `failed`
+**Ingest rules** ([ADR 0007](adr/0007-ingest.md)): diff and journal only the sections whose collector reported `ok`. For `failed`
 sections keep the previous state and update coverage. A section becomes `stale` after 3 missed
 successful runs (configurable); an asset becomes `stale` when not seen for 24 h. Containers that
 disappear from a successful `containers` run are journaled as removed; containers missing because

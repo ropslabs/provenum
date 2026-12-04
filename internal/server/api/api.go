@@ -29,6 +29,10 @@ type Options struct {
 	Now   func() time.Time // default time.Now
 	Keys  KeyScanner       // host key scans; nil: hosts can be listed but not scanned
 	Scans Scanner          // collection; nil: no scans
+	// StaleAfterRuns and AssetStaleAfter decide when coverage and hosts are
+	// shown as stale; defaults 3 and 24h.
+	StaleAfterRuns  int
+	AssetStaleAfter time.Duration
 }
 
 // Server serves the HTTP API.
@@ -39,13 +43,23 @@ type Server struct {
 	keys  KeyScanner
 	scans Scanner
 	mux   *http.ServeMux
+
+	staleAfterRuns  int
+	assetStaleAfter time.Duration
 }
 
 // New returns the API server.
 func New(st store.Store, log *slog.Logger, o Options) *Server {
-	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux()}
+	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux(),
+		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter}
 	if s.now == nil {
 		s.now = time.Now
+	}
+	if s.staleAfterRuns <= 0 {
+		s.staleAfterRuns = 3
+	}
+	if s.assetStaleAfter <= 0 {
+		s.assetStaleAfter = 24 * time.Hour
 	}
 	s.mux.HandleFunc("GET /api/v1/whoami", s.whoami)
 	s.mux.Handle("GET /api/v1/tokens", s.require(auth.ScopeAdmin, s.listTokens))
@@ -59,6 +73,9 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("POST /api/v1/hosts/{name}/keyscan", s.require(auth.ScopeAdmin, s.keyscan))
 	s.mux.Handle("POST /api/v1/hosts/{name}/host-key", s.require(auth.ScopeAdmin, s.confirmHostKey))
 	s.mux.Handle("GET /api/v1/hosts/{name}/snapshot", s.require(auth.ScopeRead, s.getSnapshot))
+	s.mux.Handle("GET /api/v1/hosts/{name}/workloads", s.require(auth.ScopeRead, s.getWorkloads))
+	s.mux.Handle("GET /api/v1/hosts/{name}/packages", s.require(auth.ScopeRead, s.getPackages))
+	s.mux.Handle("GET /api/v1/journal", s.require(auth.ScopeRead, s.getJournal))
 	s.mux.Handle("POST /api/v1/scans", s.require(auth.ScopeAdmin, s.startScan))
 	s.mux.Handle("GET /api/v1/scans/{id}", s.require(auth.ScopeRead, s.getScan))
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {

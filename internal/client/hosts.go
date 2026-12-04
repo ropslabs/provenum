@@ -140,3 +140,56 @@ func (c *Client) Scan(ctx context.Context, id string) (scan.Job, error) {
 	err := c.Do(ctx, http.MethodGet, "/api/v1/scans/"+url.PathEscape(id), nil, &j)
 	return j, err
 }
+
+// JournalQuery selects journal entries; empty fields are not filtered.
+type JournalQuery struct {
+	Host  string
+	Name  string
+	Since string // RFC 3339 time or a duration such as 24h
+	Limit int
+}
+
+// Journal returns inventory changes, newest first.
+func (c *Client) Journal(ctx context.Context, q JournalQuery) ([]api.JournalInfo, error) {
+	v := url.Values{}
+	for k, s := range map[string]string{"host": q.Host, "name": q.Name, "since": q.Since} {
+		if s != "" {
+			v.Set(k, s)
+		}
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	var out struct {
+		Entries []api.JournalInfo `json:"entries"`
+	}
+	path := "/api/v1/journal"
+	if len(v) > 0 {
+		path += "?" + v.Encode()
+	}
+	err := c.Do(ctx, http.MethodGet, path, nil, &out)
+	return out.Entries, err
+}
+
+// Workloads returns the units and containers of a host.
+func (c *Client) Workloads(ctx context.Context, host string) ([]api.WorkloadInfo, error) {
+	var out struct {
+		Workloads []api.WorkloadInfo `json:"workloads"`
+	}
+	err := c.Do(ctx, http.MethodGet, "/api/v1/hosts/"+url.PathEscape(host)+"/workloads", nil, &out)
+	return out.Workloads, err
+}
+
+// Packages returns the packages of a host, or of one of its containers
+// (name or ID prefix).
+func (c *Client) Packages(ctx context.Context, host, container string) ([]api.PackageInfo, error) {
+	path := "/api/v1/hosts/" + url.PathEscape(host) + "/packages"
+	if container != "" {
+		path += "?" + url.Values{"container": {container}}.Encode()
+	}
+	var out struct {
+		Packages []api.PackageInfo `json:"packages"`
+	}
+	err := c.Do(ctx, http.MethodGet, path, nil, &out)
+	return out.Packages, err
+}
