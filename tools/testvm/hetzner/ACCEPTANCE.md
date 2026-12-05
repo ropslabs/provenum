@@ -54,6 +54,8 @@ sudo chgrp provenum /etc/provenum/tls/key.pem && sudo chmod 640 /etc/provenum/tl
 printf 'listen: 10.42.1.10:8443\ntls_cert: /etc/provenum/tls/cert.pem\ntls_key: /etc/provenum/tls/key.pem\n' | sudo tee -a /etc/provenum/server.yaml
 sudo provenum init --service-user provenum        # auto: systemd-encrypted master key
 sudo systemctl daemon-reload && sudo systemctl enable --now provenum
+# The CLI, curl and loadgen run as dev and cannot read /etc/provenum/tls (0750): a public copy.
+sudo install -m 644 /etc/provenum/tls/cert.pem /etc/provenum/ca.pem
 ```
 
 Check:
@@ -61,8 +63,9 @@ Check:
 - [ ] `init` chose `systemd-encrypted`, the server starts and logs `master_key="systemd credential master.key"`. The
       container tests cannot check this: there, the service user cannot read `/run/credentials`.
 - [ ] `systemd-analyze security provenum.service` reports at most 2.5.
-- [ ] `provenum login --server https://10.42.1.10:8443 --ca-file /etc/provenum/tls/cert.pem` works with
-      the token from the credentials file, and so does `provenum whoami`.
+- [ ] `provenum login --server https://10.42.1.10:8443 --ca-file /etc/provenum/ca.pem` works with
+      the token from the credentials file (`/root/provenum-init-credentials.txt`), and so does
+      `provenum whoami`.
 
 ## 2. Targets with the Ansible role (SSH installed mode)
 
@@ -115,12 +118,18 @@ provenum hosts list
 ## 4. SSH temporary mode with /tmp noexec
 
 On one target: a user `eval` with passwordless sudo, the server key as a plain key line, and
-`sudo mount -o remount,noexec /tmp` (or a tmpfs with noexec). Add the host as
-`--mode ssh-temporary --user eval`, then scan.
+`sudo mount -o remount,noexec /tmp` (or a tmpfs with noexec). Add the host under a second name for
+the same address (`provenum hosts add provenum-debian13-temp --address 10.42.1.21 --mode ssh-temporary
+--user eval --known-hosts …`), then scan. The second name is the throwaway host for the purge in 5b.
 
 - [ ] The scan is `ok`.
-- [ ] `find / -xdev -name 'provenum-collect*'` and `ls -A ~eval` show nothing of Provenum.
-- [ ] With `ssh_temp_dir: /tmp` the noexec mount is reported with the reason.
+- [ ] `sudo find / /tmp /run /dev/shm -xdev -name 'provenum-collect*'` and `sudo ls -A ~eval` show
+      nothing of Provenum. On a target that also has the role from step 2, the package's files are
+      expected: filter them out with `grep -v -x -F -f <(dpkg -L provenum-collect)`; the rest
+      (sudoers, `/var/cache/provenum-collect`, the `provenum` user's home) must be older than the scan.
+- [ ] With `ssh_temp_dir: /tmp` the noexec mount is reported with the reason: append the line to
+      `/etc/provenum/server.yaml` (keep a copy), restart the server, scan, then restore the copy and
+      restart. The failed run leaves nothing in `/tmp` and journals no removals.
 
 ## 5. Journal and coverage
 
@@ -141,6 +150,9 @@ On one target: a user `eval` with passwordless sudo, the server key as a plain k
       by `provenum scan`, and `provenum journal --host <target>` still shows its entries.
       `provenum hosts restore <target>` and a scan bring it back. (Purge only a throwaway host, e.g. a
       second name for the same address; the audit log shows `host.purge` with the counts.)
+      The audit log has no CLI or API yet (ROADMAP M5); read it on the server VM with
+      `sudo sqlite3 -readonly /var/lib/provenum/provenum.db "SELECT * FROM audit_log ORDER BY id DESC LIMIT 5"`
+      (`apt install sqlite3`).
 
 ## 6. Upload host
 
@@ -150,16 +162,28 @@ Use the role with `provenum_target_mode: upload` on the server VM itself (host `
 
 - [ ] `systemctl start provenum-upload.service` succeeds, and the journal shows the baseline.
 - [ ] `ps -ef` while it runs shows no token.
-- [ ] Sending the same snapshot twice (`curl … --data-binary @snap.json` two times) answers
-      `"duplicate": true` the second time.
+- [ ] Sending the same snapshot twice answers `"duplicate": true` the second time (the snapshot
+      stays on the VM; there is no jq on it):
+
+      ```sh
+      T=$(mktemp -d) && sudo /usr/bin/provenum-collect > "$T/snap.json" &&
+      for i in 1 2; do sudo curl -sS --cacert /etc/provenum/ca.pem -H @/etc/provenum/ingest.header \
+        -H 'Content-Type: application/json' --data-binary @"$T/snap.json" \
+        https://10.42.1.10:8443/api/v1/snapshots | grep -o '"duplicate":true'; echo; done
+      rm -rf -- "$T"
+      ```
 
 ## 7. Benchmarks → docs/benchmarks.md
 
-- [ ] On the server VM: `loadgen -server https://10.42.1.10:8443 -ca-file … -hosts 1000 -duration 1h
-      -server-pid $(pidof provenum)`. Record the server RSS (peak) and the upload latency per interval.
+- [ ] On the server VM: `loadgen -server https://10.42.1.10:8443 -ca-file /etc/provenum/ca.pem -hosts 1000
+      -duration 1h -server-pid $(pidof provenum)` (built with `GOOS=linux go build ./tools/loadgen`,
+      `PROVENUM_TOKEN` = the admin token; run it with `setsid nohup … &` so it survives the SSH session).
+      Record the server RSS (peak) and the upload latency per interval.
 - [ ] On the Docker target (copy the script through the server:
       `rsync -e "ssh -i $KEY -o ProxyCommand='ssh -i $KEY -W %h:%p dev@$S'" scripts/bench-containers.sh dev@10.42.1.20:`):
-      `scripts/bench-containers.sh` with 50 and 120 containers. Record the
+      `sudo PROVENUM_COLLECT_BIN=/usr/bin/provenum-collect ./bench-containers.sh N` with 50 and 120
+      containers (needs `apt install time`), at least twice each: the peak RSS varies by a few MiB
+      with the garbage collector. Record the
       external peak RSS (`/usr/bin/time -v`) next to `runtime.max_rss_kb`, and set a limit for future
       runs. If they differ by more than 10 %, the snapshot JSON is streamed instead (ROADMAP).
 - [ ] `PROVENUM_SSH_SCALE=50` for `TestSSHScale` on the server VM (optional; needs Docker there).

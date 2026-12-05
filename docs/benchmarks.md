@@ -15,8 +15,22 @@ directly comparable with the M2 numbers.
 
 ### Reference (test VM)
 
-To be measured with the M2 acceptance: 1,000 simulated hosts for 1 hour on the server VM
-(`cpx32`, `hel1`), RSS and upload latency.
+Server VM `cpx32` in `hel1` (4 vCPU, 8 GB), Debian 12, package of commit 2ed86bb, TLS on the private
+network, 2026-12-05. loadgen ran on the same VM:
+`loadgen -server https://10.42.1.10:8443 -ca-file /etc/provenum/ca.pem -hosts 1000 -duration 1h -server-pid $(pidof provenum)`
+(defaults: one snapshot per host every 15 minutes, seed 1: 5,056 containers, 989 host packages per
+host on average). About 1.1 uploads per second.
+
+| Phase | Uploads | Latency p50 / p95 / p99 (per minute) | Max |
+|---|---|---|---|
+| 0–15 min: first upload of every host (baselines) | 1,000 | 80–161 / 137–217 / 140–248 ms | 255 ms |
+| 15–30 min: second upload (drift, collector failures) | 1,000 | 15–20 / 28–81 / 47–166 ms | 209 ms |
+| 30–60 min: steady state | 2,000 | 15–19 / 25–38 / 28–85 ms | 110 ms |
+| Whole hour | 4,000, all HTTP 200 | 20 / 175 / 207 ms | 255 ms |
+
+Server RSS 33–41 MiB, peak (VmHWM) 42 MiB. No warnings or errors in the server log. Database after
+the hour: 362 MB plus a 14 MB WAL, holding the latest raw snapshot per host, 1.69 million package
+rows and 110,000 workloads for 1,003 hosts.
 
 ### Development machine (not a reference)
 
@@ -44,7 +58,58 @@ round 1.0 s (90 journal entries: baselines), second round 1.0 s (no entries).
 
 ## Collector (`provenum-collect`)
 
-To be measured with the M2 acceptance on the Docker target (`cpx22`, `hel1`): peak RSS with 50 and
-120 containers, measured from outside (`/usr/bin/time -v`, `scripts/bench-containers.sh`), and a
-limit for future runs. Run times measured here are not directly comparable with the M1 run times
-(`cx23`, `nbg1`); see "Machines" above.
+### Reference (test VM)
+
+Docker target `cpx22` in `hel1` (2 vCPU, 4 GB), Debian 12 (kernel 6.1), Docker 29.10.1, 2026-12-05.
+`sudo PROVENUM_COLLECT_BIN=/usr/bin/provenum-collect scripts/bench-containers.sh N`: N containers,
+half `debian:12-slim`, half `ubuntu:24.04`, plus two that were already running (nginx, postgres),
+so the snapshot has N + 2 containers. Every collector `ok` (Podman `skipped`: not installed). The
+script runs `provenum-collect --pretty`. Run times are not directly comparable with the M1 run
+times (`cx23`, `nbg1`); see "Machines" above.
+
+Before streaming (commit 2ed86bb, three runs each). External = `/usr/bin/time -v`, internal =
+`runtime.max_rss_kb`:
+
+| Containers | Run time | Peak RSS, external | Peak RSS, internal | Difference |
+|---|---|---|---|---|
+| 50 | 0.50–0.51 s | 34.4–38.3 MiB | 33.8–35.8 MiB | +0.0 … +13.4 % |
+| 120 | 0.89–0.96 s | 37.5–45.0 MiB | 32.2–37.6 MiB | +16.6 … +21.4 % |
+
+More than 10 % above `max_rss_kb`: `encoding/json` builds the whole document in memory, and with
+`--pretty` an indented second copy (120 containers: 2.2 MB compact, 3.7 MB pretty). Since commit
+bf52cf6 `provenum-collect` streams the JSON: field by field and list element by list element, with
+the same bytes as before. Same VM, two runs each:
+
+| Containers | Run time | Peak RSS, external | Peak RSS, internal | Difference |
+|---|---|---|---|---|
+| 50 | 0.48–0.49 s | 32.7–40.6 MiB | 31.4–40.6 MiB | +0.0 … +4.0 % |
+| 120 | 0.90–0.96 s | 34.8–38.1 MiB | 33.7–38.1 MiB | +0.0 … +3.3 % |
+
+Old and new binary alternating, 120 containers, eight rounds, external peak RSS:
+
+| Output | Before | After |
+|---|---|---|
+| `--pretty` (the benchmark script) | 33.7–43.7 MiB, +0.4 … +22.8 % | 32.7–36.2 MiB, +0.3 … +10.5 % |
+| compact (SSH and upload modes) | 31.8–36.0 MiB, +0.0 … +2.4 % | 32.7–39.1 MiB, +0.5 … +7.2 % |
+
+In compact mode, which SSH and upload use, the difference stays within the garbage collector's
+variance of a few MiB. Streaming keeps the encoding from growing with the JSON.
+
+**Limit for future runs: 64 MiB external peak RSS with up to 120 containers** on a `cpx22`. The
+highest measured value is 45.0 MiB; the limit leaves room for that variance.
+`scripts/bench-containers.sh` reports a run above it. The M1 run-time criterion (under 5 s with
+50 containers) holds at 0.5 s.
+
+### `aptsources` (test VMs)
+
+Collector `aptsources`, `duration_ms` from the snapshot, three runs per VM, 2026-12-05, commit 2ed86bb.
+`/var/lib/apt/lists` as after `apt update` with the image's default sources:
+
+| VM | Lists | `aptsources` |
+|---|---|---|
+| server, `cpx32`, Debian 12 (loadgen running at the same time) | 174 MB, 21 `Packages` files | 109–146 ms |
+| target, `cpx22`, Debian 12 | 175 MB, 22 `Packages` files | 155–181 ms |
+| target, `cpx22`, Debian 13 | 262 MB, 24 `Packages` files | 137–174 ms |
+
+The M2 speed-up without a cache (development machine: 610 → 125 ms for 150 MB) is enough; a cache
+stays unnecessary.
