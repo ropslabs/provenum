@@ -99,6 +99,16 @@ Decisions taken before starting (2026-12-03) are recorded in the items below.
 
 **Acceptance:** 3 real hosts (one arm64 — **open: Hetzner has no ARM capacity at the moment; the targets are x86 until a cax11 run**, at least one with Docker and running containers) scanned via SSH installed mode without any service on them; a host from an Ansible inventory import is scanned successfully; the pinned key cannot open a shell and cannot pass arguments to `provenum-collect` (tested); one host scanned in SSH temporary mode with `/tmp` mounted `noexec`, and nothing of Provenum remains on it afterwards; journal shows a package upgrade after the next `provenum scan`; stopping Docker on a host marks container coverage failed/stale and journals **no** container removals; loadgen with 1,000 hosts for 1 hour — record server RSS and latency in `docs/benchmarks.md`. Peak memory (RSS) of `provenum-collect` measured on the test VM with 50 and 120 containers from outside the process (`/usr/bin/time -v`, as printed by `scripts/bench-containers.sh`) and recorded in `docs/benchmarks.md` together with a limit for future runs; the limit refers to this external measurement. If it exceeds `runtime.max_rss_kb` by more than 10 %, the JSON is streamed instead of encoded at once.
 
+*Acceptance run 2026-12-05 (`tools/testvm/hetzner/ACCEPTANCE.md`; server `cpx32`, targets `cpx22`, `hel1`). Met with the server, Debian 12 (Docker, running containers) and Debian 13:*
+- *installed mode via the Ansible role (idempotent, no service, sudo refuses arguments), inventory import and scans;*
+- *temporary mode with `/tmp` noexec, leaving nothing behind, with the noexec reason reported for `ssh_temp_dir: /tmp`;*
+- *package journal; Docker stopped → failed/stale and no removals;*
+- *clock skew, archive/restore/purge, the upload host (no token in `ps`, duplicate recognised);*
+- *loadgen 1,000 hosts for 1 h (RSS peak 42 MiB, p99 207 ms);*
+- *collector RSS with 50/120 containers, 64 MiB limit; the JSON is streamed since bf52cf6 (above 10 % with `--pretty` before).*
+
+*Open: the Ubuntu 24.04 target (not reachable on the private network, being re-created) and arm64 (no capacity). Numbers in `docs/benchmarks.md`.*
+
 ---
 
 ## M3 — Feeds, matching, actions (hosts and containers)

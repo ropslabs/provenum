@@ -52,9 +52,14 @@ RSS_EX="$(awk -F': ' '/Maximum resident set size/ {print $2}' "${TIMES}")"
 echo "peak RSS of provenum-collect: ${RSS_EX} KiB (/usr/bin/time -v, whole process; the M2 limit applies to this)" >&2
 echo "peak RSS of provenum-collect: ${RSS_IN} KiB (runtime.max_rss_kb, before writing JSON)" >&2
 # More than 10 % above the internal value means writing the JSON costs real
-# memory; then the snapshot should be streamed instead of encoded at once.
+# memory again; provenum-collect streams it (cmd/provenum-collect/stream.go).
 awk -v i="${RSS_IN}" -v e="${RSS_EX}" 'BEGIN { d = (e - i) * 100 / i;
-	printf "external vs internal: %+.1f %%%s\n", d, (d > 10 ? "  <-- above 10 %: stream the JSON" : "") }' >&2
+	printf "external vs internal: %+.1f %%%s\n", d, (d > 10 ? "  <-- above 10 %: is the JSON still streamed?" : "") }' >&2
+# Limit for up to 120 containers, set from the M2 reference run (docs/benchmarks.md).
+LIMIT_KB=65536
+if (( N <= 120 && RSS_EX > LIMIT_KB )); then
+	echo "peak RSS above the limit of $((LIMIT_KB / 1024)) MiB for up to 120 containers (docs/benchmarks.md)" >&2
+fi
 echo "collector status:" >&2
 awk '/^  "collectors": \[/{on=1; next} on && /^  \]/{exit} on' "${OUT}" |
 	grep -E '^      "(name|status|error)"' | sed 's/^ *//; s/[",]//g' |
