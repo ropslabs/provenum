@@ -152,6 +152,30 @@ func TestUploadHost(t *testing.T) {
 	}
 }
 
+// A host whose inventory never changes stays current: each upload has its
+// own collected_at, so it is no duplicate and counts as seen.
+func TestUnchangedUploadHostStaysCurrent(t *testing.T) {
+	f := setup(t)
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "db-01", Mode: "upload"}); code != http.StatusCreated {
+		t.Fatal(code)
+	}
+	tok := f.ingestToken(t, "db-01")
+	t0 := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	for i, at := range []time.Time{t0, t0.Add(23 * time.Hour)} {
+		f.now.Store(at.Unix())
+		if code, body := f.post(t, "/api/v1/snapshots", tok, uploadSnapshot(at, "3.0.11-1"), ""); code != http.StatusOK || body["duplicate"] == true {
+			t.Fatalf("upload %d: %d %v", i, code, body)
+		}
+	}
+	// 25 h after the first upload, 2 h after the second: not stale (24 h).
+	f.now.Store(t0.Add(25 * time.Hour).Unix())
+	code, body, _ := f.do(t, http.MethodGet, "/api/v1/hosts/db-01", f.admin, nil)
+	if code != http.StatusOK || field[bool](t, body, "asset", "stale") ||
+		field[string](t, body, "asset", "last_seen") != t0.Add(23*time.Hour).Format(time.RFC3339) {
+		t.Errorf("host: %d %v", code, body)
+	}
+}
+
 func TestUploadTokenScope(t *testing.T) {
 	f := setup(t)
 	for _, hr := range []HostRequest{{Name: "db-01", Mode: "upload"}, {Name: "db-02", Mode: "upload"}} {

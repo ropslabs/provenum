@@ -145,8 +145,9 @@ $(GOLANGCI_LINT):
 	mv $(TOOLS_DIR)/golangci-lint $(GOLANGCI_LINT)
 
 .PHONY: clean
-clean: ## Remove build output
-	rm -rf $(BINARY) $(COLLECTOR) $(COLLECTORS_DIR)
+clean: ## Remove build output (keeps bin/tools)
+	@# Fixed paths, no variables: an empty or overridden variable can never widen the removal.
+	rm -rf bin/provenum bin/provenum-collect bin/collectors bin/packages bin/linux-*
 
 .PHONY: help
 help: ## Show this help

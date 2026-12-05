@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/collect"
+	"github.com/ropslabs/provenum/internal/collect/rootfs"
 	"github.com/ropslabs/provenum/internal/model"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -521,6 +522,56 @@ func TestSnapshotOrderByReceipt(t *testing.T) {
 	// Received before the last ingest (two ingests raced): refused.
 	if _, err := e.ingestAt("web-01", e.snapshot(t4.Add(time.Second)), t4.Add(-time.Second)); !errors.Is(err, ErrOlderSnapshot) {
 		t.Errorf("earlier receipt: %v", err)
+	}
+}
+
+// Two real collector runs on a host where nothing changes are not
+// duplicates: collected_at is part of the hashed snapshot. The host counts
+// as seen at every run, so it never goes stale silently.
+func TestUnchangedHostStaysCurrent(t *testing.T) {
+	e := newEnv(t)
+	root, closer, err := rootfs.Open(filepath.Join("..", "..", "..", "testdata", "rootfs", "debian-12"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closer.Close() })
+	runner, err := collect.NewRunner(10*time.Second, collect.OSReleaseCollector{Root: root}, collect.DpkgCollector{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() []byte {
+		t.Helper()
+		b, err := json.Marshal(runner.Snapshot(context.Background(), model.Agent{Name: "provenum-collect", Version: "test"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	first, second := run(), run()
+	if string(first) == string(second) {
+		t.Fatal("two runs produced identical snapshots")
+	}
+
+	t0, t1 := e.now, e.now.Add(15*time.Minute)
+	if _, err := e.in.Ingest(context.Background(), "id-web-01", first, t0); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := e.in.Ingest(context.Background(), "id-web-01", second, t1)
+	if err != nil || sum.Duplicate || sum.Journal != 0 || !slices.Contains(sum.Unchanged, "dpkg") {
+		t.Fatalf("second run: %+v %v", sum, err)
+	}
+	a, _ := e.st.AssetByHost(context.Background(), "id-web-01")
+	if !a.LastSeen.Equal(t1) {
+		t.Errorf("last_seen %s, want %s: the second run did not count as seen", a.LastSeen, t1)
+	}
+	for _, name := range []string{"osrelease", "dpkg"} {
+		if c := e.coverage("web-01")[name]; !c.LastRun.Equal(t1) || !c.LastSuccess.Equal(t1) {
+			t.Errorf("%s coverage %+v", name, c)
+		}
+	}
+	// Only the very same bytes again are a duplicate.
+	if sum, err := e.in.Ingest(context.Background(), "id-web-01", second, t1.Add(time.Minute)); err != nil || !sum.Duplicate {
+		t.Errorf("resent: %+v %v", sum, err)
 	}
 }
 

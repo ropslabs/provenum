@@ -125,6 +125,9 @@ func (in *Ingester) Ingest(ctx context.Context, hostID string, raw []byte, recei
 	if skew > in.opt.ClockSkewTolerance || -skew > in.opt.ClockSkewTolerance {
 		sum.Warnings = append(sum.Warnings, ClockSkewText(skew))
 	}
+	// The digest covers the raw snapshot byte for byte, collected_at
+	// included (nanoseconds, written by provenum-collect): two runs on an
+	// unchanged host differ, so only a resent snapshot is a duplicate.
 	digest := sha256.Sum256(raw)
 	err = in.store.Ingest(ctx, hostID, func(inv store.Inventory) (*store.InventoryChanges, error) {
 		p := &planner{inv: inv, snap: snap, observed: received, now: in.opt.Now().UTC(), skew: skew, digest: digest[:]}
