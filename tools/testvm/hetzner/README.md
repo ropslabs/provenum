@@ -71,6 +71,11 @@ lists the M2 acceptance run on these VMs.
   all VMs, or the `location` of that one VM. Arm64 (cax) types are not offered everywhere. All
   three locations are in the network zone eu-central, so VMs in different ones still share the
   private network.
+- If a target is not reachable over the private network (no ping from the server), check
+  `ip -br a` on it through the Hetzner Console: the private interface (`enp7s0`) must have its
+  10.42.1.x address. cloud-init gets only the public interface from Hetzner. On Debian, `hc-utils`
+  brings up the private one; on Ubuntu 24.04, whose `hc-utils` no longer does, a netplan file
+  from our cloud-init does it (`/etc/netplan/60-provenum-private.yaml`).
 - If an image name is unknown (for example `debian-13`), list the images with
   `hcloud image list --type system`, or change `targets`.
 - If the SSH key already exists in the project, Hetzner rejects the duplicate. Use a separate

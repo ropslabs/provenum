@@ -16,6 +16,25 @@ write_files:
       PermitRootLogin no
       PubkeyAuthentication yes
       AuthenticationMethods publickey
+  # The private network: Hetzner's metadata gives cloud-init only the public
+  # interface (eth0). On Debian, hc-utils brings the private one up via udev
+  # (MAC prefix 86:00:00); the hc-utils of the Ubuntu 24.04 image (0.0.8) no
+  # longer does, so the interface stays down there. DHCP on every en* device
+  # (the private NICs; the public one is renamed to eth0) fixes that. Debian
+  # images have no netplan and ignore the file.
+  - path: /etc/netplan/60-provenum-private.yaml
+    permissions: "0600"
+    content: |
+      network:
+        version: 2
+        ethernets:
+          hc-private:
+            match:
+              name: "en*"
+            dhcp4: true
+            dhcp4-overrides:
+              use-dns: false
+            dhcp6: false
 
 users:
   - default
@@ -35,6 +54,7 @@ packages:
   - time # /usr/bin/time -v for scripts/bench-containers.sh
 
 runcmd:
+  - if command -v netplan >/dev/null; then netplan apply; fi
   # Apply the hardening only if the configuration is valid, so a mistake
   # cannot lock out the VM.
   - /usr/sbin/sshd -t && systemctl restart ssh
