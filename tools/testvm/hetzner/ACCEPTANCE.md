@@ -10,6 +10,13 @@ no ARM capacity at the moment (no cax type in any location, December 2026), so a
 `server_type = "cax11"` for one target in `terraform.tfvars`, no code change), at least steps 2,
 3 and 4 below.
 
+**cloud-init changes replace VMs.** A change to `cloud-init.yaml.tftpl` changes the `user_data`
+of every VM, and a plain `terraform apply` then replaces all of them, the server included. To
+recreate a single VM during a run, use `-replace` and `-target` with its address, e.g.
+`hcloud_server.machine["provenum-ubuntu2404-a"]`. Check the plan (`1 to add, 1 to destroy`), then
+remove its old host key (`ssh-keygen -R 10.42.1.22`). Target later applies as well (README,
+"Changing cloud-init replaces every VM").
+
 Record the placement (`terraform output placement`: server type and location per VM) with every
 number that goes into `docs/benchmarks.md`.
 
