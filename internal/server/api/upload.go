@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 
 // Ingester turns a snapshot into inventory (ingest.Ingester).
 type Ingester interface {
-	Ingest(ctx context.Context, hostID string, raw []byte) (ingest.Summary, error)
+	Ingest(ctx context.Context, hostID string, raw []byte, received time.Time) (ingest.Summary, error)
 	CollectFailed(ctx context.Context, hostID string, at time.Time, cause string) error
 }
 
@@ -33,6 +34,10 @@ func (s *Server) createIngestToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Mode != store.ModeUpload {
 		writeError(w, http.StatusConflict, h.Name+" is collected over SSH ("+string(h.Mode)+"); only upload hosts get ingest tokens")
+		return
+	}
+	if h.Archived() {
+		writeError(w, http.StatusConflict, h.Name+" is archived; restore it first with `provenum hosts restore "+h.Name+"`")
 		return
 	}
 	now := s.now()
@@ -83,6 +88,10 @@ func (s *Server) postSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, h.Name+" is collected over SSH; it does not upload snapshots")
 		return
 	}
+	if h.Archived() { // its tokens were revoked when it was archived; be safe
+		writeError(w, http.StatusForbidden, h.Name+" is archived and accepts no snapshots")
+		return
+	}
 
 	raw, status, msg := readSnapshot(w, r)
 	received := s.now().UTC()
@@ -92,9 +101,12 @@ func (s *Server) postSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	run := store.ScanRun{HostID: h.ID, Trigger: "upload", StartedAt: received, FinishedAt: received, Status: "ok"}
 	ctx := context.WithoutCancel(r.Context()) // a dropped connection must not lose what was received
-	sum, err := s.ingest.Ingest(ctx, h.ID, raw)
+	sum, err := s.ingest.Ingest(ctx, h.ID, raw, received)
 	var snap *store.Snapshot
 	switch {
+	case err == nil && sum.Duplicate:
+		// A resent upload: the stored snapshot is the same, nothing changes.
+		run.Error = "the same snapshot as the last one; nothing changed"
 	case err == nil:
 		snap = &store.Snapshot{HostID: h.ID, CollectedAt: sum.CollectedAt.UTC(), ReceivedAt: received, JSON: raw}
 	case errors.Is(err, ingest.ErrInvalidSnapshot):
@@ -105,7 +117,7 @@ func (s *Server) postSnapshot(w http.ResponseWriter, r *http.Request) {
 		}
 	case errors.Is(err, ingest.ErrOlderSnapshot):
 		run.Status, run.Error = "failed", err.Error()
-		status, msg = http.StatusConflict, err.Error()+" (is the host's clock wrong, or was this upload delayed?)"
+		status, msg = http.StatusConflict, err.Error()+" (two uploads of this host at the same time?)"
 	default:
 		// Keep the raw snapshot so that it can be ingested again.
 		run.Status, run.Error = "failed", "received, but not ingested: "+err.Error()
@@ -120,7 +132,12 @@ func (s *Server) postSnapshot(w http.ResponseWriter, r *http.Request) {
 	if _, perr := s.store.PruneScanRuns(ctx, h.ID, received.Add(-s.scanHistory)); perr != nil {
 		s.log.Error("prune scan history failed", "host", h.Name, "err", perr)
 	}
-	s.log.Info("snapshot uploaded", "host", h.Name, "bytes", len(raw), "status", run.Status, "changes", sum.Journal, "err", run.Error)
+	level := slog.LevelInfo
+	if len(sum.Warnings) > 0 {
+		level = slog.LevelWarn
+	}
+	s.log.Log(ctx, level, "snapshot uploaded", "host", h.Name, "bytes", len(raw), "status", run.Status, "changes", sum.Journal,
+		"duplicate", sum.Duplicate, "err", run.Error, "warnings", sum.Warnings)
 	if status != 0 {
 		writeError(w, status, msg)
 		return

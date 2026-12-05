@@ -110,7 +110,11 @@ func TestSSHScale(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := scan.New(ctx, st, sshprov.Collector{Signer: signer}, log, scan.Options{Ingest: ingest.New(st, log, ingest.Options{})})
+	lastSeen := map[string]time.Time{}
 	for round := 1; round <= 2; round++ {
+		if round == 2 { // receipt times have second resolution: let them differ
+			time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+		}
 		start := time.Now()
 		job, err := svc.Start(ctx, nil, "manual")
 		if err != nil {
@@ -128,6 +132,15 @@ func TestSSHScale(t *testing.T) {
 		t.Logf("round %d: %d hosts scanned and ingested in %s, %d journal entries", round, n, time.Since(start).Round(time.Millisecond), changes)
 		if round == 2 && changes != 0 {
 			t.Errorf("an unchanged host produced %d journal entries", changes)
+		}
+		// Two real runs of an unchanged host are no duplicates: every run
+		// counts as seen, so the host stays current.
+		assets, _ := st.ListAssets(ctx)
+		for id, a := range assets {
+			if round == 2 && !a.LastSeen.After(lastSeen[id]) {
+				t.Errorf("%s: last_seen stayed at %s after a second run", id, a.LastSeen)
+			}
+			lastSeen[id] = a.LastSeen
 		}
 	}
 	assets, _ := st.ListAssets(ctx)

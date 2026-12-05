@@ -42,8 +42,8 @@ func TestFileAndEnv(t *testing.T) {
 	if c.Listen != "[::1]:9000" || c.DataDir != "/data" || c.Log.Level != "debug" || c.Log.Format != "json" {
 		t.Errorf("%+v", c)
 	}
-	if c.JournalRetention != 400*24*time.Hour || c.StaleAfterRuns != 3 || c.AssetStaleAfter != 24*time.Hour {
-		t.Errorf("ingest defaults: %v %d %v", c.JournalRetention, c.StaleAfterRuns, c.AssetStaleAfter)
+	if c.JournalRetention != 400*24*time.Hour || c.StaleAfterRuns != 3 || c.AssetStaleAfter != 24*time.Hour || c.ClockSkewTolerance != 5*time.Minute {
+		t.Errorf("ingest defaults: %v %d %v %v", c.JournalRetention, c.StaleAfterRuns, c.AssetStaleAfter, c.ClockSkewTolerance)
 	}
 	if c.ScanInterval != 15*time.Minute || c.ScanWorkers != 32 || c.ScanHistory != 7*24*time.Hour {
 		t.Errorf("scan defaults: %v %d %v", c.ScanInterval, c.ScanWorkers, c.ScanHistory)

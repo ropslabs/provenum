@@ -246,13 +246,20 @@ func TestScanPrunesHistory(t *testing.T) {
 func TestScanIngests(t *testing.T) {
 	st, coll, _ := setup(t, map[string]store.KeyStatus{"ok-01": store.KeyConfirmed, "down-01": store.KeyConfirmed})
 	ctx := context.Background()
-	s := New(ctx, st, coll, quiet, Options{Ingest: ingest.New(st, quiet, ingest.Options{})})
+	// The fake hosts' snapshots say 2026-12-03T10:00:00Z: their clocks are
+	// a day behind the server's.
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	s := New(ctx, st, coll, quiet, Options{Now: func() time.Time { return now }, Ingest: ingest.New(st, quiet, ingest.Options{})})
 	job, _ := s.Start(ctx, nil, "manual")
-	wait(t, s, job.ID)
+	r := byName(wait(t, s, job.ID))
 	for _, id := range []string{"id-ok-01", "id-down-01"} {
-		if a, err := st.AssetByHost(ctx, id); err != nil || a.LastSeen.Format(time.RFC3339) != "2026-12-03T10:00:00Z" {
+		a, err := st.AssetByHost(ctx, id)
+		if err != nil || !a.LastSeen.Equal(now) || a.CollectedAt.Format(time.RFC3339) != "2026-12-03T10:00:00Z" || a.ClockSkew != -24*time.Hour {
 			t.Fatalf("%s: asset %+v %v", id, a, err)
 		}
+	}
+	if w := r["ok-01"].Warnings; len(w) != 1 || !strings.Contains(w[0], "24h0m0s behind the server's") {
+		t.Errorf("warnings %v", w)
 	}
 
 	// down-01 becomes unreachable: its coverage fails, its data stays.
@@ -260,7 +267,7 @@ func TestScanIngests(t *testing.T) {
 	coll.fail["down-01"] = errors.New("down-01: cannot reach the host: connection refused")
 	coll.mu.Unlock()
 	job, _ = s.Start(ctx, nil, "manual")
-	r := byName(wait(t, s, job.ID))
+	r = byName(wait(t, s, job.ID))
 	if r["down-01"].Status != StatusFailed {
 		t.Fatalf("results %+v", r)
 	}
@@ -268,32 +275,59 @@ func TestScanIngests(t *testing.T) {
 	if len(cov) != 1 || cov[0].Status != "failed" || cov[0].Failures != 1 || !strings.Contains(cov[0].Error, "host not collected: down-01: cannot reach") {
 		t.Errorf("coverage %+v", cov)
 	}
-	// ok-01 delivered the same snapshot again: harmless, not older.
+	// ok-01 delivered the same snapshot again: a duplicate, nothing changes.
 	if r["ok-01"].Status != StatusOK {
 		t.Errorf("ok-01 %+v", r["ok-01"])
 	}
 }
 
-func TestScanRefusesAnOlderSnapshot(t *testing.T) {
+// Snapshots are ordered by the server's receipt time: a scan finishing
+// before an ingest that already happened (a race) does not roll back.
+func TestScanKeepsALaterReceipt(t *testing.T) {
 	st, coll, _ := setup(t, map[string]store.KeyStatus{"ok-01": store.KeyConfirmed})
 	ctx := context.Background()
-	newer := []byte(strings.Replace(snap, "2026-12-03T10:00:00Z", "2026-12-03T11:00:00Z", 1))
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	later := []byte(strings.Replace(snap, "2026-12-03T10:00:00Z", "2026-12-03T09:00:00Z", 1))
 	in := ingest.New(st, quiet, ingest.Options{})
-	if _, err := in.Ingest(ctx, "id-ok-01", newer); err != nil {
+	if _, err := in.Ingest(ctx, "id-ok-01", later, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.RecordScan(ctx, store.ScanRun{HostID: "id-ok-01", Trigger: "manual", Status: "ok"},
-		&store.Snapshot{HostID: "id-ok-01", JSON: newer}); err != nil {
+		&store.Snapshot{HostID: "id-ok-01", JSON: later}); err != nil {
 		t.Fatal(err)
 	}
-	s := New(ctx, st, coll, quiet, Options{Ingest: in})
+	s := New(ctx, st, coll, quiet, Options{Ingest: in, Now: func() time.Time { return now }})
 	job, _ := s.Start(ctx, nil, "manual")
 	r := byName(wait(t, s, job.ID))
-	if r["ok-01"].Status != StatusFailed || !strings.Contains(r["ok-01"].Error, "older than the last one ingested") {
+	if r["ok-01"].Status != StatusFailed || !strings.Contains(r["ok-01"].Error, "received before the last one ingested") {
 		t.Errorf("result %+v", r["ok-01"])
 	}
 	got, _ := st.LatestSnapshot(ctx, "id-ok-01")
-	if string(got.JSON) != string(newer) {
-		t.Error("the older snapshot replaced the newer one")
+	if string(got.JSON) != string(later) {
+		t.Error("the earlier receipt replaced the later one")
+	}
+}
+
+// An archived host is never contacted: not in a scan of all hosts, and
+// skipped with the reason when named.
+func TestScanSkipsArchivedHosts(t *testing.T) {
+	st, coll, _ := setup(t, map[string]store.KeyStatus{"ok-01": store.KeyConfirmed, "old-01": store.KeyConfirmed})
+	ctx := context.Background()
+	if _, err := st.ArchiveHost(ctx, "old-01", store.AuditEntry{At: time.Now(), Actor: "t", Action: "host.archive"}); err != nil {
+		t.Fatal(err)
+	}
+	s := New(ctx, st, coll, quiet, Options{})
+	job, _ := s.Start(ctx, nil, "manual")
+	if r := byName(wait(t, s, job.ID)); len(r) != 1 || r["ok-01"].Status != StatusOK {
+		t.Errorf("scan of all hosts: %+v", r)
+	}
+	job, _ = s.Start(ctx, []string{"old-01"}, "manual")
+	if r := byName(wait(t, s, job.ID)); r["old-01"].Status != StatusSkipped || !strings.Contains(r["old-01"].Error, "archived") {
+		t.Errorf("named archived host: %+v", r)
+	}
+	coll.mu.Lock()
+	defer coll.mu.Unlock()
+	if coll.calls["old-01"] != 0 {
+		t.Error("an archived host was contacted")
 	}
 }

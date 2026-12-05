@@ -29,7 +29,7 @@ type Collector interface {
 
 // Ingester turns a collected snapshot into inventory (ingest.Ingester).
 type Ingester interface {
-	Ingest(ctx context.Context, hostID string, raw []byte) (ingest.Summary, error)
+	Ingest(ctx context.Context, hostID string, raw []byte, received time.Time) (ingest.Summary, error)
 	CollectFailed(ctx context.Context, hostID string, at time.Time, cause string) error
 }
 
@@ -49,6 +49,8 @@ type HostResult struct {
 	Error    string `json:"error,omitempty"`
 	Duration int64  `json:"duration_ms,omitempty"`
 	Changes  int    `json:"changes,omitempty"` // journal entries written by ingest
+	// Warnings from ingest, e.g. a host clock far off the server's.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Job is a set of hosts scanned together.
@@ -106,8 +108,9 @@ func New(ctx context.Context, st store.Store, c Collector, log *slog.Logger, o O
 // ErrUnknownHost names hosts that do not exist.
 var ErrUnknownHost = errors.New("unknown host")
 
-// Start scans the named hosts (all hosts if names is empty) in the
-// background and returns the job.
+// Start scans the named hosts (all active hosts if names is empty) in the
+// background and returns the job. A named archived host is reported as
+// skipped.
 func (s *Service) Start(ctx context.Context, names []string, trigger string) (Job, error) {
 	all, err := s.store.ListHosts(ctx)
 	if err != nil {
@@ -115,7 +118,11 @@ func (s *Service) Start(ctx context.Context, names []string, trigger string) (Jo
 	}
 	var hosts []store.Host
 	if len(names) == 0 {
-		hosts = all
+		for _, h := range all {
+			if !h.Archived() {
+				hosts = append(hosts, h)
+			}
+		}
 	} else {
 		byName := map[string]store.Host{}
 		for _, h := range all {
@@ -249,14 +256,17 @@ func (s *Service) scanHost(h store.Host, trigger string, report func(HostResult)
 		ctx := context.WithoutCancel(s.ctx)
 		switch {
 		case snap != nil:
-			sum, ierr := s.opt.Ingest.Ingest(ctx, h.ID, res.Snapshot)
-			if ierr != nil {
+			sum, ierr := s.opt.Ingest.Ingest(ctx, h.ID, res.Snapshot, finished)
+			switch {
+			case ierr != nil:
 				run.Status, run.Error = StatusFailed, "collected, but not ingested: "+ierr.Error()
 				if errors.Is(ierr, ingest.ErrOlderSnapshot) {
-					snap = nil // keep the newer snapshot (is the host's clock wrong?)
+					snap = nil // a newer one was ingested meanwhile: keep it
 				}
+			case sum.Duplicate:
+				snap = nil // the stored snapshot is the same
 			}
-			r.Changes = sum.Journal
+			r.Changes, r.Warnings = sum.Journal, sum.Warnings
 		default:
 			if ierr := s.opt.Ingest.CollectFailed(ctx, h.ID, finished.UTC(), err.Error()); ierr != nil {
 				s.log.Error("record coverage failed", "host", h.Name, "err", ierr)
@@ -273,8 +283,11 @@ func (s *Service) scanHost(h store.Host, trigger string, report func(HostResult)
 	if run.Status != StatusOK {
 		level = slog.LevelWarn
 	}
+	if len(r.Warnings) > 0 {
+		level = slog.LevelWarn
+	}
 	s.log.Log(s.ctx, level, "scan", "host", h.Name, "trigger", trigger, "status", run.Status, "duration_ms", run.Duration.Milliseconds(),
-		"changes", r.Changes, "err", run.Error)
+		"changes", r.Changes, "err", run.Error, "warnings", r.Warnings)
 	r.Status, r.Error, r.Duration = run.Status, run.Error, run.Duration.Milliseconds()
 	report(r)
 }
@@ -297,6 +310,9 @@ func (s *Service) collect(h store.Host) (sshprov.Result, error) {
 
 // skipReason says why a host must not be contacted, or "".
 func skipReason(h store.Host) string {
+	if h.Archived() {
+		return "archived: not collected; restore it with `provenum hosts restore " + h.Name + "`"
+	}
 	switch h.KeyStatus {
 	case store.KeyConfirmed:
 		return ""

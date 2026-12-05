@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-04
+- Amended: 2026-12-04, before release: snapshots ordered by receipt time, duplicates, archived
+  hosts (see "Amendment" below; the text above it is updated to match)
 
 ## Context
 
@@ -21,9 +23,10 @@ Scale target: 1,000 hosts and 5,000 containers on one small server, scanned ever
 ## Decision
 
 **Asset = host record.** Each host has at most one asset row, keyed by the host ID and removed
-with the host. It holds the identity the host reports (hostname, machine ID, boot ID, arch), the
-OS release, the kernel facts and `last_seen` (the `collected_at` of the latest ingested
-snapshot). A machine ID shared with another asset is shown as an identity warning. Assets are
+when the host is purged. It holds the identity the host reports (hostname, machine ID, boot ID,
+arch), the OS release, the kernel facts, `last_seen` (when the server received the latest
+ingested snapshot), that snapshot's `collected_at` by the host's clock and the difference of the
+two (`clock_skew`). A machine ID shared with another asset is shown as an identity warning. Assets are
 never merged.
 
 **Sections and their collectors.** Ingest handles each section only if its collector reported
@@ -50,10 +53,17 @@ inventory failed or was skipped (for example, a stopped container) keeps its pre
 **Diff in one write transaction per snapshot.** Ingest loads the asset's current rows, compares
 them with the snapshot and writes only the differences (inserts, version updates, deletes) with
 their journal entries. A per-section hash of the normalised section is stored with the coverage
-row. An unchanged section is not diffed again, and only `last_success` moves. A snapshot older
-than the last ingested one (by `collected_at`) is refused, so a delayed upload cannot roll the
-inventory back. `collected_at` comes from the host's clock: a clock that jumps back by more than
-the scan interval shows up as a failed scan with this reason, and the newer stored snapshot stays.
+row. An unchanged section is not diffed again, and only `last_success` moves.
+
+**Order by receipt.** Snapshots are ordered by the time the server received them (end of the SSH
+collection, or the upload request). The host's clock decides nothing. A snapshot received before
+the last one ingested is refused; that happens only when two ingests of one host race. All times
+ingest writes (`last_seen`, coverage `last_run` and `last_success`, journal `observed_at`) are
+receipt times, so a host whose clock jumped back keeps being collected and does not go stale.
+`collected_at` is kept for plausibility: beyond `clock_skew_tolerance` (5 minutes) the skew is
+returned as a warning, logged and shown in the host's coverage summary. The sha256 of the raw
+snapshot last ingested is stored with the asset; the same snapshot again (a retried upload) is a
+duplicate: nothing is written, and the host does not count as seen again.
 
 **Journal.** Entries are `added`, `removed` or `changed` (old → new version) for packages,
 units and containers, with `observed_at` = the snapshot's `collected_at`. To keep the journal
@@ -67,8 +77,14 @@ honest and small:
   (new ID, as compose does) shows as removed plus added. Its image is the part that changed.
 - Unit state changes (active → failed) are current state, not journal entries.
 
-Journal entries are kept 400 days (`journal_retention`). They go with their host when it is
-removed. Exporting evidence before removal is a later feature.
+Journal entries are kept 400 days (`journal_retention`).
+
+**Removing a host archives it.** `hosts remove` sets `archived_at`: the host is not collected,
+its ingest tokens are revoked, an import leaves it alone, and it leaves the host list. Inventory,
+journal and the last snapshot stay, and the journal stays queryable, because it is evidence.
+`hosts restore` makes it active again. Only `hosts purge` deletes an archived host with all its
+rows (journal included). It is a separate, confirmed command, and the audit log records it with the
+counts of what was deleted. Exporting evidence before a purge is a later feature.
 
 **Coverage.** One row per asset and collector holds: the last status and error, `last_run`,
 `last_success`, the consecutive failed runs, and the section hash. `unsupported` and `skipped`
@@ -94,5 +110,22 @@ server can re-ingest it.
   scan is unknown, and that is shown as such.
 - A container that is often recreated produces two journal entries per recreate, not one per
   package.
-- Containers of an uninstalled runtime stay as stale rows until the host is removed or a later
-  decision adds explicit cleanup. They are never silently dropped.
+- Containers of an uninstalled runtime stay as stale rows until the host is purged or a later
+  cleanup command or rule removes them (ROADMAP, Later). They are never silently dropped.
+- Ordering by receipt accepts a snapshot whose `collected_at` lies far in the past (a host clock
+  that jumped back, or an old snapshot replayed with the host's own token) and reports the skew.
+  Refusing it would let a wrong clock silently turn a host stale. The ingest token is bound to
+  the host, so a replay could not change any other host.
+- The journal is not lost by removing a host by mistake; purging is explicit and audited.
+
+## Amendment (2026-12-04)
+
+Decided after review, before any release, so there is no migration of meaning for users:
+
+- Ordering by the server's receipt time instead of `collected_at`, with `clock_skew` as a
+  plausibility check and duplicate detection by hash (above). The first version refused
+  snapshots with an older `collected_at`. A host whose clock jumped back would then have failed
+  every run until its clock caught up, and gone stale without a real cause.
+- `hosts remove` archives; `hosts purge` deletes (above). The first version deleted the host's
+  journal with it.
+- Containers of a `skipped` runtime: unchanged for M2, cleanup planned (ROADMAP, Later).

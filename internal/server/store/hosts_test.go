@@ -47,20 +47,49 @@ func TestHosts(t *testing.T) {
 		t.Fatalf("list: %+v %v", list, err)
 	}
 
-	if err := s.DeleteHost(ctx, "db-01", audit); err != nil {
+	purge := func(Purged) AuditEntry {
+		return AuditEntry{At: t0, Actor: "test", Action: "host.purge", Target: "host:db-01"}
+	}
+	if _, err := s.PurgeHost(ctx, "db-01", purge); !errors.Is(err, ErrNotArchived) {
+		t.Errorf("purge of an active host: %v", err)
+	}
+	if _, err := s.RestoreHost(ctx, "db-01", audit); !errors.Is(err, ErrNotArchived) {
+		t.Errorf("restore of an active host: %v", err)
+	}
+	archived, err := s.ArchiveHost(ctx, "db-01", AuditEntry{At: t0.Add(time.Hour), Actor: "test", Action: "host.archive"})
+	if err != nil || !archived.ArchivedAt.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("archive: %+v %v", archived, err)
+	}
+	if _, err := s.ArchiveHost(ctx, "db-01", audit); !errors.Is(err, ErrArchived) {
+		t.Errorf("archive twice: %v", err)
+	}
+	if h, _ := s.HostByName(ctx, "db-01"); !h.Archived() {
+		t.Errorf("not archived: %+v", h)
+	}
+	if h, err := s.RestoreHost(ctx, "db-01", audit); err != nil || h.Archived() {
+		t.Errorf("restore: %+v %v", h, err)
+	}
+	if h, _ := s.HostByName(ctx, "db-01"); h.Archived() {
+		t.Errorf("still archived: %+v", h)
+	}
+	if _, err := s.ArchiveHost(ctx, "db-01", audit); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteHost(ctx, "db-01", audit); !errors.Is(err, ErrNotFound) {
-		t.Errorf("delete twice: %v", err)
+	if _, err := s.PurgeHost(ctx, "db-01", purge); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PurgeHost(ctx, "db-01", purge); !errors.Is(err, ErrNotFound) {
+		t.Errorf("purge twice: %v", err)
 	}
 	if _, err := s.HostByName(ctx, "db-01"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("deleted host found: %v", err)
+		t.Errorf("purged host found: %v", err)
 	}
 	if err := s.UpdateHost(ctx, Host{ID: "nope", Name: "x", Address: "x", Port: 22, User: "u", Mode: ModeSSHInstalled, KeyStatus: KeyPending}, nil); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update unknown: %v", err)
 	}
-	if a, _ := s.ListAudit(ctx, 10); len(a) != 4 {
-		t.Errorf("audit entries: %d", len(a))
+	// create x2, key confirm, archive, restore, archive, purge
+	if a, _ := s.ListAudit(ctx, 10); len(a) != 7 || a[0].Action != "host.purge" {
+		t.Errorf("audit entries: %+v", a)
 	}
 }
 
@@ -116,7 +145,14 @@ func TestScansAndSnapshots(t *testing.T) {
 	if err != nil || string(snap.JSON) != string(js) || !snap.CollectedAt.Equal(t0) {
 		t.Fatalf("snapshot: %+v %v", snap, err)
 	}
-	if err := s.DeleteHost(ctx, "web-01", AuditEntry{Actor: "t", Action: "x"}); err != nil {
+	if _, err := s.ArchiveHost(ctx, "web-01", AuditEntry{Actor: "t", Action: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	// Archived: the snapshot stays.
+	if _, err := s.LatestSnapshot(ctx, "h1"); err != nil {
+		t.Errorf("archive dropped the snapshot: %v", err)
+	}
+	if _, err := s.PurgeHost(ctx, "web-01", func(Purged) AuditEntry { return AuditEntry{Actor: "t", Action: "x"} }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.LatestSnapshot(ctx, "h1"); !errors.Is(err, ErrNotFound) {

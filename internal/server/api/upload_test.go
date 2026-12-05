@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -83,11 +84,13 @@ func TestUploadHost(t *testing.T) {
 	}
 	tok := f.ingestToken(t, "db-01")
 	t0 := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	f.now.Store(t0.Unix())
 
 	code, body := f.post(t, "/api/v1/snapshots", tok, uploadSnapshot(t0, "3.0.11-1"), "")
 	if code != http.StatusOK || body["host"] != "db-01" || field[float64](t, body, "journal_entries") != 1 {
 		t.Fatalf("first upload: %d %v", code, body)
 	}
+	f.now.Store(t0.Add(15 * time.Minute).Unix())
 	code, body = f.post(t, "/api/v1/snapshots", tok, gzipped(uploadSnapshot(t0.Add(15*time.Minute), "3.0.12-1")), "gzip")
 	if code != http.StatusOK || field[float64](t, body, "journal_entries") != 1 {
 		t.Fatalf("gzip upload: %d %v", code, body)
@@ -106,11 +109,29 @@ func TestUploadHost(t *testing.T) {
 		t.Errorf("run %+v", last[h.ID])
 	}
 
-	// Older, invalid, wrong encoding, not gzip.
-	if code, body := f.post(t, "/api/v1/snapshots", tok, uploadSnapshot(t0, "3.0.11-1"), ""); code != http.StatusConflict ||
-		!strings.Contains(field[string](t, body, "error"), "older than") {
-		t.Errorf("older: %d %v", code, body)
+	// The same upload again (a retry): accepted, nothing changes.
+	f.now.Store(t0.Add(16 * time.Minute).Unix())
+	if code, body := f.post(t, "/api/v1/snapshots", tok, uploadSnapshot(t0.Add(15*time.Minute), "3.0.12-1"), ""); code != http.StatusOK ||
+		body["duplicate"] != true || field[float64](t, body, "journal_entries") != 0 {
+		t.Errorf("duplicate: %d %v", code, body)
 	}
+	if a, _ := f.st.AssetByHost(ctx, h.ID); !a.LastSeen.Equal(t0.Add(15 * time.Minute)) {
+		t.Errorf("a duplicate moved last_seen to %s", a.LastSeen)
+	}
+	// The host's clock jumped back: ordered by receipt, accepted, reported.
+	f.now.Store(t0.Add(30 * time.Minute).Unix())
+	code, body = f.post(t, "/api/v1/snapshots", tok, uploadSnapshot(t0.Add(-time.Hour), "3.0.12-1"), "")
+	if code != http.StatusOK || field[float64](t, body, "clock_skew_seconds") != -90*60 ||
+		!strings.Contains(fmt.Sprint(body["warnings"]), "1h30m0s behind") {
+		t.Errorf("clock back: %d %v", code, body)
+	}
+	code, body, _ = f.do(t, http.MethodGet, "/api/v1/hosts/db-01", f.admin, nil)
+	if code != http.StatusOK || field[float64](t, body, "coverage_summary", "clock_skew_seconds") != -90*60 ||
+		field[string](t, body, "asset", "last_seen") != t0.Add(30*time.Minute).Format(time.RFC3339) || field[bool](t, body, "asset", "stale") {
+		t.Errorf("host after a clock jump: %d %v", code, body)
+	}
+
+	// Invalid, wrong encoding, not gzip.
 	if code, _ := f.post(t, "/api/v1/snapshots", tok, []byte(`{"schema":7}`), ""); code != http.StatusBadRequest {
 		t.Errorf("invalid: %d", code)
 	}
@@ -128,6 +149,30 @@ func TestUploadHost(t *testing.T) {
 	}
 	if snap, _ := f.st.LatestSnapshot(ctx, h.ID); !bytes.Contains(snap.JSON, []byte("3.0.12-1")) {
 		t.Error("a refused upload replaced the stored snapshot")
+	}
+}
+
+// A host whose inventory never changes stays current: each upload has its
+// own collected_at, so it is no duplicate and counts as seen.
+func TestUnchangedUploadHostStaysCurrent(t *testing.T) {
+	f := setup(t)
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "db-01", Mode: "upload"}); code != http.StatusCreated {
+		t.Fatal(code)
+	}
+	tok := f.ingestToken(t, "db-01")
+	t0 := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	for i, at := range []time.Time{t0, t0.Add(23 * time.Hour)} {
+		f.now.Store(at.Unix())
+		if code, body := f.post(t, "/api/v1/snapshots", tok, uploadSnapshot(at, "3.0.11-1"), ""); code != http.StatusOK || body["duplicate"] == true {
+			t.Fatalf("upload %d: %d %v", i, code, body)
+		}
+	}
+	// 25 h after the first upload, 2 h after the second: not stale (24 h).
+	f.now.Store(t0.Add(25 * time.Hour).Unix())
+	code, body, _ := f.do(t, http.MethodGet, "/api/v1/hosts/db-01", f.admin, nil)
+	if code != http.StatusOK || field[bool](t, body, "asset", "stale") ||
+		field[string](t, body, "asset", "last_seen") != t0.Add(23*time.Hour).Format(time.RFC3339) {
+		t.Errorf("host: %d %v", code, body)
 	}
 }
 
@@ -175,12 +220,15 @@ func TestUploadTokenScope(t *testing.T) {
 	if code, _ := f.post(t, "/api/v1/snapshots", tok2, snap, ""); code != http.StatusOK {
 		t.Errorf("new token: %d", code)
 	}
-	// Removing the host revokes its token.
-	if code, _, _ := f.do(t, http.MethodDelete, "/api/v1/hosts/db-01", f.admin, nil); code != http.StatusNoContent {
+	// Archiving the host revokes its token, and it gets no new one.
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/db-01/archive", f.admin, nil); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	if code, _ := f.post(t, "/api/v1/snapshots", tok2, snap, ""); code != http.StatusUnauthorized {
-		t.Errorf("token of a removed host: %d", code)
+		t.Errorf("token of an archived host: %d", code)
+	}
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/db-01/ingest-token", f.admin, nil); code != http.StatusConflict {
+		t.Errorf("ingest token for an archived host: %d", code)
 	}
 }
 

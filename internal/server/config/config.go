@@ -48,6 +48,9 @@ type Config struct {
 	// for this long.
 	StaleAfterRuns  int           `yaml:"stale_after_runs"`
 	AssetStaleAfter time.Duration `yaml:"asset_stale_after"`
+	// ClockSkewTolerance: a host whose clock is further off the server's is
+	// reported (snapshots are ordered by the server's receipt time).
+	ClockSkewTolerance time.Duration `yaml:"clock_skew_tolerance"`
 	// CollectorsDir holds the collectors copied in SSH temporary mode.
 	CollectorsDir string `yaml:"collectors_dir"`
 	// SSHTempDir is where SSH temporary mode creates its private run
@@ -65,17 +68,18 @@ type Log struct {
 // Default returns the configuration used when nothing is set.
 func Default() Config {
 	return Config{
-		Listen:           "127.0.0.1:8080",
-		DataDir:          "/var/lib/provenum",
-		MasterKeyFile:    secrets.DefaultKeyFile,
-		ScanInterval:     15 * time.Minute,
-		ScanWorkers:      32,
-		ScanHistory:      7 * 24 * time.Hour,
-		JournalRetention: 400 * 24 * time.Hour,
-		StaleAfterRuns:   3,
-		AssetStaleAfter:  24 * time.Hour,
-		CollectorsDir:    "/usr/lib/provenum/collectors",
-		Log:              Log{Level: "info", Format: "text"},
+		Listen:             "127.0.0.1:8080",
+		DataDir:            "/var/lib/provenum",
+		MasterKeyFile:      secrets.DefaultKeyFile,
+		ScanInterval:       15 * time.Minute,
+		ScanWorkers:        32,
+		ScanHistory:        7 * 24 * time.Hour,
+		JournalRetention:   400 * 24 * time.Hour,
+		StaleAfterRuns:     3,
+		AssetStaleAfter:    24 * time.Hour,
+		ClockSkewTolerance: 5 * time.Minute,
+		CollectorsDir:      "/usr/lib/provenum/collectors",
+		Log:                Log{Level: "info", Format: "text"},
 	}
 }
 
@@ -129,9 +133,10 @@ func (c *Config) applyEnv(env func(string) string) error {
 		c.ScanInterval = d
 	}
 	for name, dst := range map[string]*time.Duration{
-		"PROVENUM_SCAN_HISTORY":      &c.ScanHistory,
-		"PROVENUM_JOURNAL_RETENTION": &c.JournalRetention,
-		"PROVENUM_ASSET_STALE_AFTER": &c.AssetStaleAfter,
+		"PROVENUM_SCAN_HISTORY":         &c.ScanHistory,
+		"PROVENUM_JOURNAL_RETENTION":    &c.JournalRetention,
+		"PROVENUM_ASSET_STALE_AFTER":    &c.AssetStaleAfter,
+		"PROVENUM_CLOCK_SKEW_TOLERANCE": &c.ClockSkewTolerance,
 	} {
 		if v := env(name); v != "" {
 			d, err := time.ParseDuration(v)
@@ -206,6 +211,9 @@ func (c Config) Validate() error {
 	}
 	if c.AssetStaleAfter < time.Hour {
 		return fmt.Errorf("asset_stale_after %s: at least 1h", c.AssetStaleAfter)
+	}
+	if c.ClockSkewTolerance < 10*time.Second {
+		return fmt.Errorf("clock_skew_tolerance %s: at least 10s", c.ClockSkewTolerance)
 	}
 	if c.ScanWorkers < 1 || c.ScanWorkers > 1024 {
 		return fmt.Errorf("scan_workers %d: want 1 to 1024", c.ScanWorkers)

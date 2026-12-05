@@ -15,6 +15,13 @@ var ErrNotFound = errors.New("not found")
 // ErrExists is returned when a record with the same name already exists.
 var ErrExists = errors.New("already exists")
 
+// ErrArchived means the host is archived.
+var ErrArchived = errors.New("host is archived")
+
+// ErrNotArchived means the host is active; only an archived host can be
+// restored or purged.
+var ErrNotArchived = errors.New("host is not archived")
+
 // ErrAlreadyInitialised is returned by Bootstrap when users already exist.
 var ErrAlreadyInitialised = errors.New("already initialised")
 
@@ -117,6 +124,21 @@ type Host struct {
 	KeyError    string // why the last key scan failed
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// ArchivedAt is set for an archived host: it is not collected and
+	// uploads nothing, but its inventory and journal are kept until purged.
+	ArchivedAt time.Time
+}
+
+// Archived reports whether the host is archived.
+func (h Host) Archived() bool { return !h.ArchivedAt.IsZero() }
+
+// Purged counts what PurgeHost removed.
+type Purged struct {
+	HostID         string
+	JournalEntries int64
+	Workloads      int64
+	Components     int64
+	ScanRuns       int64
 }
 
 // ScanRun is one collection attempt for a host.
@@ -172,9 +194,19 @@ type Store interface {
 	// ReplaceIngestToken revokes the host's active ingest tokens and stores
 	// t (bound to t.HostID) in one transaction; it returns how many it revoked.
 	ReplaceIngestToken(ctx context.Context, t Token, audit AuditEntry) (int, error)
+	// ListHosts returns all hosts, archived ones included (see Host.Archived).
 	ListHosts(ctx context.Context) ([]Host, error)
-	// DeleteHost removes the host with all its data and revokes its tokens.
-	DeleteHost(ctx context.Context, name string, audit AuditEntry) error
+	// ArchiveHost stops all collection from a host and revokes its tokens;
+	// its inventory and journal stay. It fails with ErrArchived if the host
+	// already is archived.
+	ArchiveHost(ctx context.Context, name string, audit AuditEntry) (Host, error)
+	// RestoreHost makes an archived host active again (ErrNotArchived if it
+	// is not archived). Its ingest tokens stay revoked.
+	RestoreHost(ctx context.Context, name string, audit AuditEntry) (Host, error)
+	// PurgeHost removes an archived host with all its data, journal
+	// included, and writes the audit entry audit returns for what was
+	// removed. It fails with ErrNotArchived for an active host.
+	PurgeHost(ctx context.Context, name string, audit func(Purged) AuditEntry) (Purged, error)
 
 	// RecordScan stores a scan run and, if snap is not nil, replaces the
 	// host's latest snapshot, in one transaction.

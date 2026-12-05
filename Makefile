@@ -16,7 +16,7 @@ NFPM         := $(TOOLS_DIR)/nfpm-$(NFPM_VERSION)
 PACKAGES_DIR := $(BIN_DIR)/packages
 DEB_ARCHES   ?= amd64 arm64
 # The Maintainer field of the packages.
-PACKAGE_MAINTAINER ?= Provenum maintainers <maintainers@provenum.invalid>
+PACKAGE_MAINTAINER ?= ropsdrops <ropsdrops@proton.me>
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
@@ -145,8 +145,9 @@ $(GOLANGCI_LINT):
 	mv $(TOOLS_DIR)/golangci-lint $(GOLANGCI_LINT)
 
 .PHONY: clean
-clean: ## Remove build output
-	rm -rf $(BINARY) $(COLLECTOR) $(COLLECTORS_DIR)
+clean: ## Remove build output (keeps bin/tools)
+	@# Fixed paths, no variables: an empty or overridden variable can never widen the removal.
+	rm -rf bin/provenum bin/provenum-collect bin/collectors bin/packages bin/linux-*
 
 .PHONY: help
 help: ## Show this help

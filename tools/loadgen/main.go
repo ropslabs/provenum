@@ -176,11 +176,14 @@ func run(ctx context.Context, o options, out io.Writer) error {
 	fmt.Fprintln(out, "total: "+up.stats.line(time.Since(start), sampler, false))
 	if o.cleanup {
 		for _, r := range reqs {
-			if err := c.DeleteHost(context.WithoutCancel(ctx), r.Name); err != nil {
+			if _, err := c.ArchiveHost(context.WithoutCancel(ctx), r.Name); err != nil {
+				return fmt.Errorf("cleanup: %w", err)
+			}
+			if _, err := c.PurgeHost(context.WithoutCancel(ctx), r.Name); err != nil {
 				return fmt.Errorf("cleanup: %w", err)
 			}
 		}
-		fmt.Fprintf(out, "removed %d simulated hosts\n", len(reqs))
+		fmt.Fprintf(out, "purged %d simulated hosts\n", len(reqs))
 	}
 	if up.stats.failed() > 0 && o.once {
 		return fmt.Errorf("%d uploads failed", up.stats.failed())

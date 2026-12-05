@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -196,14 +197,77 @@ func TestHostScopes(t *testing.T) {
 			t.Errorf("POST %s with read: %d", p, code)
 		}
 	}
-	if code, _, _ := f.do(t, http.MethodDelete, "/api/v1/hosts/x", ro, nil); code != http.StatusForbidden {
-		t.Errorf("delete with read: %d", code)
+	for _, p := range []string{"/api/v1/hosts/x/archive", "/api/v1/hosts/x/restore"} {
+		if code, _, _ := f.do(t, http.MethodPost, p, ro, nil); code != http.StatusForbidden {
+			t.Errorf("POST %s with read: %d", p, code)
+		}
 	}
-	if code, _, _ := f.do(t, http.MethodDelete, "/api/v1/hosts/x", f.admin, nil); code != http.StatusNoContent {
-		t.Errorf("delete: %d", code)
+	if code, _, _ := f.do(t, http.MethodDelete, "/api/v1/hosts/x", ro, nil); code != http.StatusForbidden {
+		t.Errorf("purge with read: %d", code)
+	}
+}
+
+// remove archives (no contact, data kept); only an archived host can be
+// purged, and the purge is audited.
+func TestArchiveRestorePurge(t *testing.T) {
+	f := setup(t)
+	k := newKey(t)
+	f.keys.set("x", k)
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "x", Fingerprint: sshprov.Fingerprint(k)}); code != http.StatusCreated {
+		t.Fatalf("create: %d", code)
+	}
+	if code, body, _ := f.do(t, http.MethodDelete, "/api/v1/hosts/x", f.admin, nil); code != http.StatusConflict ||
+		!strings.Contains(field[string](t, body, "error"), "archive it first") {
+		t.Errorf("purge of an active host: %d %v", code, body)
+	}
+	code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts/x/archive", f.admin, nil)
+	if code != http.StatusOK || field[string](t, body, "archived_at") == "" {
+		t.Fatalf("archive: %d %v", code, body)
+	}
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/x/archive", f.admin, nil); code != http.StatusConflict {
+		t.Errorf("archive twice: %d", code)
+	}
+	// Archived: not listed, listed with ?archived=true, never contacted.
+	if _, body, _ := f.do(t, http.MethodGet, "/api/v1/hosts", f.admin, nil); len(field[[]any](t, body, "hosts")) != 0 {
+		t.Errorf("archived host listed: %v", body)
+	}
+	if _, body, _ := f.do(t, http.MethodGet, "/api/v1/hosts?archived=true", f.admin, nil); len(field[[]any](t, body, "hosts")) != 1 {
+		t.Errorf("archived list: %v", body)
+	}
+	scans := f.keys.scans
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/x/keyscan", f.admin, nil); code != http.StatusConflict || f.keys.scans != scans {
+		t.Errorf("keyscan of an archived host: %d", code)
+	}
+	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "x"}); code != http.StatusConflict ||
+		!strings.Contains(field[string](t, body, "error"), "archived") {
+		t.Errorf("re-add an archived name: %d %v", code, body)
+	}
+	// An import leaves it alone.
+	code, body, _ = f.do(t, http.MethodPost, "/api/v1/hosts/import", f.admin, map[string]any{"hosts": []HostRequest{{Name: "x", Port: 2222}}})
+	if hosts := field[[]any](t, body, "hosts"); code != http.StatusOK || len(hosts) != 1 || field[string](t, hosts[0], "result") != "archived" {
+		t.Errorf("import: %d %v", code, body)
+	}
+	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts/x/restore", f.admin, nil); code != http.StatusOK || body["archived_at"] != nil {
+		t.Errorf("restore: %d %v", code, body)
+	}
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/x/restore", f.admin, nil); code != http.StatusConflict {
+		t.Errorf("restore twice: %d", code)
+	}
+	f.do(t, http.MethodPost, "/api/v1/hosts/x/archive", f.admin, nil)
+	code, body, _ = f.do(t, http.MethodDelete, "/api/v1/hosts/x", f.admin, nil)
+	if code != http.StatusOK || field[string](t, body, "host") != "x" {
+		t.Fatalf("purge: %d %v", code, body)
 	}
 	if code, _, _ := f.do(t, http.MethodGet, "/api/v1/hosts/x", f.admin, nil); code != http.StatusNotFound {
-		t.Errorf("get deleted: %d", code)
+		t.Errorf("get purged: %d", code)
+	}
+	audit, _ := f.st.ListAudit(context.Background(), 10)
+	var actions []string
+	for _, a := range audit {
+		actions = append(actions, a.Action)
+	}
+	if !slices.Equal(actions[:4], []string{"host.purge", "host.archive", "host.restore", "host.archive"}) || !strings.Contains(audit[0].Detail, `"journal_entries":0`) {
+		t.Errorf("audit %v %s", actions, audit[0].Detail)
 	}
 }
 

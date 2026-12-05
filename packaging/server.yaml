@@ -18,6 +18,7 @@
 # journal_retention: 9600h        # 400 days
 # stale_after_runs: 3
 # asset_stale_after: 24h
+# clock_skew_tolerance: 5m
 
 # log:
 #   level: info                   # debug, info, warn, error

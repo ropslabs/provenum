@@ -20,9 +20,10 @@ import (
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
-// ErrOlderSnapshot means the snapshot was collected before the one already
-// ingested; it would roll the inventory back.
-var ErrOlderSnapshot = errors.New("snapshot is older than the last one ingested")
+// ErrOlderSnapshot means the server received the snapshot before the one
+// already ingested (two ingests of one host raced); it would roll the
+// inventory back. The host's clock plays no part in it.
+var ErrOlderSnapshot = errors.New("snapshot was received before the last one ingested")
 
 // ErrInvalidSnapshot means the data is not a snapshot this server reads.
 var ErrInvalidSnapshot = errors.New("not a valid snapshot")
@@ -38,11 +39,18 @@ const (
 	colContainers    = "containers." // + runtime
 )
 
+// DefaultClockSkewTolerance is how far a host's clock may differ from the
+// server's before it is reported.
+const DefaultClockSkewTolerance = 5 * time.Minute
+
 // Options configure an Ingester.
 type Options struct {
 	Now func() time.Time
 	// JournalRetention is how long journal entries are kept; default 400 days.
 	JournalRetention time.Duration
+	// ClockSkewTolerance: a larger difference between a snapshot's
+	// collected_at and its receipt is reported; default 5 minutes.
+	ClockSkewTolerance time.Duration
 }
 
 // Ingester writes snapshots into the store.
@@ -60,13 +68,25 @@ func New(st store.Store, log *slog.Logger, o Options) *Ingester {
 	if o.JournalRetention <= 0 {
 		o.JournalRetention = 400 * 24 * time.Hour
 	}
+	if o.ClockSkewTolerance <= 0 {
+		o.ClockSkewTolerance = DefaultClockSkewTolerance
+	}
 	return &Ingester{store: st, log: log, opt: o}
 }
 
 // Summary says what an ingest changed.
 type Summary struct {
+	// ReceivedAt orders snapshots; CollectedAt is the host's clock.
+	ReceivedAt  time.Time `json:"received_at"`
 	CollectedAt time.Time `json:"collected_at"`
-	Journal     int       `json:"journal_entries"`
+	// ClockSkew is collected_at - received_at in seconds; Warnings says so
+	// when it is larger than the tolerance.
+	ClockSkew int64    `json:"clock_skew_seconds"`
+	Warnings  []string `json:"warnings,omitempty"`
+	// Duplicate: the same snapshot as the last one ingested. Nothing was
+	// written, and the host does not count as seen again.
+	Duplicate bool `json:"duplicate,omitempty"`
+	Journal   int  `json:"journal_entries"`
 	// Unchanged lists sections that were identical to the last ingest.
 	Unchanged []string `json:"unchanged,omitempty"`
 	// Kept lists collectors that did not succeed: their previous data is kept.
@@ -91,24 +111,42 @@ func Parse(raw []byte) (*model.Snapshot, error) {
 	return &snap, nil
 }
 
-// Ingest writes one snapshot of the host.
-func (in *Ingester) Ingest(ctx context.Context, hostID string, raw []byte) (Summary, error) {
+// Ingest writes one snapshot of the host, received by the server at
+// received. Snapshots are ordered by the time the server received them; the
+// host's clock (collected_at) is only checked for plausibility.
+func (in *Ingester) Ingest(ctx context.Context, hostID string, raw []byte, received time.Time) (Summary, error) {
 	snap, err := Parse(raw)
 	if err != nil {
 		return Summary{}, err
 	}
-	var sum Summary
+	received = received.UTC().Truncate(time.Second)
+	skew := snap.CollectedAt.UTC().Truncate(time.Second).Sub(received)
+	sum := Summary{ReceivedAt: received, CollectedAt: snap.CollectedAt, ClockSkew: int64(skew / time.Second)}
+	if skew > in.opt.ClockSkewTolerance || -skew > in.opt.ClockSkewTolerance {
+		sum.Warnings = append(sum.Warnings, ClockSkewText(skew))
+	}
+	// The digest covers the raw snapshot byte for byte, collected_at
+	// included (nanoseconds, written by provenum-collect): two runs on an
+	// unchanged host differ, so only a resent snapshot is a duplicate.
+	digest := sha256.Sum256(raw)
 	err = in.store.Ingest(ctx, hostID, func(inv store.Inventory) (*store.InventoryChanges, error) {
-		p := &planner{inv: inv, snap: snap, observed: snap.CollectedAt.UTC().Truncate(time.Second), now: in.opt.Now().UTC()}
+		p := &planner{inv: inv, snap: snap, observed: received, now: in.opt.Now().UTC(), skew: skew, digest: digest[:]}
 		ch, err := p.plan()
-		sum = p.sum
+		sum.Duplicate, sum.Journal, sum.Unchanged, sum.Kept = p.sum.Duplicate, p.sum.Journal, p.sum.Unchanged, p.sum.Kept
 		return ch, err
 	})
 	if err != nil {
 		return Summary{}, fmt.Errorf("ingest: %w", err)
 	}
-	sum.CollectedAt = snap.CollectedAt
 	return sum, nil
+}
+
+// ClockSkewText describes a clock skew (collected_at - receipt) for people.
+func ClockSkewText(skew time.Duration) string {
+	if skew < 0 {
+		return "the host's clock is " + (-skew).Round(time.Second).String() + " behind the server's"
+	}
+	return "the host's clock is " + skew.Round(time.Second).String() + " ahead of the server's"
 }
 
 // CollectFailed records that the host could not be collected at all (for
@@ -144,8 +182,10 @@ func (in *Ingester) Maintain(ctx context.Context) {
 type planner struct {
 	inv      store.Inventory
 	snap     *model.Snapshot
-	observed time.Time
+	observed time.Time // the server's receipt time
 	now      time.Time
+	skew     time.Duration
+	digest   []byte                    // of the raw snapshot
 	cov      map[string]store.Coverage // previous
 	runs     map[string]model.CollectorRun
 	next     map[string]*store.Coverage // new rows, by collector
@@ -158,8 +198,12 @@ func (p *planner) plan() (*store.InventoryChanges, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cur != nil && bytes.Equal(cur.SnapshotHash, p.digest) {
+		p.sum.Duplicate = true
+		return nil, nil //nolint:nilnil // nothing to write
+	}
 	if cur != nil && p.observed.Before(cur.LastSeen) {
-		return nil, fmt.Errorf("%w: collected %s, last ingested %s", ErrOlderSnapshot,
+		return nil, fmt.Errorf("%w: received %s, last ingested %s", ErrOlderSnapshot,
 			p.observed.Format(time.RFC3339), cur.LastSeen.Format(time.RFC3339))
 	}
 	if p.cov, err = p.inv.Coverage(); err != nil {
@@ -171,7 +215,7 @@ func (p *planner) plan() (*store.InventoryChanges, error) {
 	if cur != nil {
 		a = *cur
 	}
-	a.LastSeen = p.observed
+	a.LastSeen, a.CollectedAt, a.ClockSkew, a.SnapshotHash = p.observed, p.snap.CollectedAt.UTC(), p.skew, p.digest
 	a.CollectorVersion, a.CollectorRoot = p.snap.Agent.Version, p.snap.Agent.Root
 	p.host(&a, cur)
 	p.ch.Asset = a

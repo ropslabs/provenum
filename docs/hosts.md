@@ -39,8 +39,21 @@ provenum hosts add web-01 --address 192.0.2.10 --label web --known-hosts ~/.ssh/
 provenum hosts list
 provenum hosts show web-01            # JSON with the confirmed and offered keys
 provenum hosts confirm-key web-01     # fetch the keys again and confirm one
-provenum hosts remove web-01
+provenum hosts remove web-01          # archive: no more scans or uploads, journal kept
+provenum hosts list --archived
+provenum hosts restore web-01         # collect it again
+provenum hosts purge web-01           # delete an archived host for good, journal included
 ```
+
+**Removing is archiving.** `hosts remove` stops all collection from the host: it is no longer
+scanned, its ingest tokens are revoked and it leaves `hosts list`. Its inventory, journal and last
+snapshot stay as evidence ("when was openssl patched on web-01?"), and `provenum journal --host
+web-01` still shows them. An Ansible import leaves an archived host as it is (result `archived`);
+`hosts restore` makes it active again (an upload host then needs a new `ingest-token`). Only
+`hosts purge` deletes an archived host with everything it has: inventory, journal, scan history
+and snapshot. It cannot be undone; on a terminal you type the host's name to confirm, elsewhere
+`--yes` is required. The audit log records the purge with what was deleted. A new host cannot take
+the name of an archived one until that is purged.
 
 `add` options: `--address` (default: the name), `--port` (22), `--user` (`provenum`), `--mode`
 (`ssh-installed`, or `ssh-temporary` for evaluation), `--label` (repeatable). With
@@ -181,15 +194,16 @@ WantedBy=timers.target
 ```
 
 The server accepts up to 64 MiB of snapshot (uncompressed, the same limit as over SSH), plain or
-with `Content-Encoding: gzip`. It answers with what changed. A snapshot older than the last one
-it ingested is refused (`409`), and an invalid one (`400`) counts as a failed run in the host's
-coverage. Every upload is a run in `provenum hosts list` (trigger `upload`). A host that stops
+with `Content-Encoding: gzip`. It answers with what changed, including `clock_skew_seconds` and,
+if the host's clock is off, a warning. The same snapshot sent again (a retry) is answered with
+`"duplicate": true` and changes nothing. An invalid snapshot (`400`) counts as a failed run in the
+host's coverage. Every upload is a run in `provenum hosts list` (trigger `upload`). A host that stops
 sending turns stale after `asset_stale_after`. Use HTTPS (see [server.md](server.md)): the token
 travels with every upload.
 
 `hosts import --mode upload` creates upload hosts from an inventory, without tokens. Create one
 per host with `ingest-token`, for example in the play that installs the timer. A host cannot
-switch between SSH and upload collection; remove it and add it again.
+switch between SSH and upload collection; remove and purge it, then add it again.
 
 ## Inventory, journal and coverage
 
@@ -201,7 +215,7 @@ stopped, the host's containers stay listed and no removals are journaled; the co
 `containers.docker` failing.
 
 ```sh
-provenum hosts list                      # COVERAGE: ok, "1 failed", "2 stale", "host stale"
+provenum hosts list                      # COVERAGE: ok, "1 failed", "2 stale", "host stale", "clock 2h behind"
 provenum hosts show web-01               # JSON: asset (OS, kernel, last seen) and coverage per collector
 provenum hosts packages web-01           # packages; --container NAME for a container's packages
 provenum hosts workloads web-01          # systemd units and containers
@@ -213,8 +227,9 @@ or removed, OS and running kernel changed. The first successful scan of a host r
 **baseline** entry per section ("1532 packages"), not one entry per package: nothing was seen
 being installed. A new container is one entry (with its image), and its packages are its
 baseline. A container recreated by Compose gets a new ID, so it shows as removed and added. Unit
-state changes (active → failed) are current state, not journal entries. Entries are kept for
-`journal_retention` (400 days) and are removed with their host.
+state changes (active → failed) are current state, not journal entries. Entries carry the time
+the server received the snapshot. They are kept for `journal_retention` (400 days), also while
+the host is archived; only `hosts purge` removes them earlier.
 
 **Coverage.** For each collector the server keeps the last status, error, last success and the
 number of failed runs in a row. A collector is **stale** after `stale_after_runs` (3) failed runs.
@@ -224,6 +239,12 @@ run with the reason, and its data stays. `unsupported` and `skipped` are definit
 example Podman not installed), not failures.
 
 **Identity.** The machine ID a host reports is shown, and hosts that share one (cloned VMs, golden
-images) are listed in `shares_machine_id_with`. They are never merged. A snapshot collected
-before the last one already ingested (by the host's clock) is refused, so the inventory never
-moves backwards.
+images) are listed in `shares_machine_id_with`. They are never merged.
+
+**Time.** Snapshots are ordered by the time the server received them, never by the host's clock:
+a host whose clock jumped back keeps being collected and does not go stale. The host's clock is
+only checked for plausibility. `collected_at` minus the receipt time is kept as
+`clock_skew_seconds` (in `hosts show`). Beyond `clock_skew_tolerance` (5 minutes) the coverage
+shows it (`clock 2h behind` in `hosts list`, `clock_skew_seconds` in the coverage summary), and the
+server logs a warning. A snapshot identical to the last one ingested (same sha256) is a duplicate:
+nothing is written, and the host does not count as seen again.

@@ -90,12 +90,15 @@ func newHostsImportCmd() *cobra.Command {
 			var scan []api.HostInfo
 			for _, r := range res {
 				counts[r.Result]++
-				if r.Host.KeyStatus != "confirmed" && r.Host.KeyStatus != "none" { // none: upload hosts
+				if r.Result != "archived" && r.Host.KeyStatus != "confirmed" && r.Host.KeyStatus != "none" { // none: upload hosts
 					scan = append(scan, r.Host)
 				}
 			}
 			fmt.Fprintf(out, "Imported %d hosts from %s: %d created, %d updated, %d unchanged.\n",
 				len(res), file, counts["created"], counts["updated"], counts["unchanged"])
+			if n := counts["archived"]; n > 0 {
+				warn(fmt.Sprintf("%d hosts of the inventory are archived and were left as they are; `provenum hosts restore NAME` collects one again", n))
+			}
 			if len(scan) == 0 {
 				return nil
 			}

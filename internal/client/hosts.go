@@ -17,12 +17,16 @@ import (
 	"github.com/ropslabs/provenum/internal/server/scan"
 )
 
-// ListHosts returns all hosts.
-func (c *Client) ListHosts(ctx context.Context) ([]api.HostInfo, error) {
+// ListHosts returns the active hosts, or the archived ones.
+func (c *Client) ListHosts(ctx context.Context, archived bool) ([]api.HostInfo, error) {
 	var out struct {
 		Hosts []api.HostInfo `json:"hosts"`
 	}
-	err := c.Do(ctx, http.MethodGet, "/api/v1/hosts", nil, &out)
+	path := "/api/v1/hosts"
+	if archived {
+		path += "?archived=true"
+	}
+	err := c.Do(ctx, http.MethodGet, path, nil, &out)
 	return out.Hosts, err
 }
 
@@ -40,9 +44,25 @@ func (c *Client) CreateHost(ctx context.Context, req api.HostRequest) (api.HostI
 	return h, err
 }
 
-// DeleteHost removes a host.
-func (c *Client) DeleteHost(ctx context.Context, name string) error {
-	return c.Do(ctx, http.MethodDelete, "/api/v1/hosts/"+url.PathEscape(name), nil, nil)
+// ArchiveHost stops collecting a host; its inventory and journal stay.
+func (c *Client) ArchiveHost(ctx context.Context, name string) (api.HostInfo, error) {
+	var h api.HostInfo
+	err := c.Do(ctx, http.MethodPost, "/api/v1/hosts/"+url.PathEscape(name)+"/archive", nil, &h)
+	return h, err
+}
+
+// RestoreHost makes an archived host active again.
+func (c *Client) RestoreHost(ctx context.Context, name string) (api.HostInfo, error) {
+	var h api.HostInfo
+	err := c.Do(ctx, http.MethodPost, "/api/v1/hosts/"+url.PathEscape(name)+"/restore", nil, &h)
+	return h, err
+}
+
+// PurgeHost removes an archived host for good, journal included.
+func (c *Client) PurgeHost(ctx context.Context, name string) (api.PurgeResult, error) {
+	var p api.PurgeResult
+	err := c.Do(ctx, http.MethodDelete, "/api/v1/hosts/"+url.PathEscape(name), nil, &p)
+	return p, err
 }
 
 // Keyscan asks the server to fetch the keys the host offers now.

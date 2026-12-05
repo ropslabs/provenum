@@ -26,8 +26,8 @@ func newHostsCmd() *cobra.Command {
 			"confirmed: with --fingerprint (from `ssh-keygen -lf` on the host itself), from a\n" +
 			"known_hosts file (--known-hosts), or interactively. There is no trust on first use.",
 	}
-	cmd.AddCommand(newHostsAddCmd(), newHostsListCmd(), newHostsShowCmd(), newHostsRemoveCmd(), newHostsConfirmKeyCmd(), newHostsImportCmd(),
-		newHostsPackagesCmd(), newHostsWorkloadsCmd(), newHostsIngestTokenCmd())
+	cmd.AddCommand(newHostsAddCmd(), newHostsListCmd(), newHostsShowCmd(), newHostsRemoveCmd(), newHostsRestoreCmd(), newHostsPurgeCmd(),
+		newHostsConfirmKeyCmd(), newHostsImportCmd(), newHostsPackagesCmd(), newHostsWorkloadsCmd(), newHostsIngestTokenCmd())
 	return cmd
 }
 
@@ -175,7 +175,7 @@ func keyFileType(t string) string {
 }
 
 func newHostsListCmd() *cobra.Command {
-	var asJSON bool
+	var asJSON, archived bool
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List hosts with their key status, last scan and coverage",
@@ -185,12 +185,15 @@ func newHostsListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			hosts, err := c.ListHosts(cmd.Context())
+			hosts, err := c.ListHosts(cmd.Context(), archived)
 			if err != nil {
 				return err
 			}
 			if asJSON {
 				return writeJSONTo(cmd.OutOrStdout(), map[string]any{"hosts": hosts})
+			}
+			if archived {
+				return printArchived(cmd.OutOrStdout(), hosts)
 			}
 			if len(hosts) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "No hosts yet: provenum hosts add NAME, or provenum hosts import --ansible FILE")
@@ -217,7 +220,34 @@ func newHostsListCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.Flags().BoolVar(&archived, "archived", false, "list the archived hosts instead")
 	return cmd
+}
+
+func printArchived(w io.Writer, hosts []api.HostInfo) error {
+	if len(hosts) == 0 {
+		fmt.Fprintln(w, "No archived hosts.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tMODE\tARCHIVED\tLAST SEEN\tOS")
+	for _, h := range hosts {
+		archivedAt, seen, osName := "-", "never", "-"
+		if h.ArchivedAt != nil {
+			archivedAt = h.ArchivedAt.Format(time.DateOnly)
+		}
+		if h.Asset != nil {
+			seen = h.Asset.LastSeen.Format(time.DateOnly)
+			if h.Asset.OS != "" {
+				osName = h.Asset.OS
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", h.Name, h.Mode, archivedAt, seen, osName)
+	}
+	if err := tw.Flush(); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	return nil
 }
 
 // coverageText sums up what is known about a host: "ok", "2 failed",
@@ -236,10 +266,32 @@ func coverageText(h api.HostInfo) string {
 	if n := h.CoverageSummary.Failed; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d failed", n))
 	}
+	if sk := h.CoverageSummary.ClockSkew; sk != 0 {
+		parts = append(parts, clockText(time.Duration(sk)*time.Second))
+	}
 	if len(parts) == 0 {
 		return "ok"
 	}
 	return strings.Join(parts, ", ")
+}
+
+// clockText formats a host clock skew (collected_at - receipt) for tables:
+// "clock 2h ahead", "clock 7m behind".
+func clockText(skew time.Duration) string {
+	dir := "ahead"
+	if skew < 0 {
+		skew, dir = -skew, "behind"
+	}
+	var d string
+	switch {
+	case skew < time.Hour:
+		d = fmt.Sprintf("%dm", int(skew.Minutes()))
+	case skew < 48*time.Hour:
+		d = fmt.Sprintf("%dh", int(skew.Hours()))
+	default:
+		d = fmt.Sprintf("%dd", int(skew.Hours()/24))
+	}
+	return "clock " + d + " " + dir
 }
 
 // ago formats an age for tables: "12s ago", "5m ago", "3h ago", "2d ago".
@@ -278,20 +330,90 @@ func newHostsShowCmd() *cobra.Command {
 func newHostsRemoveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "remove NAME",
-		Short: "Remove a host",
+		Short: "Archive a host: no more scans or uploads; its inventory and journal are kept",
+		Long: "The host is no longer collected, its ingest tokens are revoked, and it leaves\n" +
+			"`hosts list` (see `hosts list --archived`). Its inventory and journal stay as\n" +
+			"evidence. `hosts restore` makes it active again; `hosts purge` deletes it for good.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := loadClient(cmd)
+			if err != nil {
+				return err
+			}
+			if _, err := c.ArchiveHost(cmd.Context(), args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Archived %s: it is no longer collected; its inventory and journal are kept.\n"+
+				"Restore it with `provenum hosts restore %s`, or delete it for good with `provenum hosts purge %s`.\n",
+				args[0], args[0], args[0])
+			return nil
+		},
+	}
+}
+
+func newHostsRestoreCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "restore NAME",
+		Short: "Make an archived host active again",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := loadClient(cmd)
 			if err != nil {
 				return err
 			}
-			if err := c.DeleteHost(cmd.Context(), args[0]); err != nil {
+			h, err := c.RestoreHost(cmd.Context(), args[0])
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Removed %s.\n", args[0])
+			fmt.Fprintf(cmd.OutOrStdout(), "Restored %s; it is collected again.\n", h.Name)
+			if h.Mode == "upload" {
+				fmt.Fprintf(cmd.OutOrStdout(), "Its ingest tokens were revoked when it was archived: create one with `provenum hosts ingest-token %s`.\n", h.Name)
+			}
 			return nil
 		},
 	}
+}
+
+func newHostsPurgeCmd() *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "purge NAME",
+		Short: "Delete an archived host for good, with its inventory and journal",
+		Long: "Only an archived host can be purged (`hosts remove` first). Its inventory, journal,\n" +
+			"scan history and stored snapshot are deleted; this cannot be undone. The audit log\n" +
+			"records the purge with what was deleted. On a terminal you confirm by typing the\n" +
+			"host's name; elsewhere --yes is required.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			if !yes {
+				if !interactive(cmd) {
+					return errors.New("purge deletes the host's journal for good: pass --yes when not on a terminal")
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "This deletes %s with its inventory and journal for good. Type its name to confirm: ", name)
+				line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+				if err != nil && !errors.Is(err, io.EOF) {
+					return fmt.Errorf("read answer: %w", err)
+				}
+				if strings.TrimSpace(line) != name {
+					return errors.New("not confirmed; nothing was deleted")
+				}
+			}
+			c, err := loadClient(cmd)
+			if err != nil {
+				return err
+			}
+			p, err := c.PurgeHost(cmd.Context(), name)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Purged %s: %d journal entries, %d workloads, %d packages and %d scan runs deleted.\n",
+				p.Host, p.JournalEntries, p.Workloads, p.Packages, p.ScanRuns)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	return cmd
 }
 
 func newHostsConfirmKeyCmd() *cobra.Command {
