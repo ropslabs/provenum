@@ -1,35 +1,43 @@
+# Server types: Regular Performance (cpx*), because Cost-Optimized (cx*, and
+# the arm64 cax*) had no capacity in any location (2026-12). Same sizes as
+# before: cpx32 = cx33 (4 vCPU, 8 GB), cpx22 = cx23 (2 vCPU, 4 GB). Type and
+# location can be overridden per machine in terraform.tfvars, e.g. back to
+# cax11 (arm64) without a code change.
+
 variable "server" {
-  description = "The Provenum server VM."
+  description = "The Provenum server VM. location: optional, default var.location."
   type = object({
     name        = string
     image       = string
     server_type = string
+    location    = optional(string)
   })
   default = {
     name        = "provenum-server"
     image       = "debian-12"
-    server_type = "cx33" # 4 vCPU, 8 GB: room for loadgen with 1,000 hosts
+    server_type = "cpx32" # 4 vCPU, 8 GB: room for loadgen with 1,000 hosts
   }
 }
 
 variable "targets" {
-  description = "Inventoried hosts: name => image, server type (cax* = arm64) and whether to install Docker."
+  description = "Inventoried hosts: name => image, server type (cax* = arm64), whether to install Docker, and optionally a location (default var.location)."
   type = map(object({
     image       = string
     server_type = string
     docker      = bool
+    location    = optional(string)
   }))
   default = {
-    "provenum-debian12"     = { image = "debian-12", server_type = "cx23", docker = true }
-    "provenum-debian13"     = { image = "debian-13", server_type = "cx23", docker = false }
-    "provenum-ubuntu2404-a" = { image = "ubuntu-24.04", server_type = "cax11", docker = true } # arm64
+    "provenum-debian12"     = { image = "debian-12", server_type = "cpx22", docker = true }
+    "provenum-debian13"     = { image = "debian-13", server_type = "cpx22", docker = false }
+    "provenum-ubuntu2404-a" = { image = "ubuntu-24.04", server_type = "cpx22", docker = true } # x86; cax11 for arm64
   }
 }
 
 variable "location" {
-  description = "Hetzner location (nbg1, fsn1, hel1; all in network zone eu-central). Switch if a server type is not available."
+  description = "Default Hetzner location of the VMs (nbg1, fsn1, hel1; all in network zone eu-central). Override per machine with its location attribute."
   type        = string
-  default     = "nbg1"
+  default     = "hel1"
 }
 
 variable "network_zone" {

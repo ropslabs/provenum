@@ -1,15 +1,22 @@
 # Benchmarks
 
 Only measured numbers go here, each with the machine, version and command that produced it.
-Reference numbers come from the test VMs (`tools/testvm/hetzner`). Numbers from a development
-machine are marked as such and are not a reference.
+Reference numbers come from the test VMs (`tools/testvm/hetzner`), always with server type and
+location (`terraform output placement`). Numbers from a development machine are marked as such
+and are not a reference.
+
+**Machines.** The M2 reference numbers are measured on Regular Performance VMs in `hel1`: server
+`cpx32` (4 vCPU, 8 GB), targets `cpx22` (2 vCPU, 4 GB, x86). Hetzner had no Cost-Optimized (cx,
+cax) capacity in December 2026. The M1 collector numbers (ROADMAP, M1 acceptance) were measured on
+a `cx23` in `nbg1`. Same size, but a different CPU class and location, so the run times are not
+directly comparable with the M2 numbers.
 
 ## Server: ingest and upload (`tools/loadgen`)
 
 ### Reference (test VM)
 
-To be measured with the M2 acceptance: 1,000 simulated hosts for 1 hour on the server VM (cx33),
-RSS and upload latency.
+To be measured with the M2 acceptance: 1,000 simulated hosts for 1 hour on the server VM
+(`cpx32`, `hel1`), RSS and upload latency.
 
 ### Development machine (not a reference)
 
@@ -37,5 +44,7 @@ round 1.0 s (90 journal entries: baselines), second round 1.0 s (no entries).
 
 ## Collector (`provenum-collect`)
 
-To be measured with the M2 acceptance: peak RSS with 50 and 120 containers, measured from outside
-(`/usr/bin/time -v`, `scripts/bench-containers.sh`), and a limit for future runs.
+To be measured with the M2 acceptance on the Docker target (`cpx22`, `hel1`): peak RSS with 50 and
+120 containers, measured from outside (`/usr/bin/time -v`, `scripts/bench-containers.sh`), and a
+limit for future runs. Run times measured here are not directly comparable with the M1 run times
+(`cx23`, `nbg1`); see "Machines" above.
