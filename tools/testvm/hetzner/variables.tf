@@ -65,6 +65,11 @@ variable "ssh_public_key_path" {
 }
 
 variable "ssh_allowed_cidrs" {
-  description = "Source addresses allowed to reach SSH, e.g. [\"203.0.113.7/32\"]. Find yours with: curl -4 ifconfig.me"
+  description = "Optional. Extra source addresses (e.g. [\"203.0.113.7/32\"]) allowed to reach SSH and ping on every VM, the targets included. Empty: only the server is reachable from the internet (SSH from anywhere, as the jump host), and the targets only over the private network."
   type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for c in var.ssh_allowed_cidrs : can(cidrhost(c, 0))])
+    error_message = "ssh_allowed_cidrs: each entry must be a CIDR such as 203.0.113.7/32 or 2001:db8::/64."
+  }
 }

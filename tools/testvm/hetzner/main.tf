@@ -29,23 +29,44 @@ resource "hcloud_ssh_key" "this" {
   public_key = local.ssh_public_key
 }
 
-# Public interfaces: SSH and ping from the operator only. Hetzner Cloud
-# firewalls do not filter the private network, so the server reaches the
-# targets' SSH (and they reach its API) only there.
-resource "hcloud_firewall" "operator_only" {
-  name = "provenum-testvm-operator"
+# Public interfaces. The server is the jump host: SSH from anywhere (keys
+# only, see cloud-init). The targets accept nothing on their public
+# interfaces: they are reached over the private network, through the
+# server. ssh_allowed_cidrs, if set, may also reach SSH and ping on every VM.
+# Hetzner Cloud firewalls do not filter the private network, and outgoing
+# traffic (packages, Docker images) stays allowed.
+resource "hcloud_firewall" "jump_host" {
+  name = "provenum-testvm-jump-host"
 
   rule {
     direction  = "in"
     protocol   = "tcp"
     port       = "22"
-    source_ips = var.ssh_allowed_cidrs
+    source_ips = ["0.0.0.0/0", "::/0"]
   }
 
-  rule {
-    direction  = "in"
-    protocol   = "icmp"
-    source_ips = var.ssh_allowed_cidrs
+  dynamic "rule" {
+    for_each = length(var.ssh_allowed_cidrs) > 0 ? [1] : []
+    content {
+      direction  = "in"
+      protocol   = "icmp"
+      source_ips = var.ssh_allowed_cidrs
+    }
+  }
+}
+
+# With no inbound rule, a Hetzner firewall drops all inbound traffic.
+resource "hcloud_firewall" "targets" {
+  name = "provenum-testvm-targets"
+
+  dynamic "rule" {
+    for_each = length(var.ssh_allowed_cidrs) > 0 ? ["tcp", "icmp"] : []
+    content {
+      direction  = "in"
+      protocol   = rule.value
+      port       = rule.value == "tcp" ? "22" : null
+      source_ips = var.ssh_allowed_cidrs
+    }
   }
 }
 
@@ -69,7 +90,7 @@ resource "hcloud_server" "machine" {
   image        = each.value.image
   location     = coalesce(each.value.location, var.location)
   ssh_keys     = [hcloud_ssh_key.this.id]
-  firewall_ids = [hcloud_firewall.operator_only.id]
+  firewall_ids = [each.value.role == "server" ? hcloud_firewall.jump_host.id : hcloud_firewall.targets.id]
 
   user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
     ssh_public_key = local.ssh_public_key
