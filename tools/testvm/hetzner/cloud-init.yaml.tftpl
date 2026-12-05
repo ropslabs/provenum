@@ -21,7 +21,9 @@ write_files:
   # (MAC prefix 86:00:00); the hc-utils of the Ubuntu 24.04 image (0.0.8) no
   # longer does, so the interface stays down there. DHCP on every en* device
   # (the private NICs; the public one is renamed to eth0) fixes that. Debian
-  # images have no netplan and ignore the file.
+  # images have no netplan and ignore the file. runcmd loads it with
+  # networkctl reload, not netplan apply: apply restarts every interface, and
+  # the DNS gap right after it made the Docker download fail.
   - path: /etc/netplan/60-provenum-private.yaml
     permissions: "0600"
     content: |
@@ -54,10 +56,12 @@ packages:
   - time # /usr/bin/time -v for scripts/bench-containers.sh
 
 runcmd:
-  - if command -v netplan >/dev/null; then netplan apply; fi
+  # Only interfaces whose configuration changed are touched; eth0 and DNS stay up.
+  - if command -v netplan >/dev/null; then netplan generate && networkctl reload; fi
   # Apply the hardening only if the configuration is valid, so a mistake
-  # cannot lock out the VM.
-  - /usr/sbin/sshd -t && systemctl restart ssh
+  # cannot lock out the VM. sshd -t needs /run/sshd, which Ubuntu 24.04
+  # (socket-activated ssh) only creates while ssh.service runs.
+  - install -d -m 0755 /run/sshd && /usr/sbin/sshd -t && systemctl restart ssh
 %{ if docker ~}
   - curl -fsSL https://get.docker.com | sh
   - usermod -aG docker dev
