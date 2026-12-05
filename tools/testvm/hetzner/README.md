@@ -62,6 +62,27 @@ ssh -i ~/.ssh/provenum_testvm dev@<server ip> 'cloud-init status --wait'
 terraform destroy        # deletes VMs, network, firewall and SSH key
 ```
 
+### Changing cloud-init replaces every VM
+
+All VMs render `cloud-init.yaml.tftpl` into their `user_data`, and a changed `user_data` makes
+Terraform **replace** the server (a new VM: new disk, new host key, data gone). After a change to
+the template, a plain `terraform apply` replaces **all** VMs, including the server with its
+database. The plan shows it as `must be replaced`.
+
+To replace only one VM, give its address (the key is the VM's name) both to `-replace` and to
+`-target`. Check that the plan says `1 to add, 0 to change, 1 to destroy` before you confirm:
+
+```
+terraform apply -replace='hcloud_server.machine["provenum-ubuntu2404-a"]' \
+  -target='hcloud_server.machine["provenum-ubuntu2404-a"]'
+```
+
+The other VMs keep their old `user_data`, so every later untargeted apply would still replace them.
+Until you destroy everything, target later changes too. For example, after adding or removing
+`ssh_allowed_cidrs`, apply only the firewalls:
+`terraform apply -target=hcloud_firewall.jump_host -target=hcloud_firewall.targets`. Here too the
+plan must show no server being replaced. `terraform state list` lists the addresses.
+
 It works the same with OpenTofu (`tofu` instead of `terraform`). [ACCEPTANCE.md](ACCEPTANCE.md)
 lists the M2 acceptance run on these VMs.
 
@@ -81,7 +102,8 @@ lists the M2 acceptance run on these VMs.
 - If the SSH key already exists in the project, Hetzner rejects the duplicate. Use a separate
   project or remove the existing key there.
 - A changing home IP needs nothing: the server accepts SSH from anywhere (keys only). Only if you
-  set `ssh_allowed_cidrs` and your IP changes, update it and run `terraform apply` again.
+  set `ssh_allowed_cidrs` and your IP changes, update it and apply the firewalls (see "Changing
+  cloud-init replaces every VM" for when an untargeted apply would replace VMs).
 - On the first connection, compare the server's host key with the fingerprints in its console
   (Hetzner Console, block "BEGIN SSH HOST KEY FINGERPRINTS" from cloud-init). After recreating the
   VMs, remove the old entries: `ssh-keygen -R <server ip>` and `ssh-keygen -R 10.42.1.20` (21, 22).
