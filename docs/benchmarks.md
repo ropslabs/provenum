@@ -67,8 +67,8 @@ so the snapshot has N + 2 containers. Every collector `ok` (Podman `skipped`: no
 script runs `provenum-collect --pretty`. Run times are not directly comparable with the M1 run
 times (`cx23`, `nbg1`); see "Machines" above.
 
-Before streaming (commit 2ed86bb, three runs each). External = `/usr/bin/time -v`, internal =
-`runtime.max_rss_kb`:
+Before streaming: the `provenum-collect` package of commit 2ed86bb (`/usr/bin/provenum-collect`),
+three runs each. External = `/usr/bin/time -v`, internal = `runtime.max_rss_kb`:
 
 | Containers | Run time | Peak RSS, external | Peak RSS, internal | Difference |
 |---|---|---|---|---|
@@ -78,22 +78,29 @@ Before streaming (commit 2ed86bb, three runs each). External = `/usr/bin/time -v
 More than 10 % above `max_rss_kb`: `encoding/json` builds the whole document in memory, and with
 `--pretty` an indented second copy (120 containers: 2.2 MB compact, 3.7 MB pretty). Since commit
 bf52cf6 `provenum-collect` streams the JSON: field by field and list element by list element, with
-the same bytes as before. Same VM, two runs each:
+the same bytes as before.
+
+The streaming numbers below come from a **test build of commit bf52cf6, not from a package**:
+`go build -trimpath -ldflags '-s -w …'` (the flags of `make build`) from a clean checkout of that
+commit, linux/amd64, copied to the VM. The old binary in the A/B rows is the 2ed86bb package.
+Same VM, two runs each:
 
 | Containers | Run time | Peak RSS, external | Peak RSS, internal | Difference |
 |---|---|---|---|---|
-| 50 | 0.48–0.49 s | 32.7–40.6 MiB | 31.4–40.6 MiB | +0.0 … +4.0 % |
-| 120 | 0.90–0.96 s | 34.8–38.1 MiB | 33.7–38.1 MiB | +0.0 … +3.3 % |
+| 50 | 0.53–0.56 s | 35.0–35.9 MiB | 33.6–35.9 MiB | +0.0 … +4.0 % |
+| 120 | 0.82–0.93 s | 32.2–32.7 MiB | 32.2–32.7 MiB | +0.0 % |
 
-Old and new binary alternating, 120 containers, eight rounds, external peak RSS:
+Old binary (2ed86bb package) and new binary (bf52cf6 test build) alternating, 120 containers,
+eight rounds, external peak RSS:
 
 | Output | Before | After |
 |---|---|---|
-| `--pretty` (the benchmark script) | 33.7–43.7 MiB, +0.4 … +22.8 % | 32.7–36.2 MiB, +0.3 … +10.5 % |
-| compact (SSH and upload modes) | 31.8–36.0 MiB, +0.0 … +2.4 % | 32.7–39.1 MiB, +0.5 … +7.2 % |
+| `--pretty` (the benchmark script) | 33.8–41.2 MiB, +0.0 … +28.7 % | 32.0–38.8 MiB, +0.0 … +6.4 % |
+| compact (SSH and upload modes) | 32.7–36.0 MiB, +0.0 … +6.7 % | 32.8–41.2 MiB, +0.0 … +6.5 % |
 
 In compact mode, which SSH and upload use, the difference stays within the garbage collector's
-variance of a few MiB. Streaming keeps the encoding from growing with the JSON.
+variance of a few MiB, before and after. Streaming removes the extra copy in `--pretty` mode and
+keeps the encoding from growing with the JSON.
 
 **Limit for future runs: 64 MiB external peak RSS with up to 120 containers** on a `cpx22`. The
 highest measured value is 45.0 MiB; the limit leaves room for that variance.
