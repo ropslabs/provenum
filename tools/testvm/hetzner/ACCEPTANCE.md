@@ -4,6 +4,15 @@ The acceptance criteria of milestone M2 ([ROADMAP](../../../docs/ROADMAP.md)), s
 VMs from this directory. Nothing from the VMs is committed. Only the numbers go into
 `docs/benchmarks.md`, with the anonymised context they need.
 
+**Open: arm64.** The criterion "one arm64 host" cannot be met with the current setup: Hetzner has
+no ARM capacity at the moment (no cax type in any location, December 2026), so all VMs are x86
+(cpx). It stays open and is not dropped. It is met by a run on a cax11 target (set
+`server_type = "cax11"` for one target in `terraform.tfvars`, no code change), at least steps 2,
+3 and 4 below.
+
+Record the placement (`terraform output placement`: server type and location per VM) with every
+number that goes into `docs/benchmarks.md`.
+
 Below, `$S` is the server VM's public address, `$T1` to `$T3` the targets' (from `terraform output`), and
 `KEY=~/.ssh/provenum_testvm`.
 
@@ -16,7 +25,7 @@ make debs                                   # amd64 and arm64
 rsync -e "ssh -i $KEY" bin/packages/*.deb dev@$S:/tmp/
 ```
 
-## 1. Server (Debian 12, cx33)
+## 1. Server (Debian 12, cpx32)
 
 ```sh
 sudo apt install /tmp/provenum_*_amd64.deb
@@ -75,8 +84,9 @@ provenum scan
 provenum hosts list
 ```
 
-- [ ] All three targets are `ok`, including the arm64 one. The OS column shows Debian 12, Debian 13 and
-      Ubuntu 24.04.
+- [ ] All three targets are `ok`. The OS column shows Debian 12, Debian 13 and Ubuntu 24.04.
+- [ ] **Open (no ARM capacity at Hetzner):** one of them is arm64 (cax11), and is `ok` in installed
+      mode (arm64 `.deb` via the role) and in temporary mode (step 4).
 - [ ] The imported hosts are scanned (Ansible import acceptance).
 - [ ] `provenum hosts workloads provenum-debian12` lists containers. Start some first, for example
       `docker run -d --name web nginx:1.27`, `docker run -d --name db -e POSTGRES_PASSWORD=x postgres:16`.

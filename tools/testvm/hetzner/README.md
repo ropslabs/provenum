@@ -5,10 +5,16 @@ network. They are billed hourly, so destroy them when done.
 
 | VM | Default | Private address |
 |---|---|---|
-| `provenum-server` | Debian 12, cx33 (4 vCPU, 8 GB) | 10.42.1.10 |
-| `provenum-debian12` | Debian 12, cx23, Docker | 10.42.1.20 |
-| `provenum-debian13` | Debian 13, cx23 | 10.42.1.21 |
-| `provenum-ubuntu2404-a` | Ubuntu 24.04, cax11 (**arm64**), Docker | 10.42.1.22 |
+| `provenum-server` | Debian 12, cpx32 (4 vCPU, 8 GB) | 10.42.1.10 |
+| `provenum-debian12` | Debian 12, cpx22 (2 vCPU, 4 GB), Docker | 10.42.1.20 |
+| `provenum-debian13` | Debian 13, cpx22 | 10.42.1.21 |
+| `provenum-ubuntu2404-a` | Ubuntu 24.04, cpx22 (x86; cax11 for arm64), Docker | 10.42.1.22 |
+
+All in `hel1` by default. The VMs use Regular Performance types (cpx) because Cost-Optimized
+(cx, and the arm64 cax) had no capacity in any location in December 2026. The sizes are the same
+as cx33 and cx23. Type and location can be set per VM in `terraform.tfvars` (see
+`terraform.tfvars.example`), for example `server_type = "cax11"` for an arm64 target once cax has
+capacity. `terraform output placement` shows what was created; note it with every benchmark.
 
 Every VM has the user `dev` (passwordless sudo, your key). Public interfaces accept only SSH and
 ping, and only from `ssh_allowed_cidrs`. The server reaches the targets over SSH, and the targets
@@ -39,8 +45,10 @@ lists the M2 acceptance run on these VMs.
 
 ## Notes
 
-- If `apply` fails with "server type not available", change `location` (nbg1, fsn1, hel1). Arm64
-  (cax) types are not offered everywhere.
+- If `apply` fails with "server type not available", change `location` (nbg1, fsn1, hel1) for
+  all VMs, or the `location` of that one VM. Arm64 (cax) types are not offered everywhere. All
+  three locations are in the network zone eu-central, so VMs in different ones still share the
+  private network.
 - If an image name is unknown (for example `debian-13`), list the images with
   `hcloud image list --type system`, or change `targets`.
 - If the SSH key already exists in the project, Hetzner rejects the duplicate. Use a separate

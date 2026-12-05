@@ -20,3 +20,8 @@ output "ansible_inventory" {
     if m.role == "target"
   ]))
 }
+
+output "placement" {
+  description = "Server type and location per VM, as created (for docs/benchmarks.md)."
+  value       = { for name, s in hcloud_server.machine : name => "${s.server_type} in ${s.location}" }
+}

@@ -67,7 +67,7 @@ resource "hcloud_server" "machine" {
   name         = each.key
   server_type  = each.value.server_type
   image        = each.value.image
-  location     = var.location
+  location     = coalesce(each.value.location, var.location)
   ssh_keys     = [hcloud_ssh_key.this.id]
   firewall_ids = [hcloud_firewall.operator_only.id]
 
