@@ -108,12 +108,7 @@ func collectSnapshot(ctx context.Context, opts collect.Options, root, pretty boo
 	})
 	snap.Runtime = processRuntime()
 
-	enc := json.NewEncoder(stdout)
-	enc.SetEscapeHTML(false)
-	if pretty {
-		enc.SetIndent("", "  ")
-	}
-	if err := enc.Encode(snap); err != nil {
+	if err := writeSnapshot(stdout, snap, pretty); err != nil {
 		return fmt.Errorf("write snapshot: %w", err)
 	}
 	return nil
