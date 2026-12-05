@@ -1,6 +1,22 @@
 #cloud-config
 # Throwaway test VM for Provenum: user "dev" with passwordless sudo, rsync,
-# and Docker where requested.
+# and Docker where requested. SSH is hardened explicitly, not left to the
+# image defaults: keys only, no root login (log in as dev, then sudo).
+ssh_pwauth: false
+disable_root: true
+
+write_files:
+  # 00-: sshd takes the first value it reads, so this wins over the
+  # image's drop-ins (e.g. Ubuntu's 50-cloud-init.conf).
+  - path: /etc/ssh/sshd_config.d/00-provenum-hardening.conf
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      PubkeyAuthentication yes
+      AuthenticationMethods publickey
+
 users:
   - default
   - name: dev
@@ -17,9 +33,12 @@ packages:
   - rsync
   - sudo
   - time # /usr/bin/time -v for scripts/bench-containers.sh
-%{ if docker ~}
 
 runcmd:
+  # Apply the hardening only if the configuration is valid, so a mistake
+  # cannot lock out the VM.
+  - /usr/sbin/sshd -t && systemctl restart ssh
+%{ if docker ~}
   - curl -fsSL https://get.docker.com | sh
   - usermod -aG docker dev
 %{ endif ~}

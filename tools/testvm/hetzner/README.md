@@ -16,17 +16,39 @@ as cx33 and cx23. Type and location can be set per VM in `terraform.tfvars` (see
 `terraform.tfvars.example`), for example `server_type = "cax11"` for an arm64 target once cax has
 capacity. `terraform output placement` shows what was created; note it with every benchmark.
 
-Every VM has the user `dev` (passwordless sudo, your key). Public interfaces accept only SSH and
-ping, and only from `ssh_allowed_cidrs`. The server reaches the targets over SSH, and the targets
-reach its API, only over the private network: Hetzner Cloud firewalls do not filter it.
-Use an SSH tunnel to reach the API from your machine.
+Every VM has the user `dev` (passwordless sudo, your key).
+
+**Access through the server (jump host).** Only `provenum-server` accepts SSH from the internet,
+from any address (`0.0.0.0/0`, `::/0`), so a changing home IP needs no `apply`. The targets accept
+nothing on their public interfaces; they keep their public address for outgoing traffic (packages,
+Docker images). You reach them through the server over the private network:
+
+```
+terraform output ssh                       # one command per VM; the targets' go through the server
+terraform output -raw ansible_inventory    # the same for Ansible (ansible_ssh_common_args)
+```
+
+The commands use a `ProxyCommand` rather than `-J`: options given on the command line, such as
+`-i`, do not apply to a `-J` jump host, so a key that is not your default would fail there.
+`ssh_allowed_cidrs` is optional. If set, those addresses may also reach SSH and ping on every VM,
+the targets included, as before. Empty (the default), only the server is reachable.
+
+**SSH hardening.** cloud-init sets on every VM, explicitly rather than relying on image defaults,
+in `/etc/ssh/sshd_config.d/00-provenum-hardening.conf` (first value wins, so it overrides image
+drop-ins): `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin no`
+(you log in as `dev` and use sudo), `PubkeyAuthentication yes`, `AuthenticationMethods publickey`.
+sshd is restarted only if `sshd -t` accepts the configuration.
+
+The server reaches the targets over SSH, and the targets reach its API, only over the private
+network: Hetzner Cloud firewalls do not filter it. Use an SSH tunnel to reach the API from your
+machine.
 
 ## Setup (once)
 
 1. In the Hetzner Console, create a project (for example "Provenum") and an API token with
    **Read & Write** (Project → Security → API tokens).
-2. `cp terraform.tfvars.example terraform.tfvars` and set `ssh_allowed_cidrs` to your IP
-   (`curl -4 ifconfig.me`, then append `/32`).
+2. `cp terraform.tfvars.example terraform.tfvars`. Set `ssh_public_key_path` if your key is not
+   `~/.ssh/id_ed25519.pub`. `ssh_allowed_cidrs` is optional (see above).
 
 ## Usage
 
@@ -34,8 +56,8 @@ Use an SSH tunnel to reach the API from your machine.
 export HCLOUD_TOKEN=<token>
 terraform init
 terraform apply          # ~1 min, then cloud-init needs ~2–3 min (Docker)
-terraform output         # public and private addresses, SSH commands, an Ansible inventory
-ssh dev@<ip> 'cloud-init status --wait'
+terraform output         # addresses, placement, SSH commands, an Ansible inventory
+ssh -i ~/.ssh/provenum_testvm dev@<server ip> 'cloud-init status --wait'
 ...
 terraform destroy        # deletes VMs, network, firewall and SSH key
 ```
@@ -53,4 +75,8 @@ lists the M2 acceptance run on these VMs.
   `hcloud image list --type system`, or change `targets`.
 - If the SSH key already exists in the project, Hetzner rejects the duplicate. Use a separate
   project or remove the existing key there.
-- If your home IP changes, update `ssh_allowed_cidrs` and run `terraform apply` again.
+- A changing home IP needs nothing: the server accepts SSH from anywhere (keys only). Only if you
+  set `ssh_allowed_cidrs` and your IP changes, update it and run `terraform apply` again.
+- On the first connection, compare the server's host key with the fingerprints in its console
+  (Hetzner Console, block "BEGIN SSH HOST KEY FINGERPRINTS" from cloud-init). After recreating the
+  VMs, remove the old entries: `ssh-keygen -R <server ip>` and `ssh-keygen -R 10.42.1.20` (21, 22).

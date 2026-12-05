@@ -13,17 +13,34 @@ no ARM capacity at the moment (no cax type in any location, December 2026), so a
 Record the placement (`terraform output placement`: server type and location per VM) with every
 number that goes into `docs/benchmarks.md`.
 
-Below, `$S` is the server VM's public address, `$T1` to `$T3` the targets' (from `terraform output`), and
-`KEY=~/.ssh/provenum_testvm`.
+Only the server VM is reachable from the internet (SSH, as the jump host). The targets are
+reached through it over the private network: `terraform output ssh` prints the command for each
+VM, and `terraform output -raw ansible_inventory` an inventory that does the same. Below, `$S` is
+the server VM's public address (`terraform output ipv4`) and `KEY` the absolute path of the private
+key (`KEY=$HOME/.ssh/provenum_testvm`).
 
 ## 0. Prepare
 
 On the development machine:
 
 ```sh
+# Old entries of earlier test VMs would make the strict host key check fail.
+ssh-keygen -R "$S"; for ip in 10.42.1.20 10.42.1.21 10.42.1.22; do ssh-keygen -R "$ip"; done
+terraform output ssh                        # first the server, then each target: confirm each key once
 make debs                                   # amd64 and arm64
 rsync -e "ssh -i $KEY" bin/packages/*.deb dev@$S:/tmp/
 ```
+
+When you connect to the server for the first time, compare its key with the fingerprints that
+cloud-init writes to the VM's console (Hetzner Console → server → Console, block "BEGIN SSH HOST
+KEY FINGERPRINTS"). The targets' keys then come through the server you have verified.
+
+Check, on every VM (through the server for the targets):
+
+- [ ] `sudo sshd -T | grep -Ei '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|authenticationmethods) '`
+      prints `no`, `no`, `no` and `publickey`, and `ssh -o PubkeyAuthentication=no dev@$S` is refused.
+- [ ] `ssh -o ConnectTimeout=5 dev@<target public IPv4>` times out (no public SSH on the targets,
+      unless `ssh_allowed_cidrs` is set).
 
 ## 1. Server (Debian 12, cpx32)
 
@@ -49,15 +66,19 @@ Check:
 
 ## 2. Targets with the Ansible role (SSH installed mode)
 
-From the development machine, with Ansible in a container (nothing is installed locally):
+From the development machine, with Ansible in a container (nothing is installed locally). The
+inventory reaches the targets through the server (ProxyCommand) and names the key by its absolute
+path, so the key is mounted at that same path. Your known_hosts (with the keys confirmed in step 0)
+keeps the host key check strict:
 
 ```sh
 terraform output -raw ansible_inventory > /tmp/inventory.ini
-docker run --rm -v "$PWD/../../..":/repo:ro -v /tmp/inventory.ini:/inventory.ini:ro -v "$KEY":/key:ro \
+docker run --rm -v "$PWD/../../..":/repo:ro -v /tmp/inventory.ini:/inventory.ini:ro -v "$KEY":"$KEY":ro \
+  -v "$HOME/.ssh/known_hosts":/root/.ssh/known_hosts:ro \
   -v "$PWD/../../../bin/packages":/pkg:ro debian:12 sh -c '
   apt-get update -qq && apt-get install -y -qq ansible-core openssh-client >/dev/null &&
-  ANSIBLE_ROLES_PATH=/repo/deploy/ansible/roles ANSIBLE_HOST_KEY_CHECKING=False \
-  ansible-playbook -i /inventory.ini --private-key /key -b /dev/stdin <<PLAY
+  ANSIBLE_ROLES_PATH=/repo/deploy/ansible/roles \
+  ansible-playbook -i /inventory.ini -b /dev/stdin <<PLAY
 - hosts: targets
   roles: [provenum_target]
   vars:
@@ -136,7 +157,9 @@ Use the role with `provenum_target_mode: upload` on the server VM itself (host `
 
 - [ ] On the server VM: `loadgen -server https://10.42.1.10:8443 -ca-file … -hosts 1000 -duration 1h
       -server-pid $(pidof provenum)`. Record the server RSS (peak) and the upload latency per interval.
-- [ ] On the Docker target: `scripts/bench-containers.sh` with 50 and 120 containers. Record the
+- [ ] On the Docker target (copy the script through the server:
+      `rsync -e "ssh -i $KEY -o ProxyCommand='ssh -i $KEY -W %h:%p dev@$S'" scripts/bench-containers.sh dev@10.42.1.20:`):
+      `scripts/bench-containers.sh` with 50 and 120 containers. Record the
       external peak RSS (`/usr/bin/time -v`) next to `runtime.max_rss_kb`, and set a limit for future
       runs. If they differ by more than 10 %, the snapshot JSON is streamed instead (ROADMAP).
 - [ ] `PROVENUM_SSH_SCALE=50` for `TestSSHScale` on the server VM (optional; needs Docker there).
