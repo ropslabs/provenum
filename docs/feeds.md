@@ -10,9 +10,14 @@ freshness, which is shown, never findings.
 | Feed | Name | Source | Checked every | Stale after | Licence |
 |---|---|---|---|---|---|
 | CISA Known Exploited Vulnerabilities | `kev` | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | 6 h | 48 h | CC0 1.0 |
+| Debian Security Tracker | `debian-tracker` | `https://security-tracker.debian.org/tracker/data/json` | 6 h | 48 h | none stated ([ADR 0009](adr/0009-advisory-sources.md)) |
 
-The Debian Security Tracker, `debian-security-support`, FIRST EPSS and endoflife.date follow
-in M3 ([ROADMAP](ROADMAP.md)). Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
+`debian-tracker` is Provenum's only source of Debian advisories: per release and source package,
+the status (`resolved`, `open`, `undetermined`), the fixed version, the urgency and the no-dsa
+note. Advisories without a CVE ID yet (`TEMP-…`) are kept under their own ID. About 300,000
+rows; a download is 16 MB (gzip) and is imported in about ten seconds.
+
+`debian-security-support`, FIRST EPSS and endoflife.date follow in M3 ([ROADMAP](ROADMAP.md)). Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
 
 The server needs outbound HTTPS to these hosts. It honours `HTTPS_PROXY` and `NO_PROXY`.
 
@@ -23,19 +28,24 @@ Provenum credits the publisher of every feed wherever it shows their data: in
 
 - **CISA Known Exploited Vulnerabilities Catalog**, Cybersecurity and Infrastructure Security
   Agency, [www.cisa.gov](https://www.cisa.gov/known-exploited-vulnerabilities-catalog), CC0 1.0.
+- **Debian Security Tracker**, Debian Security Team,
+  [security-tracker.debian.org](https://security-tracker.debian.org/tracker/). The data carries no
+  licence statement; the project has asked the Debian Security Team (ADR 0009). Until then, every
+  Provenum server downloads it itself, and the offline export leaves it out.
 
-The Debian Security Tracker (security-tracker.debian.org), FIRST EPSS and endoflife.date are
-added here with their feeds.
+FIRST EPSS and endoflife.date are added here with their feeds.
 
 ## Freshness
 
 ```
 $ provenum feeds
-FEED  STATE  DATA FROM             CHECKED  RECORDS
-kev   ok     2026-12-04 18:49 UTC  12m ago  1814
+FEED            STATE  DATA FROM             CHECKED  RECORDS
+kev             ok     2026-12-04 18:49 UTC  12m ago  1814
+debian-tracker  ok     2026-12-06 15:45 UTC  12m ago  302948
 
 Data sources:
-  kev  CISA Known Exploited Vulnerabilities Catalog, www.cisa.gov (CC0 1.0)
+  kev             CISA Known Exploited Vulnerabilities Catalog, www.cisa.gov (CC0 1.0)
+  debian-tracker  Debian Security Tracker, security-tracker.debian.org (no licence stated, see ADR 0009)
 ```
 
 - **STATE:**
@@ -81,6 +91,10 @@ warning. An import is rejected when:
 The last two rules can be overridden when the change is real, for example when the source
 dropped a retired release: `provenum feeds sync --force FEED`. The override is written to
 the audit log. Malformed data and exceeded limits are never accepted.
+
+A forced import without a release does not mark that release's findings as fixed or closed: its
+hosts get the coverage gap "no advisory data", or `os-migration` when support has ended
+([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
 
 ## Configuration
 

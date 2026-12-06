@@ -1,0 +1,298 @@
+// Package debian parses the Debian Security Tracker's JSON export (ADR 0009).
+//
+// Source: https://security-tracker.debian.org/tracker/data/json, the data of
+// the Debian Security Team's tracker (security-tracker.debian.org). Format
+// checked on 2026-12-06: 98 MB (16 MB served with Content-Encoding gzip),
+// Last-Modified but no ETag; 4,262 source packages, 86,782 advisories
+// (85,736 CVE-…, 1,046 TEMP-…), 302,952 release rows for bookworm, trixie,
+// forky and sid. The data carries no licence statement; the repository
+// holds only synthetic fixtures (ADR 0009).
+//
+// Structure:
+//
+//	{source: {advisory: {description, scope, debianbug,
+//	  releases: {codename: {status, repositories: {suite: version},
+//	    fixed_version, urgency, nodsa, nodsa_reason, next_point_update}}}}}
+//
+// One row is kept per source package, advisory and release. Descriptions,
+// scope, bug numbers and repository versions are not kept. Unknown fields are
+// ignored, so that new ones do not break the import.
+//
+// TEMP-… advisories are issues without a CVE ID yet. They are kept as
+// advisory IDs of their own; when Debian assigns a CVE, the TEMP ID leaves
+// the feed (ADR 0010).
+//
+// The feed is untrusted input (ADR 0011): the caller bounds its size, and
+// the parser bounds the number of rows and the length of every kept field.
+// Invalid rows are dropped and counted.
+package debian
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	debversion "github.com/knqyf263/go-deb-version"
+
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// URL is the tracker's JSON export.
+const URL = "https://security-tracker.debian.org/tracker/data/json"
+
+// MaxRows bounds the rows of one export; it had 302,952 on 2026-12-06.
+const MaxRows = 5_000_000
+
+const (
+	maxNameLen    = 128
+	maxVersionLen = 256
+	maxNoteLen    = 500
+)
+
+var (
+	// Debian policy 5.6.1, source package names.
+	sourcePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
+	// CVE IDs, and the tracker's IDs for issues without one:
+	// TEMP-<Debian bug number, 7 digits, 0000000 if none>-<6 hex digits>.
+	advisoryPattern = regexp.MustCompile(`^(CVE-[0-9]{4}-[0-9]{4,9}|TEMP-[0-9]{7}-[0-9A-F]{6})$`)
+	releasePattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	// not yet assigned, unimportant, low, medium, high, end-of-life
+	urgencyPattern = regexp.MustCompile(`^[a-z][a-z0-9 *-]{0,39}$`)
+	reasonPattern  = regexp.MustCompile(`^[a-z-]{0,32}$`)
+)
+
+type entry struct {
+	Releases map[string]json.RawMessage `json:"releases"`
+}
+
+type release struct {
+	Status          string `json:"status"`
+	FixedVersion    string `json:"fixed_version"`
+	Urgency         string `json:"urgency"`
+	NoDSA           string `json:"nodsa"`
+	NoDSAReason     string `json:"nodsa_reason"`
+	NextPointUpdate bool   `json:"next_point_update"`
+}
+
+// Result counts what Parse read.
+type Result struct {
+	Records  int64    // rows passed to emit
+	Dropped  int64    // invalid or duplicate rows skipped
+	Releases []string // releases with at least one valid row, sorted
+}
+
+// Parse reads an export from r and passes every valid row to emit. It fails
+// on malformed JSON and on more than MaxRows rows.
+func Parse(r io.Reader, emit func(store.DebianAdvisory) error) (Result, error) {
+	return parse(r, emit, MaxRows)
+}
+
+func parse(r io.Reader, emit func(store.DebianAdvisory) error, maxRows int64) (Result, error) {
+	p := parser{emit: emit, maxRows: maxRows, seen: map[string]bool{}, releases: map[string]bool{}}
+	dec := json.NewDecoder(r)
+	if err := expectDelim(dec, '{'); err != nil {
+		return p.res, err
+	}
+	for dec.More() {
+		source, err := nextKey(dec)
+		if err != nil {
+			return p.res, err
+		}
+		if err := p.source(dec, source); err != nil {
+			return p.res, err
+		}
+	}
+	if err := expectDelim(dec, '}'); err != nil {
+		return p.res, err
+	}
+	switch _, err := dec.Token(); {
+	case err == nil:
+		return p.res, errors.New("data after the export")
+	case !errors.Is(err, io.EOF):
+		return p.res, fmt.Errorf("after the export: %w", err)
+	}
+	for rel := range p.releases {
+		p.res.Releases = append(p.res.Releases, rel)
+	}
+	slices.Sort(p.res.Releases)
+	return p.res, nil
+}
+
+type parser struct {
+	emit     func(store.DebianAdvisory) error
+	maxRows  int64
+	res      Result
+	seen     map[string]bool // source + " " + advisory
+	releases map[string]bool
+}
+
+func (p *parser) source(dec *json.Decoder, source string) error {
+	if err := expectDelim(dec, '{'); err != nil {
+		return fmt.Errorf("%q: %w", limit(source), err)
+	}
+	validSource := len(source) <= maxNameLen && sourcePattern.MatchString(source)
+	for dec.More() {
+		id, err := nextKey(dec)
+		if err != nil {
+			return fmt.Errorf("%q: %w", limit(source), err)
+		}
+		var e entry
+		if err := dec.Decode(&e); err != nil {
+			var typeErr *json.UnmarshalTypeError
+			if !errors.As(err, &typeErr) {
+				return fmt.Errorf("%q %q: %w", limit(source), limit(id), err)
+			}
+			// The entry was read completely; only a field had the wrong type.
+			if err := p.drop(1); err != nil {
+				return err
+			}
+			continue
+		}
+		key := source + " " + id
+		if !validSource || !advisoryPattern.MatchString(id) || p.seen[key] {
+			if err := p.drop(max(len(e.Releases), 1)); err != nil {
+				return err
+			}
+			continue
+		}
+		p.seen[key] = true
+		if err := p.entry(source, id, e); err != nil {
+			return err
+		}
+	}
+	if err := expectDelim(dec, '}'); err != nil {
+		return fmt.Errorf("%q: %w", limit(source), err)
+	}
+	return nil
+}
+
+func (p *parser) entry(source, id string, e entry) error {
+	// Map order is random; sorted, the rows reach emit in a stable order.
+	names := make([]string, 0, len(e.Releases))
+	for name := range e.Releases {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		var rel release
+		if err := json.Unmarshal(e.Releases[name], &rel); err != nil {
+			if err := p.drop(1); err != nil {
+				return err
+			}
+			continue
+		}
+		row, ok := convert(source, id, name, rel)
+		if !ok {
+			if err := p.drop(1); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := p.count(); err != nil {
+			return err
+		}
+		if err := p.emit(row); err != nil {
+			return err
+		}
+		p.res.Records++
+		p.releases[name] = true
+	}
+	return nil
+}
+
+func (p *parser) count() error {
+	if p.res.Records+p.res.Dropped >= p.maxRows {
+		return fmt.Errorf("more than %d rows", p.maxRows)
+	}
+	return nil
+}
+
+func (p *parser) drop(n int) error {
+	for range n {
+		if err := p.count(); err != nil {
+			return err
+		}
+		p.res.Dropped++
+	}
+	return nil
+}
+
+func convert(source, id, name string, r release) (store.DebianAdvisory, bool) {
+	if !releasePattern.MatchString(name) || !urgencyPattern.MatchString(r.Urgency) && r.Urgency != "" ||
+		!reasonPattern.MatchString(r.NoDSAReason) || !validText(r.NoDSA, maxNoteLen) {
+		return store.DebianAdvisory{}, false
+	}
+	switch r.Status {
+	case "resolved":
+		if !validVersion(r.FixedVersion) {
+			return store.DebianAdvisory{}, false
+		}
+	case "open", "undetermined":
+		// A fixed version on an unfixed row contradicts itself.
+		if r.FixedVersion != "" {
+			return store.DebianAdvisory{}, false
+		}
+	default:
+		return store.DebianAdvisory{}, false
+	}
+	return store.DebianAdvisory{
+		Release: name, Source: source, Advisory: id, Status: r.Status, FixedVersion: r.FixedVersion,
+		Urgency: r.Urgency, NoDSA: r.NoDSA, NoDSAReason: r.NoDSAReason, NextPointUpdate: r.NextPointUpdate,
+	}, true
+}
+
+// validVersion accepts "0" (never affected) and valid Debian versions.
+func validVersion(v string) bool {
+	if v == "0" {
+		return true
+	}
+	if v == "" || len(v) > maxVersionLen || strings.ContainsFunc(v, isSpaceOrControl) {
+		return false
+	}
+	_, err := debversion.NewVersion(v)
+	return err == nil
+}
+
+func validText(s string, n int) bool {
+	return len(s) <= n && utf8.ValidString(s) && !strings.ContainsFunc(s, isControl)
+}
+
+func isControl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) }
+
+func isSpaceOrControl(r rune) bool { return r == ' ' || isControl(r) }
+
+// limit shortens names from the feed for error messages.
+func limit(s string) string {
+	if len(s) > 64 {
+		return s[:64] + "…"
+	}
+	return s
+}
+
+func expectDelim(dec *json.Decoder, want json.Delim) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("want %q: %w", want, err)
+	}
+	if d, ok := tok.(json.Delim); !ok || d != want {
+		return fmt.Errorf("want %q, got %q", want, fmt.Sprint(tok))
+	}
+	return nil
+}
+
+func nextKey(dec *json.Decoder) (string, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return "", fmt.Errorf("read key: %w", err)
+	}
+	key, ok := tok.(string)
+	if !ok {
+		return "", fmt.Errorf("want a key, got %q", fmt.Sprint(tok))
+	}
+	return key, nil
+}

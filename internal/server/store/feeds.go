@@ -46,13 +46,30 @@ type KEVEntry struct {
 	Name       string
 }
 
+// DebianAdvisory is the Debian Security Tracker's status of one advisory
+// for one source package in one release (ADR 0009).
+type DebianAdvisory struct {
+	Release  string // codename, e.g. bookworm
+	Source   string // source package
+	Advisory string // CVE-… or TEMP-…
+	Status   string // resolved, open or undetermined
+	// FixedVersion is set for resolved advisories; "0" means the release
+	// was never affected.
+	FixedVersion    string
+	Urgency         string // e.g. not yet assigned, unimportant, low, medium, high, end-of-life
+	NoDSA           string // the tracker's no-dsa note, "" if none
+	NoDSAReason     string // "" (no-dsa), postponed or ignored
+	NextPointUpdate bool   // the fix is scheduled for the next point release
+}
+
 // ErrFeedRejected wraps the reason a check refused an import.
 var ErrFeedRejected = errors.New("import rejected")
 
 // feedTables lists the tables holding each feed's generations. Only these
 // names are ever put into SQL.
 var feedTables = map[string][]string{
-	"kev": {"feed_kev"},
+	"kev":            {"feed_kev"},
+	"debian-tracker": {"feed_debian"},
 }
 
 func tablesOf(feed string) ([]string, error) {
@@ -335,6 +352,76 @@ func (s *SQLite) KEV(ctx context.Context, cves []string) (map[string]KEVEntry, e
 		_ = rows.Close()
 		if err != nil {
 			return nil, fmt.Errorf("read KEV: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// debianBatch rows are written per transaction.
+const debianBatch = 1000
+
+// InsertDebianAdvisories implements Store.
+func (s *SQLite) InsertDebianAdvisories(ctx context.Context, gen int64, rows []DebianAdvisory) error {
+	for len(rows) > 0 {
+		n := min(len(rows), debianBatch)
+		batch := rows[:n]
+		rows = rows[n:]
+		err := s.tx(ctx, func(tx *sql.Tx) error {
+			stmt, err := tx.PrepareContext(ctx, `INSERT INTO feed_debian (gen, release, source, advisory, status,
+				fixed_version, urgency, nodsa, nodsa_reason, next_point_update) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			if err != nil {
+				return fmt.Errorf("prepare: %w", err)
+			}
+			defer func() { _ = stmt.Close() }()
+			for _, a := range batch {
+				if _, err := stmt.ExecContext(ctx, gen, a.Release, a.Source, a.Advisory, a.Status,
+					a.FixedVersion, a.Urgency, a.NoDSA, a.NoDSAReason, a.NextPointUpdate); err != nil {
+					return fmt.Errorf("%s %s %s: %w", a.Release, a.Source, a.Advisory, err)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("store Debian advisories: %w", err)
+		}
+	}
+	return nil
+}
+
+// DebianAdvisories implements Store.
+func (s *SQLite) DebianAdvisories(ctx context.Context, release string, sources []string) ([]DebianAdvisory, error) {
+	var out []DebianAdvisory
+	for len(sources) > 0 {
+		n := min(len(sources), 500)
+		batch := sources[:n]
+		sources = sources[n:]
+		args := make([]any, 0, len(batch)+1)
+		args = append(args, release)
+		for _, src := range batch {
+			args = append(args, src)
+		}
+		//nolint:gosec // G202: only placeholders are concatenated
+		rows, err := s.r.QueryContext(ctx, `SELECT release, source, advisory, status, fixed_version, urgency, nodsa,
+				nodsa_reason, next_point_update FROM feed_debian
+			WHERE gen = (SELECT gen FROM feed_state WHERE name = 'debian-tracker') AND release = ?
+				AND source IN (?`+strings.Repeat(", ?", len(batch)-1)+`)
+			ORDER BY source, advisory`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("read Debian advisories: %w", err)
+		}
+		for rows.Next() {
+			var a DebianAdvisory
+			if err := rows.Scan(&a.Release, &a.Source, &a.Advisory, &a.Status, &a.FixedVersion, &a.Urgency,
+				&a.NoDSA, &a.NoDSAReason, &a.NextPointUpdate); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("read Debian advisories: %w", err)
+			}
+			out = append(out, a)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read Debian advisories: %w", err)
 		}
 	}
 	return out, nil

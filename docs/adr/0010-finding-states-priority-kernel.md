@@ -62,15 +62,23 @@ Provenum imports `TEMP-…` IDs as advisory IDs of their own. Rules:
 - **Only accepted imports close findings.** A failed, rejected or stale feed changes nothing
   (principle 8). An import that drops far more records than before, or a whole release, is
   rejected unless an admin forces it (ADR 0011).
+- **A whole release leaves the feed** (as bullseye did): its findings are never closed as
+  `advisory_removed`, also not after `--force`. They stay open, and the release's hosts get the
+  coverage gap "no advisory data for Debian 11", or `os-migration` when its support has ended
+  (ADR 0009). `advisory_removed` applies only while the release is still in the feed and only the
+  advisory for this package is missing (decided 2026-12-06).
 - **TEMP → CVE:** Provenum does not link the two IDs, because the tracker publishes no mapping.
   The CVE opens a new finding when the host is still affected, and the TEMP finding is closed as
   `advisory_removed`. A dismissal of the TEMP finding does not carry over.
 - **Advisory back:** a closed `advisory_removed` finding reopens when the advisory returns for the
   same package and release.
 
-A test in the matcher covers this: an advisory that disappears closes the finding as
-`advisory_removed`, not `remediated`; a fixed version installed later still gives `remediated`; a
-rejected import closes nothing.
+Tests in the matcher cover each case:
+- an advisory that disappears closes the finding as `advisory_removed`, not `remediated`;
+- a fixed version installed later still gives `remediated`;
+- a rejected import closes nothing;
+- a release that leaves the feed, also by a forced import, closes nothing: its hosts get the
+  coverage gap or `os-migration`.
 
 ### Priority, and what it is based on
 

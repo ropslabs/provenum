@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -100,5 +102,50 @@ func TestFeedGenerations(t *testing.T) {
 	states, _ = s.FeedStates(ctx)
 	if k := states["kev"]; k.LastError != "" || !k.LastSuccess.Equal(later.Add(time.Hour)) || k.LastChange.Equal(later.Add(time.Hour)) {
 		t.Fatalf("after unchanged fetch: %+v", k)
+	}
+}
+
+func TestDebianAdvisories(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	gen, err := s.BeginFeedImport(ctx, "debian-tracker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []DebianAdvisory{
+		{Release: "bookworm", Source: "openssl", Advisory: "CVE-2099-0002", Status: "resolved", FixedVersion: "3.0.99-1~deb12u1", Urgency: "not yet assigned"},
+		{Release: "bookworm", Source: "openssl", Advisory: "TEMP-0000000-ABCDEF", Status: "open", Urgency: "unimportant", NoDSA: "Minor issue", NextPointUpdate: true},
+		{Release: "trixie", Source: "openssl", Advisory: "CVE-2099-0002", Status: "resolved", FixedVersion: "0", Urgency: "not yet assigned"},
+		{Release: "bookworm", Source: "curl", Advisory: "CVE-2099-0003", Status: "undetermined", Urgency: "not yet assigned"},
+	}
+	// More rows than one write batch.
+	for i := range 1500 {
+		rows = append(rows, DebianAdvisory{Release: "sid", Source: "linux", Advisory: fmt.Sprintf("CVE-2099-%05d", 10000+i), Status: "open", Urgency: "not yet assigned"})
+	}
+	if err := s.InsertDebianAdvisories(ctx, gen, rows); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.DebianAdvisories(ctx, "bookworm", []string{"openssl"}); len(got) != 0 {
+		t.Fatal("uncommitted generation is visible")
+	}
+	if err := s.CommitFeedImport(ctx, FeedState{Name: "debian-tracker", Gen: gen, Records: int64(len(rows))}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.DebianAdvisories(ctx, "bookworm", []string{"openssl", "curl", "zlib"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []DebianAdvisory{rows[3], rows[0], rows[1]}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("bookworm:\n got %+v\nwant %+v", got, want)
+	}
+	if got, _ := s.DebianAdvisories(ctx, "sid", []string{"linux"}); len(got) != 1500 {
+		t.Fatalf("sid linux: %d rows", len(got))
+	}
+	if err := s.InsertDebianAdvisories(ctx, gen+1, rows[:1:1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertDebianAdvisories(ctx, gen+1, rows[:1:1]); err == nil {
+		t.Fatal("duplicate row accepted")
 	}
 }

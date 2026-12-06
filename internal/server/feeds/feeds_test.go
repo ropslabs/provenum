@@ -447,3 +447,71 @@ func TestCapReader(t *testing.T) {
 		}
 	}
 }
+
+const trackerFixture = "../../../testdata/feeds/debian-tracker/tracker-synthetic.json"
+
+// withoutRelease removes one release from a tracker export.
+func withoutRelease(t *testing.T, data []byte, release string) []byte {
+	t.Helper()
+	var exp map[string]map[string]map[string]any
+	if err := json.Unmarshal(data, &exp); err != nil {
+		t.Fatal(err)
+	}
+	for _, advisories := range exp {
+		for _, e := range advisories {
+			if rels, ok := e["releases"].(map[string]any); ok {
+				delete(rels, release)
+			}
+		}
+	}
+	b, err := json.Marshal(exp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestDebianTrackerSync(t *testing.T) {
+	f := newFixture(t, func(s *Source, _ *Options) {
+		url := s.URL
+		*s = Defaults()[1]
+		s.URL = url
+	})
+	data, err := os.ReadFile(trackerFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.gzip = true
+	f.srv.set(data)
+	ctx := context.Background()
+	if err := f.svc.Sync(ctx, nil, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := f.st.FeedStates(ctx)
+	tr := st["debian-tracker"]
+	if tr.Gen != 1 || tr.Records != 26 || tr.Dropped != 0 || strings.Join(tr.Releases, " ") != "bookworm forky sid trixie" || tr.Encoding != "gzip" {
+		t.Fatalf("state %+v", tr)
+	}
+	rows, err := f.st.DebianAdvisories(ctx, "bookworm", []string{"adduser", "openssl"})
+	if err != nil || len(rows) != 3 || rows[0].Advisory != "TEMP-0000000-0A1B2C" {
+		t.Fatalf("bookworm rows %+v %v", rows, err)
+	}
+
+	// A release that leaves the feed is rejected unless forced (ADR 0011);
+	// findings of that release never close as advisory_removed (ADR 0010).
+	f.srv.set(withoutRelease(t, data, "sid"))
+	f.now = f.now.Add(7 * time.Hour)
+	if err := f.svc.Sync(ctx, nil, false, "test"); err == nil || !strings.Contains(err.Error(), "releases missing that the last good import had: sid") {
+		t.Fatalf("missing release: %v", err)
+	}
+	if rows, _ := f.st.DebianAdvisories(ctx, "sid", []string{"linux"}); len(rows) != 2 {
+		t.Fatalf("sid data gone after a rejected import: %+v", rows)
+	}
+	if err := f.svc.Sync(ctx, []string{"debian-tracker"}, true, "user:admin"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = f.st.FeedStates(ctx)
+	if tr := st["debian-tracker"]; tr.Gen != 2 || tr.Records != 19 || strings.Join(tr.Releases, " ") != "bookworm forky trixie" {
+		t.Fatalf("forced state %+v", tr)
+	}
+}
