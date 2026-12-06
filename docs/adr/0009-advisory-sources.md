@@ -54,8 +54,14 @@ same way: affected, no `fixed` event.
   - Ubuntu 22.04, 24.04 and 26.04.
   - Ubuntu 20.04 only through its Pro data.
   - Any other release (Debian 11, older or interim Ubuntu releases) gets no vulnerability matching.
-    It gets a visible coverage gap ("no advisory data for Debian 11") and `os-migration` from the
-    EOL data, never silence.
+    It gets a visible coverage gap ("no advisory data for Debian 11"), never silence.
+  - `os-migration` for such a release comes from the EOL data, but not for a Debian release that
+    has Freexian's Extended LTS (ELTS) sources configured. Such a host still receives security
+    updates, so it gets the coverage gap "ELTS active, no advisory data" and no `os-migration`
+    (decided 2026-12-06). `os-migration` follows only when no ELTS source is configured, or when
+    ELTS for that release has ended too. ELTS is recognised from the `aptsources` lists; the exact
+    rule (list origin, label or file name) is checked against a real ELTS `Release` file before it
+    is implemented.
 - **Order:** Debian first, completely (feed, matcher including the kernel, actions, CLI), checked
   against the snapshot host (ROADMAP M3). Ubuntu after that.
 
@@ -74,6 +80,12 @@ Checked on 2026-12-06 against the publishers' own pages and repositories:
 
 Provenum servers download the feeds themselves and keep the data locally. The project does not
 redistribute feed data. An offline bundle is exported by the operator from their own server.
+
+**Debian tracker data until its licence is clarified** (decided 2026-12-06): each Provenum
+installation downloads it itself, with Provenum's User-Agent (ADR 0011). The repository contains
+only synthetic fixtures, and the offline bundle contains no tracker data (ADR 0011). The project
+asks the Debian Security Team about excerpts as test data, passing the data on in an offline
+bundle, and the licence or attribution that applies. Clarifying this is a v0.1 release item (M4).
 
 A scheduled CI job runs every parser against the live feeds and stores nothing. This catches
 format changes that synthetic fixtures cannot show.

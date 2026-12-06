@@ -127,8 +127,8 @@ Ubuntu after that (M3b).
 
 ### M3a — Debian
 
-- [ ] Feed framework (ADR 0011): schedule, conditional fetch, size limits, staging + atomic swap (a bad fetch never replaces the last good data), plausibility checks, status per feed (`last_attempt`, `last_success`, `last_error`, counts, staleness), User-Agent with optional `feeds.contact`, offline export/import, `provenum feeds`
-- [ ] Debian Security Tracker JSON import (ADR 0009): per release status, fixed version, urgency, no-dsa reason; synthetic fixtures in `testdata/feeds/` (no licence stated for the tracker data); fuzz target
+- [ ] Feed framework (ADR 0011): schedule, conditional fetch, size limits, staging + atomic swap (a bad fetch never replaces the last good data), plausibility checks, status per feed (`last_attempt`, `last_success`, `last_error`, counts, staleness), User-Agent `provenum/<version> (+https://github.com/ropslabs/provenum)` with optional `feeds.contact` (no e-mail address by default), offline export/import (without Debian tracker data until its licence is clarified), `provenum feeds`
+- [ ] Debian Security Tracker JSON import (ADR 0009): per release status, fixed version, urgency, no-dsa reason; synthetic fixtures in `testdata/feeds/` (no licence stated for the tracker data; asked, see M4); fuzz target
 - [ ] `debian-security-support` import (limited and ended support per release); synthetic fixtures
 - [ ] CISA KEV, FIRST EPSS import (real excerpts; EPSS credited to FIRST); fuzz targets
 - [ ] endoflife.date import (distribution support dates; LTS counts as supported, ELTS only with its sources configured; upstream products) + `eol_map.yaml`
@@ -139,9 +139,9 @@ Ubuntu after that (M3b).
 - [ ] Source version without epoch: reconstruct the epoch from the binary version when upstream version and revision match; otherwise mark the finding `unconfirmed`. Test case with the libbpf example from `testdata/dpkg/source-epoch/`
 - [ ] Kernel (ADR 0010): binary → source mapping (`linux-image-*`, `linux-signed-*` → `linux`) with its own tests; compare the running kernel; `host-reboot` when the fix is installed but not running; unfixed kernel CVEs as one counted watchlist line per host
 - [ ] Container package matching for Debian-based images (same matcher, container action kinds)
-- [ ] EOL logic: distribution support vs. distro-packaged vs. upstream software (ARCHITECTURE §5.3); releases without advisory data shown as a coverage gap, with `os-migration`
+- [ ] EOL logic: distribution support vs. distro-packaged vs. upstream software (ARCHITECTURE §5.3); releases without advisory data shown as a coverage gap, with `os-migration`; a Debian release with Freexian ELTS sources configured gets the gap "ELTS active, no advisory data" and no `os-migration` (ADR 0009)
 - [ ] Incremental recompute on snapshot change and feed delta; stale data never auto-resolves findings
-- [ ] Action kinds: `package-upgrade`, `service-restart`, `host-reboot`, `os-migration`, `image-refresh` (digest via local data only for now), `image-rebuild` (origin rules); priority P0–P3 with `reasons[]` that always name the basis (ADR 0010); KEV-without-fix surfaced on summary
+- [ ] Action kinds: `package-upgrade`, `service-restart`, `host-reboot`, `os-migration`, `image-refresh` (digest via local data only for now), `image-rebuild` (origin rules); priority P0–P3 with `reasons[]` that always name the basis (ADR 0010); Debian `unimportant` capped at P3 unless in KEV, watchlist only without a fix; KEV-without-fix surfaced on summary
 - [ ] CLI: `provenum actions [--summary] [show <id>] [--raw]`, `provenum feeds`
 - [ ] Debian checked against the snapshot host (acceptance below) before M3b starts
 
@@ -166,6 +166,7 @@ Ubuntu after that (M3b).
 - [ ] Asset detail page (host → units/containers → components, coverage per collector)
 - [ ] Dark mode, keyboard navigation, responsive
 - [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM
+- [ ] Licence of the Debian Security Tracker data clarified (ADR 0009, ADR 0011): test data excerpts, passing the data on in the offline bundle, licence or attribution; docs, fixtures and the offline export follow the answer
 - [ ] arm64 on real hardware (ADR 0008): an arm64 target in SSH installed mode (arm64 `.deb` via the role) and in temporary mode with `/tmp` noexec, steps 2–4 of `tools/testvm/hetzner/ACCEPTANCE.md`; the arm64 server package installed, initialised and started, with login and one scan
 
 **Acceptance:** a new user answers "what do I do today and why?" from the home screen without clicking; install-to-first-action in < 15 minutes following the README on a fresh Debian 12 VM, **without installing anything on the scanned hosts** (SSH temporary mode). arm64 packages are released only after the run on real arm64 hardware has passed (ADR 0008); otherwise v0.1 ships amd64 only.
@@ -229,11 +230,12 @@ Ubuntu after that (M3b).
 - Compliance evidence export (journal + actions over time)
 - OS release upgrade assistant (e.g. Debian 11 → 12 readiness report)
 - Kubernetes; language-package scanning; plugin interface
-- Notifications (mail, Matrix/Slack, webhooks) for new P0 actions
+- Notifications (Matrix/Slack, webhooks) for new P0 actions
 - `listen` on a unix socket, for a TLS proxy on the same host (`insecure_http` stays for proxies elsewhere)
 - Cleanup of containers whose runtime is no longer installed (collector `skipped`): today they stay as stale rows (ADR 0007). Either a command (`provenum hosts forget-containers HOST --runtime docker`, journaled as removed with the reason and audited) or a rule (drop them after the runtime was reported `skipped` for N days, journaled as removed with that reason)
 
 ## Explicitly not planned
 
 Own vulnerability database, own scanners for every language ecosystem, AI chat inside the web UI,
-SaaS / multi-tenancy, Web3 support, monitoring/logging features.
+SaaS / multi-tenancy, Web3 support, monitoring/logging features. Sending e-mail: Provenum sends no
+e-mail at all (decided 2026-12-06); notifications go to webhooks or chat systems.
