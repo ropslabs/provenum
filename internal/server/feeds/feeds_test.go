@@ -335,6 +335,7 @@ func TestNewValidates(t *testing.T) {
 		{"unknown override", func(_ *Source, o *Options) { o.Overrides = map[string]Override{"nope": {}} }, "unknown feed"},
 		{"short interval", func(_ *Source, o *Options) { o.Overrides = map[string]Override{"kev": {Interval: time.Minute}} }, "at least 10m"},
 		{"no dir", func(_ *Source, o *Options) { o.Dir = "" }, "no directory"},
+		{"no attribution", func(s *Source, _ *Options) { s.Attribution = "" }, "attribution"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := src

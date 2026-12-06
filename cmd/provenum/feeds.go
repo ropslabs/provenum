@@ -85,6 +85,23 @@ func printFeeds(out io.Writer, resp api.FeedsResponse, now time.Time) error {
 		}
 		fmt.Fprintf(out, "%s: last attempt failed%s (%s): %s\n", f.Name, when, keep, printable(f.LastError))
 	}
+	return printAttribution(out, resp.Feeds)
+}
+
+// printAttribution names where each feed's data comes from. Provenum credits
+// its sources wherever it shows their data (docs/feeds.md).
+func printAttribution(out io.Writer, fs []api.FeedInfo) error {
+	if len(fs) == 0 {
+		return nil
+	}
+	fmt.Fprintln(out, "\nData sources:")
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	for _, f := range fs {
+		fmt.Fprintf(tw, "  %s\t%s\n", f.Name, printable(f.Attribution))
+	}
+	if err := tw.Flush(); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
 	return nil
 }
 

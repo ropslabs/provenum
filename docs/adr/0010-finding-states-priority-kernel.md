@@ -10,6 +10,7 @@ M3 turns advisories into findings and actions. Several rules were open:
 - What happens when Provenum cannot decide reliably.
 - Where severity comes from without NVD.
 - How the kernel is handled, whose fixes only take effect after a reboot.
+- What happens to a finding whose advisory disappears from the feed.
 
 ## Decision
 
@@ -42,6 +43,34 @@ Cases:
 - The tracker status is `undetermined`.
 - The source package of a binary package cannot be determined.
 - A kernel finding on a host with an active livepatch (see below).
+
+### An advisory that leaves the feed closes a finding as `advisory_removed`, never `remediated`
+
+Decided 2026-12-06. Advisories disappear from feeds:
+- Debian replaces a `TEMP-…` ID with the CVE ID once one is assigned;
+- an advisory is withdrawn or renamed;
+- a source package or release is dropped from an advisory.
+
+Provenum imports `TEMP-…` IDs as advisory IDs of their own. Rules:
+- **`remediated` has one cause only:** a fresh, successful scan shows the fixed version (or
+  newer) installed on the host (ARCHITECTURE §3).
+- **Advisory removed:** when an accepted import no longer lists the advisory for the finding's
+  source package and release, the finding is closed as `advisory_removed`. Its reason names
+  what changed, for example "advisory TEMP-0000000-1A2B3C no longer in the Debian Security
+  Tracker". It is never counted as fixed: not on the summary, not in the journal, not in any
+  "fixed" count.
+- **Only accepted imports close findings.** A failed, rejected or stale feed changes nothing
+  (principle 8). An import that drops far more records than before, or a whole release, is
+  rejected unless an admin forces it (ADR 0011).
+- **TEMP → CVE:** Provenum does not link the two IDs, because the tracker publishes no mapping.
+  The CVE opens a new finding when the host is still affected, and the TEMP finding is closed as
+  `advisory_removed`. A dismissal of the TEMP finding does not carry over.
+- **Advisory back:** a closed `advisory_removed` finding reopens when the advisory returns for the
+  same package and release.
+
+A test in the matcher covers this: an advisory that disappears closes the finding as
+`advisory_removed`, not `remediated`; a fixed version installed later still gives `remediated`; a
+rejected import closes nothing.
 
 ### Priority, and what it is based on
 
@@ -101,3 +130,5 @@ reachable in the package. Rules (confirmed 2026-12-06):
 - Debian findings without KEV or EPSS data are mostly P2. `reasons[]` says so instead of
   suggesting a severity Provenum does not have.
 - A host with Livepatch never gets a reboot action Provenum cannot justify.
+- "Fixed" counts only what a host verifiably installed. A renamed or withdrawn advisory never
+  looks like progress.

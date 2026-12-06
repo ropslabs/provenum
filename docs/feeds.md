@@ -16,12 +16,26 @@ in M3 ([ROADMAP](ROADMAP.md)). Sources and licences: [ADR 0009](adr/0009-advisor
 
 The server needs outbound HTTPS to these hosts. It honours `HTTPS_PROXY` and `NO_PROXY`.
 
+## Credits
+
+Provenum credits the publisher of every feed wherever it shows their data: in
+`provenum feeds`, in these docs, and in the web UI (M4).
+
+- **CISA Known Exploited Vulnerabilities Catalog**, Cybersecurity and Infrastructure Security
+  Agency, [www.cisa.gov](https://www.cisa.gov/known-exploited-vulnerabilities-catalog), CC0 1.0.
+
+The Debian Security Tracker (security-tracker.debian.org), FIRST EPSS and endoflife.date are
+added here with their feeds.
+
 ## Freshness
 
 ```
 $ provenum feeds
 FEED  STATE  DATA FROM             CHECKED  RECORDS
 kev   ok     2026-12-04 18:49 UTC  12m ago  1814
+
+Data sources:
+  kev  CISA Known Exploited Vulnerabilities Catalog, www.cisa.gov (CC0 1.0)
 ```
 
 - **STATE:**

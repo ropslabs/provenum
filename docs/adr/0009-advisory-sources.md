@@ -81,6 +81,10 @@ Checked on 2026-12-06 against the publishers' own pages and repositories:
 Provenum servers download the feeds themselves and keep the data locally. The project does not
 redistribute feed data. An offline bundle is exported by the operator from their own server.
 
+Every feed is credited wherever its data is shown: `provenum feeds`, `docs/feeds.md` and the web
+UI (decided 2026-12-06). This includes the Debian Security Tracker, as promised in the licence
+inquiry.
+
 **Debian tracker data until its licence is clarified** (decided 2026-12-06): each Provenum
 installation downloads it itself, with Provenum's User-Agent (ADR 0011). The repository contains
 only synthetic fixtures, and the offline bundle contains no tracker data (ADR 0011). The project

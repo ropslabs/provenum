@@ -128,12 +128,12 @@ Ubuntu after that (M3b).
 ### M3a — Debian
 
 - [ ] Feed framework (ADR 0011): schedule, conditional fetch, size limits, staging + atomic swap (a bad fetch never replaces the last good data), plausibility checks, status per feed (`last_attempt`, `last_success`, `last_error`, counts, staleness), User-Agent `provenum/<version> (+https://github.com/ropslabs/provenum)` with optional `feeds.contact` (no e-mail address by default), offline export/import (without Debian tracker data until its licence is clarified), `provenum feeds`
-- [ ] Debian Security Tracker JSON import (ADR 0009): per release status, fixed version, urgency, no-dsa reason; synthetic fixtures in `testdata/feeds/` (no licence stated for the tracker data; asked, see M4); fuzz target
+- [ ] Debian Security Tracker JSON import (ADR 0009): per release status, fixed version, urgency, no-dsa reason; `TEMP-…` IDs as advisory IDs of their own (ADR 0010); synthetic fixtures in `testdata/feeds/` (no licence stated for the tracker data; asked, see M4); fuzz target; credited as the Debian Security Tracker in `provenum feeds` and `docs/feeds.md`
 - [ ] `debian-security-support` import (limited and ended support per release); synthetic fixtures
 - [ ] CISA KEV, FIRST EPSS import (real excerpts; EPSS credited to FIRST); fuzz targets
 - [ ] endoflife.date import (distribution support dates; LTS counts as supported, ELTS only with its sources configured; upstream products) + `eol_map.yaml`
 - [ ] Scheduled CI job: every parser against the live feeds, nothing stored
-- [ ] Matcher: source-package based, Debian version comparison, finding states (`affected`, `fix_published`, `fix_available`, `remediated`); `fix_available` only when the `aptsources` candidate is ≥ the fix, otherwise `fix_published` with its reason (ADR 0010); golden-file tests
+- [ ] Matcher: source-package based, Debian version comparison, finding states (`affected`, `fix_published`, `fix_available`, `remediated`, `advisory_removed`); `fix_available` only when the `aptsources` candidate is ≥ the fix, otherwise `fix_published` with its reason (ADR 0010); `remediated` only when the host has the fixed version installed; an advisory that leaves the feed (TEMP → CVE, withdrawn, renamed) closes its finding as `advisory_removed`, never `remediated`, and a rejected import closes nothing, with a test for each (ADR 0010); golden-file tests
 - [ ] `unconfirmed` flag with reason: no actions, counted on the summary (ADR 0010)
 - [ ] Source package → installed binary packages mapping for actions
 - [ ] Source version without epoch: reconstruct the epoch from the binary version when upstream version and revision match; otherwise mark the finding `unconfirmed`. Test case with the libbpf example from `testdata/dpkg/source-epoch/`
@@ -163,6 +163,7 @@ Ubuntu after that (M3b).
 - [ ] Level 0 summary (incl. coverage gaps and feed freshness) + level 1 action queue
 - [ ] Level 2 action detail: targets, what runs there, restart/downtime needed
 - [ ] Level 3 evidence panels: advisories, exact versions, finding state history
+- [ ] Data sources credited in the UI wherever their data is shown, and on an about/feeds page: Debian Security Tracker, CISA KEV, FIRST EPSS, endoflife.date (as in `provenum feeds` and `docs/feeds.md`)
 - [ ] Asset detail page (host → units/containers → components, coverage per collector)
 - [ ] Dark mode, keyboard navigation, responsive
 - [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM

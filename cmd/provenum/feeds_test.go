@@ -51,7 +51,8 @@ func TestFeedsListAndSync(t *testing.T) {
 	if out, err = cli(t, "", "feeds", "sync"); err != nil || !strings.Contains(out, "updated    kev: 4 records") {
 		t.Fatalf("sync: %v\n%s", err, out)
 	}
-	if out, err = cli(t, "", "feeds"); err != nil || !strings.Contains(out, "kev   ok     2026-12-04 18:49 UTC") || !strings.Contains(out, " 4\n") {
+	if out, err = cli(t, "", "feeds"); err != nil || !strings.Contains(out, "kev   ok     2026-12-04 18:49 UTC") || !strings.Contains(out, " 4\n") ||
+		!strings.Contains(out, "Data sources:\n  kev  CISA Known Exploited Vulnerabilities Catalog, www.cisa.gov (CC0 1.0)\n") {
 		t.Fatalf("feeds after sync: %v\n%s", err, out)
 	}
 	if out, err = cli(t, "", "feeds", "sync", "kev"); err != nil || !strings.Contains(out, "unchanged  kev") {

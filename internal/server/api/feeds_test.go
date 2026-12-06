@@ -21,7 +21,7 @@ type fakeFeeds struct {
 func (f *fakeFeeds) Status(context.Context) ([]feeds.Status, error) {
 	ok := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	return []feeds.Status{{
-		Source: feeds.Source{Name: "kev", Title: "KEV", URL: "https://example.org/kev.json", Interval: time.Hour, StaleAfter: 2 * time.Hour},
+		Source: feeds.Source{Name: "kev", Title: "KEV", URL: "https://example.org/kev.json", Attribution: "CISA (CC0 1.0)", Interval: time.Hour, StaleAfter: 2 * time.Hour},
 		State:  feeds.StateOK,
 		FeedState: store.FeedState{Name: "kev", Gen: 2, Records: 3, LastSuccess: ok,
 			LastError: "fetch: HTTP 502", LastErrorAt: ok.Add(-time.Hour)},
@@ -62,7 +62,7 @@ func TestFeedsEndpoints(t *testing.T) {
 		t.Fatalf("feeds %v", body)
 	}
 	kev, _ := fs[0].(map[string]any)
-	if kev["name"] != "kev" || kev["records"] != float64(3) || kev["state"] != "ok" {
+	if kev["name"] != "kev" || kev["records"] != float64(3) || kev["state"] != "ok" || kev["attribution"] != "CISA (CC0 1.0)" {
 		t.Fatalf("feeds %v", body)
 	}
 	if _, ok := kev["last_error"]; ok {
