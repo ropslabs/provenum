@@ -32,6 +32,9 @@ type Source struct {
 	Name  string // stable identifier, also the feed_state key
 	Title string // for people
 	URL   string // https only
+	// Attribution names the publisher of the data, where it comes from and its
+	// licence. It is shown by provenum feeds, in the docs and in the UI.
+	Attribution string
 
 	Interval   time.Duration // how often to check the source
 	StaleAfter time.Duration // the data counts as stale after this long without a successful check
@@ -153,8 +156,8 @@ func New(ctx context.Context, st store.Store, log *slog.Logger, sources []Source
 func (src Source) validate() error {
 	u, err := url.Parse(src.URL)
 	switch {
-	case src.Name == "" || src.Import == nil:
-		return fmt.Errorf("feed %q: name and import are required", src.Name)
+	case src.Name == "" || src.Import == nil || src.Attribution == "":
+		return fmt.Errorf("feed %q: name, attribution and import are required", src.Name)
 	case err != nil || u.Scheme != "https" || u.Host == "":
 		return fmt.Errorf("feed %s: URL %q must be https", src.Name, src.URL)
 	case src.Interval < 10*time.Minute:

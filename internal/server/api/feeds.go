@@ -18,13 +18,14 @@ type FeedService interface {
 
 // FeedInfo is a feed's freshness (ADR 0011).
 type FeedInfo struct {
-	Name       string `json:"name"`
-	Title      string `json:"title"`
-	URL        string `json:"url"`
-	State      string `json:"state"` // ok, stale, no data
-	Syncing    bool   `json:"syncing,omitempty"`
-	IntervalS  int64  `json:"interval_s"`
-	StaleAfter int64  `json:"stale_after_s"`
+	Name        string `json:"name"`
+	Title       string `json:"title"`
+	URL         string `json:"url"`
+	Attribution string `json:"attribution"`
+	State       string `json:"state"` // ok, stale, no data
+	Syncing     bool   `json:"syncing,omitempty"`
+	IntervalS   int64  `json:"interval_s"`
+	StaleAfter  int64  `json:"stale_after_s"`
 
 	LastAttempt    *time.Time `json:"last_attempt,omitempty"`
 	LastSuccess    *time.Time `json:"last_success,omitempty"`
@@ -56,7 +57,7 @@ func optTime(t time.Time) *time.Time {
 
 func feedInfo(st feeds.Status) FeedInfo {
 	fi := FeedInfo{
-		Name: st.Source.Name, Title: st.Source.Title, URL: st.Source.URL, State: st.State, Syncing: st.Syncing,
+		Name: st.Source.Name, Title: st.Source.Title, URL: st.Source.URL, Attribution: st.Source.Attribution, State: st.State, Syncing: st.Syncing,
 		IntervalS: int64(st.Source.Interval / time.Second), StaleAfter: int64(st.Source.StaleAfter / time.Second),
 		LastAttempt: optTime(st.LastAttempt), LastSuccess: optTime(st.LastSuccess), LastChange: optTime(st.LastChange),
 		SourceModified: optTime(st.SourceModified),

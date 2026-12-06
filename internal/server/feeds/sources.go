@@ -18,7 +18,8 @@ func Defaults() []Source {
 		{
 			// 1.9 MB of JSON (210 KB gzip-compressed) on 2026-12-06.
 			Name: "kev", Title: "CISA Known Exploited Vulnerabilities", URL: kev.URL,
-			Interval: 6 * time.Hour, StaleAfter: 48 * time.Hour, Timeout: 2 * time.Minute,
+			Attribution: "CISA Known Exploited Vulnerabilities Catalog, www.cisa.gov (CC0 1.0)",
+			Interval:    6 * time.Hour, StaleAfter: 48 * time.Hour, Timeout: 2 * time.Minute,
 			MaxDownload: 8 * mib, MaxSize: 8 * mib,
 			Import: importKEV,
 		},
