@@ -107,7 +107,13 @@ Decisions taken before starting (2026-12-03) are recorded in the items below.
 - *loadgen 1,000 hosts for 1 h (RSS peak 42 MiB, p99 207 ms);*
 - *collector RSS with 50/120 containers, 64 MiB limit; the JSON is streamed since bf52cf6 (above 10 % with `--pretty` before).*
 
-*Open: the Ubuntu 24.04 target (not reachable on the private network, being re-created) and arm64 (no capacity). Numbers in `docs/benchmarks.md`.*
+*Ubuntu 24.04 on 2026-12-06: all four VMs recreated from `3d27173` (packages of that commit), cloud-init
+`done` without errors on each. Met with Ubuntu 24.04 (Docker, running containers), Debian 12 and Debian 13:*
+- *installed mode via the Ansible role on all three (idempotent, no service, sudo refuses arguments), inventory import, scans `ok`;*
+- *Ubuntu in the OS column, 571 packages = `dpkg-query -W`, containers with their packages;*
+- *temporary mode on Ubuntu with `/tmp` noexec (a tmpfs), leaving nothing behind, with the noexec reason reported for `ssh_temp_dir: /tmp`.*
+
+*Open: arm64 (no capacity). Numbers in `docs/benchmarks.md`.*
 
 ---
 

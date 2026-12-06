@@ -134,6 +134,9 @@ the same address (`provenum hosts add provenum-debian13-temp --address 10.42.1.2
       nothing of Provenum. On a target that also has the role from step 2, the package's files are
       expected: filter them out with `grep -v -x -F -f <(dpkg -L provenum-collect)`; the rest
       (sudoers, `/var/cache/provenum-collect`, the `provenum` user's home) must be older than the scan.
+      On Ubuntu, `~eval/.cache/motd.legal-displayed` appears with the first SSH login of any user
+      (`pam_motd`), not from Provenum. Ubuntu 24.04 has no separate `/tmp` mount: mount a tmpfs
+      (`sudo mount -t tmpfs -o noexec,nosuid,nodev,mode=1777 tmpfs /tmp`).
 - [ ] With `ssh_temp_dir: /tmp` the noexec mount is reported with the reason: append the line to
       `/etc/provenum/server.yaml` (keep a copy), restart the server, scan, then restore the copy and
       restart. The failed run leaves nothing in `/tmp` and journals no removals.
