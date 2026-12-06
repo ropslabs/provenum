@@ -44,6 +44,15 @@ KEY FINGERPRINTS"). The targets' keys then come through the server you have veri
 
 Check, on every VM (through the server for the targets):
 
+- [ ] **Required, before anything else, and again after a VM is recreated:** cloud-init finished
+      without errors. `cloud-init status --long` exits with 0 and shows `status: done`. Newer
+      cloud-init (Debian 13, Ubuntu 24.04) also shows `errors: []` and `recoverable_errors: {}`.
+      cloud-init 22.4 (Debian 12) has no such fields. There,
+      `sudo grep -E '\[(WARNING|ERROR)\]|Traceback' /var/log/cloud-init.log` must print nothing.
+      On any other result, stop: the VM is not set up as described (e.g. Docker missing or the
+      SSH hardening not restarted). Read `/var/log/cloud-init-output.log`, fix the cause in
+      `cloud-init.yaml.tftpl`, and recreate the VM (README, "Changing cloud-init replaces every
+      VM"). Measurements taken on such a VM do not count.
 - [ ] `sudo sshd -T | grep -Ei '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|authenticationmethods) '`
       prints `no`, `no`, `no` and `publickey`, and `ssh -o PubkeyAuthentication=no dev@$S` is refused.
 - [ ] `ssh -o ConnectTimeout=5 dev@<target public IPv4>` times out (no public SSH on the targets,
