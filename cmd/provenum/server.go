@@ -10,6 +10,7 @@ import (
 
 	"github.com/ropslabs/provenum/internal/server/api"
 	"github.com/ropslabs/provenum/internal/server/config"
+	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/ingest"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/scan"
@@ -77,6 +78,19 @@ func newServerCmd() *cobra.Command {
 				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval, History: cfg.ScanHistory, Ingest: ingester,
 			})
 
+			info := version.Get()
+			overrides := map[string]feeds.Override{}
+			for name, o := range cfg.Feeds.Sources {
+				overrides[name] = feeds.Override{Interval: o.Interval, MaxDownload: o.MaxDownloadMiB << 20, MaxSize: o.MaxSizeMiB << 20}
+			}
+			feedSvc, err := feeds.New(ctx, st, log, feeds.Defaults(), feeds.Options{
+				Dir: cfg.FeedsDir(), Offline: cfg.Feeds.Offline, Contact: cfg.Feeds.Contact,
+				Version: info.Version, Overrides: overrides,
+			})
+			if err != nil {
+				return err
+			}
+
 			ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
 			if err != nil {
 				return fmt.Errorf("listen: %w", err)
@@ -89,7 +103,6 @@ func newServerCmd() *cobra.Command {
 			if cfg.TLS() {
 				scheme = "https"
 			}
-			info := version.Get()
 			log.Info("provenum server starting", "version", info.Version, "commit", info.Commit,
 				"listen", scheme+"://"+ln.Addr().String(), "data_dir", cfg.DataDir, "master_key", keySource)
 			if !cfg.TLS() && cfg.InsecureHTTP {
@@ -103,14 +116,19 @@ func newServerCmd() *cobra.Command {
 			}
 			go scans.Run(ctx)
 			go ingester.Maintain(ctx)
+			feedsDone := make(chan struct{})
+			go func() { feedSvc.Run(ctx); close(feedsDone) }()
 			err = api.Serve(ctx, log, api.New(st, log, api.Options{
 				Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans,
 				StaleAfterRuns: cfg.StaleAfterRuns, AssetStaleAfter: cfg.AssetStaleAfter,
 				ClockSkewTolerance: cfg.ClockSkewTolerance, Ingest: ingester, ScanHistory: cfg.ScanHistory,
+				Feeds: feedSvc,
 			}).Handler(), api.ServeOptions{
 				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
 			})
 			scans.Wait() // running collections end with the context
+			<-feedsDone
+			feedSvc.Wait()
 			if err != nil {
 				return err
 			}

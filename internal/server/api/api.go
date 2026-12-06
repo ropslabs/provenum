@@ -41,6 +41,8 @@ type Options struct {
 	Ingest Ingester
 	// ScanHistory is how long upload runs are kept, like scan_history.
 	ScanHistory time.Duration
+	// Feeds reports and syncs feeds; nil: no feed endpoints.
+	Feeds FeedService
 }
 
 // Server serves the HTTP API.
@@ -57,12 +59,13 @@ type Server struct {
 	clockSkew       time.Duration
 	ingest          Ingester
 	scanHistory     time.Duration
+	feeds           FeedService
 }
 
 // New returns the API server.
 func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux(),
-		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, clockSkew: o.ClockSkewTolerance, ingest: o.Ingest, scanHistory: o.ScanHistory}
+		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, clockSkew: o.ClockSkewTolerance, ingest: o.Ingest, scanHistory: o.ScanHistory, feeds: o.Feeds}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -99,6 +102,8 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("POST /api/v1/snapshots", s.require(auth.ScopeIngest, s.postSnapshot))
 	s.mux.Handle("POST /api/v1/scans", s.require(auth.ScopeAdmin, s.startScan))
 	s.mux.Handle("GET /api/v1/scans/{id}", s.require(auth.ScopeRead, s.getScan))
+	s.mux.Handle("GET /api/v1/feeds", s.require(auth.ScopeRead, s.listFeeds))
+	s.mux.Handle("POST /api/v1/feeds/sync", s.require(auth.ScopeAdmin, s.syncFeeds))
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

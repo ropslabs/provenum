@@ -1,0 +1,202 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/ropslabs/provenum/internal/server/api"
+)
+
+func newFeedsCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "feeds",
+		Short: "Show how fresh the vulnerability and EOL data is",
+		Long: "Lists every feed the server syncs: its state (ok, stale, no data), the date of the\n" +
+			"data at the source, when it was last checked, and the records imported. A failed\n" +
+			"fetch never replaces the last good data; it is shown with its error. See docs/feeds.md.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := loadClient(cmd)
+			if err != nil {
+				return err
+			}
+			resp, err := c.Feeds(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSONTo(cmd.OutOrStdout(), resp)
+			}
+			return printFeeds(cmd.OutOrStdout(), resp, time.Now())
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.AddCommand(newFeedsSyncCmd())
+	return cmd
+}
+
+func printFeeds(out io.Writer, resp api.FeedsResponse, now time.Time) error {
+	if resp.Offline {
+		fmt.Fprintln(out, "Offline mode (feeds.offline): this server fetches no feeds.")
+	}
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "FEED\tSTATE\tDATA FROM\tCHECKED\tRECORDS")
+	for _, f := range resp.Feeds {
+		state := f.State
+		if f.Syncing {
+			state += " (syncing)"
+		}
+		from, checked, records := "-", "never", "-"
+		if f.SourceModified != nil {
+			from = f.SourceModified.UTC().Format("2006-01-02 15:04") + " UTC"
+		}
+		if f.LastSuccess != nil {
+			checked = ago(now.Sub(*f.LastSuccess))
+		}
+		if f.Records > 0 {
+			records = fmt.Sprint(f.Records)
+			if f.Dropped > 0 {
+				records += fmt.Sprintf(" (%d invalid skipped)", f.Dropped)
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", f.Name, state, from, checked, records)
+	}
+	if err := tw.Flush(); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	for _, f := range resp.Feeds {
+		if f.LastError == "" {
+			continue
+		}
+		when := ""
+		if f.LastErrorAt != nil {
+			when = " " + ago(now.Sub(*f.LastErrorAt))
+		}
+		keep := "the last good data stays"
+		if f.State == "no data" {
+			keep = "no data yet"
+		}
+		fmt.Fprintf(out, "%s: last attempt failed%s (%s): %s\n", f.Name, when, keep, printable(f.LastError))
+	}
+	return nil
+}
+
+func newFeedsSyncCmd() *cobra.Command {
+	var noWait, force bool
+	poll := time.Second
+	cmd := &cobra.Command{
+		Use:   "sync [FEED…]",
+		Short: "Fetch feeds now (all if none are named)",
+		Long: "Asks the server to fetch and import the feeds now, also if they are not due, and\n" +
+			"waits for the result. An unchanged feed is not imported again. An import that is\n" +
+			"malformed, too large, or fails a plausibility rule is rejected and the last good\n" +
+			"data stays.\n\n" +
+			"--force accepts an import that fails only a plausibility rule (far fewer records\n" +
+			"than before, or a release missing), for example after a distribution release was\n" +
+			"retired at the source. It needs the feeds named and is recorded in the audit log.\n" +
+			"Malformed data and exceeded size limits are never accepted.",
+		Example: "  provenum feeds sync\n  provenum feeds sync --force kev",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := loadClient(cmd)
+			if err != nil {
+				return err
+			}
+			if force && len(args) == 0 {
+				return fmt.Errorf("--force needs the feeds named")
+			}
+			ctx := cmd.Context()
+			before, err := c.Feeds(ctx)
+			if err != nil {
+				return err
+			}
+			want := args
+			if len(want) == 0 {
+				for _, f := range before.Feeds {
+					want = append(want, f.Name)
+				}
+			}
+			if _, err := c.SyncFeeds(ctx, api.FeedSyncRequest{Feeds: args, Force: force}); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if noWait {
+				fmt.Fprintf(out, "Sync started: %s.\n", strings.Join(want, ", "))
+				return nil
+			}
+			prev := map[string]api.FeedInfo{}
+			for _, f := range before.Feeds {
+				prev[f.Name] = f
+			}
+			reported := map[string]bool{}
+			// idle counts polls that showed a feed not syncing; a sync that
+			// finished within the second of the previous attempt changes no
+			// timestamp, so after a few idle polls the state is reported.
+			idle := map[string]int{}
+			failed := 0
+			for len(reported) < len(want) {
+				select {
+				case <-ctx.Done():
+					return fmt.Errorf("stopped waiting; the sync continues on the server")
+				case <-time.After(poll):
+				}
+				now, err := c.Feeds(ctx)
+				if err != nil {
+					return err
+				}
+				for _, f := range now.Feeds {
+					if !slices.Contains(want, f.Name) || reported[f.Name] {
+						continue
+					}
+					if f.Syncing {
+						idle[f.Name] = 0
+						continue
+					}
+					if idle[f.Name]++; sameTime(f.LastAttempt, prev[f.Name].LastAttempt) && idle[f.Name] < 3 {
+						continue
+					}
+					reported[f.Name] = true
+					switch {
+					case f.LastError != "":
+						failed++
+						fmt.Fprintf(out, "failed     %s: %s\n", f.Name, printable(f.LastError))
+					case !sameTime(f.LastChange, prev[f.Name].LastChange):
+						fmt.Fprintf(out, "updated    %s: %d records\n", f.Name, f.Records)
+					default:
+						fmt.Fprintf(out, "unchanged  %s\n", f.Name)
+					}
+				}
+			}
+			if failed > 0 {
+				return fmt.Errorf("%d of %d feeds failed; their last good data stays", failed, len(want))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "start the sync and return")
+	cmd.Flags().BoolVar(&force, "force", false, "accept an import that fails only a plausibility rule (audited)")
+	return cmd
+}
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
+// printable replaces control characters in text that may come from a feed.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return '?'
+		}
+		return r
+	}, s)
+}

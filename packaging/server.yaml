@@ -20,6 +20,15 @@
 # asset_stale_after: 24h
 # clock_skew_tolerance: 5m
 
+# feeds:                         # https://github.com/ropslabs/provenum/blob/main/docs/feeds.md
+#   offline: false                # true: fetch no feeds (air-gapped)
+#   contact: ""                   # appended to the User-Agent of feed requests
+#   sources:
+#     kev:
+#       interval: 6h
+#       max_download_mib: 8
+#       max_size_mib: 8
+
 # log:
 #   level: info                   # debug, info, warn, error
 #   format: text                  # text, json

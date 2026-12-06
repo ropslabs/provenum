@@ -99,7 +99,7 @@ Unknown keys are an error. Environment variables override the file.
 | Key | Environment | Default | Meaning |
 |---|---|---|---|
 | `listen` | `PROVENUM_LISTEN` | `127.0.0.1:8080` | Address to listen on |
-| `data_dir` | `PROVENUM_DATA_DIR` | `/var/lib/provenum` | Database |
+| `data_dir` | `PROVENUM_DATA_DIR` | `/var/lib/provenum` | Database, and the last good download of each feed in `feeds/` |
 | `master_key_file` | `PROVENUM_MASTER_KEY_FILE` | `/etc/provenum/master.key` | Master key outside systemd credentials; never inside `data_dir` |
 | `tls_cert`, `tls_key` | `PROVENUM_TLS_CERT`, `PROVENUM_TLS_KEY` | — | Serve HTTPS (TLS 1.2 or later) |
 | `insecure_http` | `PROVENUM_INSECURE_HTTP` | `false` | Allow plain HTTP on a non-loopback address |
@@ -112,6 +112,9 @@ Unknown keys are an error. Environment variables override the file.
 | `clock_skew_tolerance` | `PROVENUM_CLOCK_SKEW_TOLERANCE` | `5m` | A host whose clock is further off the server's is shown with `clock_skew` in its coverage and logged (at least `10s`). Snapshots are ordered by the server's receipt time either way |
 | `collectors_dir` | `PROVENUM_COLLECTORS_DIR` | `/usr/lib/provenum/collectors` | Collectors for SSH temporary mode (`provenum-collect-linux-<arch>`, `SHA256SUMS`) |
 | `ssh_temp_dir` | `PROVENUM_SSH_TEMP_DIR` | the SSH user's home | Where SSH temporary mode creates its private run directory on a host |
+| `feeds.offline` | `PROVENUM_FEEDS_OFFLINE` | `false` | Fetch no feeds (air-gapped servers); see [feeds.md](feeds.md) |
+| `feeds.contact` | `PROVENUM_FEEDS_CONTACT` | — | Appended to the User-Agent of feed requests; printable ASCII without parentheses, at most 200 characters |
+| `feeds.sources.<feed>.interval`, `.max_download_mib`, `.max_size_mib` | — | per feed | Override a feed's check interval (at least `10m`) and size limits ([feeds.md](feeds.md#configuration)) |
 | `log.level` | `PROVENUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `log.format` | `PROVENUM_LOG_FORMAT` | `text` | `text` or `json` (to stderr) |
 

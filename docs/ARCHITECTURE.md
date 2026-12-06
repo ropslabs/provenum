@@ -276,7 +276,8 @@ records `last_success`, `last_error`, item count — visible in the UI (data fre
 trust signal). An **offline bundle** (`provenum feeds export/import`) supports air-gapped setups.
 Feed data is untrusted input: size limits, fuzz-tested parsers, and a bad or incomplete fetch never
 replaces the last good data ([ADR 0011](adr/0011-feed-data-is-untrusted.md)). Sources, supported
-releases and data licences: [ADR 0009](adr/0009-advisory-sources.md).
+releases and data licences: [ADR 0009](adr/0009-advisory-sources.md). Operation:
+[feeds.md](feeds.md).
 
 | Feed | Use | Notes (verify format before implementing) |
 |---|---|---|
