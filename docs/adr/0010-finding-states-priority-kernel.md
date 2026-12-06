@@ -53,12 +53,18 @@ There is no NVD/CVSS feed in M3:
 - **P3:** everything else.
 
 Debian urgency `unimportant` and Ubuntu priority `negligible` cap a finding at P3. KEV still
-lifts it to P0.
+lifts it to P0. Debian usually assigns `unimportant` when the vulnerable code is not shipped or not
+reachable in the package. Rules (confirmed 2026-12-06):
+- Such a finding without an available fix goes to the watchlist only and creates no action, and
+  EPSS does not lift it.
+- With an available fix it may still be part of a P3 `package-upgrade`.
+- `reasons[]` names the classification, for example "Debian urgency: unimportant (capped at P3)".
 
 `reasons[]` always shows what the priority is based on, also when data is missing. Examples:
 - "in CISA KEV since 2026-03-01"
 - "EPSS 0.42 (2026-12-05)"
 - "Debian urgency: high"
+- "Debian urgency: unimportant (capped at P3)"
 - "no severity from Debian (urgency not yet assigned); priority from EPSS 0.02"
 - "used by running service nginx.service"
 - "not in use by a running process"

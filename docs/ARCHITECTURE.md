@@ -273,7 +273,8 @@ the collector failed are not.
 
 All feeds sync on a schedule into local tables; matching never calls the network. Each feed
 records `last_success`, `last_error`, item count — visible in the UI (data freshness is a
-trust signal). An **offline bundle** (`provenum feeds export/import`) supports air-gapped setups.
+trust signal). An **offline bundle** (`provenum feeds export/import`) supports air-gapped setups; it
+contains no Debian tracker data until that data's licence is clarified (ADR 0011).
 Feed data is untrusted input: size limits, fuzz-tested parsers, and a bad or incomplete fetch never
 replaces the last good data ([ADR 0011](adr/0011-feed-data-is-untrusted.md)). Sources, supported
 releases and data licences: [ADR 0009](adr/0009-advisory-sources.md).
@@ -303,7 +304,9 @@ releases and data licences: [ADR 0009](adr/0009-advisory-sources.md).
   findings lead to container action kinds (`image-*`), never to `package-upgrade`.
 - **EOL vs. distribution support** — three different things, never conflated:
   1. *Distribution support*: is the OS release (e.g. Debian 11, Ubuntu 22.04) still receiving
-     security updates (incl. LTS phases)? → drives `os-migration`.
+     security updates (incl. LTS phases)? → drives `os-migration`. A Debian release past its LTS
+     with Freexian ELTS sources configured is still updated: coverage gap "ELTS active, no
+     advisory data", no `os-migration` ([ADR 0009](adr/0009-advisory-sources.md)).
   2. *Distro-packaged software* (e.g. `php8.2` from Debian): supported as long as the distro
      release supports it (check the distro's security support status, e.g. Debian's
      `debian-security-support` limitations). **Upstream EOL alone never creates an action here**;

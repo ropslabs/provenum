@@ -49,9 +49,16 @@ If such data replaced the stored data, findings would silently disappear, the wo
 - **Offline:** with `feeds.offline: true` nothing is fetched. `provenum feeds export` writes a
   bundle with a manifest and SHA-256 sums. `provenum feeds import` checks it in exactly the same
   way as a download.
+- **No Debian tracker data in the offline bundle** until the licence of that data is clarified
+  (ADR 0009; decided 2026-12-06, a v0.1 release item in M4). The manifest lists the feed as
+  omitted, with the reason. On a server that imports such a bundle, the Debian advisory feed is
+  missing and shown as a coverage gap ("Debian advisory data not in the offline bundle"), never as
+  "no findings".
 
 ## Consequences
 
 - A bad day at a feed costs freshness, which is visible, never findings.
 - Every new feed needs limits, a fuzz target, a staleness limit and a plausibility rule before it
   is merged.
+- Until the tracker licence is clarified, an offline (air-gapped) server has no Debian advisory
+  data, and says so.
