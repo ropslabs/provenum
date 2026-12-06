@@ -151,7 +151,7 @@ var ErrNoCollector = errors.New("no collector for this architecture")
 // password, so it is meant for evaluation.
 func (c Collector) Temporary(ctx context.Context, t Target) (Result, error) {
 	if c.Binaries == nil {
-		return Result{}, fmt.Errorf("%s: SSH temporary mode is not available: this server has no collector binaries (%s)", t.Name, DefaultCollectorsDir)
+		return Result{}, fmt.Errorf("SSH temporary mode is not available: this server has no collector binaries (%s)", DefaultCollectorsDir)
 	}
 	base, err := shellQuote(c.TempDir)
 	if err != nil {
@@ -161,46 +161,61 @@ func (c Collector) Temporary(ctx context.Context, t Target) (Result, error) {
 	res, err := c.session(ctx, t, func(cl *gossh.Client) (Result, error) {
 		sess, err := cl.NewSession()
 		if err != nil {
-			return Result{}, fmt.Errorf("%s: open session: %w", t.Name, err)
+			return Result{}, fmt.Errorf("open session: %w", err)
 		}
 		out, err := sess.Output("uname -m")
 		_ = sess.Close()
 		if err != nil {
-			return Result{}, fmt.Errorf("%s: uname -m: %w", t.Name, err)
+			return Result{}, fmt.Errorf("uname -m: %w", err)
 		}
 		machine := strings.TrimSpace(string(out))
 		if arch = goArch(machine); arch == "" {
-			return Result{}, fmt.Errorf("%s: %w: %q (shipped: %s)", t.Name, ErrNoCollector, machine, strings.Join(c.Binaries.Arches(), ", "))
+			return Result{}, fmt.Errorf("%w: %q (shipped: %s)", ErrNoCollector, machine, strings.Join(c.Binaries.Arches(), ", "))
 		}
 		bin, ok := c.Binaries.byArch[arch]
 		if !ok {
-			return Result{}, fmt.Errorf("%s: %w: %s (shipped: %s)", t.Name, ErrNoCollector, arch, strings.Join(c.Binaries.Arches(), ", "))
+			return Result{}, fmt.Errorf("%w: %s (shipped: %s)", ErrNoCollector, arch, strings.Join(c.Binaries.Arches(), ", "))
 		}
 		f, err := os.Open(bin.Path)
 		if err != nil {
-			return Result{}, fmt.Errorf("%s: collector: %w", t.Name, err)
+			return Result{}, fmt.Errorf("collector: %w", err)
 		}
 		defer func() { _ = f.Close() }()
-		return c.exec(ctx, cl, t, temporaryScript(base, bin), f)
+		return c.exec(ctx, cl, temporaryScript(base, bin), f)
 	})
 	if err != nil {
 		var exit *gossh.ExitError
 		if errors.As(err, &exit) {
 			switch exit.ExitStatus() {
 			case exitNoDir:
-				return res, fmt.Errorf("%s: cannot create a private directory under %s; set ssh_temp_dir", t.Name, displayBase(c.TempDir))
+				return res, fmt.Errorf("cannot create a private directory under %s: set ssh_temp_dir in server.yaml to a directory the SSH user can write to", displayBase(c.TempDir))
 			case exitChecksum:
-				return res, fmt.Errorf("%s: the copied collector failed its SHA-256 check on the host; nothing was run", t.Name)
+				return res, errors.New("the copied collector failed its SHA-256 check on the host; nothing was run")
 			case exitCopy:
-				return res, fmt.Errorf("%s: copying the collector failed (disk full?)", t.Name)
+				return res, errors.New("copying the collector failed (disk full?)")
 			}
 		}
-		if strings.Contains(res.Stderr, "unable to execute") || strings.Contains(res.Stderr, "Permission denied") {
-			return res, fmt.Errorf("%s: the copied collector cannot be executed under %s (mounted noexec?); set ssh_temp_dir: %w", t.Name, displayBase(c.TempDir), err)
+		if line := notExecutable(res.Stderr); line != "" {
+			return res, fmt.Errorf("the copied collector cannot be executed under %s (mounted noexec?): set ssh_temp_dir in server.yaml to a directory on the host where files may be executed (%s)", displayBase(c.TempDir), line)
 		}
 		return res, err
 	}
 	return res, nil
+}
+
+// notExecutable returns the stderr line in which sudo reports that it could
+// not execute the copied collector, or "".
+func notExecutable(stderr string) string {
+	for line := range strings.Lines(stderr) {
+		if strings.Contains(line, "unable to execute") || strings.Contains(line, "Permission denied") {
+			line = strings.TrimSpace(line)
+			if len(line) > 300 {
+				line = line[:300] + "…"
+			}
+			return line
+		}
+	}
+	return ""
 }
 
 func displayBase(dir string) string {

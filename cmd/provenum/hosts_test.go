@@ -56,7 +56,7 @@ type fakeCollector struct{ fail map[string]bool }
 
 func (f fakeCollector) Installed(_ context.Context, tg sshprov.Target) (sshprov.Result, error) {
 	if f.fail[tg.Name] {
-		return sshprov.Result{}, errors.New(tg.Name + ": cannot connect: connection refused")
+		return sshprov.Result{}, errors.New("cannot connect: connection refused")
 	}
 	return sshprov.Result{Snapshot: []byte(`{"schema":1,"collected_at":"2026-12-03T10:00:00Z","collectors":[{"name":"dpkg","status":"ok"}]}`)}, nil
 }
@@ -300,7 +300,7 @@ func TestScanCmd(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "1 of 3 hosts failed") {
 		t.Errorf("scan all: %v", err)
 	}
-	for _, want := range []string{"ok       a.example", "failed   b.example: b.example: cannot connect", "skipped  c.example: host key not confirmed", "1 ok, 1 failed, 1 skipped."} {
+	for _, want := range []string{"ok       a.example", "failed   b.example: cannot connect", "skipped  c.example: host key not confirmed", "1 ok, 1 failed, 1 skipped."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("scan all lacks %q:\n%s", want, out)
 		}

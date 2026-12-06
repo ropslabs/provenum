@@ -25,7 +25,7 @@ const InstalledCommand = "sudo /usr/bin/provenum-collect"
 
 // Target is one host to collect from.
 type Target struct {
-	Name    string
+	Name    string // for the caller; errors of this package do not repeat it
 	Address string
 	Port    int
 	User    string
@@ -68,7 +68,7 @@ func (c Collector) Installed(ctx context.Context, t Target) (Result, error) {
 
 func (c Collector) run(ctx context.Context, t Target, command string) (Result, error) {
 	return c.session(ctx, t, func(cl *gossh.Client) (Result, error) {
-		return c.exec(ctx, cl, t, command, nil)
+		return c.exec(ctx, cl, command, nil)
 	})
 }
 
@@ -101,18 +101,18 @@ func (c Collector) session(ctx context.Context, t Target, fn func(*gossh.Client)
 	defer stop()
 	r, err := fn(client)
 	if err != nil && ctx.Err() != nil {
-		return r, fmt.Errorf("%s: provenum-collect did not finish within %s", t.Name, timeout)
+		return r, fmt.Errorf("provenum-collect did not finish within %s", timeout)
 	}
 	return r, err
 }
 
 // exec runs command (with stdin, if not nil) and returns its snapshot.
-func (c Collector) exec(ctx context.Context, cl *gossh.Client, t Target, command string, stdin io.Reader) (Result, error) {
+func (c Collector) exec(ctx context.Context, cl *gossh.Client, command string, stdin io.Reader) (Result, error) {
 	var res Result
 	_, _, limit := c.limits()
 	sess, err := cl.NewSession()
 	if err != nil {
-		return res, fmt.Errorf("%s: open session: %w", t.Name, err)
+		return res, fmt.Errorf("open session: %w", err)
 	}
 	defer func() { _ = sess.Close() }()
 	stdout := &limitBuffer{limit: limit}
@@ -122,22 +122,22 @@ func (c Collector) exec(ctx context.Context, cl *gossh.Client, t Target, command
 	res.Stderr = strings.TrimSpace(stderr.String())
 	switch {
 	case stdout.over:
-		return res, fmt.Errorf("%s: %w (%d MiB)", t.Name, ErrOutputTooLarge, limit>>20)
+		return res, fmt.Errorf("%w (%d MiB)", ErrOutputTooLarge, limit>>20)
 	case ctx.Err() != nil:
-		return res, fmt.Errorf("%s: %w", t.Name, ctx.Err())
+		return res, fmt.Errorf("run provenum-collect: %w", ctx.Err())
 	case err != nil:
-		return res, runError(t.Name, err, res.Stderr)
+		return res, runError(err, res.Stderr)
 	}
 	res.Snapshot = stdout.Bytes()
 	if err := checkSnapshot(res.Snapshot); err != nil {
-		return res, fmt.Errorf("%s: %w", t.Name, err)
+		return res, err
 	}
 	return res, nil
 }
 
 func (c Collector) connect(ctx context.Context, t Target, timeout time.Duration, presented *gossh.PublicKey) (*gossh.Client, error) {
 	if t.HostKey == nil {
-		return nil, fmt.Errorf("%s: no confirmed host key", t.Name)
+		return nil, errors.New("no confirmed host key")
 	}
 	addr := net.JoinHostPort(t.Address, strconv.Itoa(t.Port))
 	cctx, cancel := context.WithTimeout(ctx, timeout)
@@ -148,7 +148,7 @@ func (c Collector) connect(ctx context.Context, t Target, timeout time.Duration,
 	}
 	conn, err := dial(cctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("%s: cannot connect to %s: %w", t.Name, addr, err)
+		return nil, fmt.Errorf("cannot connect to %s: %w", addr, err)
 	}
 	deadline, _ := cctx.Deadline()
 	_ = conn.SetDeadline(deadline)
@@ -162,25 +162,27 @@ func (c Collector) connect(ctx context.Context, t Target, timeout time.Duration,
 	if err != nil {
 		_ = conn.Close()
 		if *presented != nil {
-			return nil, fmt.Errorf("%s: %w: the host presented %s, the confirmed key is %s", t.Name, ErrHostKeyMismatch, Fingerprint(*presented), Fingerprint(t.HostKey))
+			return nil, fmt.Errorf("%w: the host presented %s, the confirmed key is %s", ErrHostKeyMismatch, Fingerprint(*presented), Fingerprint(t.HostKey))
 		}
 		if strings.Contains(err.Error(), "no common algorithm for host key") {
-			return nil, fmt.Errorf("%s: %w: the host no longer offers a %s key", t.Name, ErrHostKeyMismatch, t.HostKey.Type())
+			return nil, fmt.Errorf("%w: the host no longer offers a %s key", ErrHostKeyMismatch, t.HostKey.Type())
 		}
 		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, fmt.Errorf("%s: the server's SSH key was refused for user %s: add the line from `provenum init` to ~%s/.ssh/authorized_keys (the provenum_target role does this)", t.Name, t.User, t.User)
+			return nil, fmt.Errorf("the server's SSH key was refused for user %s: add the line from `provenum init` to ~%s/.ssh/authorized_keys (the provenum_target role does this)", t.User, t.User)
 		}
-		return nil, fmt.Errorf("%s: SSH handshake: %w", t.Name, err)
+		return nil, fmt.Errorf("SSH handshake: %w", err)
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return gossh.NewClient(sc, chans, reqs), nil
 }
 
 // runError explains common setup problems from provenum-collect's exit.
-func runError(name string, err error, stderr string) error {
+// Like every error of this package it does not name the host: the caller
+// reports it per host already.
+func runError(err error, stderr string) error {
 	var exit *gossh.ExitError
 	if !errors.As(err, &exit) {
-		return fmt.Errorf("%s: run provenum-collect: %w", name, err)
+		return fmt.Errorf("run provenum-collect: %w", err)
 	}
 	hint := ""
 	switch {
@@ -192,7 +194,7 @@ func runError(name string, err error, stderr string) error {
 	if len(stderr) > 500 {
 		stderr = stderr[len(stderr)-500:]
 	}
-	return fmt.Errorf("%s: provenum-collect exited with status %d%s; stderr: %s: %w", name, exit.ExitStatus(), hint, stderr, err)
+	return fmt.Errorf("provenum-collect exited with status %d%s; stderr: %s: %w", exit.ExitStatus(), hint, stderr, err)
 }
 
 // checkSnapshot makes sure the output is a snapshot this server understands.
