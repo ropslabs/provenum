@@ -96,6 +96,9 @@ func TestInstalledErrors(t *testing.T) {
 			if err == nil || (tt.is != nil && !errors.Is(err, tt.is)) || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("got %v", err)
 			}
+			if err != nil && strings.Contains(err.Error(), "web-01") {
+				t.Errorf("error names the host: %v", err)
+			}
 		})
 	}
 }

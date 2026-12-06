@@ -105,8 +105,9 @@ func TestTemporaryFailures(t *testing.T) {
 		"unknown arch":    {machine: "mips64", want: "no collector for this architecture"},
 		"checksum":        {machine: "x86_64", tamper: true, want: "SHA-256 check"},
 		"collector fails": {machine: "x86_64", script: "echo boom >&2\nexit 3\n", want: "exited with status 3"},
-		"not executable":  {machine: "x86_64", script: "echo 'sudo: unable to execute /x: Permission denied' >&2\nexit 1\n", want: "noexec"},
-		"bad temp dir":    {machine: "x86_64", tempDir: "/proc/provenum-cannot-exist", want: "private directory"},
+		"not executable": {machine: "x86_64", script: "echo 'sudo: unable to execute /x: Permission denied' >&2\nexit 1\n",
+			want: "(mounted noexec?): set ssh_temp_dir in server.yaml to a directory on the host where files may be executed (sudo: unable to execute /x: Permission denied)"},
+		"bad temp dir": {machine: "x86_64", tempDir: "/proc/provenum-cannot-exist", want: "private directory"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := startSSHD(t, []gossh.Signer{host}, client.PublicKey())
@@ -131,6 +132,10 @@ func TestTemporaryFailures(t *testing.T) {
 			_, err = Collector{Signer: client, Binaries: bins, TempDir: tt.tempDir}.Temporary(context.Background(), target(d, host.PublicKey()))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("got %v, want %q", err, tt.want)
+			}
+			// The caller reports errors per host: the name must not be repeated.
+			if err != nil && strings.Contains(err.Error(), "web-01") {
+				t.Errorf("error names the host: %v", err)
 			}
 			if l := leftovers(t, home); len(l) != 0 {
 				t.Errorf("left on the host: %v", l)

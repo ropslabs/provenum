@@ -295,7 +295,7 @@ func (s *Service) scanHost(h store.Host, trigger string, report func(HostResult)
 func (s *Service) collect(h store.Host) (sshprov.Result, error) {
 	key, err := sshprov.ParseKey(h.HostKey)
 	if err != nil {
-		return sshprov.Result{}, fmt.Errorf("%s: stored host key: %w", h.Name, err)
+		return sshprov.Result{}, fmt.Errorf("stored host key: %w", err)
 	}
 	t := sshprov.Target{Name: h.Name, Address: h.Address, Port: h.Port, User: h.User, HostKey: key}
 	switch h.Mode {
@@ -304,7 +304,7 @@ func (s *Service) collect(h store.Host) (sshprov.Result, error) {
 	case store.ModeSSHTemporary:
 		return s.coll.Temporary(s.ctx, t)
 	default:
-		return sshprov.Result{}, fmt.Errorf("%s: collection mode %s is not supported by this server", h.Name, h.Mode)
+		return sshprov.Result{}, fmt.Errorf("collection mode %s is not supported by this server", h.Mode)
 	}
 }
 
