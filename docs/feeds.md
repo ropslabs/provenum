@@ -1,0 +1,95 @@
+# Feeds
+
+The Provenum server downloads vulnerability and end-of-life data itself and keeps it locally.
+Matching never calls the network. Feed data is untrusted input
+([ADR 0011](adr/0011-feed-data-is-untrusted.md)). A broken or incomplete download costs
+freshness, which is shown, never findings.
+
+## Feeds
+
+| Feed | Name | Source | Checked every | Stale after | Licence |
+|---|---|---|---|---|---|
+| CISA Known Exploited Vulnerabilities | `kev` | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | 6 h | 48 h | CC0 1.0 |
+
+The Debian Security Tracker, `debian-security-support`, FIRST EPSS and endoflife.date follow
+in M3 ([ROADMAP](ROADMAP.md)). Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
+
+The server needs outbound HTTPS to these hosts. It honours `HTTPS_PROXY` and `NO_PROXY`.
+
+## Freshness
+
+```
+$ provenum feeds
+FEED  STATE  DATA FROM             CHECKED  RECORDS
+kev   ok     2026-12-04 18:49 UTC  12m ago  1814
+```
+
+- **STATE:**
+  - `ok`;
+  - `stale`: no successful check within the feed's staleness limit;
+  - `no data`: nothing imported yet.
+- **DATA FROM:** the source's `Last-Modified` date.
+- **CHECKED:** the last successful check: data imported, or unchanged at the source.
+- **RECORDS:** the records imported. Invalid records are skipped and counted.
+
+When the latest attempt failed, a line below the table shows the error. The last good data
+stays in use. `provenum feeds --json` prints everything, including the SHA-256 of the
+download and the time of the last change.
+
+## Sync
+
+The server checks every feed at its interval and retries a failed feed after 15 minutes. It
+sends conditional requests (`If-None-Match`, `If-Modified-Since`). A download with the same
+SHA-256 as the current data is not imported again.
+
+`provenum feeds sync [FEED…]` (admin scope) fetches now and waits for the result:
+
+```
+$ provenum feeds sync
+updated    kev: 1814 records
+```
+
+## What is rejected
+
+An import becomes current only after it was read completely and checked. It goes into a new
+generation next to the current data, and one transaction switches over. When an import is
+rejected, the previous data stays current, the error is recorded, and the server logs a
+warning. An import is rejected when:
+
+- the download is not HTTPS, or a redirect leads to plain HTTP or takes more than 5 hops;
+- the download or the decompressed data exceeds the feed's size limit;
+- the data is malformed or incomplete, for example truncated JSON or a catalog whose own
+  count does not match its entries;
+- it contains no valid records, or more than half of its records are invalid;
+- it has more than 50 % fewer records than the last good import;
+- a distribution release that the last good import had is missing (advisory feeds).
+
+The last two rules can be overridden when the change is real, for example when the source
+dropped a retired release: `provenum feeds sync --force FEED`. The override is written to
+the audit log. Malformed data and exceeded limits are never accepted.
+
+## Configuration
+
+In `server.yaml` ([server.md](server.md#configuration)):
+
+```yaml
+feeds:
+  offline: false            # true: fetch nothing (air-gapped servers)
+  contact: ""               # appended to the User-Agent, e.g. "ops@example.org"
+  sources:
+    kev:
+      interval: 6h          # at least 10m
+      max_download_mib: 8   # bytes as transferred
+      max_size_mib: 8       # bytes after decompression
+```
+
+Every request sends the User-Agent `provenum/<version> (+https://github.com/ropslabs/provenum)`.
+With `contact` set, it becomes `provenum/<version> (+https://github.com/ropslabs/provenum;
+contact: <contact>)`. Without it, Provenum sends no personal or installation-specific data.
+
+The size limits are about four times the size of each feed when it was added. Raise them
+only when `provenum feeds` reports a limit for a feed that really grew.
+
+The last good download of each feed is kept in `<data_dir>/feeds/` for the offline export
+(`provenum feeds export/import`, next in M3a). With `feeds.offline: true`, nothing is fetched
+and `provenum feeds sync` is refused.

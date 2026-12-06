@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ func TestDefaultsWithoutFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c != Default() || c.Listen != "127.0.0.1:8080" || c.TLS() {
+	if !reflect.DeepEqual(c, Default()) || c.Listen != "127.0.0.1:8080" || c.TLS() {
 		t.Errorf("%+v", c)
 	}
 	if _, err := Load(filepath.Join(t.TempDir(), "missing.yaml"), true, env(nil)); err == nil {
@@ -60,6 +61,12 @@ func TestFileAndEnv(t *testing.T) {
 	if _, err := Load(write(t, ""), true, env(nil)); err != nil {
 		t.Errorf("empty file: %v", err)
 	}
+	c, err = Load(write(t, "feeds:\n  contact: ops@example.org\n  sources:\n    kev:\n      interval: 1h\n      max_size_mib: 16\n"), true,
+		env(map[string]string{"PROVENUM_FEEDS_OFFLINE": "true"}))
+	if err != nil || !c.Feeds.Offline || c.Feeds.Contact != "ops@example.org" ||
+		c.Feeds.Sources["kev"] != (FeedSource{Interval: time.Hour, MaxSizeMiB: 16}) || c.FeedsDir() != "/var/lib/provenum/feeds" {
+		t.Errorf("feeds: %+v %v", c.Feeds, err)
+	}
 }
 
 func TestRejects(t *testing.T) {
@@ -91,6 +98,11 @@ func TestRejects(t *testing.T) {
 		"bad stale runs env": {"", map[string]string{"PROVENUM_STALE_AFTER_RUNS": "x"}, "PROVENUM_STALE_AFTER_RUNS"},
 		"short asset stale":  {"asset_stale_after: 5m\n", nil, "asset_stale_after"},
 		"bad history env":    {"", map[string]string{"PROVENUM_SCAN_HISTORY": "forever"}, "PROVENUM_SCAN_HISTORY"},
+		"contact newline":    {"", map[string]string{"PROVENUM_FEEDS_CONTACT": "a\r\nX-Evil: 1"}, "feeds.contact"},
+		"contact parens":     {"feeds:\n  contact: \"a) b\"\n", nil, "feeds.contact"},
+		"bad offline env":    {"", map[string]string{"PROVENUM_FEEDS_OFFLINE": "sometimes"}, "PROVENUM_FEEDS_OFFLINE"},
+		"negative feed size": {"feeds:\n  sources:\n    kev:\n      max_size_mib: -1\n", nil, "negative"},
+		"unknown feed key":   {"feeds:\n  sources:\n    kev:\n      url: http://x\n", nil, "field url not found"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(write(t, tt.file), true, env(tt.env))

@@ -1,0 +1,341 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// FeedState is what the server knows about a feed's data and its last
+// fetch (ADR 0011). Gen 0 means no data has been imported yet.
+type FeedState struct {
+	Name        string
+	Gen         int64
+	LastAttempt time.Time
+	// LastSuccess is the last time the data was confirmed current: imported,
+	// or unchanged at the source.
+	LastSuccess time.Time
+	// LastChange is when the current generation was imported.
+	LastChange  time.Time
+	LastError   string
+	LastErrorAt time.Time
+
+	// Of the current generation's download:
+	ETag           string
+	SourceModified time.Time // Last-Modified sent by the source
+	SHA256         string    // of the bytes as downloaded
+	Encoding       string    // "" or "gzip" (Content-Encoding of the download)
+	Size           int64     // bytes as downloaded
+	Records        int64
+	Dropped        int64    // invalid records skipped
+	Releases       []string // distribution releases in the data, sorted
+}
+
+// KEVEntry is one entry of CISA's Known Exploited Vulnerabilities catalog.
+type KEVEntry struct {
+	CVE        string
+	DateAdded  string // YYYY-MM-DD
+	DueDate    string // YYYY-MM-DD or ""
+	Ransomware bool   // known use in ransomware campaigns
+	Vendor     string
+	Product    string
+	Name       string
+}
+
+// ErrFeedRejected wraps the reason a check refused an import.
+var ErrFeedRejected = errors.New("import rejected")
+
+// feedTables lists the tables holding each feed's generations. Only these
+// names are ever put into SQL.
+var feedTables = map[string][]string{
+	"kev": {"feed_kev"},
+}
+
+func tablesOf(feed string) ([]string, error) {
+	t, ok := feedTables[feed]
+	if !ok {
+		return nil, fmt.Errorf("unknown feed %q", feed)
+	}
+	return t, nil
+}
+
+const feedCols = `name, gen, last_attempt, last_success, last_change, last_error, last_error_at,
+	etag, source_modified, sha256, encoding, size, records, dropped, releases`
+
+func scanFeedState(sc interface{ Scan(...any) error }) (FeedState, error) {
+	var f FeedState
+	var attempt, success, change, errAt, modified int64
+	var releases string
+	if err := sc.Scan(&f.Name, &f.Gen, &attempt, &success, &change, &f.LastError, &errAt,
+		&f.ETag, &modified, &f.SHA256, &f.Encoding, &f.Size, &f.Records, &f.Dropped, &releases); err != nil {
+		return FeedState{}, err
+	}
+	f.LastAttempt, f.LastSuccess, f.LastChange = unixOrZero(attempt), unixOrZero(success), unixOrZero(change)
+	f.LastErrorAt, f.SourceModified = unixOrZero(errAt), unixOrZero(modified)
+	if err := json.Unmarshal([]byte(releases), &f.Releases); err != nil {
+		return FeedState{}, fmt.Errorf("feed %s: releases: %w", f.Name, err)
+	}
+	return f, nil
+}
+
+func unixOrZero(s int64) time.Time {
+	if s == 0 {
+		return time.Time{}
+	}
+	return time.Unix(s, 0).UTC()
+}
+
+func zeroOrUnix(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}
+
+// FeedStates implements Store.
+func (s *SQLite) FeedStates(ctx context.Context) (map[string]FeedState, error) {
+	rows, err := s.r.QueryContext(ctx, "SELECT "+feedCols+" FROM feed_state")
+	if err != nil {
+		return nil, fmt.Errorf("feed states: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]FeedState{}
+	for rows.Next() {
+		f, err := scanFeedState(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read feed state: %w", err)
+		}
+		out[f.Name] = f
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("feed states: %w", err)
+	}
+	return out, nil
+}
+
+func feedState(ctx context.Context, tx *sql.Tx, feed string) (FeedState, error) {
+	f, err := scanFeedState(tx.QueryRowContext(ctx, "SELECT "+feedCols+" FROM feed_state WHERE name = ?", feed))
+	if errors.Is(err, sql.ErrNoRows) {
+		return FeedState{Name: feed}, nil
+	}
+	if err != nil {
+		return FeedState{}, fmt.Errorf("feed %s: %w", feed, err)
+	}
+	return f, nil
+}
+
+func ensureFeedState(ctx context.Context, tx *sql.Tx, feed string) error {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO feed_state (name) VALUES (?) ON CONFLICT (name) DO NOTHING", feed); err != nil {
+		return fmt.Errorf("feed %s: %w", feed, err)
+	}
+	return nil
+}
+
+// BeginFeedImport implements Store.
+func (s *SQLite) BeginFeedImport(ctx context.Context, feed string) (int64, error) {
+	if _, err := tablesOf(feed); err != nil {
+		return 0, err
+	}
+	if _, err := s.PruneFeed(ctx, feed); err != nil {
+		return 0, err
+	}
+	var gen int64
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if err := ensureFeedState(ctx, tx, feed); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "SELECT gen FROM feed_state WHERE name = ?", feed).Scan(&gen)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return gen + 1, nil
+}
+
+// CommitFeedImport implements Store.
+func (s *SQLite) CommitFeedImport(ctx context.Context, st FeedState, check func(prev FeedState) (*AuditEntry, error)) error {
+	if _, err := tablesOf(st.Name); err != nil {
+		return err
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		prev, err := feedState(ctx, tx, st.Name)
+		if err != nil {
+			return err
+		}
+		if st.Gen != prev.Gen+1 {
+			return fmt.Errorf("feed %s: import of generation %d, but the current one is %d (another import ran)", st.Name, st.Gen, prev.Gen)
+		}
+		if check != nil {
+			audit, err := check(prev)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrFeedRejected, err)
+			}
+			if audit != nil {
+				if err := insertAudit(ctx, tx, *audit); err != nil {
+					return err
+				}
+			}
+		}
+		releases, err := json.Marshal(nonNil(st.Releases))
+		if err != nil {
+			return fmt.Errorf("feed %s: releases: %w", st.Name, err)
+		}
+		if err := ensureFeedState(ctx, tx, st.Name); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE feed_state SET gen = ?, last_attempt = ?, last_success = ?, last_change = ?,
+			last_error = '', last_error_at = 0, etag = ?, source_modified = ?, sha256 = ?, encoding = ?, size = ?,
+			records = ?, dropped = ?, releases = ? WHERE name = ?`,
+			st.Gen, zeroOrUnix(st.LastAttempt), zeroOrUnix(st.LastSuccess), zeroOrUnix(st.LastChange),
+			st.ETag, zeroOrUnix(st.SourceModified), st.SHA256, st.Encoding, st.Size,
+			st.Records, st.Dropped, string(releases), st.Name)
+		if err != nil {
+			return fmt.Errorf("feed %s: switch generation: %w", st.Name, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// The previous generation is no longer read; removing it is cleanup
+	// and may fail without harm (the next import retries).
+	_, _ = s.PruneFeed(ctx, st.Name)
+	return nil
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// RecordFeedAttempt implements Store.
+func (s *SQLite) RecordFeedAttempt(ctx context.Context, feed string, at time.Time, fetchErr string) error {
+	if _, err := tablesOf(feed); err != nil {
+		return err
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := ensureFeedState(ctx, tx, feed); err != nil {
+			return err
+		}
+		var err error
+		if fetchErr == "" {
+			_, err = tx.ExecContext(ctx, `UPDATE feed_state SET last_attempt = ?, last_success = ?, last_error = '', last_error_at = 0
+				WHERE name = ?`, at.Unix(), at.Unix(), feed)
+		} else {
+			_, err = tx.ExecContext(ctx, `UPDATE feed_state SET last_attempt = ?, last_error = ?, last_error_at = ? WHERE name = ?`,
+				at.Unix(), fetchErr, at.Unix(), feed)
+		}
+		if err != nil {
+			return fmt.Errorf("feed %s: record attempt: %w", feed, err)
+		}
+		return nil
+	})
+}
+
+// pruneBatch bounds how many rows one cleanup transaction removes, so that
+// the single writer is not held for long.
+const pruneBatch = 20000
+
+// PruneFeed implements Store.
+func (s *SQLite) PruneFeed(ctx context.Context, feed string) (int64, error) {
+	tables, err := tablesOf(feed)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, t := range tables {
+		for {
+			var n int64
+			err := s.tx(ctx, func(tx *sql.Tx) error {
+				//nolint:gosec // G202: t comes from feedTables, never from input
+				res, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE rowid IN (SELECT rowid FROM `+t+`
+					WHERE gen <> COALESCE((SELECT gen FROM feed_state WHERE name = ?), 0) LIMIT ?)`, feed, pruneBatch)
+				if err != nil {
+					return fmt.Errorf("delete: %w", err)
+				}
+				if n, err = res.RowsAffected(); err != nil {
+					return fmt.Errorf("delete: %w", err)
+				}
+				return nil
+			})
+			if err != nil {
+				return total, fmt.Errorf("feed %s: prune %s: %w", feed, t, err)
+			}
+			total += n
+			if n < pruneBatch {
+				break
+			}
+		}
+	}
+	return total, nil
+}
+
+// kevBatch bounds the rows of one insert transaction.
+const kevBatch = 500
+
+// InsertKEV implements Store.
+func (s *SQLite) InsertKEV(ctx context.Context, gen int64, entries []KEVEntry) error {
+	for len(entries) > 0 {
+		n := min(len(entries), kevBatch)
+		batch := entries[:n]
+		entries = entries[n:]
+		err := s.tx(ctx, func(tx *sql.Tx) error {
+			stmt, err := tx.PrepareContext(ctx, `INSERT INTO feed_kev (gen, cve, date_added, due_date, ransomware, vendor, product, name)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+			if err != nil {
+				return fmt.Errorf("prepare: %w", err)
+			}
+			defer func() { _ = stmt.Close() }()
+			for _, e := range batch {
+				if _, err := stmt.ExecContext(ctx, gen, e.CVE, e.DateAdded, e.DueDate, e.Ransomware, e.Vendor, e.Product, e.Name); err != nil {
+					return fmt.Errorf("%s: %w", e.CVE, err)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("store KEV entries: %w", err)
+		}
+	}
+	return nil
+}
+
+// KEV implements Store.
+func (s *SQLite) KEV(ctx context.Context, cves []string) (map[string]KEVEntry, error) {
+	out := map[string]KEVEntry{}
+	for len(cves) > 0 {
+		n := min(len(cves), 500)
+		batch := cves[:n]
+		cves = cves[n:]
+		args := make([]any, 0, len(batch))
+		for _, c := range batch {
+			args = append(args, c)
+		}
+		//nolint:gosec // G202: only placeholders are concatenated
+		rows, err := s.r.QueryContext(ctx, `SELECT cve, date_added, due_date, ransomware, vendor, product, name FROM feed_kev
+			WHERE gen = (SELECT gen FROM feed_state WHERE name = 'kev') AND cve IN (?`+strings.Repeat(", ?", len(batch)-1)+`)`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("read KEV: %w", err)
+		}
+		for rows.Next() {
+			var e KEVEntry
+			if err := rows.Scan(&e.CVE, &e.DateAdded, &e.DueDate, &e.Ransomware, &e.Vendor, &e.Product, &e.Name); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("read KEV: %w", err)
+			}
+			out[e.CVE] = e
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read KEV: %w", err)
+		}
+	}
+	return out, nil
+}

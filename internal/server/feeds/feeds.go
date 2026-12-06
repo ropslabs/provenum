@@ -1,0 +1,538 @@
+package feeds
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// Imported counts what a feed's import wrote.
+type Imported struct {
+	Records  int64
+	Dropped  int64    // invalid records skipped
+	Releases []string // distribution releases in the data (advisory feeds)
+}
+
+// Source describes one feed. Every feed needs limits, a staleness limit, a
+// plausibility rule and a fuzz-tested parser (ADR 0011).
+type Source struct {
+	Name  string // stable identifier, also the feed_state key
+	Title string // for people
+	URL   string // https only
+
+	Interval   time.Duration // how often to check the source
+	StaleAfter time.Duration // the data counts as stale after this long without a successful check
+	Timeout    time.Duration // for one download
+
+	MaxDownload int64 // bytes as transferred
+	MaxSize     int64 // bytes after decompression
+	// Gzipped: the payload itself is gzip-compressed (a .gz file), not only
+	// the transfer.
+	Gzipped bool
+	// MaxShrink rejects an import with fewer than (1 - MaxShrink) × the
+	// records of the last good import; default 0.5.
+	MaxShrink float64
+
+	// Import parses r (decompressed and bounded by MaxSize) and writes the
+	// records to generation gen of the feed's tables.
+	Import func(ctx context.Context, r io.Reader, st store.Store, gen int64) (Imported, error)
+}
+
+// Override changes a source's defaults from the configuration (zero: keep).
+type Override struct {
+	Interval    time.Duration
+	MaxDownload int64
+	MaxSize     int64
+}
+
+// Options configure the service.
+type Options struct {
+	// Dir keeps the last good download of each feed (for the offline
+	// export); it is created if needed.
+	Dir     string
+	Offline bool   // fetch nothing
+	Contact string // appended to the User-Agent
+	// Version goes into the User-Agent.
+	Version   string
+	Overrides map[string]Override
+	// HTTPClient is the base client (tests); its CheckRedirect and Timeout
+	// are replaced.
+	HTTPClient *http.Client
+	Now        func() time.Time
+}
+
+// Errors of Start and Sync.
+var (
+	ErrUnknownFeed = errors.New("unknown feed")
+	ErrOffline     = errors.New("feeds.offline is set: this server fetches no feeds")
+)
+
+// Service fetches and imports feeds on a schedule and on request. Imports
+// run one at a time.
+type Service struct {
+	ctx     context.Context
+	st      store.Store
+	log     *slog.Logger
+	sources []Source
+	o       Options
+	ua      string
+	client  *http.Client
+
+	syncMu sync.Mutex // one sync at a time
+
+	mu      sync.Mutex
+	pending map[string]bool // queued or running
+	wg      sync.WaitGroup
+}
+
+// retryAfter is the wait after a failed attempt, at most the interval.
+const retryAfter = 15 * time.Minute
+
+// New returns the service; ctx bounds syncs started with Start.
+func New(ctx context.Context, st store.Store, log *slog.Logger, sources []Source, o Options) (*Service, error) {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Dir == "" {
+		return nil, errors.New("feeds: no directory for downloads")
+	}
+	known := map[string]bool{}
+	out := make([]Source, 0, len(sources))
+	for _, src := range sources {
+		if known[src.Name] {
+			return nil, fmt.Errorf("feed %s: defined twice", src.Name)
+		}
+		known[src.Name] = true
+		if ov, ok := o.Overrides[src.Name]; ok {
+			if ov.Interval > 0 {
+				src.Interval = ov.Interval
+			}
+			if ov.MaxDownload > 0 {
+				src.MaxDownload = ov.MaxDownload
+			}
+			if ov.MaxSize > 0 {
+				src.MaxSize = ov.MaxSize
+			}
+		}
+		if src.MaxShrink == 0 {
+			src.MaxShrink = 0.5
+		}
+		if err := src.validate(); err != nil {
+			return nil, err
+		}
+		out = append(out, src)
+	}
+	for name := range o.Overrides {
+		if !known[name] {
+			return nil, fmt.Errorf("feeds.sources: %w %q", ErrUnknownFeed, name)
+		}
+	}
+	base := o.HTTPClient
+	if base == nil {
+		base = &http.Client{Transport: defaultTransport()}
+	}
+	client := *base
+	client.CheckRedirect = checkRedirect
+	return &Service{ctx: ctx, st: st, log: log, sources: out, o: o, ua: UserAgent(o.Version, o.Contact),
+		client: &client, pending: map[string]bool{}}, nil
+}
+
+func (src Source) validate() error {
+	u, err := url.Parse(src.URL)
+	switch {
+	case src.Name == "" || src.Import == nil:
+		return fmt.Errorf("feed %q: name and import are required", src.Name)
+	case err != nil || u.Scheme != "https" || u.Host == "":
+		return fmt.Errorf("feed %s: URL %q must be https", src.Name, src.URL)
+	case src.Interval < 10*time.Minute:
+		return fmt.Errorf("feed %s: interval %s: at least 10m", src.Name, src.Interval)
+	case src.StaleAfter < src.Interval:
+		return fmt.Errorf("feed %s: stale_after %s is shorter than the interval", src.Name, src.StaleAfter)
+	case src.Timeout <= 0 || src.MaxDownload <= 0 || src.MaxSize <= 0:
+		return fmt.Errorf("feed %s: timeout and size limits are required", src.Name)
+	case src.MaxShrink <= 0 || src.MaxShrink >= 1:
+		return fmt.Errorf("feed %s: max shrink %v: want between 0 and 1", src.Name, src.MaxShrink)
+	}
+	return nil
+}
+
+// UserAgent is the User-Agent of every feed request (ADR 0011). It carries
+// no installation-specific data unless the operator sets a contact.
+func UserAgent(version, contact string) string {
+	if version == "" {
+		version = "dev"
+	}
+	if contact == "" {
+		return "provenum/" + version + " (+https://github.com/ropslabs/provenum)"
+	}
+	return "provenum/" + version + " (+https://github.com/ropslabs/provenum; contact: " + contact + ")"
+}
+
+// Sources returns the configured sources in their order.
+func (s *Service) Sources() []Source { return slices.Clone(s.sources) }
+
+func (s *Service) source(name string) (Source, bool) {
+	for _, src := range s.sources {
+		if src.Name == name {
+			return src, true
+		}
+	}
+	return Source{}, false
+}
+
+// Run checks every minute which feeds are due and syncs them, until ctx
+// ends. With Offline set it does nothing.
+func (s *Service) Run(ctx context.Context) {
+	if s.o.Offline {
+		s.log.Info("feeds.offline is set: no feeds are fetched")
+		return
+	}
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		s.syncDue(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (s *Service) syncDue(ctx context.Context) {
+	states, err := s.st.FeedStates(ctx)
+	if err != nil {
+		s.log.Error("read feed states", "err", err)
+		return
+	}
+	now := s.o.Now()
+	for _, src := range s.sources {
+		if ctx.Err() != nil {
+			return
+		}
+		if due(src, states[src.Name], now) {
+			_ = s.sync(ctx, src, false, "")
+		}
+	}
+}
+
+func due(src Source, st store.FeedState, now time.Time) bool {
+	if now.Sub(st.LastAttempt) < min(retryAfter, src.Interval) {
+		return false
+	}
+	return st.Gen == 0 || now.Sub(st.LastSuccess) >= src.Interval
+}
+
+// Start syncs the named feeds (all if none) in the background, also when
+// they are not due. With force, an import that fails only the plausibility
+// rules (fewer records, a missing release) is accepted and audited as
+// actor; malformed data and exceeded limits are never accepted.
+func (s *Service) Start(names []string, force bool, actor string) ([]string, error) {
+	srcs, err := s.selectSources(names)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var started []string
+	for _, src := range srcs {
+		if s.pending[src.Name] {
+			continue
+		}
+		s.pending[src.Name] = true
+		started = append(started, src.Name)
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			_ = s.sync(s.ctx, src, force, actor)
+		}()
+	}
+	return started, nil
+}
+
+// Sync syncs the named feeds (all if none) now and returns the first error.
+func (s *Service) Sync(ctx context.Context, names []string, force bool, actor string) error {
+	srcs, err := s.selectSources(names)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, src := range srcs {
+		if err := s.sync(ctx, src, force, actor); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", src.Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Service) selectSources(names []string) ([]Source, error) {
+	if s.o.Offline {
+		return nil, ErrOffline
+	}
+	if len(names) == 0 {
+		return slices.Clone(s.sources), nil
+	}
+	var out []Source
+	for _, n := range names {
+		src, ok := s.source(n)
+		if !ok {
+			return nil, fmt.Errorf("%w %q", ErrUnknownFeed, n)
+		}
+		out = append(out, src)
+	}
+	return out, nil
+}
+
+// Wait waits for syncs started with Start.
+func (s *Service) Wait() { s.wg.Wait() }
+
+// sync fetches and imports one feed and records the outcome.
+func (s *Service) sync(ctx context.Context, src Source, force bool, actor string) error {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	s.mu.Lock()
+	s.pending[src.Name] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, src.Name)
+		s.mu.Unlock()
+	}()
+
+	start := s.o.Now()
+	changed, err := s.fetchAndImport(ctx, src, start, force, actor)
+	if err != nil && ctx.Err() != nil {
+		// Shutdown: not a failure of the feed.
+		s.log.Info("feed sync stopped", "feed", src.Name)
+		return err
+	}
+	if err != nil {
+		msg := limitText(err.Error(), 500)
+		if rerr := s.st.RecordFeedAttempt(context.WithoutCancel(ctx), src.Name, start, msg); rerr != nil {
+			s.log.Error("record feed attempt", "feed", src.Name, "err", rerr)
+		}
+		s.log.Warn("feed not updated; the last good data stays", "feed", src.Name, "err", msg)
+		return err
+	}
+	if !changed {
+		if rerr := s.st.RecordFeedAttempt(ctx, src.Name, start, ""); rerr != nil {
+			s.log.Error("record feed attempt", "feed", src.Name, "err", rerr)
+			return rerr
+		}
+		s.log.Debug("feed unchanged", "feed", src.Name)
+	}
+	return nil
+}
+
+// fetchAndImport returns changed=false when the source's data is the one
+// already imported.
+func (s *Service) fetchAndImport(ctx context.Context, src Source, start time.Time, force bool, actor string) (bool, error) {
+	states, err := s.st.FeedStates(ctx)
+	if err != nil {
+		return false, err
+	}
+	prev := states[src.Name]
+	if err := os.MkdirAll(s.o.Dir, 0o700); err != nil {
+		return false, fmt.Errorf("feed directory: %w", err)
+	}
+	dl, err := s.download(ctx, src, prev)
+	if err != nil {
+		return false, err
+	}
+	if dl.notModified || (prev.Gen > 0 && dl.sha256 == prev.SHA256) {
+		if dl.path != "" {
+			_ = os.Remove(dl.path)
+		}
+		return false, nil
+	}
+	defer func() {
+		if dl.path != "" {
+			_ = os.Remove(dl.path) // gone after the rename on success
+		}
+	}()
+	got, gen, err := s.importFile(ctx, src, dl)
+	if err != nil {
+		s.prune(ctx, src.Name)
+		return false, err
+	}
+	now := s.o.Now()
+	st := store.FeedState{
+		Name: src.Name, Gen: gen, LastAttempt: start, LastSuccess: now, LastChange: now,
+		ETag: dl.etag, SourceModified: dl.modified, SHA256: dl.sha256, Encoding: dl.encoding, Size: dl.size,
+		Records: got.Records, Dropped: got.Dropped, Releases: sortedUnique(got.Releases),
+	}
+	err = s.st.CommitFeedImport(ctx, st, func(prev store.FeedState) (*store.AuditEntry, error) {
+		if err := mandatory(got); err != nil {
+			return nil, err
+		}
+		reason := plausible(src, prev, st)
+		if reason == nil {
+			return nil, nil
+		}
+		if !force {
+			return nil, fmt.Errorf("%w (to accept it anyway: provenum feeds sync --force %s)", reason, src.Name)
+		}
+		detail, _ := json.Marshal(map[string]string{"overridden": reason.Error()})
+		return &store.AuditEntry{At: now, Actor: actor, Action: "feed.force-import", Target: "feed:" + src.Name, Detail: string(detail)}, nil
+	})
+	if err != nil {
+		s.prune(ctx, src.Name)
+		return false, err
+	}
+	if err := os.Rename(dl.path, s.dataPath(src.Name)); err != nil {
+		s.log.Warn("keep feed download", "feed", src.Name, "err", err)
+	} else {
+		dl.path = ""
+	}
+	s.log.Info("feed updated", "feed", src.Name, "records", got.Records, "dropped", got.Dropped,
+		"source_modified", dl.modified, "bytes", dl.size)
+	return true, nil
+}
+
+// prune removes the rows of a rejected import now rather than at the next
+// import; failing to do so is harmless, as they are never read.
+func (s *Service) prune(ctx context.Context, feed string) {
+	if _, err := s.st.PruneFeed(context.WithoutCancel(ctx), feed); err != nil {
+		s.log.Warn("remove rejected feed import", "feed", feed, "err", err)
+	}
+}
+
+func (s *Service) dataPath(name string) string { return filepath.Join(s.o.Dir, name+".data") }
+
+// importFile parses the download into a new generation.
+func (s *Service) importFile(ctx context.Context, src Source, dl download) (Imported, int64, error) {
+	f, err := os.Open(dl.path)
+	if err != nil {
+		return Imported{}, 0, fmt.Errorf("open download: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	r, err := decode(f, dl.encoding, src.Gzipped, src.MaxSize)
+	if err != nil {
+		return Imported{}, 0, err
+	}
+	gen, err := s.st.BeginFeedImport(ctx, src.Name)
+	if err != nil {
+		return Imported{}, 0, err
+	}
+	got, err := src.Import(ctx, r, s.st, gen)
+	if err == nil {
+		// Read to the end: a gzip checksum error or an exceeded limit after
+		// the last record still rejects the import.
+		_, err = io.Copy(io.Discard, r)
+	}
+	if err != nil {
+		return Imported{}, 0, fmt.Errorf("import: %w", err)
+	}
+	return got, gen, nil
+}
+
+// mandatory are the rules --force cannot override.
+func mandatory(got Imported) error {
+	if got.Records == 0 {
+		return errors.New("the feed has no valid records")
+	}
+	if got.Dropped > got.Records {
+		return fmt.Errorf("more than half of the records are invalid (%d of %d): format change?", got.Dropped, got.Records+got.Dropped)
+	}
+	return nil
+}
+
+// plausible compares an import with the last good one (ADR 0011).
+func plausible(src Source, prev, next store.FeedState) error {
+	if prev.Gen == 0 {
+		return nil
+	}
+	if float64(next.Records) < float64(prev.Records)*(1-src.MaxShrink) {
+		return fmt.Errorf("only %d records, %d in the last good import: rejected as incomplete", next.Records, prev.Records)
+	}
+	var missing []string
+	for _, r := range prev.Releases {
+		if !slices.Contains(next.Releases, r) {
+			missing = append(missing, r)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("releases missing that the last good import had: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+func sortedUnique(s []string) []string {
+	out := slices.Clone(s)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// limitText shortens s to at most n bytes and replaces control characters,
+// for error texts that may quote feed data.
+func limitText(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
+	if len(s) > n {
+		s = strings.ToValidUTF8(s[:n], "") + "…"
+	}
+	return s
+}
+
+// State of a feed for people: ok, stale or no data.
+const (
+	StateOK     = "ok"
+	StateStale  = "stale"
+	StateNoData = "no data"
+)
+
+// Status is a feed's freshness (ADR 0011).
+type Status struct {
+	Source  Source
+	State   string
+	Syncing bool
+	store.FeedState
+}
+
+// Failing reports whether the last attempt failed.
+func (st Status) Failing() bool { return st.LastErrorAt.After(st.LastSuccess) }
+
+// Status returns every configured feed's status in configuration order.
+func (s *Service) Status(ctx context.Context) ([]Status, error) {
+	states, err := s.st.FeedStates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := s.o.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Status, 0, len(s.sources))
+	for _, src := range s.sources {
+		fs := states[src.Name]
+		fs.Name = src.Name
+		st := Status{Source: src, FeedState: fs, Syncing: s.pending[src.Name], State: StateOK}
+		switch {
+		case fs.Gen == 0:
+			st.State = StateNoData
+		case now.Sub(fs.LastSuccess) > src.StaleAfter:
+			st.State = StateStale
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// Offline reports whether the service fetches nothing.
+func (s *Service) Offline() bool { return s.o.Offline }

@@ -67,6 +67,12 @@ func (f fakeCollector) Temporary(ctx context.Context, tg sshprov.Target) (sshpro
 
 func startAPIWith(t *testing.T, keys tableKeys, coll scan.Collector) *store.SQLite {
 	t.Helper()
+	return startAPIFull(t, keys, coll, nil)
+}
+
+// startAPIFull is startAPIWith; extra can add to the API options.
+func startAPIFull(t *testing.T, keys tableKeys, coll scan.Collector, extra func(*store.SQLite, *api.Options)) *store.SQLite {
+	t.Helper()
 	ctx := context.Background()
 	st, err := store.OpenSQLite(ctx, filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
@@ -92,6 +98,9 @@ func startAPIWith(t *testing.T, keys tableKeys, coll scan.Collector) *store.SQLi
 		svc := scan.New(t.Context(), st, coll, log, scan.Options{Ingest: in})
 		t.Cleanup(svc.Wait)
 		opts.Scans = svc
+	}
+	if extra != nil {
+		extra(st, &opts)
 	}
 	srv := httptest.NewServer(api.New(st, log, opts).Handler())
 	t.Cleanup(srv.Close)

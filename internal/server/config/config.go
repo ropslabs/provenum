@@ -56,7 +56,27 @@ type Config struct {
 	// SSHTempDir is where SSH temporary mode creates its private run
 	// directory on a host; "" is the SSH user's home (/tmp is often noexec).
 	SSHTempDir string `yaml:"ssh_temp_dir"`
+	Feeds      Feeds  `yaml:"feeds"`
 	Log        Log    `yaml:"log"`
+}
+
+// Feeds configures the feed sync (ADR 0011, docs/feeds.md).
+type Feeds struct {
+	// Offline: fetch nothing (air-gapped servers).
+	Offline bool `yaml:"offline"`
+	// Contact is appended to the User-Agent of feed requests, so that a
+	// feed operator can reach whoever runs this server. Empty by default:
+	// Provenum sends no personal or installation-specific data.
+	Contact string `yaml:"contact"`
+	// Sources overrides the defaults of individual feeds, by name.
+	Sources map[string]FeedSource `yaml:"sources"`
+}
+
+// FeedSource overrides one feed's defaults; zero keeps the default.
+type FeedSource struct {
+	Interval       time.Duration `yaml:"interval"`
+	MaxDownloadMiB int64         `yaml:"max_download_mib"`
+	MaxSizeMiB     int64         `yaml:"max_size_mib"`
 }
 
 // Log configures logging to stderr.
@@ -116,6 +136,7 @@ func (c *Config) applyEnv(env func(string) string) error {
 		"PROVENUM_MASTER_KEY_FILE": &c.MasterKeyFile,
 		"PROVENUM_COLLECTORS_DIR":  &c.CollectorsDir,
 		"PROVENUM_SSH_TEMP_DIR":    &c.SSHTempDir,
+		"PROVENUM_FEEDS_CONTACT":   &c.Feeds.Contact,
 		"PROVENUM_TLS_CERT":        &c.TLSCert,
 		"PROVENUM_TLS_KEY":         &c.TLSKey,
 		"PROVENUM_LOG_LEVEL":       &c.Log.Level,
@@ -160,12 +181,17 @@ func (c *Config) applyEnv(env func(string) string) error {
 		}
 		c.ScanWorkers = n
 	}
-	if v := env("PROVENUM_INSECURE_HTTP"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			return fmt.Errorf("PROVENUM_INSECURE_HTTP: %w", err)
+	for name, dst := range map[string]*bool{
+		"PROVENUM_INSECURE_HTTP": &c.InsecureHTTP,
+		"PROVENUM_FEEDS_OFFLINE": &c.Feeds.Offline,
+	} {
+		if v := env(name); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			*dst = b
 		}
-		c.InsecureHTTP = b
 	}
 	return nil
 }
@@ -218,6 +244,9 @@ func (c Config) Validate() error {
 	if c.ScanWorkers < 1 || c.ScanWorkers > 1024 {
 		return fmt.Errorf("scan_workers %d: want 1 to 1024", c.ScanWorkers)
 	}
+	if err := c.Feeds.validate(); err != nil {
+		return err
+	}
 	if _, err := c.Log.SlogLevel(); err != nil {
 		return err
 	}
@@ -226,6 +255,30 @@ func (c Config) Validate() error {
 	}
 	return nil
 }
+
+func (f Feeds) validate() error {
+	if len(f.Contact) > 200 {
+		return errors.New("feeds.contact: at most 200 characters")
+	}
+	for _, r := range f.Contact {
+		// It goes into a header comment: printable ASCII without parentheses.
+		if r < 0x20 || r > 0x7e || r == '(' || r == ')' || r == '\\' {
+			return fmt.Errorf("feeds.contact %q: printable ASCII only, without parentheses or backslashes", f.Contact)
+		}
+	}
+	for name, s := range f.Sources {
+		if s.Interval < 0 || s.MaxDownloadMiB < 0 || s.MaxSizeMiB < 0 {
+			return fmt.Errorf("feeds.sources.%s: negative values", name)
+		}
+		if s.MaxDownloadMiB > 4096 || s.MaxSizeMiB > 4096 {
+			return fmt.Errorf("feeds.sources.%s: size limits above 4096 MiB", name)
+		}
+	}
+	return nil
+}
+
+// FeedsDir keeps the last good download of each feed.
+func (c Config) FeedsDir() string { return filepath.Join(c.DataDir, "feeds") }
 
 // CheckListener checks the address the server actually bound to, after name
 // resolution ("localhost" could resolve to anything in /etc/hosts): plain

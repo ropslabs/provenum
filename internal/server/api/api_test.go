@@ -28,6 +28,7 @@ type fixture struct {
 	admin string // secret of the bootstrap admin token
 	now   *atomic.Int64
 	keys  *fakeKeys
+	feeds *fakeFeeds
 }
 
 func setup(t *testing.T) *fixture {
@@ -37,7 +38,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	f := &fixture{st: st, now: &atomic.Int64{}, keys: &fakeKeys{offers: map[string][]gossh.PublicKey{}}}
+	f := &fixture{st: st, now: &atomic.Int64{}, keys: &fakeKeys{offers: map[string][]gossh.PublicKey{}}, feeds: &fakeFeeds{}}
 	f.now.Store(time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC).Unix())
 	now := func() time.Time { return time.Unix(f.now.Load(), 0).UTC() }
 
@@ -56,7 +57,7 @@ func setup(t *testing.T) *fixture {
 	}
 	f.admin = secret
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f.srv = httptest.NewServer(New(st, log, Options{Now: now, Keys: f.keys,
+	f.srv = httptest.NewServer(New(st, log, Options{Now: now, Keys: f.keys, Feeds: f.feeds,
 		Ingest: ingest.New(st, log, ingest.Options{Now: now})}).Handler())
 	t.Cleanup(f.srv.Close)
 	return f

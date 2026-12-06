@@ -241,4 +241,31 @@ type Store interface {
 	PruneJournal(ctx context.Context, before time.Time) (int64, error)
 
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
+
+	// Feeds (ADR 0011). An import writes a new generation of the feed's
+	// rows, which is never read until CommitFeedImport makes it current.
+	// Only one import per feed may run at a time.
+
+	// FeedStates returns the state of every feed that has one.
+	FeedStates(ctx context.Context) (map[string]FeedState, error)
+	// BeginFeedImport removes rows left by earlier rejected imports and
+	// returns the generation the new import writes.
+	BeginFeedImport(ctx context.Context, feed string) (int64, error)
+	// CommitFeedImport makes st.Gen the feed's current generation and
+	// stores st, in one transaction, if check accepts the import against
+	// the previous state; an audit entry check returns is written with it.
+	// A refusal is returned wrapped in ErrFeedRejected, and the previous
+	// generation stays current.
+	CommitFeedImport(ctx context.Context, st FeedState, check func(prev FeedState) (*AuditEntry, error)) error
+	// RecordFeedAttempt records a fetch that imported nothing: with
+	// fetchErr "" the data was unchanged at the source (the feed counts as
+	// current), otherwise the fetch or import failed.
+	RecordFeedAttempt(ctx context.Context, feed string, at time.Time, fetchErr string) error
+	// PruneFeed removes the rows of every generation but the current one.
+	PruneFeed(ctx context.Context, feed string) (int64, error)
+
+	// InsertKEV adds entries to generation gen of the KEV feed.
+	InsertKEV(ctx context.Context, gen int64, entries []KEVEntry) error
+	// KEV returns the current KEV entries of the given CVEs.
+	KEV(ctx context.Context, cves []string) (map[string]KEVEntry, error)
 }

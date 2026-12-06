@@ -37,6 +37,8 @@ jobs:
           ls -l bin/provenum bin/provenum-collect bin/collectors/
       - name: Test
         run: make test
+      - name: Fuzz the parsers of untrusted input briefly (ADR 0011)
+        run: make fuzz FUZZTIME=10s
       - name: Packages (amd64, arm64)
         run: |
           make debs
