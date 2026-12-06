@@ -119,21 +119,41 @@ Decisions taken before starting (2026-12-03) are recorded in the items below.
 
 ## M3 — Feeds, matching, actions (hosts and containers)
 
-- [ ] Feed framework: schedule, status table (last_success, last_error, counts), offline export/import
-- [ ] OSV bulk import for `Debian` and `Ubuntu` ecosystems (verify current format first; fixtures in `testdata/feeds/`)
-- [ ] Debian Security Tracker import for unfixed status; `debian-security-support` limitations
-- [ ] CISA KEV, FIRST EPSS import
-- [ ] endoflife.date import (distribution support dates + upstream products) + `eol_map.yaml`
-- [ ] Matcher: source-package based, Debian version comparison, finding states (`affected`, `fix_published`, `fix_available`, `remediated`); golden-file tests
+Decisions taken before starting (2026-12-06): [ADR 0009](adr/0009-advisory-sources.md) (sources,
+supported releases, data licences), [ADR 0010](adr/0010-finding-states-priority-kernel.md)
+(finding states, `unconfirmed`, priority basis, kernel), [ADR 0011](adr/0011-feed-data-is-untrusted.md)
+(feed data is untrusted). Debian first, completely, and checked against the snapshot host (M3a);
+Ubuntu after that (M3b).
+
+### M3a — Debian
+
+- [ ] Feed framework (ADR 0011): schedule, conditional fetch, size limits, staging + atomic swap (a bad fetch never replaces the last good data), plausibility checks, status per feed (`last_attempt`, `last_success`, `last_error`, counts, staleness), User-Agent with optional `feeds.contact`, offline export/import, `provenum feeds`
+- [ ] Debian Security Tracker JSON import (ADR 0009): per release status, fixed version, urgency, no-dsa reason; synthetic fixtures in `testdata/feeds/` (no licence stated for the tracker data); fuzz target
+- [ ] `debian-security-support` import (limited and ended support per release); synthetic fixtures
+- [ ] CISA KEV, FIRST EPSS import (real excerpts; EPSS credited to FIRST); fuzz targets
+- [ ] endoflife.date import (distribution support dates; LTS counts as supported, ELTS only with its sources configured; upstream products) + `eol_map.yaml`
+- [ ] Scheduled CI job: every parser against the live feeds, nothing stored
+- [ ] Matcher: source-package based, Debian version comparison, finding states (`affected`, `fix_published`, `fix_available`, `remediated`); `fix_available` only when the `aptsources` candidate is ≥ the fix, otherwise `fix_published` with its reason (ADR 0010); golden-file tests
+- [ ] `unconfirmed` flag with reason: no actions, counted on the summary (ADR 0010)
 - [ ] Source package → installed binary packages mapping for actions
 - [ ] Source version without epoch: reconstruct the epoch from the binary version when upstream version and revision match; otherwise mark the finding `unconfirmed`. Test case with the libbpf example from `testdata/dpkg/source-epoch/`
-- [ ] Container package matching (same matcher, container action kinds)
-- [ ] EOL logic: distribution support vs. distro-packaged vs. upstream software (ARCHITECTURE §5.3)
+- [ ] Kernel (ADR 0010): binary → source mapping (`linux-image-*`, `linux-signed-*` → `linux`) with its own tests; compare the running kernel; `host-reboot` when the fix is installed but not running; unfixed kernel CVEs as one counted watchlist line per host
+- [ ] Container package matching for Debian-based images (same matcher, container action kinds)
+- [ ] EOL logic: distribution support vs. distro-packaged vs. upstream software (ARCHITECTURE §5.3); releases without advisory data shown as a coverage gap, with `os-migration`
 - [ ] Incremental recompute on snapshot change and feed delta; stale data never auto-resolves findings
-- [ ] Action kinds: `package-upgrade`, `service-restart`, `host-reboot`, `os-migration`, `image-refresh` (digest via local data only for now), `image-rebuild` (origin rules); priority P0–P3 with `reasons[]`; KEV-without-fix surfaced on summary
-- [ ] CLI: `provenum actions [--summary] [show <id>] [--raw]`
+- [ ] Action kinds: `package-upgrade`, `service-restart`, `host-reboot`, `os-migration`, `image-refresh` (digest via local data only for now), `image-rebuild` (origin rules); priority P0–P3 with `reasons[]` that always name the basis (ADR 0010); KEV-without-fix surfaced on summary
+- [ ] CLI: `provenum actions [--summary] [show <id>] [--raw]`, `provenum feeds`
+- [ ] Debian checked against the snapshot host (acceptance below) before M3b starts
 
-**Acceptance:** a sample of 50 vulnerability findings on test hosts is manually verified against the Debian/Ubuntu trackers with 0 false positives caused by backports; no EOL action is created for distro-packaged software whose distro release is still supported; summary and queue respond < 200 ms at loadgen scale.
+### M3b — Ubuntu
+
+- [ ] Canonical OSV import (`Ubuntu:*`, `Ubuntu:Pro:*`), Ubuntu priority; real excerpts (CC BY-SA 4.0, attributed); fuzz target
+- [ ] Reason "fix only via Ubuntu Pro" for `fix_published`
+- [ ] Ubuntu kernel variants: `linux-signed-*`, `linux-image-*`, `linux-modules-*` → their variant (`linux`, `linux-hwe-*`, `linux-aws`, `linux-azure`, `linux-gcp`, …), with their own tests
+- [ ] Livepatch: collector field for enabled live patches (`/sys/kernel/livepatch`); kernel findings `unconfirmed` and no `host-reboot` while one is active
+- [ ] Container package matching for Ubuntu-based images
+
+**Acceptance:** a sample of 50 vulnerability findings on test hosts is manually verified against the Debian/Ubuntu trackers with 0 false positives caused by backports (the user re-checks at least 10 of them); no EOL action is created for distro-packaged software whose distro release is still supported; summary and queue respond < 200 ms at loadgen scale. **Recall:** on a Debian 12 test host whose apt sources point to snapshot.debian.org at a fixed date about six months back, a list of known vulnerable source packages, prepared beforehand from the tracker and independent of Provenum's matcher (at least 20, including the kernel and one backport case), is found completely. The same for Ubuntu with an older `ubuntu:24.04` image pinned by digest.
 
 ---
 

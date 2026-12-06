@@ -1,0 +1,57 @@
+# ADR 0011: Feed data is untrusted input
+
+- Status: accepted
+- Date: 2026-12-06
+
+## Context
+
+Feeds come from third parties over the network. Several things can go wrong:
+- A compromised or broken mirror, or a truncated download.
+- A format change, or a feed that is empty for a day.
+
+If such data replaced the stored data, findings would silently disappear, the worst kind of false
+"fixed" (principle 8). The Debian tracker's JSON alone is 98 MB (ADR 0009).
+
+## Decision
+
+- **Transport:**
+  - HTTPS only. Redirects only to HTTPS, at most 5.
+  - Per-feed timeouts.
+  - Conditional requests (`If-None-Match`, `If-Modified-Since`): an unchanged feed is not
+    downloaded or parsed again.
+- **Size limits per feed.** Separate limits for the download and for the decompressed data. The
+  defaults are about 4× today's size, and each is configurable. Above a limit, the fetch fails;
+  nothing is parsed.
+- **Parsing:**
+  - Streaming parsers with explicit limits on nesting, string length and record count.
+  - Every version is parsed with the matching version scheme. An invalid record is dropped and
+    counted, and does not stop the import.
+  - Strings from feeds are stored as data and escaped on output. They are never interpreted.
+- **Fuzz tests per parser** (`go test -fuzz` targets, seeded with the fixtures). CI runs each one
+  briefly. A parser must never panic, and never exceed its limits.
+- **The last good data stays.** An import is written to a staging table and checked. Only then
+  does it replace the current data, in one transaction. It is rejected, and the previous data kept,
+  when:
+  - it fails to parse;
+  - it exceeds a limit;
+  - it drops more than a configured share of records (default: more than half fewer records than
+    the last good import);
+  - it lacks a release that the last good import had.
+
+  A rejected import is recorded in `last_error`, and the server logs a warning.
+- **Freshness per feed:** `last_attempt`, `last_success`, `last_error`, the source's
+  `Last-Modified`, and record counts. It is visible in `provenum feeds` and later in the UI. Each
+  feed has a staleness limit, for example 2 days for the advisory feeds. A stale feed is shown on
+  the summary. Stale advisory data never resolves findings.
+- **User-Agent:** `provenum/<version> (+https://github.com/ropslabs/provenum)`. Operators can add a
+  contact with `feeds.contact` in `server.yaml`, appended as `; contact: <value>`. By default,
+  Provenum sends no personal or installation-specific data.
+- **Offline:** with `feeds.offline: true` nothing is fetched. `provenum feeds export` writes a
+  bundle with a manifest and SHA-256 sums. `provenum feeds import` checks it in exactly the same
+  way as a download.
+
+## Consequences
+
+- A bad day at a feed costs freshness, which is visible, never findings.
+- Every new feed needs limits, a fuzz target, a staleness limit and a plausibility rule before it
+  is merged.
