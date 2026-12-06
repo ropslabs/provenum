@@ -274,12 +274,14 @@ the collector failed are not.
 All feeds sync on a schedule into local tables; matching never calls the network. Each feed
 records `last_success`, `last_error`, item count — visible in the UI (data freshness is a
 trust signal). An **offline bundle** (`provenum feeds export/import`) supports air-gapped setups.
+Feed data is untrusted input: size limits, fuzz-tested parsers, and a bad or incomplete fetch never
+replaces the last good data ([ADR 0011](adr/0011-feed-data-is-untrusted.md)). Sources, supported
+releases and data licences: [ADR 0009](adr/0009-advisory-sources.md).
 
 | Feed | Use | Notes (verify format before implementing) |
 |---|---|---|
-| OSV.dev bulk exports, ecosystems `Debian` and `Ubuntu` | Primary distro advisories with affected source package + fixed versions per release | Per-ecosystem `all.zip` in the public OSV bucket. Distro-specific records are backport-aware. |
-| Debian Security Tracker JSON | Cross-check, `no-dsa` / `ignored` / `postponed` status for unfixed issues | Used to classify "no fix available" findings correctly |
-| Ubuntu security data (OVAL or Ubuntu's OSV-format notices) | Cross-check, priority, unfixed status | |
+| Debian Security Tracker JSON | The only Debian advisory source: per release status, fixed version, urgency, `no-dsa` / `ignored` / `postponed` reason | ADR 0009. OSV.dev is not used for Debian: its Debian data comes from the tracker without the no-dsa reasons |
+| Canonical OSV data (`UBUNTU-CVE-*`, `USN-*`, `LSN-*`) | Ubuntu advisories incl. Ubuntu Pro ecosystems, Ubuntu priority | ADR 0009. From Canonical (`security-metadata.canonical.com/osv`), not the osv.dev copy |
 | CISA KEV (JSON) | Actively exploited flag | Daily |
 | FIRST EPSS (daily scores) | Exploit probability | Daily |
 | endoflife.date API (v1) | Distribution support dates for OS releases; upstream EOL for upstream-installed software and official images (nginx, postgres, php, node, …) | Map image names to products via `internal/server/feeds/eol_map.yaml`. Never use upstream EOL to create actions for distro-packaged software (§5.3) |
@@ -291,8 +293,10 @@ trust signal). An **offline bundle** (`provenum feeds export/import`) supports a
 - OS packages: match on `(ecosystem = Debian:<release> | Ubuntu:<release>, source package name)`.
   Compare the installed **source version** to the fixed version using Debian version semantics
   (`go-deb-version`). Fixed → no finding. Not fixed, fix exists → `vulnerability` finding with
-  `fixed_version`, state `fix_published` or `fix_available` (compare against `aptsources`
-  candidates). No fix in the distro → state `affected`, which goes to the **watchlist**, not the
+  `fixed_version`, state `fix_available` only when the `aptsources` candidate is ≥ the fix,
+  otherwise `fix_published` with its reason ([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
+  When Provenum cannot decide reliably, the finding is flagged `unconfirmed` with a reason and
+  creates no action. The kernel is compared by its **running** version (ADR 0010). No fix in the distro → state `affected`, which goes to the **watchlist**, not the
   action queue — **except** when it is in KEV: then it is also shown prominently on the summary
   (level 0) with mitigation hints, because "no fix" does not mean "no urgency".
 - Containers: same matcher (from v0.1), using the container's own os-release and packages, but
@@ -321,8 +325,10 @@ Grouping keys (one per action kind, see §3):
 
 Priority (simple, explainable, deterministic; tune later via ADR):
 - **P0**: a KEV vulnerability on an in-use component (fix available or not).
-- **P1**: EPSS ≥ 0.1 or severity critical/high on an in-use component; distribution support
-  already ended (`os-migration`) — serious, but not the same urgency as active exploitation.
+- **P1**: EPSS ≥ 0.1, Ubuntu priority critical/high or Debian urgency high on an in-use
+  component; distribution support already ended (`os-migration`) — serious, but not the same
+  urgency as active exploitation. No NVD/CVSS feed for now; Debian `unimportant` and Ubuntu
+  `negligible` cap at P3 unless in KEV ([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
 - **P2**: other fixable vulnerabilities; security-relevant restarts; support ending within 90 days;
   `image-version-bump` for upstream EOL.
 - **P3**: everything else (minor/patch outdated, not in use).
