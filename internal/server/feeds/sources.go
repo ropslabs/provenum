@@ -33,6 +33,7 @@ func Defaults() []Source {
 			Interval:    6 * time.Hour, StaleAfter: 48 * time.Hour, Timeout: 10 * time.Minute,
 			MaxDownload: 64 * mib, MaxSize: 400 * mib,
 			HasReleases: true,
+			NotInBundle: "the licence of the Debian tracker data is not clarified yet (ADR 0009); Debian hosts get no advisory matching",
 			Import:      importDebian,
 		},
 	}

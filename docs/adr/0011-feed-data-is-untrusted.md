@@ -36,7 +36,10 @@ If such data replaced the stored data, findings would silently disappear, the wo
   - it exceeds a limit;
   - it drops more than a configured share of records (default: more than half fewer records than
     the last good import);
-  - it lacks a release that the last good import had.
+  - it lacks a release that the last good import had. Exception, with the endoflife.date import
+    (decided 2026-12-07): a release whose support end, per fresh EOL data, has been reached is
+    expected to leave. That import is accepted without `--force`, and the release's hosts go to
+    `os-migration`. Without fresh EOL data, the release counts as unexpectedly missing.
 
   A rejected import is recorded in `last_error`, and the server logs a warning.
 - **Freshness per feed:** `last_attempt`, `last_success`, `last_error`, the source's

@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -79,5 +81,81 @@ func TestFeedsListAndSync(t *testing.T) {
 	var resp api.FeedsResponse
 	if err != nil || json.Unmarshal([]byte(out), &resp) != nil || len(resp.Feeds) != 1 || resp.Feeds[0].Records != 4 || resp.Feeds[0].LastError == "" {
 		t.Fatalf("json: %v\n%s", err, out)
+	}
+}
+
+func TestFeedsExportImport(t *testing.T) {
+	body, err := os.ReadFile("../../testdata/feeds/kev/catalog-excerpt.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Last-Modified", "Fri, 04 Dec 2026 18:49:17 GMT")
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(src.Close)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	service := func(st *store.SQLite, offline bool) *feeds.Service {
+		sources := feeds.Defaults()
+		for i := range sources {
+			sources[i].URL = src.URL + "/" + sources[i].Name
+		}
+		svc, err := feeds.New(t.Context(), st, log, sources, feeds.Options{Dir: t.TempDir(), HTTPClient: src.Client(), Offline: offline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(svc.Wait)
+		return svc
+	}
+
+	// The online server.
+	startAPIFull(t, nil, nil, func(st *store.SQLite, o *api.Options) { o.Feeds = service(st, false) })
+	if out, err := cli(t, "", "feeds", "sync", "kev"); err != nil {
+		t.Fatalf("sync: %v\n%s", err, out)
+	}
+	file := filepath.Join(t.TempDir(), "bundle.tar")
+	out, err := cli(t, "", "feeds", "export", "-o", file)
+	if err != nil || !strings.Contains(out, "Wrote "+file) || !strings.Contains(out, "kev             4 records  data from 2026-12-04 18:49 UTC") ||
+		!strings.Contains(out, "debian-tracker  left out: the licence of the Debian tracker data is not clarified yet") {
+		t.Fatalf("export: %v\n%s", err, out)
+	}
+	if _, err := cli(t, "", "feeds", "export", "-o", file); err == nil || !strings.Contains(err.Error(), "exists") {
+		t.Fatalf("export over an existing file: %v", err)
+	}
+	if left, _ := filepath.Glob(file + ".partial"); len(left) != 0 {
+		t.Fatalf("partial file left: %v", left)
+	}
+
+	// The offline server.
+	startAPIFull(t, nil, nil, func(st *store.SQLite, o *api.Options) { o.Feeds = service(st, true) })
+	out, err = cli(t, "", "feeds", "import", file)
+	if err != nil || !strings.Contains(out, "updated    kev: 4 records") || !strings.Contains(out, "left out   debian-tracker: ") {
+		t.Fatalf("import: %v\n%s", err, out)
+	}
+	if out, err = cli(t, "", "feeds", "import", file); err != nil || !strings.Contains(out, "unchanged  kev") {
+		t.Fatalf("second import: %v\n%s", err, out)
+	}
+	out, err = cli(t, "", "feeds")
+	if err != nil || !strings.Contains(out, "Offline mode") || !strings.Contains(out, "kev             ok") ||
+		!strings.Contains(out, "debian-tracker: not in offline bundles: the licence") {
+		t.Fatalf("feeds on the offline server: %v\n%s", err, out)
+	}
+
+	// A damaged bundle is refused as a whole.
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := bytes.Index(data, []byte("CVE-2021-3156"))
+	if i < 0 {
+		t.Fatal("KEV data not found in the bundle")
+	}
+	data[i+5] ^= 1
+	damaged := filepath.Join(t.TempDir(), "damaged.tar")
+	if err := os.WriteFile(damaged, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli(t, "", "feeds", "import", damaged); err == nil || !strings.Contains(err.Error(), "invalid bundle") {
+		t.Fatalf("damaged bundle: %v", err)
 	}
 }

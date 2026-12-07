@@ -92,6 +92,7 @@ fuzz: ## Fuzz the parsers of untrusted input, FUZZTIME each (default 30s); seeds
 	go test ./internal/collect -run '^$$' -fuzz '^FuzzParseOSRelease$$' -fuzztime $(FUZZTIME)
 	go test ./internal/server/feeds/kev -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
 	go test ./internal/server/feeds/debian -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
+	go test ./internal/server/feeds/bundle -run '^$$' -fuzz '^FuzzRead$$' -fuzztime $(FUZZTIME)
 
 .PHONY: lint
 lint: $(GOLANGCI_LINT) ## Run golangci-lint

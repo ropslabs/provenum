@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -11,6 +12,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ropslabs/provenum/internal/server/api"
+	"github.com/ropslabs/provenum/internal/server/feeds"
+	"github.com/ropslabs/provenum/internal/server/feeds/bundle"
 )
 
 func newFeedsCmd() *cobra.Command {
@@ -38,7 +41,7 @@ func newFeedsCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
-	cmd.AddCommand(newFeedsSyncCmd())
+	cmd.AddCommand(newFeedsSyncCmd(), newFeedsExportCmd(), newFeedsImportCmd())
 	return cmd
 }
 
@@ -84,6 +87,11 @@ func printFeeds(out io.Writer, resp api.FeedsResponse, now time.Time) error {
 			keep = "no data yet"
 		}
 		fmt.Fprintf(out, "%s: last attempt failed%s (%s): %s\n", f.Name, when, keep, printable(f.LastError))
+	}
+	for _, f := range resp.Feeds {
+		if f.Note != "" {
+			fmt.Fprintf(out, "%s: %s\n", f.Name, printable(f.Note))
+		}
 	}
 	return printAttribution(out, resp.Feeds)
 }
@@ -216,4 +224,144 @@ func printable(s string) string {
 		}
 		return r
 	}, s)
+}
+
+func newFeedsExportCmd() *cobra.Command {
+	var output string
+	cmd := &cobra.Command{
+		Use:   "export",
+		Short: "Write an offline bundle of the server's feed data",
+		Long: "Downloads the last good data of every feed from the server as one bundle file, for\n" +
+			"a server without internet access (feeds.offline: true), which imports it with\n" +
+			"`provenum feeds import`. The bundle holds each feed exactly as it was downloaded,\n" +
+			"with a manifest of SHA-256 sums; the file is verified before it is kept. Feeds\n" +
+			"without data, and the Debian Security Tracker until the licence of its data is\n" +
+			"clarified, are left out and listed. See docs/feeds.md.",
+		Example: "  provenum feeds export -o feeds.tar",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := loadClient(cmd)
+			if err != nil {
+				return err
+			}
+			if output == "" {
+				output = "provenum-feeds-" + time.Now().UTC().Format("20060102-150405") + ".tar"
+			}
+			if _, err := os.Lstat(output); err == nil {
+				return fmt.Errorf("%s exists; choose another file with -o", output)
+			}
+			partial := output + ".partial"
+			f, err := os.OpenFile(partial, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				return fmt.Errorf("create %s: %w", partial, err)
+			}
+			keep := false
+			defer func() {
+				_ = f.Close()
+				if !keep {
+					_ = os.Remove(partial)
+				}
+			}()
+			if err := c.ExportFeeds(cmd.Context(), f); err != nil {
+				return err
+			}
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return fmt.Errorf("verify %s: %w", partial, err)
+			}
+			m, err := feeds.VerifyBundle(f)
+			if err != nil {
+				return fmt.Errorf("the downloaded bundle is incomplete or damaged: %w", err)
+			}
+			size, _ := f.Seek(0, io.SeekEnd)
+			if err := f.Close(); err != nil {
+				return fmt.Errorf("write %s: %w", partial, err)
+			}
+			if err := os.Rename(partial, output); err != nil {
+				return fmt.Errorf("rename %s: %w", partial, err)
+			}
+			keep = true
+			return printManifest(cmd.OutOrStdout(), output, size, m)
+		},
+	}
+	cmd.Flags().StringVarP(&output, "output", "o", "", "bundle file to create (default provenum-feeds-<UTC time>.tar)")
+	return cmd
+}
+
+func printManifest(out io.Writer, path string, size int64, m bundle.Manifest) error {
+	fmt.Fprintf(out, "Wrote %s (%d bytes, created %s).\n", path, size, m.Created.UTC().Format("2006-01-02 15:04 UTC"))
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	for _, f := range m.Feeds {
+		from := "-"
+		if !f.SourceModified.IsZero() {
+			from = f.SourceModified.UTC().Format("2006-01-02 15:04 UTC")
+		}
+		fmt.Fprintf(tw, "  %s\t%d records\tdata from %s\tchecked %s\n", f.Name, f.Records, from, f.Checked.UTC().Format("2006-01-02 15:04 UTC"))
+	}
+	for _, o := range m.Omitted {
+		fmt.Fprintf(tw, "  %s\tleft out: %s\n", o.Name, printable(o.Reason))
+	}
+	if err := tw.Flush(); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	return nil
+}
+
+func newFeedsImportCmd() *cobra.Command {
+	var force bool
+	cmd := &cobra.Command{
+		Use:   "import FILE",
+		Short: "Import an offline bundle written by provenum feeds export",
+		Long: "Uploads a bundle to the server, which verifies it completely (manifest, sizes,\n" +
+			"SHA-256 sums) before it imports anything, and then imports each feed with the same\n" +
+			"checks as a download. Data older than the server's current data is rejected. A\n" +
+			"feed that is rejected keeps its last good data.\n\n" +
+			"--force accepts a feed that fails only a plausibility rule (far fewer records, a\n" +
+			"release missing, older data); it is recorded in the audit log. A damaged bundle is\n" +
+			"never accepted. Freshness starts when the exporting server last checked the data,\n" +
+			"so an old bundle shows as stale.",
+		Example: "  provenum feeds import provenum-feeds-20261207-120000.tar",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := loadClient(cmd)
+			if err != nil {
+				return err
+			}
+			f, err := os.Open(args[0])
+			if err != nil {
+				return fmt.Errorf("open bundle: %w", err)
+			}
+			defer func() { _ = f.Close() }()
+			res, err := c.ImportFeeds(cmd.Context(), f, force)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			version := ""
+			if res.Provenum != "" {
+				version = ", provenum " + printable(res.Provenum)
+			}
+			fmt.Fprintf(out, "Bundle created %s%s.\n", res.Created.UTC().Format("2006-01-02 15:04 UTC"), version)
+			failed := 0
+			for _, r := range res.Feeds {
+				switch r.Outcome {
+				case feeds.OutcomeUpdated:
+					fmt.Fprintf(out, "updated    %s: %d records\n", r.Name, r.Records)
+				case feeds.OutcomeUnchanged:
+					fmt.Fprintf(out, "unchanged  %s\n", r.Name)
+				default:
+					failed++
+					fmt.Fprintf(out, "failed     %s: %s\n", r.Name, printable(r.Error))
+				}
+			}
+			for _, o := range res.Omitted {
+				fmt.Fprintf(out, "left out   %s: %s\n", o.Name, printable(o.Reason))
+			}
+			if failed > 0 {
+				return fmt.Errorf("%d of %d feeds not imported; their last good data stays", failed, len(res.Feeds))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&force, "force", false, "accept a feed that fails only a plausibility rule (audited)")
+	return cmd
 }
