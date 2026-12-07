@@ -1,6 +1,8 @@
 package feeds
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"os"
@@ -455,5 +457,47 @@ func TestReselectAtStart(t *testing.T) {
 	restart("bookworm")
 	if tr := f.tracker(t); tr.Gen != gen {
 		t.Fatalf("applied a changed kept download: %+v", tr)
+	}
+}
+
+const epssFixture = "../../../testdata/feeds/epss/scores-excerpt.csv"
+
+// The EPSS file is a gzip-compressed CSV (not only gzip in transfer).
+func TestEPSSSync(t *testing.T) {
+	f := newFixture(t, func(s *Source, _ *Options) {
+		url := s.URL
+		*s = Defaults()[3]
+		s.URL = url
+	})
+	ctx := context.Background()
+	data, err := os.ReadFile(epssFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	_, _ = zw.Write(data)
+	_ = zw.Close()
+	f.srv.set(gz.Bytes())
+	if err := f.svc.Sync(ctx, nil, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	states, _ := f.st.FeedStates(ctx)
+	if st := states["epss"]; st.Gen != 1 || st.Records != 8 || st.DataVersion != "v2026.06.15" || st.DataDate != "2026-12-07" {
+		t.Fatalf("state %+v", st)
+	}
+	got, err := f.st.EPSS(ctx, []string{"CVE-2021-4034", "CVE-2099-0001"})
+	if err != nil || len(got) != 1 || got["CVE-2021-4034"].EPSS != 0.94921 {
+		t.Fatalf("scores %+v %v", got, err)
+	}
+
+	// Truncated gzip data is rejected; the last good scores stay.
+	f.srv.set(gz.Bytes()[:gz.Len()-10])
+	f.now = f.now.Add(7 * time.Hour)
+	if err := f.svc.Sync(ctx, nil, false, "test"); err == nil {
+		t.Fatal("truncated file accepted")
+	}
+	if got, _ := f.st.EPSS(ctx, []string{"CVE-2021-4034"}); len(got) != 1 {
+		t.Fatal("scores gone")
 	}
 }

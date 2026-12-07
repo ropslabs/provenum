@@ -8,6 +8,7 @@ import (
 
 	"github.com/ropslabs/provenum/internal/server/feeds/debian"
 	"github.com/ropslabs/provenum/internal/server/feeds/eol"
+	"github.com/ropslabs/provenum/internal/server/feeds/epss"
 	"github.com/ropslabs/provenum/internal/server/feeds/kev"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -47,6 +48,16 @@ func Defaults() []Source {
 			Interval:    24 * time.Hour, StaleAfter: 72 * time.Hour, Timeout: 2 * time.Minute,
 			MaxDownload: 16 * mib, MaxSize: 16 * mib,
 			Import: importEOL,
+		},
+		{
+			// 2.9 MB gzip-compressed, 12.8 MB of CSV, 420,485 rows on
+			// 2026-12-07. Published daily; the URL redirects to the
+			// dated file.
+			Name: "epss", Title: "FIRST EPSS", URL: epss.URL,
+			Attribution: "FIRST Exploit Prediction Scoring System (EPSS), www.first.org/epss (free; attribution requested)",
+			Interval:    6 * time.Hour, StaleAfter: 72 * time.Hour, Timeout: 5 * time.Minute,
+			MaxDownload: 16 * mib, MaxSize: 64 * mib, Gzipped: true,
+			Import: importEPSS,
 		},
 	}
 }
@@ -165,4 +176,20 @@ func importEOL(ctx context.Context, in ImportInput) (Imported, error) {
 		}
 	}
 	return Imported{Records: res.Records, Dropped: res.Dropped}, nil
+}
+
+func importEPSS(ctx context.Context, in ImportInput) (Imported, error) {
+	r, err := in.Open()
+	if err != nil {
+		return Imported{}, err
+	}
+	b := newBatcher(ctx, 5000, func(rows []store.EPSSScore) error { return in.Store.InsertEPSS(ctx, in.Gen, rows) })
+	res, err := epss.Parse(r, b.add)
+	if err == nil {
+		err = b.flush()
+	}
+	if err != nil {
+		return Imported{}, err
+	}
+	return Imported{Records: res.Records, Dropped: res.Dropped, DataVersion: res.ModelVersion, DataDate: res.ScoreDate}, nil
 }

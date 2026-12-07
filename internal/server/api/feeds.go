@@ -52,7 +52,11 @@ type FeedInfo struct {
 	// (ADR 0011).
 	FrozenReleases map[string]time.Time `json:"frozen_releases,omitempty"`
 	Size           int64                `json:"size"`
-	SHA256         string               `json:"sha256,omitempty"`
+	// DataVersion and DataDate are what the source says its data is (EPSS:
+	// model version and score date).
+	DataVersion string `json:"data_version,omitempty"`
+	DataDate    string `json:"data_date,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
 }
 
 // FeedsResponse lists the feeds.
@@ -75,6 +79,7 @@ func feedInfo(st feeds.Status) FeedInfo {
 		LastAttempt: optTime(st.LastAttempt), LastSuccess: optTime(st.LastSuccess), LastChange: optTime(st.LastChange),
 		SourceModified: optTime(st.SourceModified),
 		Records:        st.Records, Dropped: st.Dropped, Releases: st.Releases, Size: st.Size, SHA256: st.SHA256,
+		DataVersion: st.DataVersion, DataDate: st.DataDate,
 	}
 	if st.Failing() {
 		fi.LastError, fi.LastErrorAt = st.LastError, optTime(st.LastErrorAt)
