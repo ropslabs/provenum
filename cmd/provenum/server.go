@@ -67,11 +67,13 @@ func newServerCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("server SSH key: %w", err)
 			}
-			coll := sshprov.Collector{Signer: signer, TempDir: cfg.SSHTempDir}
-			if coll.Binaries, err = sshprov.LoadBinaries(cfg.CollectorsDir); err != nil {
-				log.Warn("SSH temporary mode is unavailable; hosts in that mode will fail", "err", err)
+			// Verified again before every temporary-mode scan: replacing
+			// the collectors needs no restart.
+			coll := sshprov.Collector{Signer: signer, TempDir: cfg.SSHTempDir, Binaries: sshprov.NewBinaries(cfg.CollectorsDir)}
+			if arches, err := coll.Binaries.Arches(); err != nil {
+				log.Warn("SSH temporary mode is unavailable until the collectors are in place; hosts in that mode fail meanwhile", "err", err)
 			} else {
-				log.Info("collectors for SSH temporary mode", "dir", cfg.CollectorsDir, "arches", coll.Binaries.Arches())
+				log.Info("collectors for SSH temporary mode", "dir", cfg.CollectorsDir, "arches", arches)
 			}
 			ingester := ingest.New(st, log, ingest.Options{JournalRetention: cfg.JournalRetention,
 				ClockSkewTolerance: cfg.ClockSkewTolerance})

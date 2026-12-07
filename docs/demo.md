@@ -15,8 +15,8 @@ make demo-clean    # remove everything: containers, images, host key volumes, ./
 ```
 
 `make demo` can be run again at any time: it starts what is not running, recreates the
-containers, and keeps the server's data and the hosts. When the collectors were rebuilt, it
-restarts the server, which verifies them only when it starts.
+containers, and keeps the server's data and the hosts. Rebuilt collectors are picked up by the
+running server on the next scan.
 
 ## What runs
 

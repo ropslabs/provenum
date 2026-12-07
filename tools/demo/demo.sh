@@ -69,16 +69,9 @@ up() {
 	keyline=$(grep -o 'restrict,command=.*' "$DEMO/init.txt" | head -n 1)
 	[ -n "$keyline" ] || die "no authorized_keys line in demo-data/init.txt"
 
-	# The server verifies the collectors (SHA256SUMS) when it starts; make
-	# demo may have rebuilt them since.
-	if server_running && ! cmp -s "$ROOT/bin/collectors/SHA256SUMS" "$DEMO/collectors.sha256"; then
-		say "collectors rebuilt: restarting the server"
-		stop_server
-	fi
 	if server_running; then
 		say "server already running on $SERVER"
 	else
-		cp "$ROOT/bin/collectors/SHA256SUMS" "$DEMO/collectors.sha256"
 		say "starting the server on $SERVER (log: demo-data/server.log)"
 		# env replaces itself with the server, so $! is the server's PID.
 		nohup env PROVENUM_DATA_DIR="$DEMO/data" PROVENUM_MASTER_KEY_FILE="$DEMO/master.key" \
