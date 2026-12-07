@@ -1,0 +1,28 @@
+# How Provenum's names map to endoflife.date products (docs/feeds.md, ARCHITECTURE §5.2).
+# Embedded into the server; a change needs a new release.
+
+# Products Provenum uses. support_end names the endoflife.date date that ends a
+# release's security support for Provenum:
+#   eoas: end of active support, eol: end of life, eoes: end of extended support.
+# Debian: eol is the end of LTS; LTS counts as supported, ELTS only on hosts with
+# Freexian's ELTS sources configured (ADR 0009). Ubuntu: eol is the end of standard
+# security maintenance; ESM (Ubuntu Pro) is decided with Ubuntu support (M3b).
+products:
+  debian:
+    support_end: eol
+  ubuntu:
+    support_end: eol
+
+# Operating systems by os-release ID. cycle names the os-release field that equals
+# the endoflife.date release cycle (Debian VERSION_ID 12 → cycle 12).
+os:
+  debian: {product: debian, cycle: version_id}
+  ubuntu: {product: ubuntu, cycle: version_id}
+
+# Advisory feeds whose data is per release. release names the endoflife.date field
+# that equals the feed's release name: codename matches the first word of the
+# codename, case ignored (Bookworm → bookworm).
+feeds:
+  debian-tracker: {product: debian, release: codename}
+
+# Container images → upstream products come with the image matching (ROADMAP).

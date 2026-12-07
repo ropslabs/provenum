@@ -117,6 +117,7 @@ type Service struct {
 	log     *slog.Logger
 	sources []Source
 	o       Options
+	eolMap  EOLMap
 	ua      string
 	client  *http.Client
 
@@ -175,13 +176,17 @@ func New(ctx context.Context, st store.Store, log *slog.Logger, sources []Source
 			return nil, fmt.Errorf("feeds.sources: %w %q", ErrUnknownFeed, name)
 		}
 	}
+	eolMap, err := LoadEOLMap()
+	if err != nil {
+		return nil, err
+	}
 	base := o.HTTPClient
 	if base == nil {
 		base = &http.Client{Transport: defaultTransport()}
 	}
 	client := *base
 	client.CheckRedirect = checkRedirect
-	return &Service{ctx: ctx, st: st, log: log, sources: out, o: o, ua: UserAgent(o.Version, o.Contact),
+	return &Service{ctx: ctx, st: st, log: log, sources: out, o: o, eolMap: eolMap, ua: UserAgent(o.Version, o.Contact),
 		client: &client, pending: map[string]bool{}}, nil
 }
 
@@ -436,26 +441,48 @@ func (s *Service) apply(ctx context.Context, src Source, dl download, ao applyOp
 		ETag: dl.etag, SourceModified: dl.modified, SHA256: dl.sha256, Encoding: dl.encoding, Size: dl.size,
 		Records: got.Records, Dropped: got.Dropped, Releases: sortedUnique(got.Releases),
 	}
+	var ends releaseEnd
+	if src.HasReleases {
+		if ends, err = s.releaseEnds(ctx, src, now); err != nil {
+			s.prune(ctx, src.Name)
+			return false, err
+		}
+	}
+	var ended []string
 	err = s.st.CommitFeedImport(ctx, st, func(prev store.FeedState) (*store.AuditEntry, error) {
 		if err := mandatory(got); err != nil {
 			return nil, err
 		}
-		reason := plausible(src, prev, st)
+		var reason error
+		ended, reason = plausible(src, prev, st, ends)
 		if reason == nil && ao.noRollback {
 			reason = notOlder(prev, st)
 		}
-		if reason == nil {
-			return nil, nil
-		}
-		if !ao.force {
+		if reason != nil && !ao.force {
 			how := "provenum feeds sync --force " + src.Name
 			if ao.noRollback {
 				how = "provenum feeds import --force"
 			}
 			return nil, fmt.Errorf("%w (to accept it anyway: %s)", reason, how)
 		}
-		detail, _ := json.Marshal(map[string]string{"overridden": reason.Error()})
-		return &store.AuditEntry{At: now, Actor: ao.actor, Action: "feed.force-import", Target: "feed:" + src.Name, Detail: string(detail)}, nil
+		detail := map[string]any{}
+		if len(ended) > 0 {
+			detail["ended"] = ended
+		}
+		var entry *store.AuditEntry
+		switch {
+		case reason != nil:
+			detail["overridden"] = reason.Error()
+			entry = &store.AuditEntry{At: now, Actor: ao.actor, Action: "feed.force-import", Target: "feed:" + src.Name}
+		case len(ended) > 0:
+			// Expected: no --force needed (ADR 0011).
+			entry = &store.AuditEntry{At: now, Actor: "provenum", Action: "feed.release-ended", Target: "feed:" + src.Name}
+		default:
+			return nil, nil
+		}
+		b, _ := json.Marshal(detail)
+		entry.Detail = string(b)
+		return entry, nil
 	})
 	if err != nil {
 		s.prune(ctx, src.Name)
@@ -465,6 +492,9 @@ func (s *Service) apply(ctx context.Context, src Source, dl download, ao applyOp
 		s.log.Warn("keep feed download", "feed", src.Name, "err", err)
 	} else {
 		dl.path = ""
+	}
+	if len(ended) > 0 {
+		s.log.Info("releases left the feed after their support end", "feed", src.Name, "releases", ended)
 	}
 	s.log.Info("feed updated", "feed", src.Name, "records", got.Records, "dropped", got.Dropped,
 		"source_modified", dl.modified, "bytes", dl.size)
@@ -553,27 +583,49 @@ func notOlder(prev, next store.FeedState) error {
 
 // plausible compares an import with the last good one (ADR 0011). A
 // release of the last good import must still be there, unless the
-// configuration no longer selects it.
-func plausible(src Source, prev, next store.FeedState) error {
+// configuration no longer selects it or, per ends, its support has ended:
+// such releases are returned as ended, with the reason. The record count
+// may shrink by the ended releases' share on top of MaxShrink.
+func plausible(src Source, prev, next store.FeedState, ends releaseEnd) (ended []string, err error) {
 	if prev.Gen == 0 {
-		return nil
+		return nil, nil
 	}
-	if float64(next.Records) < float64(prev.Records)*(1-src.MaxShrink) {
-		return fmt.Errorf("only %d records, %d in the last good import: rejected as incomplete", next.Records, prev.Records)
-	}
-	var missing []string
+	var missing, why []string
 	for _, r := range prev.Releases {
 		if len(src.Releases) > 0 && !slices.Contains(src.Releases, r) {
 			continue
 		}
-		if !slices.Contains(next.Releases, r) {
+		if slices.Contains(next.Releases, r) {
+			continue
+		}
+		if ends == nil {
 			missing = append(missing, r)
+			continue
+		}
+		if ok, reason := ends(r); ok {
+			ended = append(ended, r+": "+reason)
+		} else {
+			missing = append(missing, r)
+			why = append(why, r+": "+reason)
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("releases missing that the last good import had: %s", strings.Join(missing, ", "))
+		msg := "releases missing that the last good import had: " + strings.Join(missing, ", ")
+		if len(why) > 0 {
+			msg += " (" + strings.Join(why, "; ") + ")"
+		}
+		return nil, errors.New(msg)
 	}
-	return nil
+	// Records expected without the ended releases, assuming releases of
+	// similar size.
+	base := float64(prev.Records)
+	if len(ended) > 0 && len(prev.Releases) > 0 {
+		base *= float64(len(prev.Releases)-len(ended)) / float64(len(prev.Releases))
+	}
+	if float64(next.Records) < base*(1-src.MaxShrink) {
+		return nil, fmt.Errorf("only %d records, %d in the last good import: rejected as incomplete", next.Records, prev.Records)
+	}
+	return ended, nil
 }
 
 func sortedUnique(s []string) []string {
