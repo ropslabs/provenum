@@ -119,6 +119,9 @@ func (s *Service) Run(ctx context.Context) {
 		s.mu.Unlock()
 		ids, err := s.pending(ctx, all, hosts)
 		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			s.log.Error("match: list hosts", "err", err)
 			continue
 		}
