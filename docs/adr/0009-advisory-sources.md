@@ -95,7 +95,7 @@ inquiry.
 installation downloads it itself, with Provenum's User-Agent (ADR 0011). The repository contains
 only synthetic fixtures, and the offline bundle contains no tracker data (ADR 0011). The project
 asks the Debian Security Team about excerpts as test data, passing the data on in an offline
-bundle, and the licence or attribution that applies. Clarifying this is a v0.1 release item (M4).
+bundle, and the licence or attribution that applies. Clarifying this is a v0.1 release item (section "v0.1 release", ADR 0012).
 
 A scheduled CI job runs every parser against the live feeds and stores nothing. This catches
 format changes that synthetic fixtures cannot show.

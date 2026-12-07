@@ -53,7 +53,7 @@ If such data replaced the stored data, findings would silently disappear, the wo
   bundle with a manifest and SHA-256 sums. `provenum feeds import` checks it in exactly the same
   way as a download.
 - **No Debian tracker data in the offline bundle** until the licence of that data is clarified
-  (ADR 0009; decided 2026-12-06, a v0.1 release item in M4). The manifest lists the feed as
+  (ADR 0009; decided 2026-12-06, a v0.1 release item, section "v0.1 release" since ADR 0012). The manifest lists the feed as
   omitted, with the reason. On a server that imports such a bundle, the Debian advisory feed is
   missing and shown as a coverage gap ("Debian advisory data not in the offline bundle"), never as
   "no findings".
