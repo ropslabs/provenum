@@ -149,7 +149,7 @@ then the web UI (M4), and Ubuntu after that (M3b): [ADR 0012](adr/0012-web-ui-be
 - [ ] CLI: `provenum actions [--summary] [show <id>] [--raw]`, `provenum feeds`
 - [ ] Debian checked against the snapshot host (acceptance below) before M4 starts
 
-**Acceptance (M3a, ADR 0012):** on a Debian 12 test host whose apt sources point to snapshot.debian.org at a fixed date about six months back, a list of known vulnerable source packages, prepared beforehand from the tracker and independent of Provenum's matcher (at least 20, including the kernel and one backport case), is found completely. The kernel build (`uname -v`) is checked on the snapshot host (`tools/testvm/hetzner/ACCEPTANCE.md`, step K). No EOL action is created for distro-packaged software whose distro release is still supported. Summary and queue respond < 200 ms at loadgen scale.
+**Acceptance (M3a, ADR 0012):** on a Debian 12 test host whose apt sources point to snapshot.debian.org at a fixed date about six months back, a list of known vulnerable source packages, prepared beforehand from the tracker and independent of Provenum's matcher (at least 20, including the kernel and one backport case), is found completely. The kernel build (`uname -v`) is checked on the snapshot host (`tools/testvm/hetzner/ACCEPTANCE.md`, step K). No EOL action is created for distro-packaged software whose distro release is still supported. Summary and queue respond < 200 ms at loadgen scale. **Hand-checked sample (Debian part):** about 25 Debian findings on test hosts are verified against the Debian Security Tracker with 0 false positives caused by backports; the user re-checks about 10 of them.
 
 ---
 
@@ -177,7 +177,7 @@ then the web UI (M4), and Ubuntu after that (M3b): [ADR 0012](adr/0012-web-ui-be
 - [ ] Container package matching for Ubuntu-based images
 - [ ] Web UI: Canonical's data credited where it is shown and on the about/feeds page (CC BY-SA 4.0, attribution); Ubuntu-specific reasons ("fix only via Ubuntu Pro") and Livepatch states checked in the UI
 
-**Acceptance (M3b, ADR 0012):** a sample of 50 vulnerability findings on test hosts is manually verified against the Debian/Ubuntu trackers with 0 false positives caused by backports (the user re-checks at least 10 of them). **Recall:** the M3a recall run repeated for Ubuntu with an older `ubuntu:24.04` image pinned by digest, including the kernel.
+**Acceptance (M3b, ADR 0012):** **hand-checked sample (Ubuntu part):** about 25 Ubuntu findings on test hosts are verified against Ubuntu's data with 0 false positives caused by backports; the user re-checks about 10 of them. **Recall:** the M3a recall run repeated for Ubuntu with an older `ubuntu:24.04` image pinned by digest, including the kernel.
 
 ---
 

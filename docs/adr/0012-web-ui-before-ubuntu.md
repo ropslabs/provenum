@@ -22,12 +22,15 @@ server provides for any ecosystem.
   branch protection, the tracker licence, arm64 on real hardware) move to a section "v0.1
   release" after M3b. Where ADR 0008, 0009 and 0011 say "the v0.1 release (M4)", that section is
   meant.
-- The M3 acceptance is split by distribution, without changing what is required:
+- The M3 acceptance is split by distribution:
   - M3a: the Debian recall run on the snapshot host (including the kernel and the `uname -v`
     check), no EOL action for distro-packaged software of a supported release, summary and queue
-    < 200 ms at loadgen scale.
-  - M3b: the Ubuntu recall run with the pinned `ubuntu:24.04` image, and the sample of 50 findings
-    across Debian and Ubuntu checked by hand (the user re-checks at least 10).
+    < 200 ms at loadgen scale, and the **Debian part of the hand-checked sample**: about 25
+    Debian findings verified against the Debian Security Tracker with 0 false positives caused by
+    backports, about 10 of them re-checked by the user. This happens before the web UI
+    (decided 2026-12-07).
+  - M3b: the Ubuntu recall run with the pinned `ubuntu:24.04` image, and the Ubuntu part of the
+    sample (about 25 findings, about 10 re-checked by the user).
 - The M4 acceptance is met on Debian hosts. M3b then adds what Ubuntu needs in the UI.
 
 ## Consequences
