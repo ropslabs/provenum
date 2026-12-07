@@ -14,9 +14,15 @@
 //	  releases: {codename: {status, repositories: {suite: version},
 //	    fixed_version, urgency, nodsa, nodsa_reason, next_point_update}}}}}
 //
-// One row is kept per source package, advisory and release. Descriptions,
-// scope, bug numbers and repository versions are not kept. Unknown fields are
-// ignored, so that new ones do not break the import.
+// One row is kept per source package, advisory and release, for the
+// releases the caller selects. Descriptions, scope, bug numbers and
+// repository versions are not kept. Unknown fields are ignored, so that new
+// ones do not break the import.
+//
+// Releases with security support are the ones whose rows name a
+// "<codename>-security" suite in their repositories: on 2026-12-06 bookworm
+// and trixie, not forky (testing) and sid (unstable). Parse reports them, so
+// that the releases to import follow Debian's data without a code change.
 //
 // TEMP-… advisories are issues without a CVE ID yet. They are kept as
 // advisory IDs of their own; when Debian assigns a CVE, the TEMP ID leaves
@@ -71,29 +77,42 @@ type entry struct {
 }
 
 type release struct {
-	Status          string `json:"status"`
-	FixedVersion    string `json:"fixed_version"`
-	Urgency         string `json:"urgency"`
-	NoDSA           string `json:"nodsa"`
-	NoDSAReason     string `json:"nodsa_reason"`
-	NextPointUpdate bool   `json:"next_point_update"`
+	Repositories    map[string]json.RawMessage `json:"repositories"`
+	Status          string                     `json:"status"`
+	FixedVersion    string                     `json:"fixed_version"`
+	Urgency         string                     `json:"urgency"`
+	NoDSA           string                     `json:"nodsa"`
+	NoDSAReason     string                     `json:"nodsa_reason"`
+	NextPointUpdate bool                       `json:"next_point_update"`
 }
 
 // Result counts what Parse read.
 type Result struct {
 	Records  int64    // rows passed to emit
-	Dropped  int64    // invalid or duplicate rows skipped
-	Releases []string // releases with at least one valid row, sorted
+	Dropped  int64    // invalid or duplicate rows of selected releases
+	Skipped  int64    // rows of releases not selected
+	Releases []string // selected releases with at least one valid row, sorted
+	// Supported are the releases with a "<codename>-security" suite, sorted.
+	Supported []string
 }
 
-// Parse reads an export from r and passes every valid row to emit. It fails
-// on malformed JSON and on more than MaxRows rows.
-func Parse(r io.Reader, emit func(store.DebianAdvisory) error) (Result, error) {
-	return parse(r, emit, MaxRows)
+// Parse reads an export from r and passes every valid row of the releases
+// that keep selects (all if keep is nil) to emit. It fails on malformed JSON
+// and on more than MaxRows rows.
+func Parse(r io.Reader, keep func(release string) bool, emit func(store.DebianAdvisory) error) (Result, error) {
+	return parse(r, keep, emit, MaxRows)
 }
 
-func parse(r io.Reader, emit func(store.DebianAdvisory) error, maxRows int64) (Result, error) {
-	p := parser{emit: emit, maxRows: maxRows, seen: map[string]bool{}, releases: map[string]bool{}}
+// Only selects the given releases.
+func Only(releases []string) func(string) bool {
+	return func(r string) bool { return slices.Contains(releases, r) }
+}
+
+func parse(r io.Reader, keep func(string) bool, emit func(store.DebianAdvisory) error, maxRows int64) (Result, error) {
+	if keep == nil {
+		keep = func(string) bool { return true }
+	}
+	p := parser{keep: keep, emit: emit, maxRows: maxRows, seen: map[string]bool{}, releases: map[string]bool{}, supported: map[string]bool{}}
 	dec := json.NewDecoder(r)
 	if err := expectDelim(dec, '{'); err != nil {
 		return p.res, err
@@ -116,19 +135,28 @@ func parse(r io.Reader, emit func(store.DebianAdvisory) error, maxRows int64) (R
 	case !errors.Is(err, io.EOF):
 		return p.res, fmt.Errorf("after the export: %w", err)
 	}
-	for rel := range p.releases {
-		p.res.Releases = append(p.res.Releases, rel)
-	}
-	slices.Sort(p.res.Releases)
+	p.res.Releases = sortedKeys(p.releases)
+	p.res.Supported = sortedKeys(p.supported)
 	return p.res, nil
 }
 
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
 type parser struct {
-	emit     func(store.DebianAdvisory) error
-	maxRows  int64
-	res      Result
-	seen     map[string]bool // source + " " + advisory
-	releases map[string]bool
+	keep      func(string) bool
+	emit      func(store.DebianAdvisory) error
+	maxRows   int64
+	res       Result
+	seen      map[string]bool // source + " " + advisory
+	releases  map[string]bool
+	supported map[string]bool
 }
 
 func (p *parser) source(dec *json.Decoder, source string) error {
@@ -155,7 +183,13 @@ func (p *parser) source(dec *json.Decoder, source string) error {
 		}
 		key := source + " " + id
 		if !validSource || !advisoryPattern.MatchString(id) || p.seen[key] {
-			if err := p.drop(max(len(e.Releases), 1)); err != nil {
+			n := 0
+			for name := range e.Releases {
+				if p.keep(name) {
+					n++
+				}
+			}
+			if err := p.drop(n); err != nil {
 				return err
 			}
 			continue
@@ -180,7 +214,20 @@ func (p *parser) entry(source, id string, e entry) error {
 	slices.Sort(names)
 	for _, name := range names {
 		var rel release
-		if err := json.Unmarshal(e.Releases[name], &rel); err != nil {
+		err := json.Unmarshal(e.Releases[name], &rel)
+		if err == nil && releasePattern.MatchString(name) {
+			if _, ok := rel.Repositories[name+"-security"]; ok {
+				p.supported[name] = true
+			}
+		}
+		if !p.keep(name) {
+			if err := p.count(); err != nil {
+				return err
+			}
+			p.res.Skipped++
+			continue
+		}
+		if err != nil {
 			if err := p.drop(1); err != nil {
 				return err
 			}
@@ -206,7 +253,7 @@ func (p *parser) entry(source, id string, e entry) error {
 }
 
 func (p *parser) count() error {
-	if p.res.Records+p.res.Dropped >= p.maxRows {
+	if p.res.Records+p.res.Dropped+p.res.Skipped >= p.maxRows {
 		return fmt.Errorf("more than %d rows", p.maxRows)
 	}
 	return nil
@@ -223,7 +270,7 @@ func (p *parser) drop(n int) error {
 }
 
 func convert(source, id, name string, r release) (store.DebianAdvisory, bool) {
-	if !releasePattern.MatchString(name) || !urgencyPattern.MatchString(r.Urgency) && r.Urgency != "" ||
+	if !releasePattern.MatchString(name) || (!urgencyPattern.MatchString(r.Urgency) && r.Urgency != "") ||
 		!reasonPattern.MatchString(r.NoDSAReason) || !validText(r.NoDSA, maxNoteLen) {
 		return store.DebianAdvisory{}, false
 	}

@@ -2,7 +2,7 @@ package feeds
 
 import (
 	"context"
-	"io"
+	"errors"
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/feeds/debian"
@@ -26,11 +26,14 @@ func Defaults() []Source {
 		},
 		{
 			// 98 MB of JSON (16 MB gzip-compressed) on 2026-12-06.
+			// Only releases with security support are imported (about half
+			// of the rows): see importDebian.
 			Name: "debian-tracker", Title: "Debian Security Tracker", URL: debian.URL,
 			Attribution: "Debian Security Tracker, security-tracker.debian.org (no licence stated, see ADR 0009)",
 			Interval:    6 * time.Hour, StaleAfter: 48 * time.Hour, Timeout: 10 * time.Minute,
 			MaxDownload: 64 * mib, MaxSize: 400 * mib,
-			Import: importDebian,
+			HasReleases: true,
+			Import:      importDebian,
 		},
 	}
 }
@@ -63,8 +66,12 @@ func (b *batcher[T]) flush() error {
 	return err
 }
 
-func importKEV(ctx context.Context, r io.Reader, st store.Store, gen int64) (Imported, error) {
-	b := newBatcher(ctx, 500, func(es []store.KEVEntry) error { return st.InsertKEV(ctx, gen, es) })
+func importKEV(ctx context.Context, in ImportInput) (Imported, error) {
+	r, err := in.Open()
+	if err != nil {
+		return Imported{}, err
+	}
+	b := newBatcher(ctx, 500, func(es []store.KEVEntry) error { return in.Store.InsertKEV(ctx, in.Gen, es) })
 	res, err := kev.Parse(r, b.add)
 	if err == nil {
 		err = b.flush()
@@ -75,9 +82,33 @@ func importKEV(ctx context.Context, r io.Reader, st store.Store, gen int64) (Imp
 	return Imported{Records: res.Records, Dropped: res.Dropped}, nil
 }
 
-func importDebian(ctx context.Context, r io.Reader, st store.Store, gen int64) (Imported, error) {
-	b := newBatcher(ctx, 1000, func(rows []store.DebianAdvisory) error { return st.InsertDebianAdvisories(ctx, gen, rows) })
-	res, err := debian.Parse(r, b.add)
+// importDebian imports the releases from the configuration or, when none are
+// configured, the releases with security support in the data itself (a
+// "<codename>-security" suite): bookworm and trixie on 2026-12-06, not
+// forky and sid. A release that leaves security support is then missing
+// from the import, which is rejected unless forced (ADR 0010, ADR 0011).
+func importDebian(ctx context.Context, in ImportInput) (Imported, error) {
+	releases := in.Releases
+	if len(releases) == 0 {
+		r, err := in.Open()
+		if err != nil {
+			return Imported{}, err
+		}
+		scan, err := debian.Parse(r, func(string) bool { return false }, nil)
+		if err != nil {
+			return Imported{}, err
+		}
+		if len(scan.Supported) == 0 {
+			return Imported{}, errors.New("no release with a security suite in the data")
+		}
+		releases = scan.Supported
+	}
+	r, err := in.Open()
+	if err != nil {
+		return Imported{}, err
+	}
+	b := newBatcher(ctx, 1000, func(rows []store.DebianAdvisory) error { return in.Store.InsertDebianAdvisories(ctx, in.Gen, rows) })
+	res, err := debian.Parse(r, debian.Only(releases), b.add)
 	if err == nil {
 		err = b.flush()
 	}

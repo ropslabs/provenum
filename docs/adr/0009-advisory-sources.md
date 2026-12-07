@@ -50,7 +50,13 @@ same way: affected, no `fixed` event.
   - Needed, deferred and ignored cannot be told apart. This is accepted for now: unfixed findings
     go to the watchlist, not to the action queue.
 - **Releases with advisory matching:**
-  - Debian 12 and 13.
+  - Debian 12 and 13: the Debian releases with security support. The tracker import keeps only
+    these, and it takes them from the tracker's own data: a release whose rows name a
+    `<codename>-security` suite (decided 2026-12-07). forky (testing) and sid are not imported.
+    A new stable release or the end of a release's security support (including LTS, which uses
+    the same suite) needs no code change. `feeds.sources.debian-tracker.releases` sets the list
+    explicitly instead. A release that leaves the list unconfigured is a missing release: the
+    import is rejected unless forced (ADR 0011), and its findings are not closed (ADR 0010).
   - Ubuntu 22.04, 24.04 and 26.04.
   - Ubuntu 20.04 only through its Pro data.
   - Any other release (Debian 11, older or interim Ubuntu releases) gets no vulnerability matching.

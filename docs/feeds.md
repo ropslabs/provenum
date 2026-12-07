@@ -14,8 +14,15 @@ freshness, which is shown, never findings.
 
 `debian-tracker` is Provenum's only source of Debian advisories: per release and source package,
 the status (`resolved`, `open`, `undetermined`), the fixed version, the urgency and the no-dsa
-note. Advisories without a CVE ID yet (`TEMP-…`) are kept under their own ID. About 300,000
-rows; a download is 16 MB (gzip) and is imported in about ten seconds.
+note. Advisories without a CVE ID yet (`TEMP-…`) are kept under their own ID.
+
+Only the releases Provenum matches are imported. By default these are the releases with
+security support in the tracker's own data, the ones with a `<codename>-security` suite:
+bookworm and trixie on 2026-12-07, not forky (testing) and sid (unstable). When Debian releases a
+new stable version or ends a release's security support, the list follows the data without a
+code change. `feeds.sources.debian-tracker.releases` sets the list explicitly instead
+([Configuration](#configuration)). For bookworm and trixie: about 150,000 rows, a 16 MB download
+(gzip), imported in about six seconds.
 
 `debian-security-support`, FIRST EPSS and endoflife.date follow in M3 ([ROADMAP](ROADMAP.md)). Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
 
@@ -41,7 +48,7 @@ FIRST EPSS and endoflife.date are added here with their feeds.
 $ provenum feeds
 FEED            STATE  DATA FROM             CHECKED  RECORDS
 kev             ok     2026-12-04 18:49 UTC  12m ago  1814
-debian-tracker  ok     2026-12-06 15:45 UTC  12m ago  302948
+debian-tracker  ok     2026-12-07 10:51 UTC  12m ago  151175
 
 Data sources:
   kev             CISA Known Exploited Vulnerabilities Catalog, www.cisa.gov (CC0 1.0)
@@ -86,7 +93,9 @@ warning. An import is rejected when:
   count does not match its entries;
 - it contains no valid records, or more than half of its records are invalid;
 - it has more than 50 % fewer records than the last good import;
-- a distribution release that the last good import had is missing (advisory feeds).
+- a distribution release that the last good import had is missing (advisory feeds). Only the
+  releases that are imported count: with `releases` configured, a release that is no longer
+  configured is not missing. Without it, a release that leaves security support is missing.
 
 The last two rules can be overridden when the change is real, for example when the source
 dropped a retired release: `provenum feeds sync --force FEED`. The override is written to
@@ -95,6 +104,13 @@ the audit log. Malformed data and exceeded limits are never accepted.
 A forced import without a release does not mark that release's findings as fixed or closed: its
 hosts get the coverage gap "no advisory data", or `os-migration` when support has ended
 ([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
+
+## Disk space
+
+Only the current generation of a feed is kept. The previous one is deleted after every accepted
+import, and a rejected import is deleted right away. During an import, the database holds two
+generations of the feed; SQLite reuses the freed space for the next import, so the database does
+not grow with every import. With bookworm and trixie, the Debian tracker takes about 17 MB.
 
 ## Configuration
 
@@ -109,7 +125,13 @@ feeds:
       interval: 6h          # at least 10m
       max_download_mib: 8   # bytes as transferred
       max_size_mib: 8       # bytes after decompression
+    debian-tracker:
+      releases: []          # empty: the releases with security support; or e.g. [bookworm, trixie]
 ```
+
+Set `releases` only to match a release Debian no longer supports with security updates, or one
+it does not support yet (testing). Each named release is imported whether or not it has
+security support; a named release that is not in the data is logged as a warning.
 
 Every request sends the User-Agent `provenum/<version> (+https://github.com/ropslabs/provenum)`.
 With `contact` set, it becomes `provenum/<version> (+https://github.com/ropslabs/provenum;

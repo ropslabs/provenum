@@ -336,6 +336,9 @@ func TestNewValidates(t *testing.T) {
 		{"short interval", func(_ *Source, o *Options) { o.Overrides = map[string]Override{"kev": {Interval: time.Minute}} }, "at least 10m"},
 		{"no dir", func(_ *Source, o *Options) { o.Dir = "" }, "no directory"},
 		{"no attribution", func(s *Source, _ *Options) { s.Attribution = "" }, "attribution"},
+		{"releases for a feed without", func(_ *Source, o *Options) {
+			o.Overrides = map[string]Override{"kev": {Releases: []string{"bookworm"}}}
+		}, "has no distribution releases"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := src
@@ -471,47 +474,128 @@ func withoutRelease(t *testing.T, data []byte, release string) []byte {
 	return b
 }
 
-func TestDebianTrackerSync(t *testing.T) {
-	f := newFixture(t, func(s *Source, _ *Options) {
-		url := s.URL
-		*s = Defaults()[1]
-		s.URL = url
-	})
+func trackerFixtureData(t *testing.T) []byte {
+	t.Helper()
 	data, err := os.ReadFile(trackerFixture)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return data
+}
+
+func newTrackerFixture(t *testing.T, releases ...string) *fixture {
+	t.Helper()
+	f := newFixture(t, func(s *Source, o *Options) {
+		url := s.URL
+		*s = Defaults()[1]
+		s.URL = url
+		if len(releases) > 0 {
+			o.Overrides = map[string]Override{"debian-tracker": {Releases: releases}}
+		}
+	})
 	f.srv.gzip = true
-	f.srv.set(data)
-	ctx := context.Background()
-	if err := f.svc.Sync(ctx, nil, false, "test"); err != nil {
+	f.srv.set(trackerFixtureData(t))
+	return f
+}
+
+func (f *fixture) sync(t *testing.T, force bool) error {
+	t.Helper()
+	f.now = f.now.Add(7 * time.Hour)
+	var names []string
+	if force {
+		names = []string{"debian-tracker"}
+	}
+	return f.svc.Sync(context.Background(), names, force, "user:admin")
+}
+
+func (f *fixture) tracker(t *testing.T) store.FeedState {
+	t.Helper()
+	st, err := f.st.FeedStates(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
-	st, _ := f.st.FeedStates(ctx)
-	tr := st["debian-tracker"]
-	if tr.Gen != 1 || tr.Records != 26 || tr.Dropped != 0 || strings.Join(tr.Releases, " ") != "bookworm forky sid trixie" || tr.Encoding != "gzip" {
+	return st["debian-tracker"]
+}
+
+// Without configured releases, the releases with security support are
+// imported: bookworm and trixie, not forky and sid.
+func TestDebianTrackerSync(t *testing.T) {
+	f := newTrackerFixture(t)
+	ctx := context.Background()
+	data := trackerFixtureData(t)
+	if err := f.sync(t, false); err != nil {
+		t.Fatal(err)
+	}
+	if tr := f.tracker(t); tr.Gen != 1 || tr.Records != 15 || tr.Dropped != 0 || strings.Join(tr.Releases, " ") != "bookworm trixie" || tr.Encoding != "gzip" {
 		t.Fatalf("state %+v", tr)
 	}
 	rows, err := f.st.DebianAdvisories(ctx, "bookworm", []string{"adduser", "openssl"})
 	if err != nil || len(rows) != 3 || rows[0].Advisory != "TEMP-0000000-0A1B2C" {
 		t.Fatalf("bookworm rows %+v %v", rows, err)
 	}
+	if rows, _ := f.st.DebianAdvisories(ctx, "sid", []string{"linux"}); len(rows) != 0 {
+		t.Fatalf("sid imported: %+v", rows)
+	}
 
-	// A release that leaves the feed is rejected unless forced (ADR 0011);
-	// findings of that release never close as advisory_removed (ADR 0010).
+	// Changes in releases that are not imported do not matter.
 	f.srv.set(withoutRelease(t, data, "sid"))
-	f.now = f.now.Add(7 * time.Hour)
-	if err := f.svc.Sync(ctx, nil, false, "test"); err == nil || !strings.Contains(err.Error(), "releases missing that the last good import had: sid") {
-		t.Fatalf("missing release: %v", err)
-	}
-	if rows, _ := f.st.DebianAdvisories(ctx, "sid", []string{"linux"}); len(rows) != 2 {
-		t.Fatalf("sid data gone after a rejected import: %+v", rows)
-	}
-	if err := f.svc.Sync(ctx, []string{"debian-tracker"}, true, "user:admin"); err != nil {
+	if err := f.sync(t, false); err != nil {
 		t.Fatal(err)
 	}
-	st, _ = f.st.FeedStates(ctx)
-	if tr := st["debian-tracker"]; tr.Gen != 2 || tr.Records != 19 || strings.Join(tr.Releases, " ") != "bookworm forky trixie" {
+	if tr := f.tracker(t); tr.Gen != 2 || tr.Records != 15 {
+		t.Fatalf("state %+v", tr)
+	}
+
+	// A release that leaves the feed (or security support) is rejected
+	// unless forced (ADR 0011); its findings never close as
+	// advisory_removed (ADR 0010).
+	f.srv.set(withoutRelease(t, data, "trixie"))
+	if err := f.sync(t, false); err == nil || !strings.Contains(err.Error(), "releases missing that the last good import had: trixie") {
+		t.Fatalf("missing release: %v", err)
+	}
+	if rows, _ := f.st.DebianAdvisories(ctx, "trixie", []string{"linux"}); len(rows) != 2 {
+		t.Fatalf("trixie data gone after a rejected import: %+v", rows)
+	}
+	if err := f.sync(t, true); err != nil {
+		t.Fatal(err)
+	}
+	if tr := f.tracker(t); tr.Gen != 3 || tr.Records != 8 || strings.Join(tr.Releases, " ") != "bookworm" {
 		t.Fatalf("forced state %+v", tr)
+	}
+}
+
+// Configured releases are imported whether or not they have security
+// support, and only they count for the missing-release rule.
+func TestDebianTrackerConfiguredReleases(t *testing.T) {
+	f := newTrackerFixture(t, "sid", "bookworm")
+	data := trackerFixtureData(t)
+	if err := f.sync(t, false); err != nil {
+		t.Fatal(err)
+	}
+	if tr := f.tracker(t); tr.Records != 15 || strings.Join(tr.Releases, " ") != "bookworm sid" {
+		t.Fatalf("state %+v", tr)
+	}
+	f.srv.set(withoutRelease(t, data, "trixie"))
+	if err := f.sync(t, false); err != nil {
+		t.Fatalf("an unselected release left: %v", err)
+	}
+	f.srv.set(withoutRelease(t, data, "sid"))
+	if err := f.sync(t, false); err == nil || !strings.Contains(err.Error(), "missing that the last good import had: sid") {
+		t.Fatalf("a selected release left: %v", err)
+	}
+
+	// The operator no longer selects sid: no --force needed.
+	o := f.svc.o
+	o.Overrides = map[string]Override{"debian-tracker": {Releases: []string{"bookworm"}}}
+	svc, err := New(context.Background(), f.st, f.svc.log, []Source{f.src}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(7 * time.Hour)
+	if err := svc.Sync(context.Background(), nil, false, "test"); err != nil {
+		t.Fatalf("after the configuration change: %v", err)
+	}
+	if tr := f.tracker(t); tr.Records != 8 || strings.Join(tr.Releases, " ") != "bookworm" {
+		t.Fatalf("state %+v", tr)
 	}
 }

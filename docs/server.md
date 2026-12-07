@@ -115,6 +115,7 @@ Unknown keys are an error. Environment variables override the file.
 | `feeds.offline` | `PROVENUM_FEEDS_OFFLINE` | `false` | Fetch no feeds (air-gapped servers); see [feeds.md](feeds.md) |
 | `feeds.contact` | `PROVENUM_FEEDS_CONTACT` | — | Appended to the User-Agent of feed requests; printable ASCII without parentheses, at most 200 characters |
 | `feeds.sources.<feed>.interval`, `.max_download_mib`, `.max_size_mib` | — | per feed | Override a feed's check interval (at least `10m`) and size limits ([feeds.md](feeds.md#configuration)) |
+| `feeds.sources.debian-tracker.releases` | — | releases with security support | Debian releases to import and match, e.g. `[bookworm, trixie]` ([feeds.md](feeds.md#configuration)) |
 | `log.level` | `PROVENUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `log.format` | `PROVENUM_LOG_FORMAT` | `text` | `text` or `json` (to stderr) |
 

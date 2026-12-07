@@ -128,7 +128,7 @@ Ubuntu after that (M3b).
 ### M3a — Debian
 
 - [ ] Feed framework (ADR 0011): schedule, conditional fetch, size limits, staging + atomic swap (a bad fetch never replaces the last good data), plausibility checks, status per feed (`last_attempt`, `last_success`, `last_error`, counts, staleness), User-Agent `provenum/<version> (+https://github.com/ropslabs/provenum)` with optional `feeds.contact` (no e-mail address by default), offline export/import (without Debian tracker data until its licence is clarified), `provenum feeds`
-- [x] Debian Security Tracker JSON import (ADR 0009): per release status, fixed version, urgency, no-dsa reason; `TEMP-…` IDs as advisory IDs of their own (ADR 0010); synthetic fixtures in `testdata/feeds/` (no licence stated for the tracker data; asked, see M4); fuzz target; credited as the Debian Security Tracker in `provenum feeds` and `docs/feeds.md` *2026-12-06: feed `debian-tracker`, checked against the live export: 302,948 rows (bookworm, trixie, forky, sid), 0 dropped, imported in about 10 s; 36 MB in SQLite*
+- [x] Debian Security Tracker JSON import (ADR 0009): per release status, fixed version, urgency, no-dsa reason; `TEMP-…` IDs as advisory IDs of their own (ADR 0010); synthetic fixtures in `testdata/feeds/` (no licence stated for the tracker data; asked, see M4); fuzz target; credited as the Debian Security Tracker in `provenum feeds` and `docs/feeds.md` *2026-12-07: feed `debian-tracker`, checked against the live export. Only the releases with security support are imported (a `<codename>-security` suite in the data, or `feeds.sources.debian-tracker.releases`): bookworm and trixie, 151,175 rows, 0 dropped, about 6 s, 17 MB in SQLite. Only the current generation is kept; a test shows the database does not grow over repeated imports*
 - [ ] `debian-security-support` import (limited and ended support per release); synthetic fixtures
 - [ ] CISA KEV, FIRST EPSS import (real excerpts; EPSS credited to FIRST); fuzz targets
 - [ ] endoflife.date import (distribution support dates; LTS counts as supported, ELTS only with its sources configured; upstream products) + `eol_map.yaml`
@@ -167,6 +167,7 @@ Ubuntu after that (M3b).
 - [ ] Asset detail page (host → units/containers → components, coverage per collector)
 - [ ] Dark mode, keyboard navigation, responsive
 - [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM
+- [ ] Branch protection on `main` with the CI jobs as required checks, as soon as the repository is public (not available for this private repository on the current GitHub plan)
 - [ ] Licence of the Debian Security Tracker data clarified (ADR 0009, ADR 0011): test data excerpts, passing the data on in the offline bundle, licence or attribution; docs, fixtures and the offline export follow the answer
 - [ ] arm64 on real hardware (ADR 0008): an arm64 target in SSH installed mode (arm64 `.deb` via the role) and in temporary mode with `/tmp` noexec, steps 2–4 of `tools/testvm/hetzner/ACCEPTANCE.md`; the arm64 server package installed, initialised and started, with login and one scan
 

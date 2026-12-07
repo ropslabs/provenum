@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -77,6 +78,9 @@ type FeedSource struct {
 	Interval       time.Duration `yaml:"interval"`
 	MaxDownloadMiB int64         `yaml:"max_download_mib"`
 	MaxSizeMiB     int64         `yaml:"max_size_mib"`
+	// Releases selects the distribution releases to import (advisory
+	// feeds); empty: the releases with security support.
+	Releases []string `yaml:"releases"`
 }
 
 // Log configures logging to stderr.
@@ -256,6 +260,9 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// releaseName is a distribution release codename, e.g. bookworm.
+var releaseName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
 func (f Feeds) validate() error {
 	if len(f.Contact) > 200 {
 		return errors.New("feeds.contact: at most 200 characters")
@@ -272,6 +279,11 @@ func (f Feeds) validate() error {
 		}
 		if s.MaxDownloadMiB > 4096 || s.MaxSizeMiB > 4096 {
 			return fmt.Errorf("feeds.sources.%s: size limits above 4096 MiB", name)
+		}
+		for _, r := range s.Releases {
+			if !releaseName.MatchString(r) {
+				return fmt.Errorf("feeds.sources.%s.releases: %q is not a release codename (lowercase, e.g. bookworm)", name, r)
+			}
 		}
 	}
 	return nil

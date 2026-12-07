@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -147,5 +148,61 @@ func TestDebianAdvisories(t *testing.T) {
 	}
 	if err := s.InsertDebianAdvisories(ctx, gen+1, rows[:1:1]); err == nil {
 		t.Fatal("duplicate row accepted")
+	}
+}
+
+// TestFeedImportsKeepDatabaseSize imports the same feed many times: only
+// the current generation stays, and the space of the previous one is reused,
+// so the database does not grow with every import.
+func TestFeedImportsKeepDatabaseSize(t *testing.T) {
+	s, path := openTest(t)
+	ctx := context.Background()
+	const rows = 20_000
+	size := func() (pages int64, bytes int64) {
+		t.Helper()
+		if _, err := s.w.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.w.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pages, fi.Size()
+	}
+	var afterSecond int64
+	for i := range 8 {
+		gen, err := s.BeginFeedImport(ctx, "debian-tracker")
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch := make([]DebianAdvisory, 0, rows)
+		for j := range rows {
+			batch = append(batch, DebianAdvisory{Release: "bookworm", Source: fmt.Sprintf("pkg%05d", j), Advisory: "CVE-2099-0001",
+				Status: "resolved", FixedVersion: fmt.Sprintf("1.%d-%d", i, j), Urgency: "not yet assigned"})
+		}
+		if err := s.InsertDebianAdvisories(ctx, gen, batch); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CommitFeedImport(ctx, FeedState{Name: "debian-tracker", Gen: gen, Records: rows}, nil); err != nil {
+			t.Fatal(err)
+		}
+		var n int64
+		if err := s.w.QueryRowContext(ctx, "SELECT count(*) FROM feed_debian").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != rows {
+			t.Fatalf("import %d: %d rows stored, want only the current %d", i+1, n, rows)
+		}
+		pages, bytes := size()
+		t.Logf("import %d: %d pages, %d bytes", i+1, pages, bytes)
+		switch {
+		case i == 1:
+			afterSecond = bytes
+		case i > 1 && bytes > afterSecond+afterSecond/10:
+			t.Fatalf("import %d: database grew from %d to %d bytes", i+1, afterSecond, bytes)
+		}
 	}
 }

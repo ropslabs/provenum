@@ -29,6 +29,7 @@
 #       max_download_mib: 8
 #       max_size_mib: 8
 #     debian-tracker:
+#       releases: []              # empty: the releases with security support (bookworm, trixie)
 #       interval: 6h
 #       max_download_mib: 64
 #       max_size_mib: 400

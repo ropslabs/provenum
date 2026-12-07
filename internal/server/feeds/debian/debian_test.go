@@ -15,7 +15,7 @@ const fixture = "../../../../testdata/feeds/debian-tracker/tracker-synthetic.jso
 func parseAll(t testing.TB, data []byte) ([]store.DebianAdvisory, Result, error) {
 	t.Helper()
 	var rows []store.DebianAdvisory
-	res, err := Parse(bytes.NewReader(data), func(a store.DebianAdvisory) error {
+	res, err := Parse(bytes.NewReader(data), nil, func(a store.DebianAdvisory) error {
 		rows = append(rows, a)
 		return nil
 	})
@@ -36,6 +36,9 @@ func TestParseFixture(t *testing.T) {
 	}
 	if want := []string{"bookworm", "forky", "sid", "trixie"}; !reflect.DeepEqual(res.Releases, want) {
 		t.Errorf("releases %v, want %v", res.Releases, want)
+	}
+	if want := []string{"bookworm", "trixie"}; !reflect.DeepEqual(res.Supported, want) {
+		t.Errorf("supported %v, want %v", res.Supported, want)
 	}
 	byKey := map[string]store.DebianAdvisory{}
 	for _, r := range rows {
@@ -106,12 +109,45 @@ func TestParseCases(t *testing.T) {
 	}
 }
 
+func TestParseSelectedReleases(t *testing.T) {
+	data, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []store.DebianAdvisory
+	res, err := Parse(bytes.NewReader(data), Only([]string{"bookworm", "trixie"}), func(a store.DebianAdvisory) error {
+		rows = append(rows, a)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Records != 15 || res.Skipped != 11 || res.Dropped != 0 || len(rows) != 15 {
+		t.Fatalf("result %+v, %d rows", res, len(rows))
+	}
+	if want := []string{"bookworm", "trixie"}; !reflect.DeepEqual(res.Releases, want) || !reflect.DeepEqual(res.Supported, want) {
+		t.Fatalf("releases %v, supported %v", res.Releases, res.Supported)
+	}
+	for _, r := range rows {
+		if r.Release != "bookworm" && r.Release != "trixie" {
+			t.Fatalf("row of an unselected release: %+v", r)
+		}
+	}
+	// Invalid rows of unselected releases are skipped, not counted as
+	// dropped; a scan that keeps nothing still finds the supported releases.
+	in := `{"zlib": {"CVE-2099-0001": {"releases": {"sid": {"status": "fixed"}, "bookworm": {"status": "open", "urgency": "low", "repositories": {"bookworm-security": "1"}}}}}}`
+	res, err = Parse(strings.NewReader(in), func(string) bool { return false }, nil)
+	if err != nil || res.Records != 0 || res.Dropped != 0 || res.Skipped != 2 || strings.Join(res.Supported, " ") != "bookworm" {
+		t.Fatalf("scan: %+v %v", res, err)
+	}
+}
+
 func TestParseTooManyRows(t *testing.T) {
 	data, err := os.ReadFile(fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = parse(bytes.NewReader(data), func(store.DebianAdvisory) error { return nil }, 10)
+	_, err = parse(bytes.NewReader(data), nil, func(store.DebianAdvisory) error { return nil }, 10)
 	if err == nil || !strings.Contains(err.Error(), "more than 10 rows") {
 		t.Fatalf("err %v", err)
 	}
@@ -127,18 +163,21 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(`{"zlib": {"CVE-2099-0001": {"releases": {"sid": {"status": "resolved", "fixed_version": "1:2.0~rc1-1+b1", "urgency": "low"}}}}}`))
 	f.Fuzz(func(t *testing.T, in []byte) {
 		var n int64
-		res, err := parse(bytes.NewReader(in), func(a store.DebianAdvisory) error {
+		res, err := parse(bytes.NewReader(in), Only([]string{"bookworm", "trixie", "sid"}), func(a store.DebianAdvisory) error {
 			n++
 			if !sourcePattern.MatchString(a.Source) || !advisoryPattern.MatchString(a.Advisory) ||
 				!releasePattern.MatchString(a.Release) || !validText(a.NoDSA, maxNoteLen) {
 				t.Fatalf("invalid row emitted: %+v", a)
+			}
+			if a.Release != "bookworm" && a.Release != "trixie" && a.Release != "sid" {
+				t.Fatalf("row of an unselected release: %+v", a)
 			}
 			if (a.Status == "resolved") != (a.FixedVersion != "") {
 				t.Fatalf("status and fixed version disagree: %+v", a)
 			}
 			return nil
 		}, 1000)
-		if res.Records != n || res.Records+res.Dropped > 1000 {
+		if res.Records != n || res.Records+res.Dropped+res.Skipped > 1000 {
 			t.Fatalf("result %+v, %d rows emitted", res, n)
 		}
 		if err == nil && n > 0 && len(res.Releases) == 0 {
