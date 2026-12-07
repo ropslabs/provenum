@@ -104,6 +104,8 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("GET /api/v1/scans/{id}", s.require(auth.ScopeRead, s.getScan))
 	s.mux.Handle("GET /api/v1/feeds", s.require(auth.ScopeRead, s.listFeeds))
 	s.mux.Handle("POST /api/v1/feeds/sync", s.require(auth.ScopeAdmin, s.syncFeeds))
+	s.mux.Handle("GET /api/v1/feeds/export", s.require(auth.ScopeAdmin, s.exportFeeds))
+	s.mux.Handle("POST /api/v1/feeds/import", s.require(auth.ScopeAdmin, s.importFeeds))
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

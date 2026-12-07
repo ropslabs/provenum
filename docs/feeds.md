@@ -140,6 +140,48 @@ contact: <contact>)`. Without it, Provenum sends no personal or installation-spe
 The size limits are about four times the size of each feed when it was added. Raise them
 only when `provenum feeds` reports a limit for a feed that really grew.
 
-The last good download of each feed is kept in `<data_dir>/feeds/` for the offline export
-(`provenum feeds export/import`, next in M3a). With `feeds.offline: true`, nothing is fetched
-and `provenum feeds sync` is refused.
+The last good download of each feed is kept in `<data_dir>/feeds/` for the offline export.
+With `feeds.offline: true`, nothing is fetched and `provenum feeds sync` is refused.
+
+## Offline servers
+
+A server without internet access (`feeds.offline: true`) gets its feed data as a bundle from a
+server that has it. Both commands need the admin scope.
+
+On the server with internet access:
+
+```
+$ provenum feeds export -o feeds.tar
+Wrote feeds.tar (210944 bytes, created 2026-12-07 12:00 UTC).
+  kev             1814 records  data from 2026-12-04 18:49 UTC  checked 2026-12-07 11:57 UTC
+  debian-tracker  left out: the licence of the Debian tracker data is not clarified yet (ADR 0009); Debian hosts get no advisory matching
+```
+
+Copy the file to the offline network, then:
+
+```
+$ provenum feeds import feeds.tar
+Bundle created 2026-12-07 12:00 UTC, provenum v0.1.0.
+updated    kev: 1814 records
+left out   debian-tracker: the licence of the Debian tracker data is not clarified yet (ADR 0009); Debian hosts get no advisory matching
+```
+
+- **What is in a bundle:** each feed's last good download, exactly as it came from the source,
+  and a manifest with the SHA-256 sum, size, source date and when the exporting server last
+  confirmed the data. The bundle is a plain tar file.
+- **Checks:** `provenum feeds export` verifies the file before it keeps it. `provenum feeds import`
+  is checked by the server completely (manifest, sizes, SHA-256 sums) before anything is imported.
+  A damaged bundle changes nothing. Each feed is then imported like a download, with the same
+  size limits, parser and plausibility rules ([What is rejected](#what-is-rejected)). In addition,
+  data older than the server's current data is rejected. `--force` accepts a feed that fails only
+  a plausibility rule; it is written to the audit log.
+- **Freshness:** a feed's freshness starts when the exporting server last checked it, not at the
+  import. An old bundle shows as `stale`.
+- **Trust:** the SHA-256 sums detect a damaged or altered file, but not one whose manifest was
+  rewritten too. Import only bundles from a server you trust, and move them the way you move
+  other software into the offline network.
+- **Debian tracker:** left out of bundles until the licence of its data is clarified
+  ([ADR 0009](adr/0009-advisory-sources.md)). An offline server says so in `provenum feeds`. With the
+  matcher (M3a), its Debian hosts get the coverage gap "Debian advisory data not in the offline
+  bundle", never "no findings". A bundle that contains tracker data is refused.
+- An offline server can export its imported data again, for a further network.

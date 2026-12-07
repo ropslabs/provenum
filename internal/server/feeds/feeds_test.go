@@ -49,6 +49,7 @@ type feedServer struct {
 	gzip     bool // Content-Encoding: gzip
 	status   int
 	noETag   bool
+	modified string // Last-Modified; default Fri, 04 Dec 2026 18:49:17 GMT
 	requests []*http.Request
 }
 
@@ -74,7 +75,11 @@ func (f *feedServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	w.Header().Set("Last-Modified", "Fri, 04 Dec 2026 18:49:17 GMT")
+	modified := f.modified
+	if modified == "" {
+		modified = "Fri, 04 Dec 2026 18:49:17 GMT"
+	}
+	w.Header().Set("Last-Modified", modified)
 	body := f.body
 	if f.gzip {
 		var b bytes.Buffer

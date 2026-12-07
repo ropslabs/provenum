@@ -49,6 +49,10 @@ type Source struct {
 	// records of the last good import; default 0.5.
 	MaxShrink float64
 
+	// NotInBundle, if set, is why the feed is left out of offline bundles
+	// (ADR 0011).
+	NotInBundle string
+
 	// HasReleases: the feed's data is per distribution release, and
 	// feeds.sources.<name>.releases may select the releases to import.
 	HasReleases bool
@@ -386,6 +390,24 @@ func (s *Service) fetchAndImport(ctx context.Context, src Source, start time.Tim
 		}
 		return false, nil
 	}
+	return s.apply(ctx, src, dl, applyOptions{start: start, force: force, actor: actor})
+}
+
+// applyOptions say how a download becomes current.
+type applyOptions struct {
+	start time.Time
+	// checked is when the data was last confirmed current at the source;
+	// zero: now. For a bundle, it is when the exporting server checked.
+	checked time.Time
+	force   bool
+	actor   string
+	// noRollback rejects data older than the current data (bundles).
+	noRollback bool
+}
+
+// apply imports a download into a new generation, checks it and makes it
+// current. The download's file is moved into place or removed.
+func (s *Service) apply(ctx context.Context, src Source, dl download, ao applyOptions) (bool, error) {
 	defer func() {
 		if dl.path != "" {
 			_ = os.Remove(dl.path) // gone after the rename on success
@@ -402,8 +424,12 @@ func (s *Service) fetchAndImport(ctx context.Context, src Source, start time.Tim
 		}
 	}
 	now := s.o.Now()
+	checked := ao.checked
+	if checked.IsZero() || checked.After(now) {
+		checked = now
+	}
 	st := store.FeedState{
-		Name: src.Name, Gen: gen, LastAttempt: start, LastSuccess: now, LastChange: now,
+		Name: src.Name, Gen: gen, LastAttempt: ao.start, LastSuccess: checked, LastChange: now,
 		ETag: dl.etag, SourceModified: dl.modified, SHA256: dl.sha256, Encoding: dl.encoding, Size: dl.size,
 		Records: got.Records, Dropped: got.Dropped, Releases: sortedUnique(got.Releases),
 	}
@@ -412,14 +438,21 @@ func (s *Service) fetchAndImport(ctx context.Context, src Source, start time.Tim
 			return nil, err
 		}
 		reason := plausible(src, prev, st)
+		if reason == nil && ao.noRollback {
+			reason = notOlder(prev, st)
+		}
 		if reason == nil {
 			return nil, nil
 		}
-		if !force {
-			return nil, fmt.Errorf("%w (to accept it anyway: provenum feeds sync --force %s)", reason, src.Name)
+		if !ao.force {
+			how := "provenum feeds sync --force " + src.Name
+			if ao.noRollback {
+				how = "provenum feeds import --force"
+			}
+			return nil, fmt.Errorf("%w (to accept it anyway: %s)", reason, how)
 		}
 		detail, _ := json.Marshal(map[string]string{"overridden": reason.Error()})
-		return &store.AuditEntry{At: now, Actor: actor, Action: "feed.force-import", Target: "feed:" + src.Name, Detail: string(detail)}, nil
+		return &store.AuditEntry{At: now, Actor: ao.actor, Action: "feed.force-import", Target: "feed:" + src.Name, Detail: string(detail)}, nil
 	})
 	if err != nil {
 		s.prune(ctx, src.Name)
@@ -502,6 +535,16 @@ func mandatory(got Imported) error {
 	return nil
 }
 
+// notOlder rejects data that the source published before the current data,
+// for example an old offline bundle imported after a newer one.
+func notOlder(prev, next store.FeedState) error {
+	if prev.Gen == 0 || prev.SourceModified.IsZero() || next.SourceModified.IsZero() || !next.SourceModified.Before(prev.SourceModified) {
+		return nil
+	}
+	return fmt.Errorf("the data is from %s, older than the current data from %s",
+		next.SourceModified.UTC().Format(time.DateTime+" UTC"), prev.SourceModified.UTC().Format(time.DateTime+" UTC"))
+}
+
 // plausible compares an import with the last good one (ADR 0011). A
 // release of the last good import must still be there, unless the
 // configuration no longer selects it.
@@ -560,6 +603,8 @@ type Status struct {
 	Source  Source
 	State   string
 	Syncing bool
+	// Note explains a gap, e.g. a feed offline bundles leave out.
+	Note string
 	store.FeedState
 }
 
@@ -585,6 +630,9 @@ func (s *Service) Status(ctx context.Context) ([]Status, error) {
 			st.State = StateNoData
 		case now.Sub(fs.LastSuccess) > src.StaleAfter:
 			st.State = StateStale
+		}
+		if s.o.Offline && src.NotInBundle != "" {
+			st.Note = "not in offline bundles: " + src.NotInBundle
 		}
 		out = append(out, st)
 	}

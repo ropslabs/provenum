@@ -119,16 +119,7 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 		return fmt.Errorf("read response: larger than %d bytes", c.maxResponse)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(raw, &e) != nil || e.Error == "" {
-			e.Error = strings.TrimSpace(string(raw))
-			if len(e.Error) > 200 {
-				e.Error = e.Error[:200] + "…"
-			}
-		}
-		return &APIError{Status: resp.StatusCode, Message: e.Error}
+		return apiError(resp.StatusCode, raw)
 	}
 	if out == nil {
 		return nil
@@ -159,4 +150,49 @@ func (c *Client) WhoAmI(ctx context.Context) (WhoAmI, error) {
 	var w WhoAmI
 	err := c.Do(ctx, http.MethodGet, "/api/v1/whoami", nil, &w)
 	return w, err
+}
+
+func apiError(status int, raw []byte) *APIError {
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(raw, &e) != nil || e.Error == "" {
+		e.Error = strings.TrimSpace(string(raw))
+		if len(e.Error) > 200 {
+			e.Error = e.Error[:200] + "…"
+		}
+	}
+	return &APIError{Status: status, Message: e.Error}
+}
+
+// streamTimeout bounds a large transfer such as an offline bundle.
+const streamTimeout = 30 * time.Minute
+
+// stream sends body (if not nil) as contentType and returns the response of
+// a 2xx answer; the caller closes its body. A non-2xx answer is an
+// *APIError.
+func (c *Client) stream(ctx context.Context, method, path, contentType string, body io.Reader) (*http.Response, error) {
+	if c.token == "" {
+		return nil, ErrNoToken
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, body)
+	if err != nil {
+		return nil, fmt.Errorf("request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	if body != nil {
+		req.Header.Set("Content-Type", contentType)
+	}
+	hc := *c.http
+	hc.Timeout = streamTimeout
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach the server at %s: %w", c.base, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+		return nil, apiError(resp.StatusCode, raw)
+	}
+	return resp, nil
 }
