@@ -1,0 +1,92 @@
+# Local demo
+
+`make demo` starts a Provenum server on your machine and three SSH targets in Docker containers,
+adds them as hosts and scans them. Use it to try the CLI without real servers.
+
+Needs: Go and `make` (as for `make build`), Docker, `curl`. Nothing is installed on your system.
+Everything lives in `./demo-data` and in Docker objects named `provenum-demo-*`.
+
+```sh
+make demo          # build, start the server and the targets, add and scan the hosts
+. demo-data/env    # use the demo's CLI configuration in this shell
+provenum hosts list
+make demo-down     # stop the server, remove the containers; keeps ./demo-data
+make demo-clean    # remove everything: containers, images, host key volumes, ./demo-data
+```
+
+`make demo` can be run again at any time: it starts what is not running, recreates the
+containers, and keeps the server's data and the hosts. When the collectors were rebuilt, it
+restarts the server, which verifies them only when it starts.
+
+## What runs
+
+| Host | Image | Mode | SSH |
+|---|---|---|---|
+| `demo-debian12` | `debian:12` | `ssh-installed`: user `provenum`, forced command, sudo only for `provenum-collect` (what the `provenum_target` role sets up) | `127.0.0.1:2201` |
+| `demo-debian13` | `debian:13` | `ssh-installed` | `127.0.0.1:2202` |
+| `demo-ubuntu2404` | `ubuntu:24.04` | `ssh-temporary`: user `demo` with passwordless sudo; the collector is copied for each scan and removed afterwards | `127.0.0.1:2203` |
+
+- **Server:** `./bin/provenum server` on `http://127.0.0.1:8090`, with its own database and master
+  key in `./demo-data` (log: `demo-data/server.log`). It runs on your machine, not in a container,
+  because the server accepts plain HTTP only on a loopback address; in a container it would need
+  TLS.
+- **Targets:** stock images with `openssh-server` and `sudo` added (`tools/demo/target.Dockerfile`).
+  In installed mode the collector from `./bin/collectors` is mounted read-only at
+  `/usr/bin/provenum-collect`.
+- **Host keys are not trusted on first use**, as with real hosts: the script reads each container's
+  fingerprint with `docker exec` (on the host itself) and passes it to `provenum hosts add
+  --fingerprint`. The host keys are kept in Docker volumes, so recreated containers keep them.
+- **CLI:** logged in as the admin user with the token from `demo-data/init-credentials.txt`; the
+  token is never printed. `. demo-data/env` sets `XDG_CONFIG_HOME` to `demo-data/config`, so your
+  own `~/.config/provenum/cli.yaml` is not touched.
+
+Ports: `DEMO_PORT=8091 make demo` moves the server, `DEMO_SSH_PORT_BASE=2301` the targets.
+
+## Things to try
+
+```sh
+provenum hosts list                          # mode, host key, last scan, coverage, OS
+provenum hosts show demo-debian12            # JSON: keys, coverage per collector
+provenum hosts packages demo-debian12 | head
+provenum scan demo-debian13                  # scan now (the server also scans every 15 minutes)
+provenum journal --host demo-debian13        # what changed, from the first scan on
+provenum feeds                               # feed state and data sources
+```
+
+See a change in the journal:
+
+```sh
+docker exec provenum-demo-debian13 sh -c 'apt-get update -qq && apt-get install -y -qq curl >/dev/null'
+provenum scan demo-debian13
+provenum journal --host demo-debian13
+```
+
+Try a host key change (the host is not contacted again until you confirm the new key):
+
+```sh
+docker rm -f provenum-demo-debian12
+docker volume rm provenum-demo-debian12-keys      # the container's host keys
+make demo                                         # recreates the container with a new key
+provenum scan demo-debian12                       # fails: host_key_mismatch
+docker exec provenum-demo-debian12 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+provenum hosts confirm-key demo-debian12 --fingerprint SHA256:…
+```
+
+## What to expect from containers as hosts
+
+- Coverage shows gaps, which is correct for containers: `systemd` is `unsupported` (no systemd
+  running), `procmaps` fails for processes the collector may not read, and Docker and Podman are
+  `skipped`.
+- The kernel is your machine's kernel (on WSL: `…-microsoft-standard-WSL2`), not a Debian package,
+  so kernel advisories are not matched (a gap of each host, see [findings.md](findings.md)).
+- On the first start the server downloads the feeds, the Debian Security Tracker included (about
+  100 MB, a few minutes; `provenum feeds` shows the state). Findings are computed then; a CLI to
+  list them comes with `provenum actions` (ROADMAP M3a). The Ubuntu host shows "no advisory data
+  for Ubuntu" until Ubuntu is supported (M3b).
+- The images are current, so the Debian hosts have few findings.
+
+## Not for production
+
+The demo's admin token, master key and server SSH key are in `./demo-data` on your disk, the
+Ubuntu target lets the server key become root, and the server has no TLS. Use
+[install.md](install.md) for a real installation.

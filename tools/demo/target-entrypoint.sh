@@ -1,0 +1,47 @@
+#!/bin/sh
+# Entry point of a demo target (docs/demo.md). Environment:
+#   MODE     ssh-installed: user provenum, the server's key line with the
+#            forced command and a sudoers rule for provenum-collect only
+#            (as the provenum_target role sets up a host; the collector is
+#            mounted at /usr/bin/provenum-collect);
+#            ssh-temporary: user demo with passwordless sudo (evaluation
+#            only: the server key is root here).
+#   KEYLINE  the authorized_keys line from `provenum init`.
+# The host keys live in the volume /keys, so that a recreated container
+# keeps them and the confirmed fingerprint stays valid.
+set -eu
+: "${MODE:?}" "${KEYLINE:?}"
+
+if [ ! -f /keys/ssh_host_ed25519_key ]; then
+	ssh-keygen -q -t ed25519 -N '' -f /keys/ssh_host_ed25519_key
+fi
+install -m 600 /keys/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key
+install -m 644 /keys/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ed25519_key.pub
+
+case "$MODE" in
+ssh-installed)
+	user=provenum
+	line=$KEYLINE
+	rule='provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""'
+	;;
+ssh-temporary)
+	user=demo
+	line=${KEYLINE#*\" } # the plain key, without restrict,command="…"
+	rule='demo ALL=(root) NOPASSWD: ALL'
+	;;
+*)
+	echo "unknown MODE $MODE" >&2
+	exit 2
+	;;
+esac
+id "$user" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$user"
+install -d -m 700 -o "$user" -g "$user" "/home/$user/.ssh"
+printf '%s\n' "$line" >"/home/$user/.ssh/authorized_keys"
+chown "$user:$user" "/home/$user/.ssh/authorized_keys"
+chmod 600 "/home/$user/.ssh/authorized_keys"
+printf '%s\n' "$rule" >/etc/sudoers.d/provenum-demo
+chmod 440 /etc/sudoers.d/provenum-demo
+visudo -cf /etc/sudoers.d/provenum-demo >/dev/null
+
+mkdir -p /run/sshd
+exec /usr/sbin/sshd -D -e -o HostKey=/etc/ssh/ssh_host_ed25519_key
