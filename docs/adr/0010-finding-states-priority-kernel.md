@@ -139,12 +139,24 @@ latest snapshot):
   "… not collected", "… host processes could not be mapped to packages").
 - Only findings that were open stay open for a restart. A fix that is already installed at the
   first scan opens nothing: which advisories the running old code has is not known, and every
-  past advisory of the source would open.
+  past advisory of the source would open (confirmed 2026-12-07 for now; see the known gap below).
 - Processes in containers are not counted for host findings: they map the container's files.
 - Which version a process loaded is not known: a process that maps files replaced twice (both
   versions fixed) still counts as needing a restart.
 - The `service-restart` action takes the finding's priority (a KEV fix not restarted is P0);
   restarts without a finding are P3 (with the actions).
+
+**Known gap (2026-12-07).** A host whose fix was installed before Provenum first scanned it, with
+the service not restarted since, is never warned: the old code still runs, but no finding was open.
+Planned for M3a after the actions (ROADMAP):
+- Collect each process's start time (`/proc/<pid>/stat`, field `starttime`) and the upgrade
+  history from `/var/log/dpkg.log` (read-only; "upgrade <package> <old> <new>" lines with their
+  time).
+- A process that started before the upgrade that replaced its files runs the previous version:
+  the advisories whose fixed version lies above the previous and at or below the current version
+  open with "restart needed".
+- Without a log entry for the upgrade (rotated log, no log): `service-restart` with the reason
+  "restart needed, security relevance unknown", not downgraded to P3.
 
 The kernel's counterpart is the finding's `reboot` flag: the fixed kernel is installed, not
 running ("… installed, not running: reboot needed"); it leads to `host-reboot`.
