@@ -12,6 +12,7 @@ import (
 	"github.com/ropslabs/provenum/internal/server/config"
 	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/ingest"
+	"github.com/ropslabs/provenum/internal/server/match"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/scan"
 	"github.com/ropslabs/provenum/internal/server/secrets"
@@ -74,8 +75,10 @@ func newServerCmd() *cobra.Command {
 			}
 			ingester := ingest.New(st, log, ingest.Options{JournalRetention: cfg.JournalRetention,
 				ClockSkewTolerance: cfg.ClockSkewTolerance})
+			matcher := match.New(st, log, match.Options{AptListsMaxAge: cfg.AptListsMaxAge})
 			scans := scan.New(ctx, st, coll, log, scan.Options{
 				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval, History: cfg.ScanHistory, Ingest: ingester,
+				Changed: matcher.HostChanged,
 			})
 
 			info := version.Get()
@@ -85,7 +88,7 @@ func newServerCmd() *cobra.Command {
 			}
 			feedSvc, err := feeds.New(ctx, st, log, feeds.Defaults(), feeds.Options{
 				Dir: cfg.FeedsDir(), Offline: cfg.Feeds.Offline, Contact: cfg.Feeds.Contact,
-				Version: info.Version, Overrides: overrides,
+				Version: info.Version, Overrides: overrides, Changed: matcher.FeedChanged,
 			})
 			if err != nil {
 				return err
@@ -116,13 +119,14 @@ func newServerCmd() *cobra.Command {
 			}
 			go scans.Run(ctx)
 			go ingester.Maintain(ctx)
+			go matcher.Run(ctx)
 			feedsDone := make(chan struct{})
 			go func() { feedSvc.Run(ctx); close(feedsDone) }()
 			err = api.Serve(ctx, log, api.New(st, log, api.Options{
 				Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans,
 				StaleAfterRuns: cfg.StaleAfterRuns, AssetStaleAfter: cfg.AssetStaleAfter,
 				ClockSkewTolerance: cfg.ClockSkewTolerance, Ingest: ingester, ScanHistory: cfg.ScanHistory,
-				Feeds: feedSvc,
+				Feeds: feedSvc, HostChanged: matcher.HostChanged,
 			}).Handler(), api.ServeOptions{
 				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
 			})

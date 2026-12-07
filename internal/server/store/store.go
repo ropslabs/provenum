@@ -274,4 +274,18 @@ type Store interface {
 	// DebianAdvisories returns the current tracker rows of the given source
 	// packages in one release, ordered by source and advisory.
 	DebianAdvisories(ctx context.Context, release string, sources []string) ([]DebianAdvisory, error)
+
+	// Findings (ARCHITECTURE §5.3, ADR 0010).
+
+	// MatchHost runs fn in one write transaction with read access to the
+	// host's inventory, findings and the current advisory data, and writes
+	// the changes it returns (none if nil).
+	MatchHost(ctx context.Context, hostID string, fn func(MatchView) (*FindingChanges, error)) error
+	// FindingsByHost returns all findings of a host, open and closed.
+	FindingsByHost(ctx context.Context, hostID string) ([]Finding, error)
+	// FindingEvents returns a finding's state changes, oldest first.
+	FindingEvents(ctx context.Context, findingID int64) ([]FindingEvent, error)
+	// MatchStateByHost returns what the host's latest match was based on
+	// (ErrNotFound if it was never matched).
+	MatchStateByHost(ctx context.Context, hostID string) (MatchState, error)
 }

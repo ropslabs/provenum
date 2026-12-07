@@ -19,6 +19,7 @@
 # stale_after_runs: 3
 # asset_stale_after: 24h
 # clock_skew_tolerance: 5m
+# apt_lists_max_age: 48h          # older apt lists explain a fix that is not installable yet
 
 # feeds:                         # https://github.com/ropslabs/provenum/blob/main/docs/feeds.md
 #   offline: false                # true: fetch no feeds (air-gapped)

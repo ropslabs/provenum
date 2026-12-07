@@ -390,6 +390,12 @@ func (s *SQLite) InsertDebianAdvisories(ctx context.Context, gen int64, rows []D
 
 // DebianAdvisories implements Store.
 func (s *SQLite) DebianAdvisories(ctx context.Context, release string, sources []string) ([]DebianAdvisory, error) {
+	return queryDebianAdvisories(ctx, s.r, release, sources)
+}
+
+// queryDebianAdvisories reads the current generation's rows. Inside a
+// transaction the generation cannot change between the batches.
+func queryDebianAdvisories(ctx context.Context, q querier, release string, sources []string) ([]DebianAdvisory, error) {
 	var out []DebianAdvisory
 	for len(sources) > 0 {
 		n := min(len(sources), 500)
@@ -400,8 +406,7 @@ func (s *SQLite) DebianAdvisories(ctx context.Context, release string, sources [
 		for _, src := range batch {
 			args = append(args, src)
 		}
-		//nolint:gosec // G202: only placeholders are concatenated
-		rows, err := s.r.QueryContext(ctx, `SELECT release, source, advisory, status, fixed_version, urgency, nodsa,
+		rows, err := q.QueryContext(ctx, `SELECT release, source, advisory, status, fixed_version, urgency, nodsa,
 				nodsa_reason, next_point_update FROM feed_debian
 			WHERE gen = (SELECT gen FROM feed_state WHERE name = 'debian-tracker') AND release = ?
 				AND source IN (?`+strings.Repeat(", ?", len(batch)-1)+`)

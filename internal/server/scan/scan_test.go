@@ -249,9 +249,17 @@ func TestScanIngests(t *testing.T) {
 	// The fake hosts' snapshots say 2026-12-03T10:00:00Z: their clocks are
 	// a day behind the server's.
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	s := New(ctx, st, coll, quiet, Options{Now: func() time.Time { return now }, Ingest: ingest.New(st, quiet, ingest.Options{})})
+	var changedMu sync.Mutex
+	changed := map[string]int{}
+	s := New(ctx, st, coll, quiet, Options{Now: func() time.Time { return now }, Ingest: ingest.New(st, quiet, ingest.Options{}),
+		Changed: func(id string) { changedMu.Lock(); changed[id]++; changedMu.Unlock() }})
 	job, _ := s.Start(ctx, nil, "manual")
 	r := byName(wait(t, s, job.ID))
+	changedMu.Lock()
+	if changed["id-ok-01"] != 1 || changed["id-down-01"] != 1 {
+		t.Errorf("findings not recomputed after the scans: %v", changed)
+	}
+	changedMu.Unlock()
 	for _, id := range []string{"id-ok-01", "id-down-01"} {
 		a, err := st.AssetByHost(ctx, id)
 		if err != nil || !a.LastSeen.Equal(now) || a.CollectedAt.Format(time.RFC3339) != "2026-12-03T10:00:00Z" || a.ClockSkew != -24*time.Hour {

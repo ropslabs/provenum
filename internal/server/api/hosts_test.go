@@ -250,6 +250,9 @@ func TestArchiveRestorePurge(t *testing.T) {
 	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts/x/restore", f.admin, nil); code != http.StatusOK || body["archived_at"] != nil {
 		t.Errorf("restore: %d %v", code, body)
 	}
+	if hx, _ := f.st.HostByName(context.Background(), "x"); !slices.Contains(f.hostsChanged(), hx.ID) {
+		t.Errorf("findings not recomputed after the restore: %q", f.hostsChanged())
+	}
 	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/x/restore", f.admin, nil); code != http.StatusConflict {
 		t.Errorf("restore twice: %d", code)
 	}

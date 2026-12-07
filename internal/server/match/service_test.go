@@ -1,0 +1,441 @@
+package match
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/ingest"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// env is a server store with one Debian 12 host, its scans going through
+// ingest like real ones, and a matcher.
+type env struct {
+	t   *testing.T
+	st  *store.SQLite
+	in  *ingest.Ingester
+	m   *Service
+	now time.Time
+}
+
+const hostID = "id-web-01"
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	st, err := store.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	e := &env{t: t, st: st, now: t0}
+	h := store.Host{ID: hostID, Name: "web-01", Address: "web-01", Port: 22, User: "provenum", Mode: store.ModeSSHInstalled,
+		KeyStatus: store.KeyPending, CreatedAt: t0, UpdatedAt: t0}
+	if err := st.CreateHost(t.Context(), h, store.AuditEntry{Actor: "t", Action: "host.create"}); err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return e.now }
+	e.in = ingest.New(st, quiet, ingest.Options{Now: now})
+	e.m = New(st, quiet, Options{Now: now})
+	return e
+}
+
+// pkg is an installed package whose binary and source versions are equal.
+func pkg(name, src, version string) model.Package {
+	return model.Package{Name: name, Arch: "amd64", Version: version, SourceName: src, SourceVersion: version, Status: "installed", Want: "install"}
+}
+
+// scan ingests and records a snapshot taken now, like a scan. With
+// pkgs == nil the dpkg collector failed.
+func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
+	e.t.Helper()
+	e.now = e.now.Add(time.Hour)
+	ok := func(name string) model.CollectorRun { return model.CollectorRun{Name: name, Status: model.StatusOK} }
+	snap := model.Snapshot{Schema: model.SnapshotSchemaVersion, CollectedAt: e.now,
+		Agent:      model.Agent{Name: "provenum-collect", Version: "test", Root: true},
+		Collectors: []model.CollectorRun{ok("osrelease"), ok("dpkg"), ok("aptsources")},
+		Host: &model.Host{Hostname: "web-01", OS: &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm",
+			PrettyName: "Debian GNU/Linux 12 (bookworm)"}},
+		Packages: pkgs,
+		AptLists: []model.AptList{
+			{ID: "main", Codename: "bookworm", ModifiedAt: e.now.Add(-time.Hour)},
+			{ID: "security", Codename: "bookworm-security", ModifiedAt: e.now.Add(-time.Hour)},
+		},
+		Available: offered,
+	}
+	if pkgs == nil {
+		snap.Collectors[1] = model.CollectorRun{Name: "dpkg", Status: model.StatusFailed, Error: "dpkg database locked"}
+		snap.Collectors[2] = model.CollectorRun{Name: "aptsources", Status: model.StatusSkipped, Error: "needs dpkg"}
+		snap.AptLists, snap.Available = nil, nil
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.in.Ingest(e.t.Context(), hostID, raw, e.now); err != nil {
+		e.t.Fatal(err)
+	}
+	run := store.ScanRun{HostID: hostID, Trigger: "manual", StartedAt: e.now, FinishedAt: e.now, Status: "ok"}
+	if err := e.st.RecordScan(e.t.Context(), run, &store.Snapshot{HostID: hostID, CollectedAt: e.now, ReceivedAt: e.now, JSON: raw}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// tracker imports a generation of the Debian tracker feed with the given
+// releases. reject refuses it at commit, like a failed plausibility check.
+func (e *env) tracker(releases []string, reject bool, rows ...store.DebianAdvisory) error {
+	e.t.Helper()
+	ctx := e.t.Context()
+	gen, err := e.st.BeginFeedImport(ctx, TrackerFeed)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.st.InsertDebianAdvisories(ctx, gen, rows); err != nil {
+		e.t.Fatal(err)
+	}
+	st := store.FeedState{Name: TrackerFeed, Gen: gen, LastAttempt: e.now, LastSuccess: e.now, LastChange: e.now,
+		Records: int64(len(rows)), Releases: releases}
+	return e.st.CommitFeedImport(ctx, st, func(store.FeedState) (*store.AuditEntry, error) {
+		if reject {
+			return nil, errors.New("would drop 90% of the records")
+		}
+		return nil, nil //nolint:nilnil // accepted, nothing to audit
+	})
+}
+
+func (e *env) mustTracker(releases []string, rows ...store.DebianAdvisory) {
+	e.t.Helper()
+	if err := e.tracker(releases, false, rows...); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) match() Result {
+	e.t.Helper()
+	e.now = e.now.Add(time.Minute)
+	r, err := e.m.Host(e.t.Context(), hostID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return r
+}
+
+// findings returns the host's findings by advisory.
+func (e *env) findings() map[string]store.Finding {
+	e.t.Helper()
+	list, err := e.st.FindingsByHost(e.t.Context(), hostID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	out := map[string]store.Finding{}
+	for _, f := range list {
+		out[f.Advisory] = f
+	}
+	return out
+}
+
+func (e *env) events(f store.Finding) []string {
+	e.t.Helper()
+	list, err := e.st.FindingEvents(e.t.Context(), f.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var out []string
+	for _, ev := range list {
+		out = append(out, ev.From+">"+ev.To)
+	}
+	return out
+}
+
+func (e *env) state() store.MatchState {
+	e.t.Helper()
+	s, err := e.st.MatchStateByHost(e.t.Context(), hostID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return s
+}
+
+var bookworm = []string{"bookworm", "trixie"}
+
+func (e *env) wantState(adv, state string) store.Finding {
+	e.t.Helper()
+	f, ok := e.findings()[adv]
+	if !ok {
+		e.t.Fatalf("%s: no finding", adv)
+	}
+	if f.State != state {
+		e.t.Fatalf("%s: state %s %q, want %s", adv, f.State, f.Reasons, state)
+	}
+	if store.FindingOpen(state) != f.ClosedAt.IsZero() {
+		e.t.Fatalf("%s: state %s, closed at %v", adv, f.State, f.ClosedAt)
+	}
+	return f
+}
+
+// ADR 0010: an advisory that leaves the feed (TEMP → CVE) closes its
+// finding as advisory_removed, never remediated; a fixed version installed
+// later still gives remediated.
+func TestAdvisoryRemovedIsNotRemediated(t *testing.T) {
+	e := newEnv(t)
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
+	e.mustTracker(bookworm,
+		adv("openssl", "TEMP-0000000-1A2B3C", "open", ""),
+		adv("openssl", "CVE-2099-0001", "resolved", "3.0.23-1~deb12u1"))
+	if r := e.match(); r.Opened != 2 || r.Status != store.MatchMatched {
+		t.Fatalf("first match: %+v", r)
+	}
+	e.wantState("TEMP-0000000-1A2B3C", store.FindingAffected)
+	e.wantState("CVE-2099-0001", store.FindingFixPublished)
+
+	// Debian assigns a CVE: the TEMP ID is gone, the CVE is new.
+	e.mustTracker(bookworm,
+		adv("openssl", "CVE-2099-0002", "open", ""),
+		adv("openssl", "CVE-2099-0001", "resolved", "3.0.23-1~deb12u1"))
+	if r := e.match(); r.Opened != 1 || r.Closed != 1 || r.Changed != 0 {
+		t.Fatalf("after TEMP → CVE: %+v", r)
+	}
+	temp := e.wantState("TEMP-0000000-1A2B3C", store.FindingAdvisoryRemoved)
+	if want := []string{"advisory TEMP-0000000-1A2B3C no longer listed for openssl in bookworm by the Debian Security Tracker"}; !slices.Equal(temp.Reasons, want) {
+		t.Errorf("reasons %q", temp.Reasons)
+	}
+	e.wantState("CVE-2099-0002", store.FindingAffected)
+
+	// The fix is installed: remediated, and only now.
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.23-1~deb12u1")})
+	if r := e.match(); r.Closed != 1 {
+		t.Fatalf("after the upgrade: %+v", r)
+	}
+	fixed := e.wantState("CVE-2099-0001", store.FindingRemediated)
+	if want := []string{"fixed version 3.0.23-1~deb12u1 or newer installed"}; !slices.Equal(fixed.Reasons, want) {
+		t.Errorf("reasons %q", fixed.Reasons)
+	}
+	if got := e.events(fixed); !slices.Equal(got, []string{">fix_published", "fix_published>remediated"}) {
+		t.Errorf("CVE events %q", got)
+	}
+	// The TEMP finding stays closed as removed: it never becomes fixed.
+	temp = e.wantState("TEMP-0000000-1A2B3C", store.FindingAdvisoryRemoved)
+	if got := e.events(temp); !slices.Equal(got, []string{">affected", "affected>advisory_removed"}) {
+		t.Errorf("TEMP events %q", got)
+	}
+	e.wantState("CVE-2099-0002", store.FindingAffected) // no fix: still open
+}
+
+// ADR 0010: only a successful dpkg scan can close a finding because of the
+// host. While dpkg fails, a feed that now names the installed version as
+// fixed changes nothing; the next good scan remediates.
+func TestRemediatedNeedsASuccessfulScan(t *testing.T) {
+	e := newEnv(t)
+	installed := []model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")}
+	e.scan(installed)
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "open", ""))
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+
+	e.scan(nil) // dpkg failed
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", "3.0.22-1~deb12u2"))
+	if r := e.match(); r.Closed != 0 {
+		t.Fatalf("closed on a failed scan: %+v", r)
+	}
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+	if gaps := e.state().Gaps; len(gaps) == 0 || !strings.Contains(gaps[0], "dpkg failed since") {
+		t.Errorf("gaps %q", gaps)
+	}
+
+	e.scan(installed)
+	if r := e.match(); r.Closed != 1 {
+		t.Fatalf("after a good scan: %+v", r)
+	}
+	e.wantState("CVE-2099-0001", store.FindingRemediated)
+}
+
+// ADR 0010: a rejected import closes nothing.
+func TestRejectedImportClosesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "open", ""), adv("openssl", "CVE-2099-0002", "open", ""))
+	e.match()
+	before := e.findings()
+
+	if err := e.tracker(bookworm, true, adv("openssl", "CVE-2099-0001", "open", "")); err == nil {
+		t.Fatal("import not rejected")
+	}
+	if r := e.match(); r != (Result{Status: store.MatchMatched}) {
+		t.Fatalf("after a rejected import: %+v", r)
+	}
+	after := e.findings()
+	for adv, f := range before {
+		if a := after[adv]; a.State != f.State || !a.UpdatedAt.Equal(f.UpdatedAt) {
+			t.Errorf("%s changed: %s -> %s", adv, f.State, a.State)
+		}
+	}
+}
+
+// ADR 0010: a release that leaves the feed, also by a forced import,
+// closes nothing; its hosts get the gap "no advisory data".
+func TestReleaseLeavingTheFeedClosesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "open", ""))
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+
+	// Accepted (forced): only trixie is left.
+	trixieRow := adv("openssl", "CVE-2099-0001", "open", "")
+	trixieRow.Release = "trixie"
+	e.mustTracker([]string{"trixie"}, trixieRow)
+	if r := e.match(); r != (Result{Status: store.MatchNoAdvisoryData}) {
+		t.Fatalf("after the release left: %+v", r)
+	}
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+	st := e.state()
+	if st.Status != store.MatchNoAdvisoryData || !slices.Equal(st.Gaps, []string{"no advisory data for Debian GNU/Linux 12 (bookworm)"}) {
+		t.Errorf("match state %+v", st)
+	}
+	// The host's packages change meanwhile: still nothing closes.
+	e.scan([]model.Package{})
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+}
+
+// ADR 0010: a closed advisory_removed finding reopens when the advisory
+// returns for the same package and release.
+func TestAdvisoryBackReopens(t *testing.T) {
+	e := newEnv(t)
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
+	row := adv("openssl", "CVE-2099-0001", "open", "")
+	e.mustTracker(bookworm, row)
+	e.match()
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0009", "open", ""))
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingAdvisoryRemoved)
+	e.mustTracker(bookworm, row, adv("openssl", "CVE-2099-0009", "open", ""))
+	if r := e.match(); r.Opened != 1 {
+		t.Fatalf("advisory back: %+v", r)
+	}
+	f := e.wantState("CVE-2099-0001", store.FindingAffected)
+	if !f.OpenedAt.Equal(e.now) || len(f.Reasons) != 0 {
+		t.Errorf("reopened finding %+v", f)
+	}
+	if got := e.events(f); !slices.Equal(got, []string{">affected", "affected>advisory_removed", "advisory_removed>affected"}) {
+		t.Errorf("events %q", got)
+	}
+}
+
+// A tracker that now lists the release as not affected closes the finding
+// as advisory_removed, not remediated: the host did not change.
+func TestNotAffectedIsNotRemediated(t *testing.T) {
+	e := newEnv(t)
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "open", ""))
+	e.match()
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", "0"))
+	e.match()
+	f := e.wantState("CVE-2099-0001", store.FindingAdvisoryRemoved)
+	if !strings.Contains(f.Reasons[0], "as not affected") {
+		t.Errorf("reasons %q", f.Reasons)
+	}
+}
+
+// A package removed by a successful scan closes its findings as
+// package_removed, not remediated; reinstalled, they reopen.
+func TestPackageRemoved(t *testing.T) {
+	e := newEnv(t)
+	installed := []model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2"), pkg("curl", "curl", "7.88.1-10")}
+	e.scan(installed)
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "open", ""))
+	e.match()
+	e.scan(nil) // dpkg failed: nothing is known to be removed
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+	e.scan(installed[1:])
+	if r := e.match(); r.Closed != 1 {
+		t.Fatalf("after removal: %+v", r)
+	}
+	e.wantState("CVE-2099-0001", store.FindingPackageRemoved)
+	e.scan(installed)
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+}
+
+// What a host without advisory data shows, and that its findings are not
+// touched.
+func TestMatchStates(t *testing.T) {
+	e := newEnv(t)
+	if r, err := e.m.Host(t.Context(), hostID); err != nil || r != (Result{}) {
+		t.Fatalf("never ingested: %+v %v", r, err)
+	}
+	e.scan(nil)
+	e.match()
+	if st := e.state(); st.Status != store.MatchNoInventory {
+		t.Errorf("dpkg never succeeded: %+v", st)
+	}
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
+	e.match()
+	if st := e.state(); st.Status != store.MatchNoAdvisoryData || !strings.Contains(st.Gaps[0], "not been imported yet") {
+		t.Errorf("no tracker data: %+v", st)
+	}
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", "3.0.23-1~deb12u1"),
+		adv("linux", "CVE-2099-0002", "open", ""))
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2"), pkg("linux-libc-dev", "linux", "6.1.192-3")},
+		available("libssl3", "amd64", model.AvailableVersion{Version: "3.0.23-1~deb12u1", Lists: []string{"security"}}))
+	e.match()
+	st := e.state()
+	if st.Status != store.MatchMatched || st.Ecosystem != "Debian:bookworm" || st.FeedGen == 0 ||
+		!slices.Equal(st.Gaps, []string{"kernel packages (source linux) are not matched yet"}) {
+		t.Errorf("matched: %+v", st)
+	}
+	e.wantState("CVE-2099-0001", store.FindingFixAvailable)
+	if _, ok := e.findings()["CVE-2099-0002"]; ok {
+		t.Error("kernel advisory matched")
+	}
+}
+
+// Run recomputes every host at start and after an accepted feed import.
+func TestRunFollowsChanges(t *testing.T) {
+	e := newEnv(t)
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
+	later := e.now.Add(24 * time.Hour) // Run reads the clock in its own goroutine
+	e.m = New(e.st, quiet, Options{Now: func() time.Time { return later }})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { e.m.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, func() bool {
+		st, err := e.st.MatchStateByHost(t.Context(), hostID)
+		return err == nil && st.Status == store.MatchNoAdvisoryData
+	})
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "open", ""))
+	e.m.FeedChanged(TrackerFeed)
+	waitFor(t, func() bool {
+		list, err := e.st.FindingsByHost(t.Context(), hostID)
+		return err == nil && len(list) == 1
+	})
+	e.scan([]model.Package{})
+	e.m.HostChanged(hostID)
+	waitFor(t, func() bool {
+		list, err := e.st.FindingsByHost(t.Context(), hostID)
+		return err == nil && len(list) == 1 && list[0].State == store.FindingPackageRemoved
+	})
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

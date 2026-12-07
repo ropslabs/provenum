@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -287,6 +288,41 @@ func TestForceAcceptsShrinkOnly(t *testing.T) {
 	f.srv.set([]byte(`{"vulnerabilities":[`))
 	if err := f.svc.Sync(ctx, []string{"kev"}, true, "user:admin"); err == nil {
 		t.Fatal("malformed data accepted with force")
+	}
+}
+
+// Changed reports accepted imports only: the matcher recomputes findings
+// after it, and a rejected or unchanged import must leave them as they are.
+func TestChangedOnlyAfterAcceptedImport(t *testing.T) {
+	var mu sync.Mutex
+	var changed []string
+	f := newFixture(t, func(_ *Source, o *Options) {
+		o.Changed = func(feed string) { mu.Lock(); changed = append(changed, feed); mu.Unlock() }
+	})
+	calls := func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(changed) }
+	ctx := context.Background()
+	f.srv.set(catalog(10))
+	if err := f.svc.Sync(ctx, nil, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(); !slices.Equal(got, []string{"kev"}) {
+		t.Fatalf("after the first import: %q", got)
+	}
+	if err := f.svc.Sync(ctx, nil, false, "test"); err != nil { // the same data
+		t.Fatal(err)
+	}
+	f.srv.set(catalog(3))
+	if err := f.svc.Sync(ctx, nil, false, "test"); err == nil {
+		t.Fatal("shrink accepted")
+	}
+	if got := calls(); len(got) != 1 {
+		t.Fatalf("after unchanged and rejected imports: %q", got)
+	}
+	if err := f.svc.Sync(ctx, []string{"kev"}, true, "user:admin"); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(); !slices.Equal(got, []string{"kev", "kev"}) {
+		t.Fatalf("after a forced import: %q", got)
 	}
 }
 

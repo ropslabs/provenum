@@ -68,7 +68,10 @@ type Options struct {
 	Interval time.Duration // schedule; 0 disables it
 	History  time.Duration // scan runs older than this are removed; default 7 days
 	Ingest   Ingester      // nil: snapshots are only stored
-	Now      func() time.Time
+	// Changed is called with the host's ID after every recorded scan run
+	// (findings are recomputed from the stored inventory and snapshot).
+	Changed func(hostID string)
+	Now     func() time.Time
 }
 
 // Service runs scans.
@@ -276,8 +279,13 @@ func (s *Service) scanHost(h store.Host, trigger string, report func(HostResult)
 	// Recording uses the server context: a cancelled request must not lose it.
 	if rerr := s.store.RecordScan(context.WithoutCancel(s.ctx), run, snap); rerr != nil {
 		s.log.Error("record scan failed", "host", h.Name, "err", rerr)
-	} else if _, perr := s.store.PruneScanRuns(context.WithoutCancel(s.ctx), h.ID, finished.Add(-s.opt.History)); perr != nil {
-		s.log.Error("prune scan history failed", "host", h.Name, "err", perr)
+	} else {
+		if s.opt.Changed != nil {
+			s.opt.Changed(h.ID)
+		}
+		if _, perr := s.store.PruneScanRuns(context.WithoutCancel(s.ctx), h.ID, finished.Add(-s.opt.History)); perr != nil {
+			s.log.Error("prune scan history failed", "host", h.Name, "err", perr)
+		}
 	}
 	level := slog.LevelInfo
 	if run.Status != StatusOK {

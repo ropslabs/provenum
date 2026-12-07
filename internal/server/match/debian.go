@@ -1,0 +1,281 @@
+package match
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	debversion "github.com/knqyf263/go-deb-version"
+
+	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// Apt is what apt on the host knows, from its latest snapshot (collector
+// aptsources).
+type Apt struct {
+	Lists []model.AptList
+	// Available maps "name:arch" to the versions in apt's lists.
+	Available map[string][]model.AvailableVersion
+}
+
+// NewApt indexes a snapshot's aptsources section.
+func NewApt(lists []model.AptList, available []model.AvailablePackage) *Apt {
+	a := &Apt{Lists: lists, Available: make(map[string][]model.AvailableVersion, len(available))}
+	for _, p := range available {
+		a.Available[p.Name+":"+p.Arch] = p.Versions
+	}
+	return a
+}
+
+// candidate returns the highest version of a binary package in a list apt
+// upgrades to by default (ADR 0010): lists with NotAutomatic count only with
+// ButAutomaticUpgrades. Pins are not evaluated.
+func (a *Apt) candidate(name, arch string) string {
+	auto := make(map[string]bool, len(a.Lists))
+	for _, l := range a.Lists {
+		auto[l.ID] = l.Error == "" && (!l.NotAutomatic || l.ButAutomaticUpgrades)
+	}
+	var best *Version
+	for _, v := range a.Available[name+":"+arch] {
+		if !slices.ContainsFunc(v.Lists, func(id string) bool { return auto[id] }) {
+			continue
+		}
+		if pv, ok := parseVersion(v.Version); ok && (best == nil || less(best.v, pv)) {
+			best = &Version{s: v.Version, v: pv}
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.s
+}
+
+// DebianInput is everything a Debian match of one asset scope needs.
+type DebianInput struct {
+	Release    string // codename, e.g. bookworm
+	Components []store.Component
+	Advisories []store.DebianAdvisory // of the installed sources, in Release
+	// Apt is nil when unknown; AptUnknown then says why.
+	Apt        *Apt
+	AptUnknown string
+	// CollectedAt is when the apt data was collected; lists older than
+	// MaxListAge at that time count as stale.
+	CollectedAt time.Time
+	MaxListAge  time.Duration
+}
+
+// Outcome kinds of one advisory against one installed source package.
+const (
+	Vulnerable  = "vulnerable"   // a finding is open
+	Fixed       = "fixed"        // every installed binary has the fixed version or newer
+	NotAffected = "not_affected" // the tracker lists the release as never affected
+)
+
+// Outcome is the result for one advisory of one installed source package.
+type Outcome struct {
+	Kind string
+	// Finding is set for Vulnerable (without IDs and times).
+	Finding store.Finding
+	// FixedVersion is the tracker's fixed version (Fixed).
+	FixedVersion string
+}
+
+// installedStates are dpkg states whose files are on disk. config-files
+// and not-installed packages are not.
+var installedStates = map[string]bool{
+	"installed": true, "half-installed": true, "unpacked": true, "half-configured": true,
+	"triggers-awaited": true, "triggers-pending": true,
+}
+
+// Installed groups the installed deb packages by source package.
+func Installed(components []store.Component) map[string][]store.Component {
+	out := map[string][]store.Component{}
+	for _, c := range components {
+		if c.Kind == "deb" && installedStates[c.Status] {
+			out[c.SourceName] = append(out[c.SourceName], c)
+		}
+	}
+	return out
+}
+
+// kernelSource reports source packages of the kernel. They are compared by
+// the running kernel (ADR 0010), which is a later ROADMAP item; until then
+// they are not matched and the gap is shown.
+func kernelSource(src string) bool { return src == "linux" || strings.HasPrefix(src, "linux-signed-") }
+
+// Ecosystem names a Debian release for findings.
+func Ecosystem(release string) string { return "Debian:" + release }
+
+// Debian evaluates every advisory of an installed source package.
+// The result is keyed by source and advisory ("source\x00advisory").
+func Debian(in DebianInput) map[string]Outcome {
+	installed := Installed(in.Components)
+	global := aptReasons(in)
+	out := make(map[string]Outcome, len(in.Advisories))
+	for _, a := range in.Advisories {
+		bins := installed[a.Source]
+		if len(bins) == 0 || kernelSource(a.Source) || a.Release != in.Release {
+			continue
+		}
+		out[a.Source+"\x00"+a.Advisory] = evaluate(in, a, bins, global)
+	}
+	return out
+}
+
+func evaluate(in DebianInput, a store.DebianAdvisory, bins []store.Component, global []string) Outcome {
+	f := store.Finding{Ecosystem: Ecosystem(in.Release), Source: a.Source, Advisory: a.Advisory, TrackerStatus: a.Status,
+		Urgency: a.Urgency, NoDSA: a.NoDSA, NoDSAReason: a.NoDSAReason}
+	var fixed *Version
+	switch a.Status {
+	case "resolved":
+		if a.FixedVersion == "0" {
+			return Outcome{Kind: NotAffected}
+		}
+		v, ok := parseVersion(a.FixedVersion)
+		if !ok { // the feed parser refuses these; never guess
+			f.Unconfirmed = fmt.Sprintf("the fixed version %q is not a valid Debian version", a.FixedVersion)
+		} else {
+			fixed = &Version{s: a.FixedVersion, v: v}
+		}
+		f.FixedVersion = a.FixedVersion
+	case "undetermined":
+		f.Unconfirmed = "Debian has not determined yet whether " + a.Source + " in " + in.Release + " is affected"
+	case "open":
+	default:
+		f.Unconfirmed = fmt.Sprintf("unknown tracker status %q", a.Status)
+	}
+
+	var lowest *Version
+	for _, b := range bins {
+		sv, ok := parseVersion(b.SourceVersion)
+		if !ok {
+			f.Unconfirmed = fmt.Sprintf("the installed source version %q of %s is not a valid Debian version", b.SourceVersion, b.Name)
+		} else if fixed != nil && !less(sv, fixed.v) {
+			continue // this binary has the fix
+		}
+		fb := store.FindingBinary{Name: b.Name, Arch: b.Arch, Version: b.Version, SourceVersion: b.SourceVersion}
+		if in.Apt != nil {
+			fb.Candidate = in.Apt.candidate(b.Name, b.Arch)
+		}
+		f.Binaries = append(f.Binaries, fb)
+		if ok && (lowest == nil || less(sv, lowest.v)) {
+			lowest = &Version{s: b.SourceVersion, v: sv}
+		}
+	}
+	if len(f.Binaries) == 0 {
+		return Outcome{Kind: Fixed, FixedVersion: a.FixedVersion}
+	}
+	sort.Slice(f.Binaries, func(i, j int) bool {
+		if f.Binaries[i].Name != f.Binaries[j].Name {
+			return f.Binaries[i].Name < f.Binaries[j].Name
+		}
+		return f.Binaries[i].Arch < f.Binaries[j].Arch
+	})
+	if lowest != nil {
+		f.Installed = lowest.s
+	} else {
+		f.Installed = f.Binaries[0].SourceVersion
+	}
+
+	f.State = store.FindingAffected
+	if fixed != nil {
+		f.State, f.Reasons = fixState(in, a.Source, f.Binaries, *fixed, global)
+	}
+	return Outcome{Kind: Vulnerable, Finding: f}
+}
+
+// Version is a parsed Debian version with its text.
+type Version struct {
+	s string
+	v debversion.Version
+}
+
+// fixState decides between fix_available and fix_published (ADR 0010).
+func fixState(in DebianInput, src string, bins []store.FindingBinary, fixed Version, global []string) (string, []string) {
+	if in.Apt == nil {
+		return store.FindingFixPublished, []string{in.AptUnknown}
+	}
+	var missing, notComparable []string
+	older := map[string][]string{} // candidate source version -> binaries
+	for _, b := range bins {
+		if b.Candidate == "" {
+			missing = append(missing, b.Name)
+			continue
+		}
+		cs, ok := candidateSource(b.Version, b.SourceVersion, b.Candidate)
+		var cv debversion.Version
+		if ok {
+			cv, ok = parseVersion(cs)
+		}
+		switch {
+		case !ok:
+			notComparable = append(notComparable, fmt.Sprintf("%s %s (installed %s from source version %s)", b.Name, b.Candidate, b.Version, b.SourceVersion))
+		case less(cv, fixed.v):
+			older[cs] = append(older[cs], b.Name)
+		}
+	}
+	if len(missing)+len(notComparable)+len(older) == 0 {
+		return store.FindingFixAvailable, nil
+	}
+	reasons := slices.Clone(global)
+	if len(missing) > 0 {
+		reasons = append(reasons, "not in the configured package sources: "+names(missing))
+	}
+	for _, nc := range notComparable {
+		reasons = append(reasons, "candidate version not comparable: "+nc)
+	}
+	versions := make([]string, 0, len(older))
+	for v := range older {
+		versions = append(versions, v)
+	}
+	slices.Sort(versions)
+	for _, v := range versions {
+		reasons = append(reasons, fmt.Sprintf("the configured package sources offer %s %s at most (%s), older than the fix", src, v, names(older[v])))
+	}
+	return store.FindingFixPublished, reasons
+}
+
+// names lists up to three names and counts the rest.
+func names(list []string) string {
+	if len(list) <= 3 {
+		return strings.Join(list, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(list[:3], ", "), len(list)-3)
+}
+
+// aptReasons are the host-wide reasons why a fix may not be installable:
+// no security repository, stale lists (ADR 0010).
+func aptReasons(in DebianInput) []string {
+	if in.Apt == nil {
+		return nil
+	}
+	security := in.Release + "-security"
+	var reasons []string
+	hasSecurity := false
+	var newest time.Time
+	for _, l := range in.Apt.Lists {
+		if l.Error != "" {
+			continue
+		}
+		if l.Codename == security || l.Suite == security {
+			hasSecurity = true
+		}
+		if l.Codename == in.Release || strings.HasPrefix(l.Codename, in.Release+"-") {
+			if l.ModifiedAt.After(newest) {
+				newest = l.ModifiedAt
+			}
+		}
+	}
+	if !hasSecurity {
+		reasons = append(reasons, "security repository not configured (no package list for "+security+")")
+	}
+	if !newest.IsZero() && in.MaxListAge > 0 && in.CollectedAt.Sub(newest) > in.MaxListAge {
+		days := int(math.Floor(in.CollectedAt.Sub(newest).Hours() / 24))
+		reasons = append(reasons, fmt.Sprintf("apt lists %d days old", days))
+	}
+	return reasons
+}

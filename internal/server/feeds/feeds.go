@@ -98,6 +98,9 @@ type Options struct {
 	// are replaced.
 	HTTPClient *http.Client
 	Now        func() time.Time
+	// Changed is called with a feed's name after an import was accepted
+	// and made current; never for a rejected or failed one.
+	Changed func(feed string)
 }
 
 // Errors of Start and Sync.
@@ -465,6 +468,9 @@ func (s *Service) apply(ctx context.Context, src Source, dl download, ao applyOp
 	}
 	s.log.Info("feed updated", "feed", src.Name, "records", got.Records, "dropped", got.Dropped,
 		"source_modified", dl.modified, "bytes", dl.size)
+	if s.o.Changed != nil {
+		s.o.Changed(src.Name)
+	}
 	return true, nil
 }
 
