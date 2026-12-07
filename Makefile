@@ -67,6 +67,15 @@ debs: collectors $(NFPM) ## Build .deb packages (provenum, provenum-collect) for
 test: ## Run all tests with the race detector
 	CGO_ENABLED=1 go test -race ./...
 
+# Tests that start and stop the server or one of its background loops (scan
+# schedule, matcher, feeds, HTTP shutdown). CI runs them five times, so that
+# rare shutdown races (like the one fixed in #41) show up early.
+LIFECYCLE_TESTS = ^(TestInitThenServe|TestServerRefusesPublicPlainHTTP|TestServeShutsDownGracefully|TestRunFollowsChanges|TestSchedule|TestStart|TestReselectAtStart)$$
+
+.PHONY: test-lifecycle
+test-lifecycle: ## Run the server start/stop tests five times with the race detector
+	CGO_ENABLED=1 go test -race -count=5 -run '$(LIFECYCLE_TESTS)' ./cmd/provenum ./internal/server/...
+
 .PHONY: check
 check: ## Required before every commit: lint (incl. the integration tag), then tests with -race; stops at the first failure
 	$(MAKE) --no-print-directory lint

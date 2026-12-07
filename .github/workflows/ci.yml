@@ -37,6 +37,8 @@ jobs:
           ls -l bin/provenum bin/provenum-collect bin/collectors/
       - name: Test
         run: make test
+      - name: Server start/stop tests, five times (shutdown races)
+        run: make test-lifecycle
       - name: Packages (amd64, arm64)
         run: |
           make debs
