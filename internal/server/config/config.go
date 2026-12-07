@@ -52,6 +52,9 @@ type Config struct {
 	// ClockSkewTolerance: a host whose clock is further off the server's is
 	// reported (snapshots are ordered by the server's receipt time).
 	ClockSkewTolerance time.Duration `yaml:"clock_skew_tolerance"`
+	// AptListsMaxAge: a fix that is not installable from a host's apt
+	// lists is explained by their age when they are older than this.
+	AptListsMaxAge time.Duration `yaml:"apt_lists_max_age"`
 	// CollectorsDir holds the collectors copied in SSH temporary mode.
 	CollectorsDir string `yaml:"collectors_dir"`
 	// SSHTempDir is where SSH temporary mode creates its private run
@@ -102,6 +105,7 @@ func Default() Config {
 		StaleAfterRuns:     3,
 		AssetStaleAfter:    24 * time.Hour,
 		ClockSkewTolerance: 5 * time.Minute,
+		AptListsMaxAge:     48 * time.Hour,
 		CollectorsDir:      "/usr/lib/provenum/collectors",
 		Log:                Log{Level: "info", Format: "text"},
 	}
@@ -162,6 +166,7 @@ func (c *Config) applyEnv(env func(string) string) error {
 		"PROVENUM_JOURNAL_RETENTION":    &c.JournalRetention,
 		"PROVENUM_ASSET_STALE_AFTER":    &c.AssetStaleAfter,
 		"PROVENUM_CLOCK_SKEW_TOLERANCE": &c.ClockSkewTolerance,
+		"PROVENUM_APT_LISTS_MAX_AGE":    &c.AptListsMaxAge,
 	} {
 		if v := env(name); v != "" {
 			d, err := time.ParseDuration(v)
@@ -244,6 +249,9 @@ func (c Config) Validate() error {
 	}
 	if c.ClockSkewTolerance < 10*time.Second {
 		return fmt.Errorf("clock_skew_tolerance %s: at least 10s", c.ClockSkewTolerance)
+	}
+	if c.AptListsMaxAge < time.Hour {
+		return fmt.Errorf("apt_lists_max_age %s: at least 1h", c.AptListsMaxAge)
 	}
 	if c.ScanWorkers < 1 || c.ScanWorkers > 1024 {
 		return fmt.Errorf("scan_workers %d: want 1 to 1024", c.ScanWorkers)

@@ -1,0 +1,58 @@
+# Findings
+
+Provenum matches each host's installed packages against advisory data and keeps the result as
+**findings**: one per host, source package and advisory. Findings are evidence underneath actions;
+the action queue (`provenum actions`, a later milestone) is what you work from.
+
+So far Debian hosts are matched, against the [Debian Security Tracker](feeds.md). Ubuntu,
+containers and the kernel follow (see `ROADMAP.md`).
+
+## How a host is matched
+
+- The installed **source** version of each package is compared with the fixed version the tracker
+  names for the host's release (Debian version rules, backports included). It is used exactly as
+  dpkg records it in the `Source:` field; when that field names no version, the source version is
+  the binary version, epoch included. An epoch that only the binary package carries (`bsdutils
+  1:2.38.1-…` of source `util-linux 2.38.1-…`) is not added to the source version.
+- Packages whose files are not on disk (`config-files`) are not matched.
+- Kernel packages (source `linux`, `linux-signed-*`) are not matched yet: they will be compared by
+  the running kernel. The host shows this as a gap.
+
+## States
+
+| State | Meaning |
+|---|---|
+| `affected` | Vulnerable; Debian has no fix (yet) |
+| `fix_published` | Debian has a fix, but the host's apt cannot install it yet. The finding says why |
+| `fix_available` | Every affected package has the fixed version (or newer) as its apt candidate |
+| `remediated` | A successful scan shows the fixed version or newer installed |
+| `advisory_removed` | Closed: the tracker no longer lists the advisory for this package and release (reason `advisory … no longer listed …`), or now lists the release as not affected (reason `tracker: release not affected`). **Not a fix** |
+| `package_removed` | Closed: a successful scan shows no package of the source installed any more, or the host was upgraded to another release (reason e.g. `host upgraded bookworm → trixie`). **Not a fix** |
+
+Reasons for `fix_published`:
+- `package lists unknown (aptsources failed)`
+- `security repository not configured (no package list for bookworm-security)`
+- `apt lists N days old` (older than `apt_lists_max_age`, default 48 hours, at collection time)
+- `not in the configured package sources: …`
+- `the configured package sources offer … at most (…), older than the fix`
+- `candidate version not comparable: …`
+
+The apt candidate is the highest version in a list apt upgrades to by default. Lists marked
+`NotAutomatic` (backports) count only with `ButAutomaticUpgrades`. Pins are not evaluated.
+
+A finding is **unconfirmed** when Provenum cannot decide reliably, for example when Debian has not
+determined yet whether the release is affected. Unconfirmed findings will create no actions.
+
+## When findings change
+
+Findings are recomputed after every scan or upload of a host, after an archived host is restored,
+after every accepted import of the tracker, and once when the server starts. Archived hosts keep
+their findings as they were.
+
+Unknown is not absent:
+- A failed or rejected feed import changes nothing.
+- While the dpkg collector fails, no finding closes because of the host.
+- When the host's release is not in the tracker data (any more), its findings stay open and the
+  host shows the gap "no advisory data for Debian …".
+
+Every state change is recorded with its time and reason.

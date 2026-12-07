@@ -129,6 +129,7 @@ func (s *Server) postSnapshot(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "record upload failed", rerr)
 		return
 	}
+	s.hostChanged(h.ID)
 	if _, perr := s.store.PruneScanRuns(ctx, h.ID, received.Add(-s.scanHistory)); perr != nil {
 		s.log.Error("prune scan history failed", "host", h.Name, "err", perr)
 	}

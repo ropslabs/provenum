@@ -1,0 +1,244 @@
+[
+  {
+    "source": "glibc",
+    "advisory": "CVE-2099-0004",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Debian:bookworm",
+      "state": "affected",
+      "installed": "2.36-9+deb12u14",
+      "binaries": [
+        {
+          "name": "libc-bin",
+          "arch": "amd64",
+          "version": "2.36-9+deb12u14",
+          "source_version": "2.36-9+deb12u14",
+          "candidate": "2.36-9+deb12u14"
+        },
+        {
+          "name": "libc6",
+          "arch": "amd64",
+          "version": "2.36-9+deb12u14",
+          "source_version": "2.36-9+deb12u14",
+          "candidate": "2.36-9+deb12u14"
+        },
+        {
+          "name": "libc6",
+          "arch": "i386",
+          "version": "2.36-9+deb12u14",
+          "source_version": "2.36-9+deb12u14",
+          "candidate": "2.36-9+deb12u14"
+        }
+      ],
+      "tracker_status": "open",
+      "urgency": "low",
+      "nodsa": "Minor issue",
+      "nodsa_reason": "postponed"
+    }
+  },
+  {
+    "source": "glibc",
+    "advisory": "TEMP-0000000-1A2B3C",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Debian:bookworm",
+      "state": "affected",
+      "installed": "2.36-9+deb12u14",
+      "binaries": [
+        {
+          "name": "libc-bin",
+          "arch": "amd64",
+          "version": "2.36-9+deb12u14",
+          "source_version": "2.36-9+deb12u14",
+          "candidate": "2.36-9+deb12u14"
+        },
+        {
+          "name": "libc6",
+          "arch": "amd64",
+          "version": "2.36-9+deb12u14",
+          "source_version": "2.36-9+deb12u14",
+          "candidate": "2.36-9+deb12u14"
+        },
+        {
+          "name": "libc6",
+          "arch": "i386",
+          "version": "2.36-9+deb12u14",
+          "source_version": "2.36-9+deb12u14",
+          "candidate": "2.36-9+deb12u14"
+        }
+      ],
+      "tracker_status": "open",
+      "urgency": "not yet assigned"
+    }
+  },
+  {
+    "source": "libcap2",
+    "advisory": "CVE-2099-0003",
+    "outcome": "fixed"
+  },
+  {
+    "source": "openssl",
+    "advisory": "CVE-2099-0007",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Debian:bookworm",
+      "state": "fix_published",
+      "reasons": [
+        "the configured package sources offer openssl 3.0.22-1~deb12u2 at most (libssl3, openssl), older than the fix"
+      ],
+      "installed": "3.0.22-1~deb12u2",
+      "fixed_version": "3.0.23-1~deb12u1",
+      "binaries": [
+        {
+          "name": "libssl3",
+          "arch": "amd64",
+          "version": "3.0.22-1~deb12u2",
+          "source_version": "3.0.22-1~deb12u2",
+          "candidate": "3.0.22-1~deb12u2"
+        },
+        {
+          "name": "openssl",
+          "arch": "amd64",
+          "version": "3.0.22-1~deb12u2",
+          "source_version": "3.0.22-1~deb12u2",
+          "candidate": "3.0.22-1~deb12u2"
+        }
+      ],
+      "tracker_status": "resolved",
+      "urgency": "high"
+    }
+  },
+  {
+    "source": "openssl",
+    "advisory": "CVE-2099-0008",
+    "outcome": "fixed"
+  },
+  {
+    "source": "shadow",
+    "advisory": "CVE-2099-0006",
+    "outcome": "not_affected"
+  },
+  {
+    "source": "util-linux",
+    "advisory": "CVE-2099-0001",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Debian:bookworm",
+      "state": "fix_published",
+      "reasons": [
+        "the configured package sources offer util-linux 2.38.1-5+deb12u3 at most (bsdutils, libblkid1, libmount1 and 5 more), older than the fix"
+      ],
+      "installed": "2.38.1-5+deb12u3",
+      "fixed_version": "2.38.1-5+deb12u4",
+      "binaries": [
+        {
+          "name": "bsdutils",
+          "arch": "amd64",
+          "version": "1:2.38.1-5+deb12u3",
+          "source_version": "2.38.1-5+deb12u3",
+          "candidate": "1:2.38.1-5+deb12u3"
+        },
+        {
+          "name": "libblkid1",
+          "arch": "amd64",
+          "version": "2.38.1-5+deb12u3",
+          "source_version": "2.38.1-5+deb12u3",
+          "candidate": "2.38.1-5+deb12u3"
+        },
+        {
+          "name": "libmount1",
+          "arch": "amd64",
+          "version": "2.38.1-5+deb12u3",
+          "source_version": "2.38.1-5+deb12u3",
+          "candidate": "2.38.1-5+deb12u3"
+        },
+        {
+          "name": "libsmartcols1",
+          "arch": "amd64",
+          "version": "2.38.1-5+deb12u3",
+          "source_version": "2.38.1-5+deb12u3",
+          "candidate": "2.38.1-5+deb12u3"
+        },
+        {
+          "name": "libuuid1",
+          "arch": "amd64",
+          "version": "2.38.1-5+deb12u3",
+          "source_version": "2.38.1-5+deb12u3",
+          "candidate": "2.38.1-5+deb12u3"
+        },
+        {
+          "name": "mount",
+          "arch": "amd64",
+          "version": "2.38.1-5+deb12u3",
+          "source_version": "2.38.1-5+deb12u3",
+          "candidate": "2.38.1-5+deb12u3"
+        },
+        {
+          "name": "util-linux",
+          "arch": "amd64",
+          "version": "2.38.1-5+deb12u3",
+          "source_version": "2.38.1-5+deb12u3",
+          "candidate": "2.38.1-5+deb12u3"
+        },
+        {
+          "name": "util-linux-extra",
+          "arch": "amd64",
+          "version": "2.38.1-5+deb12u3",
+          "source_version": "2.38.1-5+deb12u3",
+          "candidate": "2.38.1-5+deb12u3"
+        }
+      ],
+      "tracker_status": "resolved",
+      "urgency": "medium"
+    }
+  },
+  {
+    "source": "util-linux",
+    "advisory": "CVE-2099-0002",
+    "outcome": "fixed"
+  },
+  {
+    "source": "zlib",
+    "advisory": "CVE-2099-0005",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Debian:bookworm",
+      "state": "affected",
+      "unconfirmed": "Debian has not determined yet whether zlib in bookworm is affected",
+      "installed": "1:1.2.13.dfsg-1",
+      "binaries": [
+        {
+          "name": "zlib1g",
+          "arch": "amd64",
+          "version": "1:1.2.13.dfsg-1",
+          "source_version": "1:1.2.13.dfsg-1",
+          "candidate": "1:1.2.13.dfsg-1+deb12u1"
+        }
+      ],
+      "tracker_status": "undetermined",
+      "urgency": "not yet assigned"
+    }
+  },
+  {
+    "source": "zlib",
+    "advisory": "CVE-2099-0011",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Debian:bookworm",
+      "state": "fix_available",
+      "installed": "1:1.2.13.dfsg-1",
+      "fixed_version": "1:1.2.13.dfsg-1+deb12u1",
+      "binaries": [
+        {
+          "name": "zlib1g",
+          "arch": "amd64",
+          "version": "1:1.2.13.dfsg-1",
+          "source_version": "1:1.2.13.dfsg-1",
+          "candidate": "1:1.2.13.dfsg-1+deb12u1"
+        }
+      ],
+      "tracker_status": "resolved",
+      "urgency": "high"
+    }
+  }
+]

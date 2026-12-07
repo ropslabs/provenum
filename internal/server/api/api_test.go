@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,6 +31,15 @@ type fixture struct {
 	now   *atomic.Int64
 	keys  *fakeKeys
 	feeds *fakeFeeds
+	// changed records HostChanged calls (host IDs).
+	changedMu sync.Mutex
+	changed   []string
+}
+
+func (f *fixture) hostsChanged() []string {
+	f.changedMu.Lock()
+	defer f.changedMu.Unlock()
+	return slices.Clone(f.changed)
 }
 
 func setup(t *testing.T) *fixture {
@@ -58,7 +69,8 @@ func setup(t *testing.T) *fixture {
 	f.admin = secret
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	f.srv = httptest.NewServer(New(st, log, Options{Now: now, Keys: f.keys, Feeds: f.feeds,
-		Ingest: ingest.New(st, log, ingest.Options{Now: now})}).Handler())
+		Ingest:      ingest.New(st, log, ingest.Options{Now: now}),
+		HostChanged: func(id string) { f.changedMu.Lock(); f.changed = append(f.changed, id); f.changedMu.Unlock() }}).Handler())
 	t.Cleanup(f.srv.Close)
 	return f
 }

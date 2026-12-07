@@ -108,6 +108,9 @@ func TestDpkgSourceEpochFixture(t *testing.T) {
 		{Name: "libbpf1", Arch: "amd64", Version: "1:1.3.0-2build2", SourceName: "libbpf", SourceVersion: "1.3.0-2build2", Status: "installed", Want: "install"},
 		{Name: "libcap2", Arch: "amd64", Version: "1:2.66-4+deb12u3+b1", SourceName: "libcap2", SourceVersion: "1:2.66-4+deb12u3", Status: "installed", Want: "install"},
 		{Name: "linux-image-6.1.0-57-amd64", Arch: "amd64", Version: "6.1.192-3", SourceName: "linux-signed-amd64", SourceVersion: "6.1.192+3", Status: "installed", Want: "install"},
+		// "Source: zlib" without a version: the source version is the
+		// binary version, epoch included (deb-control(5)).
+		{Name: "zlib1g", Arch: "amd64", Version: "1:1.2.13.dfsg-1", SourceName: "zlib", SourceVersion: "1:1.2.13.dfsg-1", Status: "installed", Want: "install"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d packages, want %d", len(got), len(want))

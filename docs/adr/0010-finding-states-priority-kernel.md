@@ -30,6 +30,12 @@ Otherwise the finding is `fix_published`, with one or more reasons:
 - "candidate version not comparable": the binary package's version scheme does not match its
   source's, and the source version cannot be derived.
 
+Advisories name source versions, apt candidates are binary versions. The candidate's source version
+is derived the way the installed binary's version relates to its source version (2026-12-07): equal
+(a `+bN` binNMU suffix dropped), or the binary carries an epoch its source does not have (bsdutils
+`1:2.38.1-5+deb12u3` from util-linux `2.38.1-5+deb12u3`; the candidate must carry the same epoch,
+which is dropped). Anything else is "candidate version not comparable".
+
 ### `unconfirmed`
 
 `unconfirmed` is a flag next to the state, with a reason; it is not a state of its own. Unconfirmed
@@ -39,10 +45,27 @@ findings:
 - show their reason at level 3.
 
 Cases:
-- The source version has no epoch and the epoch cannot be reconstructed (the libbpf case).
 - The tracker status is `undetermined`.
 - The source package of a binary package cannot be determined.
 - A kernel finding on a host with an active livepatch (see below).
+
+### The source version is used as dpkg records it (corrected 2026-12-07)
+
+The first version of this ADR and the ROADMAP said: when the `Source:` version in the dpkg database
+has no epoch but the binary has one, take the epoch from the binary, or mark the finding
+`unconfirmed` (the libbpf case). Checked against the archive before the matcher was built, this is
+wrong:
+- the source packages util-linux (`2.38.1-5+deb12u3`) and libbpf (`1.1.2-0+deb12u1`) have **no**
+  epoch (sources.debian.org); only some of their binary packages have one (bsdutils `1:…`);
+- the Debian Security Tracker names their fixed versions without an epoch too (util-linux
+  `2.38.1-5+deb12u…`, libbpf `1.1.0-1`);
+- dpkg writes the source version into `Source:` whenever it differs from the binary version, epoch
+  included where the source has one (libcap2 `1:2.66-4+deb12u3` for binary `1:2.66-4+deb12u3+b1`).
+
+A reconstructed `1:2.38.1-5+deb12u3` sorts above every fixed version of util-linux, so every
+advisory of util-linux would be hidden. The matcher therefore compares the `Source:` version exactly
+as dpkg recorded it, and the binary-only epoch matters only when deriving an apt candidate's source
+version (above). There is no `unconfirmed` case for it.
 
 ### An advisory that leaves the feed closes a finding as `advisory_removed`, never `remediated`
 
@@ -72,6 +95,24 @@ Provenum imports `TEMP-…` IDs as advisory IDs of their own. Rules:
   `advisory_removed`. A dismissal of the TEMP finding does not carry over.
 - **Advisory back:** a closed `advisory_removed` finding reopens when the advisory returns for the
   same package and release.
+- **Not affected after all:** when the tracker changes the release to "not affected" (fixed version
+  `0`), the host did not change: the finding is closed as `advisory_removed` with its own reason
+  "tracker: release not affected", so it is told apart from a withdrawn advisory ("advisory … no
+  longer listed …"), and never as `remediated` (2026-12-07).
+
+### Closing because of the host needs a successful scan (2026-12-07)
+
+A finding closes because of the host only when the latest dpkg run succeeded; while dpkg fails, the
+kept inventory may be outdated (principle 8):
+- `remediated`: every installed binary package of the source has the fixed version or newer.
+- `package_removed` (new closed state): no binary package of the source is installed any more.
+  Removing a package removes the vulnerability but is not a fix: like `advisory_removed`, it is never
+  counted as fixed. Reinstalled, the finding reopens.
+- After an in-place release upgrade (bookworm → trixie), the open findings of the old release are
+  closed as `package_removed` with a reason that names the upgrade ("host upgraded bookworm →
+  trixie"), not just "package removed"; the new release's findings open on their own.
+
+Archived hosts are not matched: their findings stay as they were until the host is restored.
 
 Tests in the matcher cover each case:
 - an advisory that disappears closes the finding as `advisory_removed`, not `remediated`;

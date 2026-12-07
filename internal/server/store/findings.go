@@ -1,0 +1,320 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Finding states (ARCHITECTURE §3, ADR 0010). The first three are open.
+const (
+	FindingAffected     = "affected"      // no fix in the distribution
+	FindingFixPublished = "fix_published" // fixed version published, not installable from the host's sources
+	FindingFixAvailable = "fix_available" // fixed version installable from the host's sources
+	// FindingRemediated has one cause only: a successful scan shows the
+	// fixed version (or newer) installed.
+	FindingRemediated = "remediated"
+	// FindingAdvisoryRemoved: an accepted feed import no longer lists the
+	// advisory as affecting the package in this release. Never counted as
+	// fixed.
+	FindingAdvisoryRemoved = "advisory_removed"
+	// FindingPackageRemoved: a successful scan shows none of the source
+	// package's binary packages installed any more. Never counted as fixed.
+	FindingPackageRemoved = "package_removed"
+)
+
+// FindingOpen reports whether a finding in state is open.
+func FindingOpen(state string) bool {
+	return state == FindingAffected || state == FindingFixPublished || state == FindingFixAvailable
+}
+
+// FindingBinary is an installed binary package built from the finding's
+// source package.
+type FindingBinary struct {
+	Name          string `json:"name"`
+	Arch          string `json:"arch"`
+	Version       string `json:"version"`
+	SourceVersion string `json:"source_version"`
+	// Candidate is the version apt would upgrade to, "" if none is known.
+	Candidate string `json:"candidate,omitempty"`
+}
+
+// Finding is a vulnerability finding of an asset: one advisory against one
+// source package.
+type Finding struct {
+	ID        int64
+	HostID    string
+	Scope     int64  // 0: the host
+	Ecosystem string // e.g. Debian:bookworm
+	Source    string
+	Advisory  string
+	State     string
+	// Reasons say why a finding is fix_published, or why it was closed.
+	Reasons []string
+	// Unconfirmed is why Provenum cannot decide reliably; "" if it can
+	// (ADR 0010). Unconfirmed findings create no actions.
+	Unconfirmed   string
+	Installed     string // lowest affected installed source version
+	FixedVersion  string // "" when the distribution has no fix
+	Binaries      []FindingBinary
+	TrackerStatus string
+	Urgency       string
+	NoDSA         string
+	NoDSAReason   string
+	OpenedAt      time.Time
+	UpdatedAt     time.Time
+	ClosedAt      time.Time // zero: open
+}
+
+// Key identifies a finding within its asset.
+func (f Finding) Key() string {
+	return fmt.Sprintf("%d\x00%s\x00%s\x00%s", f.Scope, f.Ecosystem, f.Source, f.Advisory)
+}
+
+// FindingEvent is one state change of a finding; From is "" when it opened.
+type FindingEvent struct {
+	FindingID int64
+	At        time.Time
+	From      string
+	To        string
+	Reasons   []string
+}
+
+// Match states of an asset.
+const (
+	MatchMatched        = "matched"          // matched against advisory data (see Gaps for what was not)
+	MatchNoAdvisoryData = "no_advisory_data" // no advisory data for the asset's OS release
+	MatchNoInventory    = "no_inventory"     // no successful package inventory yet
+)
+
+// MatchState is what an asset's latest match was based on.
+type MatchState struct {
+	HostID     string
+	ComputedAt time.Time
+	Status     string
+	Ecosystem  string
+	FeedGen    int64
+	Gaps       []string // plain English
+}
+
+// MatchView reads an asset's inventory, findings and the current advisory
+// data inside one match transaction: the data cannot change while it is
+// read, and no feed generation is pruned under it.
+type MatchView interface {
+	Inventory
+	// Findings returns the asset's findings in a scope, open and closed.
+	Findings(scope int64) ([]Finding, error)
+	FeedState(feed string) (FeedState, error)
+	// DebianAdvisories returns the current tracker rows of the sources in
+	// one release.
+	DebianAdvisories(release string, sources []string) ([]DebianAdvisory, error)
+}
+
+// FindingChanges are what a match writes.
+type FindingChanges struct {
+	State MatchState
+	// Findings are inserted (ID 0) or updated (by ID). A new finding and
+	// every state change is recorded as an event at UpdatedAt.
+	Findings []Finding
+}
+
+type txMatch struct {
+	txInventory
+}
+
+func (t txMatch) Findings(scope int64) ([]Finding, error) {
+	return queryFindings(t.ctx, t.tx, "WHERE asset_id = ? AND scope = ?", t.hostID, scope)
+}
+
+func (t txMatch) FeedState(feed string) (FeedState, error) { return feedState(t.ctx, t.tx, feed) }
+
+func (t txMatch) DebianAdvisories(release string, sources []string) ([]DebianAdvisory, error) {
+	return queryDebianAdvisories(t.ctx, t.tx, release, sources)
+}
+
+// MatchHost implements Store.
+func (s *SQLite) MatchHost(ctx context.Context, hostID string, fn func(MatchView) (*FindingChanges, error)) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		ch, err := fn(txMatch{txInventory{ctx: ctx, tx: tx, hostID: hostID}})
+		if err != nil || ch == nil {
+			return err
+		}
+		for _, f := range ch.Findings {
+			if err := writeFinding(ctx, tx, hostID, f); err != nil {
+				return err
+			}
+		}
+		st := ch.State
+		gaps, err := jsonArray(st.Gaps)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO match_state (asset_id, computed_at, status, ecosystem, feed_gen, gaps)
+			VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (asset_id) DO UPDATE SET computed_at = excluded.computed_at,
+			status = excluded.status, ecosystem = excluded.ecosystem, feed_gen = excluded.feed_gen, gaps = excluded.gaps`,
+			hostID, st.ComputedAt.Unix(), st.Status, st.Ecosystem, st.FeedGen, gaps)
+		if err != nil {
+			return fmt.Errorf("match state: %w", err)
+		}
+		return nil
+	})
+}
+
+func writeFinding(ctx context.Context, tx *sql.Tx, hostID string, f Finding) error {
+	reasons, err := jsonArray(f.Reasons)
+	if err != nil {
+		return err
+	}
+	binaries, err := jsonArray(f.Binaries)
+	if err != nil {
+		return err
+	}
+	var closed any
+	if !f.ClosedAt.IsZero() {
+		closed = f.ClosedAt.Unix()
+	}
+	from := ""
+	id := f.ID
+	if id == 0 {
+		err = tx.QueryRowContext(ctx, `INSERT INTO findings (asset_id, scope, ecosystem, source, advisory, state, reasons,
+			unconfirmed, installed, fixed_version, binaries, tracker_status, urgency, nodsa, nodsa_reason, opened_at,
+			updated_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			hostID, f.Scope, f.Ecosystem, f.Source, f.Advisory, f.State, reasons, f.Unconfirmed, f.Installed,
+			f.FixedVersion, binaries, f.TrackerStatus, f.Urgency, f.NoDSA, f.NoDSAReason, f.OpenedAt.Unix(),
+			f.UpdatedAt.Unix(), closed).Scan(&id)
+		if err != nil {
+			return fmt.Errorf("insert finding %s %s: %w", f.Source, f.Advisory, err)
+		}
+	} else {
+		err = tx.QueryRowContext(ctx, "SELECT state FROM findings WHERE id = ? AND asset_id = ?", f.ID, hostID).Scan(&from)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("finding %d of host %s: %w", f.ID, hostID, ErrNotFound)
+		}
+		if err != nil {
+			return fmt.Errorf("read finding %d: %w", f.ID, err)
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE findings SET state = ?, reasons = ?, unconfirmed = ?, installed = ?,
+			fixed_version = ?, binaries = ?, tracker_status = ?, urgency = ?, nodsa = ?, nodsa_reason = ?, opened_at = ?,
+			updated_at = ?, closed_at = ? WHERE id = ?`,
+			f.State, reasons, f.Unconfirmed, f.Installed, f.FixedVersion, binaries, f.TrackerStatus, f.Urgency, f.NoDSA,
+			f.NoDSAReason, f.OpenedAt.Unix(), f.UpdatedAt.Unix(), closed, f.ID)
+		if err != nil {
+			return fmt.Errorf("update finding %d: %w", f.ID, err)
+		}
+		if from == f.State {
+			return nil
+		}
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO finding_events (finding_id, at, from_state, to_state, reasons) VALUES (?, ?, ?, ?, ?)",
+		id, f.UpdatedAt.Unix(), from, f.State, reasons)
+	if err != nil {
+		return fmt.Errorf("finding event: %w", err)
+	}
+	return nil
+}
+
+// jsonArray encodes a slice as a JSON array; nil becomes [].
+func jsonArray[T any](v []T) (string, error) {
+	if v == nil {
+		v = []T{}
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", fmt.Errorf("encode: %w", err)
+	}
+	return string(b), nil
+}
+
+const findingCols = `id, asset_id, scope, ecosystem, source, advisory, state, reasons, unconfirmed, installed, fixed_version,
+	binaries, tracker_status, urgency, nodsa, nodsa_reason, opened_at, updated_at, closed_at`
+
+func queryFindings(ctx context.Context, q querier, where string, args ...any) ([]Finding, error) {
+	rows, err := q.QueryContext(ctx, "SELECT "+findingCols+" FROM findings "+where+
+		" ORDER BY scope, ecosystem, source, advisory", args...)
+	if err != nil {
+		return nil, fmt.Errorf("findings: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Finding
+	for rows.Next() {
+		var f Finding
+		var reasons, binaries string
+		var opened, updated int64
+		var closed sql.NullInt64
+		if err := rows.Scan(&f.ID, &f.HostID, &f.Scope, &f.Ecosystem, &f.Source, &f.Advisory, &f.State, &reasons,
+			&f.Unconfirmed, &f.Installed, &f.FixedVersion, &binaries, &f.TrackerStatus, &f.Urgency, &f.NoDSA,
+			&f.NoDSAReason, &opened, &updated, &closed); err != nil {
+			return nil, fmt.Errorf("findings: %w", err)
+		}
+		if err := json.Unmarshal([]byte(reasons), &f.Reasons); err != nil {
+			return nil, fmt.Errorf("finding %d reasons: %w", f.ID, err)
+		}
+		if err := json.Unmarshal([]byte(binaries), &f.Binaries); err != nil {
+			return nil, fmt.Errorf("finding %d binaries: %w", f.ID, err)
+		}
+		f.OpenedAt, f.UpdatedAt = time.Unix(opened, 0).UTC(), time.Unix(updated, 0).UTC()
+		if closed.Valid {
+			f.ClosedAt = time.Unix(closed.Int64, 0).UTC()
+		}
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("findings: %w", err)
+	}
+	return out, nil
+}
+
+// FindingsByHost implements Store.
+func (s *SQLite) FindingsByHost(ctx context.Context, hostID string) ([]Finding, error) {
+	return queryFindings(ctx, s.r, "WHERE asset_id = ?", hostID)
+}
+
+// FindingEvents implements Store.
+func (s *SQLite) FindingEvents(ctx context.Context, findingID int64) ([]FindingEvent, error) {
+	rows, err := s.r.QueryContext(ctx, "SELECT finding_id, at, from_state, to_state, reasons FROM finding_events WHERE finding_id = ? ORDER BY at, id", findingID)
+	if err != nil {
+		return nil, fmt.Errorf("finding events: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []FindingEvent
+	for rows.Next() {
+		var e FindingEvent
+		var at int64
+		var reasons string
+		if err := rows.Scan(&e.FindingID, &at, &e.From, &e.To, &reasons); err != nil {
+			return nil, fmt.Errorf("finding events: %w", err)
+		}
+		if err := json.Unmarshal([]byte(reasons), &e.Reasons); err != nil {
+			return nil, fmt.Errorf("finding event reasons: %w", err)
+		}
+		e.At = time.Unix(at, 0).UTC()
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("finding events: %w", err)
+	}
+	return out, nil
+}
+
+// MatchStateByHost implements Store.
+func (s *SQLite) MatchStateByHost(ctx context.Context, hostID string) (MatchState, error) {
+	var m MatchState
+	var at int64
+	var gaps string
+	err := s.r.QueryRowContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps FROM match_state WHERE asset_id = ?", hostID).
+		Scan(&m.HostID, &at, &m.Status, &m.Ecosystem, &m.FeedGen, &gaps)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MatchState{}, ErrNotFound
+	}
+	if err != nil {
+		return MatchState{}, fmt.Errorf("match state: %w", err)
+	}
+	if err := json.Unmarshal([]byte(gaps), &m.Gaps); err != nil {
+		return MatchState{}, fmt.Errorf("match state gaps: %w", err)
+	}
+	m.ComputedAt = time.Unix(at, 0).UTC()
+	return m, nil
+}

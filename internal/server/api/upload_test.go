@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +90,9 @@ func TestUploadHost(t *testing.T) {
 	code, body := f.post(t, "/api/v1/snapshots", tok, uploadSnapshot(t0, "3.0.11-1"), "")
 	if code != http.StatusOK || body["host"] != "db-01" || field[float64](t, body, "journal_entries") != 1 {
 		t.Fatalf("first upload: %d %v", code, body)
+	}
+	if h, _ := f.st.HostByName(ctx, "db-01"); !slices.Equal(f.hostsChanged(), []string{h.ID}) {
+		t.Errorf("findings not recomputed after the upload: %q", f.hostsChanged())
 	}
 	f.now.Store(t0.Add(15 * time.Minute).Unix())
 	code, body = f.post(t, "/api/v1/snapshots", tok, gzipped(uploadSnapshot(t0.Add(15*time.Minute), "3.0.12-1")), "gzip")

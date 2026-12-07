@@ -43,6 +43,9 @@ type Options struct {
 	ScanHistory time.Duration
 	// Feeds reports and syncs feeds; nil: no feed endpoints.
 	Feeds FeedService
+	// HostChanged is called with a host's ID after an upload was recorded
+	// or the host was restored (findings are recomputed); may be nil.
+	HostChanged func(hostID string)
 }
 
 // Server serves the HTTP API.
@@ -60,12 +63,14 @@ type Server struct {
 	ingest          Ingester
 	scanHistory     time.Duration
 	feeds           FeedService
+	hostChanged     func(hostID string)
 }
 
 // New returns the API server.
 func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux(),
-		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, clockSkew: o.ClockSkewTolerance, ingest: o.Ingest, scanHistory: o.ScanHistory, feeds: o.Feeds}
+		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, clockSkew: o.ClockSkewTolerance, ingest: o.Ingest, scanHistory: o.ScanHistory, feeds: o.Feeds,
+		hostChanged: o.HostChanged}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -80,6 +85,9 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	}
 	if s.scanHistory <= 0 {
 		s.scanHistory = 7 * 24 * time.Hour
+	}
+	if s.hostChanged == nil {
+		s.hostChanged = func(string) {}
 	}
 	s.mux.HandleFunc("GET /api/v1/whoami", s.whoami)
 	s.mux.Handle("GET /api/v1/tokens", s.require(auth.ScopeAdmin, s.listTokens))

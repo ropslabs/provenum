@@ -469,6 +469,7 @@ func (s *Server) restoreHost(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "restore host failed", err)
 	default:
 		s.log.Info("host restored", "host", name, "by", callerFrom(r.Context()).principal.Actor())
+		s.hostChanged(h.ID)
 		writeJSON(w, http.StatusOK, hostInfo(h))
 	}
 }

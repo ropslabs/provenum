@@ -1,0 +1,126 @@
+package match
+
+import (
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// lifecycle is what the transitions of one asset scope depend on.
+type lifecycle struct {
+	now       time.Time
+	ecosystem string
+	release   string
+	// dpkgOK: the latest dpkg run succeeded, so the components are what is
+	// installed now. Only then may a finding close because of the host
+	// (remediated, package_removed): unknown is not absent (principle 8).
+	dpkgOK    bool
+	installed map[string][]store.Component // by source
+	outcomes  map[string]Outcome           // by source\x00advisory
+	// listed: the current feed data has a row for source\x00advisory.
+	listed map[string]bool
+}
+
+// plan returns the findings to write: new ones, changed ones, closed ones
+// and reopened ones. Findings of other ecosystems are handled by the caller.
+func (l lifecycle) plan(existing []store.Finding) []store.Finding {
+	var out []store.Finding
+	seen := map[string]bool{}
+	for _, f := range existing {
+		if f.Ecosystem != l.ecosystem {
+			continue
+		}
+		key := f.Source + "\x00" + f.Advisory
+		seen[key] = true
+		if next, ok := l.next(f, key); ok {
+			out = append(out, next)
+		}
+	}
+	keys := make([]string, 0, len(l.outcomes))
+	for k, o := range l.outcomes {
+		if o.Kind == Vulnerable && !seen[k] {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		f := l.outcomes[k].Finding
+		f.OpenedAt, f.UpdatedAt = l.now, l.now
+		out = append(out, f)
+	}
+	return out
+}
+
+// next returns the new version of an existing finding, if it changes.
+func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
+	o, hasOutcome := l.outcomes[key]
+	if hasOutcome && o.Kind == Vulnerable {
+		n := o.Finding
+		n.ID, n.HostID, n.Scope, n.OpenedAt = f.ID, f.HostID, f.Scope, f.OpenedAt
+		if !store.FindingOpen(f.State) {
+			n.OpenedAt = l.now // reopened: the advisory is back, or the package
+		}
+		if same(f, n) {
+			return f, false
+		}
+		n.UpdatedAt = l.now
+		return n, true
+	}
+	if !store.FindingOpen(f.State) {
+		return f, false
+	}
+	var state, reason string
+	switch {
+	case hasOutcome && o.Kind == Fixed:
+		if !l.dpkgOK {
+			return f, false
+		}
+		state, reason = store.FindingRemediated, "fixed version "+o.FixedVersion+" or newer installed"
+	case hasOutcome && o.Kind == NotAffected:
+		// Its own reason, so it is told apart from a withdrawn advisory.
+		state, reason = store.FindingAdvisoryRemoved, ReasonNotAffected
+	case len(l.installed[f.Source]) == 0:
+		if !l.dpkgOK {
+			return f, false
+		}
+		state, reason = store.FindingPackageRemoved, "no binary package of "+f.Source+" is installed any more"
+	case !l.listed[key]:
+		state, reason = store.FindingAdvisoryRemoved, "advisory "+f.Advisory+" no longer listed for "+f.Source+" in "+l.release+" by the Debian Security Tracker"
+	default:
+		// Listed and installed, but no outcome: a source that is not
+		// matched (the kernel). Leave it as it is.
+		return f, false
+	}
+	return closeFinding(f, state, reason, l.now), true
+}
+
+// ReasonNotAffected closes a finding as advisory_removed when the tracker
+// now lists the release as not affected (fixed version 0).
+const ReasonNotAffected = "tracker: release not affected"
+
+// reasonUpgraded closes the findings of an earlier release of the host as
+// package_removed, e.g. "host upgraded bookworm → trixie".
+func reasonUpgraded(from, to string) string {
+	fromDistro, fromRelease, _ := strings.Cut(from, ":")
+	toDistro, toRelease, _ := strings.Cut(to, ":")
+	if fromDistro == toDistro && fromRelease != "" && toRelease != "" {
+		from, to = fromRelease, toRelease
+	}
+	return "host upgraded " + from + " → " + to
+}
+
+func closeFinding(f store.Finding, state, reason string, now time.Time) store.Finding {
+	f.State, f.Reasons, f.UpdatedAt, f.ClosedAt = state, []string{reason}, now, now
+	return f
+}
+
+// same reports whether two findings have the same content (IDs and times
+// aside).
+func same(a, b store.Finding) bool {
+	return a.State == b.State && slices.Equal(a.Reasons, b.Reasons) && a.Unconfirmed == b.Unconfirmed &&
+		a.Installed == b.Installed && a.FixedVersion == b.FixedVersion && slices.Equal(a.Binaries, b.Binaries) &&
+		a.TrackerStatus == b.TrackerStatus && a.Urgency == b.Urgency && a.NoDSA == b.NoDSA &&
+		a.NoDSAReason == b.NoDSAReason && a.OpenedAt.Equal(b.OpenedAt) && a.ClosedAt.Equal(b.ClosedAt)
+}
