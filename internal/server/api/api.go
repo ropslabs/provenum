@@ -44,7 +44,8 @@ type Options struct {
 	// Feeds reports and syncs feeds; nil: no feed endpoints.
 	Feeds FeedService
 	// HostChanged is called with a host's ID after an upload was recorded
-	// or the host was restored (findings are recomputed); may be nil.
+	// or the host was archived or restored (findings and actions are
+	// recomputed); may be nil.
 	HostChanged func(hostID string)
 }
 

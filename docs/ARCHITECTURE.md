@@ -324,24 +324,40 @@ releases and data licences: [ADR 0009](adr/0009-advisory-sources.md). Operation:
 
 ### 5.4 Actions and priority
 
-Grouping keys (one per action kind, see §3):
-- `package-upgrade:<ecosystem>:<source>:<fixed_version>` → hosts with that source below the fix
+Grouping keys (one per action kind, see §3). The set of hosts is never part of a key: an action
+keeps its ID when hosts join or leave it (decided 2026-12-07).
+- `package-upgrade:<ecosystem>:<source>` → one action per ecosystem and source package; its
+  targets are the hosts where apt offers a fix (`fix_available`). When the candidate does not fix
+  every open advisory of the source on its targets, the action says so: "closes 2 of 3 CVEs",
+  with the reason for each one not closed (no fix yet, fix not installable)
 - `service-restart:<asset>` / `host-reboot:<asset>`
 - `os-migration:<os>:<release>`
 - `image-refresh:<repo>:<tag>` / `image-version-bump:<repo>:<from-track>` / `image-rebuild:<repo>`
 
-Priority (simple, explainable, deterministic; tune later via ADR):
-- **P0**: a KEV vulnerability on an in-use component (fix available or not).
-- **P1**: EPSS ≥ 0.1, Ubuntu priority critical/high or Debian urgency high on an in-use
-  component; distribution support already ended (`os-migration`) — serious, but not the same
-  urgency as active exploitation. No NVD/CVSS feed for now; Debian `unimportant` and Ubuntu
-  `negligible` cap at P3 unless in KEV ([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
-- **P2**: other fixable vulnerabilities; security-relevant restarts; support ending within 90 days;
-  `image-version-bump` for upstream EOL.
-- **P3**: everything else (minor/patch outdated, not in use).
+Priority (simple, explainable, deterministic; tune later via ADR). An action has the highest
+priority of the findings it resolves:
+- **P0**: a vulnerability in CISA KEV — always, in use or not, fix or not (decided 2026-12-07:
+  flaws in sudo, pkexec, cron jobs or other programs that do not run all the time are exploited
+  exactly when they are started; procmaps only sees what runs at scan time).
+- **P1**: EPSS ≥ 0.1, Ubuntu priority critical/high or Debian urgency high; distribution support
+  already ended (`os-migration`) — serious, but not the same urgency as active exploitation. No
+  NVD/CVSS feed for now; Debian `unimportant` and Ubuntu `negligible` cap at P3 unless in KEV
+  ([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
+- **P2**: other fixable vulnerabilities; support ending within 90 days; `image-version-bump` for
+  upstream EOL.
+- **P3**: everything else (minor/patch outdated; restarts and reboots no finding waits for).
 
-"In use" means: loaded by a running process (`procmaps`) or part of a running container.
-Each action carries `reasons[]` strings explaining exactly why it got its priority.
+"Not in use" lowers a finding to P3 only when it is not in KEV, its packages are known not to be
+loaded by a running process (`procmaps`) **and** known to hold no privileged program (setuid,
+setgid or file capabilities; collector `privileged`). When either is unknown, nothing is lowered.
+Within the same priority, use orders the actions (more targets using it first).
+
+A finding whose fix is installed but not yet loaded leads to `service-restart` (a restart) or
+`host-reboot` (the kernel), with the finding's priority: a KEV fix not restarted is P0.
+
+"In use" means: loaded by a running process outside containers (`procmaps`) or part of a running
+container. Each action carries `reasons[]` strings explaining exactly why it got its priority,
+including what it could not be based on (KEV or EPSS data missing or stale).
 
 **Context modifiers (from v0.2, via asset labels):** `env` (prod/staging/dev), `exposure`
 (public/internal), `criticality` (high/normal/low). Rules stay explainable, e.g. "P1 → P2 because

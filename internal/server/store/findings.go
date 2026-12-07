@@ -42,6 +42,29 @@ type FindingBinary struct {
 	Candidate string `json:"candidate,omitempty"`
 }
 
+// Usage states.
+const (
+	UsageYes     = "yes"
+	UsageNo      = "no"
+	UsageUnknown = "unknown"
+	// UsageRunningKernel is the user of a kernel finding's packages.
+	UsageRunningKernel = "running kernel"
+)
+
+// Usage says whether a finding's packages are used on the host: loaded by
+// a running process outside containers (procmaps), and holding programs
+// that start with raised privileges (collector privileged). "Not in use"
+// may lower a priority only when both are known to be "no" (ADR 0010).
+type Usage struct {
+	InUse string   `json:"in_use,omitempty"`
+	By    []string `json:"by,omitempty"` // units, or "other processes", using them
+	// Privileged: setuid/setgid or file capabilities; Files names them.
+	Privileged string   `json:"privileged,omitempty"`
+	Files      []string `json:"files,omitempty"`
+	// Unknown says why InUse or Privileged is unknown.
+	Unknown []string `json:"unknown,omitempty"`
+}
+
 // Finding is a vulnerability finding of an asset: one advisory against one
 // source package.
 type Finding struct {
@@ -65,7 +88,9 @@ type Finding struct {
 	// processes outside a unit. A service-restart, not an upgrade, fixes it.
 	Restart []string
 	// Reboot: the fixed kernel is installed but not running (fix_available).
-	Reboot        bool
+	Reboot bool
+	// Usage is set while the finding is open.
+	Usage         Usage
 	TrackerStatus string
 	Urgency       string
 	NoDSA         string
@@ -105,6 +130,26 @@ type MatchState struct {
 	FeedGen    int64
 	Gaps       []string // plain English
 	OSSupport  OSSupport
+	Pending    HostPending
+}
+
+// HostPending is what a host needs apart from its findings.
+type HostPending struct {
+	// Restarts are all units and processes (outside containers) that still
+	// map replaced package files, with the packages (name:arch).
+	Restarts []PendingRestart `json:"restarts,omitempty"`
+	// RestartUnknown says why Restarts is not known.
+	RestartUnknown string `json:"restart_unknown,omitempty"`
+	// Reboot says why a reboot is pending ("" if none is known): a newer
+	// kernel installed, or /run/reboot-required.
+	Reboot string `json:"reboot,omitempty"`
+}
+
+// PendingRestart is one unit ("nginx.service") or process ("bash (pid
+// 900)") still using replaced files.
+type PendingRestart struct {
+	Target   string   `json:"target"`
+	Packages []string `json:"packages"`
 }
 
 // Support states of a host's OS release (ARCHITECTURE §5.3, ADR 0009).
@@ -190,11 +235,15 @@ func (s *SQLite) MatchHost(ctx context.Context, hostID string, fn func(MatchView
 		if err != nil {
 			return fmt.Errorf("match state: %w", err)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO match_state (asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support)
-			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (asset_id) DO UPDATE SET computed_at = excluded.computed_at,
+		pending, err := json.Marshal(st.Pending)
+		if err != nil {
+			return fmt.Errorf("match state: %w", err)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO match_state (asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, pending)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (asset_id) DO UPDATE SET computed_at = excluded.computed_at,
 			status = excluded.status, ecosystem = excluded.ecosystem, feed_gen = excluded.feed_gen, gaps = excluded.gaps,
-			os_support = excluded.os_support`,
-			hostID, st.ComputedAt.Unix(), st.Status, st.Ecosystem, st.FeedGen, gaps, string(support))
+			os_support = excluded.os_support, pending = excluded.pending`,
+			hostID, st.ComputedAt.Unix(), st.Status, st.Ecosystem, st.FeedGen, gaps, string(support), string(pending))
 		if err != nil {
 			return fmt.Errorf("match state: %w", err)
 		}
@@ -215,6 +264,10 @@ func writeFinding(ctx context.Context, tx *sql.Tx, hostID string, f Finding) err
 	if err != nil {
 		return err
 	}
+	usage, err := json.Marshal(f.Usage)
+	if err != nil {
+		return fmt.Errorf("encode usage: %w", err)
+	}
 	var closed any
 	if !f.ClosedAt.IsZero() {
 		closed = f.ClosedAt.Unix()
@@ -223,10 +276,10 @@ func writeFinding(ctx context.Context, tx *sql.Tx, hostID string, f Finding) err
 	id := f.ID
 	if id == 0 {
 		err = tx.QueryRowContext(ctx, `INSERT INTO findings (asset_id, scope, ecosystem, source, advisory, state, reasons,
-			unconfirmed, installed, fixed_version, binaries, restart, reboot, tracker_status, urgency, nodsa, nodsa_reason, opened_at,
-			updated_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			unconfirmed, installed, fixed_version, binaries, restart, reboot, usage, tracker_status, urgency, nodsa, nodsa_reason, opened_at,
+			updated_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			hostID, f.Scope, f.Ecosystem, f.Source, f.Advisory, f.State, reasons, f.Unconfirmed, f.Installed,
-			f.FixedVersion, binaries, restart, f.Reboot, f.TrackerStatus, f.Urgency, f.NoDSA, f.NoDSAReason, f.OpenedAt.Unix(),
+			f.FixedVersion, binaries, restart, f.Reboot, string(usage), f.TrackerStatus, f.Urgency, f.NoDSA, f.NoDSAReason, f.OpenedAt.Unix(),
 			f.UpdatedAt.Unix(), closed).Scan(&id)
 		if err != nil {
 			return fmt.Errorf("insert finding %s %s: %w", f.Source, f.Advisory, err)
@@ -240,9 +293,9 @@ func writeFinding(ctx context.Context, tx *sql.Tx, hostID string, f Finding) err
 			return fmt.Errorf("read finding %d: %w", f.ID, err)
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE findings SET state = ?, reasons = ?, unconfirmed = ?, installed = ?,
-			fixed_version = ?, binaries = ?, restart = ?, reboot = ?, tracker_status = ?, urgency = ?, nodsa = ?, nodsa_reason = ?,
+			fixed_version = ?, binaries = ?, restart = ?, reboot = ?, usage = ?, tracker_status = ?, urgency = ?, nodsa = ?, nodsa_reason = ?,
 			opened_at = ?, updated_at = ?, closed_at = ? WHERE id = ?`,
-			f.State, reasons, f.Unconfirmed, f.Installed, f.FixedVersion, binaries, restart, f.Reboot, f.TrackerStatus, f.Urgency, f.NoDSA,
+			f.State, reasons, f.Unconfirmed, f.Installed, f.FixedVersion, binaries, restart, f.Reboot, string(usage), f.TrackerStatus, f.Urgency, f.NoDSA,
 			f.NoDSAReason, f.OpenedAt.Unix(), f.UpdatedAt.Unix(), closed, f.ID)
 		if err != nil {
 			return fmt.Errorf("update finding %d: %w", f.ID, err)
@@ -272,7 +325,7 @@ func jsonArray[T any](v []T) (string, error) {
 }
 
 const findingCols = `id, asset_id, scope, ecosystem, source, advisory, state, reasons, unconfirmed, installed, fixed_version,
-	binaries, restart, reboot, tracker_status, urgency, nodsa, nodsa_reason, opened_at, updated_at, closed_at`
+	binaries, restart, reboot, usage, tracker_status, urgency, nodsa, nodsa_reason, opened_at, updated_at, closed_at`
 
 func queryFindings(ctx context.Context, q querier, where string, args ...any) ([]Finding, error) {
 	rows, err := q.QueryContext(ctx, "SELECT "+findingCols+" FROM findings "+where+
@@ -284,11 +337,11 @@ func queryFindings(ctx context.Context, q querier, where string, args ...any) ([
 	var out []Finding
 	for rows.Next() {
 		var f Finding
-		var reasons, binaries, restart string
+		var reasons, binaries, restart, usage string
 		var opened, updated int64
 		var closed sql.NullInt64
 		if err := rows.Scan(&f.ID, &f.HostID, &f.Scope, &f.Ecosystem, &f.Source, &f.Advisory, &f.State, &reasons,
-			&f.Unconfirmed, &f.Installed, &f.FixedVersion, &binaries, &restart, &f.Reboot, &f.TrackerStatus, &f.Urgency, &f.NoDSA,
+			&f.Unconfirmed, &f.Installed, &f.FixedVersion, &binaries, &restart, &f.Reboot, &usage, &f.TrackerStatus, &f.Urgency, &f.NoDSA,
 			&f.NoDSAReason, &opened, &updated, &closed); err != nil {
 			return nil, fmt.Errorf("findings: %w", err)
 		}
@@ -303,6 +356,9 @@ func queryFindings(ctx context.Context, q querier, where string, args ...any) ([
 		}
 		if len(f.Restart) == 0 {
 			f.Restart = nil
+		}
+		if err := json.Unmarshal([]byte(usage), &f.Usage); err != nil {
+			return nil, fmt.Errorf("finding %d usage: %w", f.ID, err)
 		}
 		f.OpenedAt, f.UpdatedAt = time.Unix(opened, 0).UTC(), time.Unix(updated, 0).UTC()
 		if closed.Valid {
@@ -350,23 +406,63 @@ func (s *SQLite) FindingEvents(ctx context.Context, findingID int64) ([]FindingE
 
 // MatchStateByHost implements Store.
 func (s *SQLite) MatchStateByHost(ctx context.Context, hostID string) (MatchState, error) {
-	var m MatchState
-	var at int64
-	var gaps, support string
-	err := s.r.QueryRowContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support FROM match_state WHERE asset_id = ?", hostID).
-		Scan(&m.HostID, &at, &m.Status, &m.Ecosystem, &m.FeedGen, &gaps, &support)
-	if errors.Is(err, sql.ErrNoRows) {
+	states, err := queryMatchStates(ctx, s.r, "WHERE asset_id = ?", hostID)
+	if err != nil {
+		return MatchState{}, err
+	}
+	if len(states) == 0 {
 		return MatchState{}, ErrNotFound
 	}
+	return states[0], nil
+}
+
+// MatchStates implements Store.
+func (s *SQLite) MatchStates(ctx context.Context) (map[string]MatchState, error) {
+	states, err := queryMatchStates(ctx, s.r, "WHERE asset_id IN (SELECT id FROM hosts WHERE archived_at IS NULL)")
 	if err != nil {
-		return MatchState{}, fmt.Errorf("match state: %w", err)
+		return nil, err
 	}
-	if err := json.Unmarshal([]byte(gaps), &m.Gaps); err != nil {
-		return MatchState{}, fmt.Errorf("match state gaps: %w", err)
+	out := make(map[string]MatchState, len(states))
+	for _, m := range states {
+		out[m.HostID] = m
 	}
-	if err := json.Unmarshal([]byte(support), &m.OSSupport); err != nil {
-		return MatchState{}, fmt.Errorf("match state OS support: %w", err)
+	return out, nil
+}
+
+func queryMatchStates(ctx context.Context, q querier, where string, args ...any) ([]MatchState, error) {
+	rows, err := q.QueryContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, pending FROM match_state "+
+		where+" ORDER BY asset_id", args...)
+	if err != nil {
+		return nil, fmt.Errorf("match state: %w", err)
 	}
-	m.ComputedAt = time.Unix(at, 0).UTC()
-	return m, nil
+	defer func() { _ = rows.Close() }()
+	var out []MatchState
+	for rows.Next() {
+		var m MatchState
+		var at int64
+		var gaps, support, pending string
+		if err := rows.Scan(&m.HostID, &at, &m.Status, &m.Ecosystem, &m.FeedGen, &gaps, &support, &pending); err != nil {
+			return nil, fmt.Errorf("match state: %w", err)
+		}
+		if err := json.Unmarshal([]byte(gaps), &m.Gaps); err != nil {
+			return nil, fmt.Errorf("match state gaps: %w", err)
+		}
+		if err := json.Unmarshal([]byte(support), &m.OSSupport); err != nil {
+			return nil, fmt.Errorf("match state OS support: %w", err)
+		}
+		if err := json.Unmarshal([]byte(pending), &m.Pending); err != nil {
+			return nil, fmt.Errorf("match state pending: %w", err)
+		}
+		m.ComputedAt = time.Unix(at, 0).UTC()
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("match state: %w", err)
+	}
+	return out, nil
+}
+
+// OpenFindings implements Store.
+func (s *SQLite) OpenFindings(ctx context.Context) ([]Finding, error) {
+	return queryFindings(ctx, s.r, "WHERE closed_at IS NULL AND asset_id IN (SELECT id FROM hosts WHERE archived_at IS NULL)")
 }

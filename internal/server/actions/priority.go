@@ -1,0 +1,127 @@
+package actions
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// Priorities (ARCHITECTURE §5.4, ADR 0010).
+const (
+	P0 = 0
+	P1 = 1
+	P2 = 2
+	P3 = 3
+)
+
+// EPSSThreshold lifts a finding on an in-use component to P1.
+const EPSSThreshold = 0.1
+
+// Data is the exploitation data priorities are based on.
+type Data struct {
+	KEV  map[string]store.KEVEntry
+	EPSS map[string]store.EPSSScore
+	// EPSSDate is the score date of the EPSS data (YYYY-MM-DD).
+	EPSSDate string
+}
+
+// rated is a finding with its priority and the reasons for it.
+type rated struct {
+	f store.Finding
+	p int
+	// basis: KEV, EPSS, Debian urgency; use: what usage did to it.
+	basis []string
+	use   string
+	// inUse: used, privileged or unknown: it is not lowered.
+	inUse bool
+}
+
+// rate decides a finding's priority (ADR 0010, decided 2026-12-07):
+//   - in CISA KEV: P0, always, whatever its use;
+//   - Debian urgency unimportant: P3 (watchlist only without a fix);
+//   - EPSS ≥ 0.1 or Debian urgency high: P1;
+//   - otherwise P2;
+//   - not in use by a running process lowers a finding that is not in KEV
+//     to P3, unless its packages hold privileged programs (setuid, setgid,
+//     file capabilities), or either is unknown.
+func rate(f store.Finding, d Data) rated {
+	r := rated{f: f, p: P2}
+	if k, ok := d.KEV[f.Advisory]; ok {
+		r.p, r.inUse = P0, true
+		why := "in CISA KEV since " + k.DateAdded
+		if k.Ransomware {
+			why += ", known ransomware use"
+		}
+		r.basis = append(r.basis, why)
+		if f.Usage.InUse == store.UsageNo {
+			r.use = "not in use by a running process (KEV: stays P0)"
+		}
+		return r
+	}
+	urgency := strings.TrimRight(f.Urgency, "*")
+	e, hasEPSS := d.EPSS[f.Advisory]
+	if urgency == "unimportant" {
+		r.p = P3
+		r.basis = append(r.basis, "Debian urgency: unimportant (capped at P3)")
+		return r
+	}
+	if hasEPSS {
+		r.basis = append(r.basis, epssReason(e.EPSS, d.EPSSDate))
+		if e.EPSS >= EPSSThreshold {
+			r.p = P1
+		}
+	} else if strings.HasPrefix(f.Advisory, "CVE-") {
+		r.basis = append(r.basis, "no EPSS score")
+	}
+	switch urgency {
+	case "high":
+		r.p = P1
+		r.basis = append(r.basis, "Debian urgency: high")
+	case "", "not yet assigned":
+		r.basis = append(r.basis, "no severity from Debian (urgency not yet assigned)")
+	default:
+		r.basis = append(r.basis, "Debian urgency: "+urgency)
+	}
+	r.use, r.inUse = useReason(f.Usage)
+	if !r.inUse && r.p < P3 {
+		r.use = fmt.Sprintf("%s (P%d → P3)", r.use, r.p)
+		r.p = P3
+	}
+	return r
+}
+
+func epssReason(score float64, date string) string {
+	s := fmt.Sprintf("EPSS %.2f", score)
+	if score < 0.01 {
+		s = "EPSS < 0.01"
+	}
+	if date != "" {
+		s += " (" + date + ")"
+	}
+	return s
+}
+
+// useReason explains a finding's use; inUse is false only when it is
+// known to be neither in use nor privileged.
+func useReason(u store.Usage) (string, bool) {
+	switch {
+	case u.InUse == store.UsageYes:
+		return "used by " + list(u.By), true
+	case u.Privileged == store.UsageYes:
+		return "privileged program " + list(u.Files) + " (setuid, setgid or capabilities): not lowered", true
+	case u.InUse == store.UsageNo && u.Privileged == store.UsageNo:
+		return "not in use by a running process", false
+	case len(u.Unknown) > 0:
+		return strings.Join(u.Unknown, "; ") + ": not lowered", true
+	}
+	return "use unknown: not lowered", true
+}
+
+// list names up to three items and counts the rest.
+func list(items []string) string {
+	if len(items) <= 3 {
+		return strings.Join(items, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(items[:3], ", "), len(items)-3)
+}

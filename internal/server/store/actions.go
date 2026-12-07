@@ -1,0 +1,235 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"time"
+)
+
+// Action kinds for hosts (ARCHITECTURE §3). Container kinds come with
+// container matching.
+const (
+	ActionPackageUpgrade = "package-upgrade"
+	ActionServiceRestart = "service-restart"
+	ActionHostReboot     = "host-reboot"
+	ActionOSMigration    = "os-migration"
+)
+
+// Action states.
+const (
+	ActionOpen   = "open"
+	ActionClosed = "closed"
+)
+
+// Action is a group of findings (or a host state) that one fix resolves,
+// across its targets (ARCHITECTURE §3, §5.4).
+type Action struct {
+	ID       string // derived from Key
+	Key      string // grouping key, never the set of hosts
+	Kind     string
+	Title    string
+	Priority int      // 0 (P0) to 3 (P3)
+	Reasons  []string // why this priority, always with its basis
+	Impact   []string // restarts or reboots it causes
+	// Closes is how many advisories it closes of the Advisories open on
+	// its targets ("closes 2 of 3 CVEs"); both 0 for non-vulnerability
+	// actions.
+	Closes, Advisories int
+	// InUse is how many targets use what it fixes; it orders actions within
+	// a priority.
+	InUse     int
+	Targets   []ActionTarget
+	Status    string
+	OpenedAt  time.Time
+	UpdatedAt time.Time
+	ClosedAt  time.Time // zero: open
+}
+
+// ActionTarget is one host of an action.
+type ActionTarget struct {
+	HostID   string   `json:"host_id"`
+	Priority int      `json:"priority"`
+	Findings []int64  `json:"findings,omitempty"`
+	Detail   []string `json:"detail,omitempty"` // plain English, e.g. "openssl 3.0.23-1~deb12u1 from bookworm-security"
+}
+
+// ActionID derives an action's ID from its grouping key.
+func ActionID(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return "a" + hex.EncodeToString(sum[:])[:11]
+}
+
+// ActionChanges counts what ApplyActions changed.
+type ActionChanges struct {
+	Opened, Changed, Closed int
+}
+
+const actionCols = "id, key, kind, title, priority, reasons, impact, closes, advisories, in_use, targets, status, opened_at, updated_at, closed_at"
+
+// ApplyActions implements Store.
+func (s *SQLite) ApplyActions(ctx context.Context, want []Action, now time.Time) (ActionChanges, error) {
+	var ch ActionChanges
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		ch = ActionChanges{}
+		existing, err := queryActions(ctx, tx, "")
+		if err != nil {
+			return err
+		}
+		byKey := make(map[string]Action, len(existing))
+		for _, a := range existing {
+			byKey[a.Key] = a
+		}
+		seen := map[string]bool{}
+		for _, a := range want {
+			if seen[a.Key] {
+				return fmt.Errorf("action key %q twice", a.Key)
+			}
+			seen[a.Key] = true
+			a.ID, a.Status, a.ClosedAt, a.UpdatedAt = ActionID(a.Key), ActionOpen, time.Time{}, now
+			old, ok := byKey[a.Key]
+			switch {
+			case !ok || old.Status == ActionClosed:
+				a.OpenedAt = now
+				ch.Opened++
+			case sameAction(old, a):
+				continue
+			default:
+				a.OpenedAt = old.OpenedAt
+				ch.Changed++
+			}
+			if err := writeAction(ctx, tx, a); err != nil {
+				return err
+			}
+		}
+		for _, a := range existing {
+			if a.Status == ActionOpen && !seen[a.Key] {
+				if _, err := tx.ExecContext(ctx, "UPDATE actions SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?",
+					ActionClosed, now.Unix(), now.Unix(), a.ID); err != nil {
+					return fmt.Errorf("close action %s: %w", a.ID, err)
+				}
+				ch.Closed++
+			}
+		}
+		return nil
+	})
+	return ch, err
+}
+
+// sameAction compares what an action says, not its times.
+func sameAction(a, b Action) bool {
+	a.OpenedAt, a.UpdatedAt, a.ClosedAt = time.Time{}, time.Time{}, time.Time{}
+	b.OpenedAt, b.UpdatedAt, b.ClosedAt = time.Time{}, time.Time{}, time.Time{}
+	norm := func(a *Action) {
+		if len(a.Reasons) == 0 {
+			a.Reasons = nil
+		}
+		if len(a.Impact) == 0 {
+			a.Impact = nil
+		}
+		if len(a.Targets) == 0 {
+			a.Targets = nil
+		}
+		a.Targets = append([]ActionTarget(nil), a.Targets...)
+		for i := range a.Targets {
+			if len(a.Targets[i].Findings) == 0 {
+				a.Targets[i].Findings = nil
+			}
+			if len(a.Targets[i].Detail) == 0 {
+				a.Targets[i].Detail = nil
+			}
+		}
+	}
+	norm(&a)
+	norm(&b)
+	return reflect.DeepEqual(a, b)
+}
+
+func writeAction(ctx context.Context, tx *sql.Tx, a Action) error {
+	reasons, err := jsonArray(a.Reasons)
+	if err != nil {
+		return err
+	}
+	impact, err := jsonArray(a.Impact)
+	if err != nil {
+		return err
+	}
+	targets, err := jsonArray(a.Targets)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+		ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, title = excluded.title, priority = excluded.priority,
+		reasons = excluded.reasons, impact = excluded.impact, closes = excluded.closes, advisories = excluded.advisories,
+		in_use = excluded.in_use, targets = excluded.targets, status = excluded.status, opened_at = excluded.opened_at,
+		updated_at = excluded.updated_at, closed_at = NULL`,
+		a.ID, a.Key, a.Kind, a.Title, a.Priority, reasons, impact, a.Closes, a.Advisories, a.InUse, targets, a.Status,
+		a.OpenedAt.Unix(), a.UpdatedAt.Unix())
+	if err != nil {
+		return fmt.Errorf("write action %s: %w", a.Key, err)
+	}
+	return nil
+}
+
+// Actions implements Store. Open actions come first, by priority, then by
+// how many targets use what they fix, then by number of targets.
+func (s *SQLite) Actions(ctx context.Context, closed bool) ([]Action, error) {
+	where := "WHERE status = 'open'"
+	if closed {
+		where = ""
+	}
+	return queryActions(ctx, s.r, where)
+}
+
+// ActionByID implements Store.
+func (s *SQLite) ActionByID(ctx context.Context, id string) (Action, error) {
+	out, err := queryActions(ctx, s.r, "WHERE id = ?", id)
+	if err != nil {
+		return Action{}, err
+	}
+	if len(out) == 0 {
+		return Action{}, ErrNotFound
+	}
+	return out[0], nil
+}
+
+func queryActions(ctx context.Context, q querier, where string, args ...any) ([]Action, error) {
+	rows, err := q.QueryContext(ctx, "SELECT "+actionCols+" FROM actions "+where+
+		" ORDER BY status = 'closed', priority, in_use DESC, json_array_length(targets) DESC, key", args...)
+	if err != nil {
+		return nil, fmt.Errorf("actions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Action
+	for rows.Next() {
+		var a Action
+		var reasons, impact, targets string
+		var opened, updated int64
+		var closed sql.NullInt64
+		if err := rows.Scan(&a.ID, &a.Key, &a.Kind, &a.Title, &a.Priority, &reasons, &impact, &a.Closes, &a.Advisories,
+			&a.InUse, &targets, &a.Status, &opened, &updated, &closed); err != nil {
+			return nil, fmt.Errorf("actions: %w", err)
+		}
+		for _, f := range []struct {
+			s string
+			v any
+		}{{reasons, &a.Reasons}, {impact, &a.Impact}, {targets, &a.Targets}} {
+			if err := json.Unmarshal([]byte(f.s), f.v); err != nil {
+				return nil, fmt.Errorf("action %s: %w", a.ID, err)
+			}
+		}
+		a.OpenedAt, a.UpdatedAt = time.Unix(opened, 0).UTC(), time.Unix(updated, 0).UTC()
+		if closed.Valid {
+			a.ClosedAt = time.Unix(closed.Int64, 0).UTC()
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("actions: %w", err)
+	}
+	return out, nil
+}

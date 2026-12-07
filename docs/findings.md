@@ -2,7 +2,7 @@
 
 Provenum matches each host's installed packages against advisory data and keeps the result as
 **findings**: one per host, source package and advisory. Findings are evidence underneath actions;
-the action queue (`provenum actions`, a later milestone) is what you work from.
+the actions ([actions.md](actions.md)) are what you work from.
 
 So far Debian hosts are matched, against the [Debian Security Tracker](feeds.md), kernel included.
 Ubuntu and containers follow (see `ROADMAP.md`).
@@ -100,8 +100,8 @@ such as container images (later, see `ROADMAP.md`).
 | Status | When | Leads to |
 |---|---|---|
 | `supported` | The support end (Debian: end of LTS) is more than 90 days away, or none is announced | — |
-| `ending` | The support end is within 90 days | P2 (later, with actions) |
-| `ended` | The support end is today or earlier, and no extended support applies | `os-migration` (P1, with actions) |
+| `ending` | The support end is within 90 days | `os-migration`, P2 |
+| `ended` | The support end is today or earlier, and no extended support applies | `os-migration`, P1 |
 | `extended` | Debian: LTS ended, Freexian's ELTS sources are configured and ELTS still runs | gap "ELTS active, no advisory data", no `os-migration` |
 | `unknown` | Provenum cannot tell; the reason says why | a gap, no `os-migration` |
 
@@ -117,5 +117,5 @@ ELTS is recognised from the host's apt lists: a list whose `Release` file has `O
 2026-12-07). The reason names the source, for example "Debian GNU/Linux 11 (bullseye): LTS ended
 on 2026-08-31 per endoflife.date".
 
-The status is kept with each host's match; `provenum actions` (later in M3a) shows it and turns
-`ended` into an `os-migration` action.
+The status is kept with each host's match; the actions ([actions.md](actions.md)) turn
+`ended` (P1) and `ending` (P2) into an `os-migration` action.

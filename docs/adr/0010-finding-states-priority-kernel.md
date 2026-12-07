@@ -162,11 +162,31 @@ Tests in the matcher cover each case:
 ### Priority, and what it is based on
 
 There is no NVD/CVSS feed in M3:
-- **P0:** in CISA KEV, on an in-use component, fix or not.
-- **P1:** EPSS ≥ 0.1, or Ubuntu priority `high`/`critical`, or Debian urgency `high`, on an
-  in-use component; or distribution support has ended (`os-migration`).
-- **P2:** other fixable vulnerabilities; security-relevant restarts; support ends within 90 days.
+- **P0:** in CISA KEV, fix or not — **whatever its use** (changed 2026-12-07: procmaps sees only
+  what runs at scan time; flaws in sudo, pkexec (PwnKit was in KEV), cron programs or setuid
+  programs are exploited exactly when they are started).
+- **P1:** EPSS ≥ 0.1, or Ubuntu priority `high`/`critical`, or Debian urgency `high`; or
+  distribution support has ended (`os-migration`).
+- **P2:** other fixable vulnerabilities; support ends within 90 days.
 - **P3:** everything else.
+
+Use (decided 2026-12-07):
+- "Not in use" lowers only findings not in KEV, to P3, and only when the scan shows both that no
+  running process outside containers loads the source's packages (`procmaps`) and that they hold
+  no privileged program (setuid, setgid or file capabilities, collector `privileged`). Unknown use
+  (a collector failed or did not run) lowers nothing. The reason says it: "not in use by a running
+  process (P1 → P3)", "privileged program /usr/bin/sudo (setuid, setgid or capabilities): not
+  lowered", "use unknown (procmaps failed): not lowered".
+- Within the same priority, use orders the actions: more targets using what an action fixes
+  come first.
+- An action has the highest priority of the findings it resolves. One `package-upgrade` per
+  ecosystem and source package; when the candidate does not close every open advisory of the
+  source on its targets, it shows "closes 2 of 3 CVEs" and why each other one stays open.
+- `service-restart` and `host-reboot` take the priority of the findings that wait for them (a
+  KEV fix not restarted is P0). A restart or reboot no finding waits for (replaced files of a
+  package without an open finding, a newer kernel installed, `/run/reboot-required`) is P3.
+- When KEV or EPSS data is missing or stale, every vulnerability action says so in its reasons
+  ("no CISA KEV data yet: priority without it").
 
 Debian urgency `unimportant` and Ubuntu priority `negligible` cap a finding at P3. KEV still
 lifts it to P0. Debian usually assigns `unimportant` when the vulnerable code is not shipped or not
@@ -182,8 +202,9 @@ reachable in the package. Rules (confirmed 2026-12-06):
 - "Debian urgency: high"
 - "Debian urgency: unimportant (capped at P3)"
 - "no severity from Debian (urgency not yet assigned); priority from EPSS 0.02"
-- "used by running service nginx.service"
-- "not in use by a running process"
+- "used by nginx.service, other processes"
+- "not in use by a running process (P2 → P3)"
+- "in CISA KEV since 2022-06-27" with "not in use by a running process (KEV: stays P0)"
 
 ### Kernel
 
