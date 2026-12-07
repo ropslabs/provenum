@@ -29,6 +29,10 @@ type Imported struct {
 	Releases []string // distribution releases in the data (advisory feeds)
 	// ReleaseRecords are the records per release (feeds with releases).
 	ReleaseRecords map[string]int64
+	// DataVersion and DataDate are what the data says it is (EPSS: model
+	// version and score date).
+	DataVersion string
+	DataDate    string
 }
 
 // Source describes one feed. Every feed needs limits, a staleness limit, a
@@ -500,6 +504,7 @@ func (s *Service) apply(ctx context.Context, src Source, dl download, ao applyOp
 		Name: src.Name, Gen: gen, LastAttempt: ao.start, LastSuccess: checked, LastChange: now,
 		ETag: dl.etag, SourceModified: dl.modified, SHA256: dl.sha256, Encoding: dl.encoding, Size: dl.size,
 		Records: got.Records, Dropped: got.Dropped, Releases: sortedUnique(got.Releases), Selected: src.Releases,
+		DataVersion: got.DataVersion, DataDate: got.DataDate,
 	}
 	var newlyMissing, dropped []string
 	if src.HasReleases {

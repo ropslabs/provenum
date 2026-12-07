@@ -38,6 +38,17 @@ type FeedState struct {
 	// Selected is the configured release selection the generation was
 	// imported with; empty: the data selected the releases.
 	Selected []string
+	// DataVersion and DataDate are what the source says its data is, for
+	// EPSS the model version and the date of the scores; "" if nothing.
+	DataVersion string
+	DataDate    string
+}
+
+// EPSSScore is FIRST's EPSS score of one CVE.
+type EPSSScore struct {
+	CVE        string
+	EPSS       float64 // probability of exploitation activity in the next 30 days
+	Percentile float64
 }
 
 // ReleaseState is one release of a feed's current generation.
@@ -111,6 +122,7 @@ var feedTables = map[string][]string{
 	"kev":            {"feed_kev"},
 	"debian-tracker": {"feed_debian"},
 	"endoflife":      {"feed_eol"},
+	"epss":           {"feed_epss"},
 }
 
 func tablesOf(feed string) ([]string, error) {
@@ -122,14 +134,16 @@ func tablesOf(feed string) ([]string, error) {
 }
 
 const feedCols = `name, gen, last_attempt, last_success, last_change, last_error, last_error_at,
-	etag, source_modified, sha256, encoding, size, records, dropped, releases, release_state, selected`
+	etag, source_modified, sha256, encoding, size, records, dropped, releases, release_state, selected,
+	data_version, data_date`
 
 func scanFeedState(sc interface{ Scan(...any) error }) (FeedState, error) {
 	var f FeedState
 	var attempt, success, change, errAt, modified int64
 	var releases, releaseState, selected string
 	if err := sc.Scan(&f.Name, &f.Gen, &attempt, &success, &change, &f.LastError, &errAt,
-		&f.ETag, &modified, &f.SHA256, &f.Encoding, &f.Size, &f.Records, &f.Dropped, &releases, &releaseState, &selected); err != nil {
+		&f.ETag, &modified, &f.SHA256, &f.Encoding, &f.Size, &f.Records, &f.Dropped, &releases, &releaseState, &selected,
+		&f.DataVersion, &f.DataDate); err != nil {
 		return FeedState{}, err
 	}
 	f.LastAttempt, f.LastSuccess, f.LastChange = unixOrZero(attempt), unixOrZero(success), unixOrZero(change)
@@ -269,10 +283,10 @@ func (s *SQLite) CommitFeedImport(ctx context.Context, st FeedState, check func(
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE feed_state SET gen = ?, last_attempt = ?, last_success = ?, last_change = ?,
 			last_error = '', last_error_at = 0, etag = ?, source_modified = ?, sha256 = ?, encoding = ?, size = ?,
-			records = ?, dropped = ?, releases = ?, release_state = ?, selected = ? WHERE name = ?`,
+			records = ?, dropped = ?, releases = ?, release_state = ?, selected = ?, data_version = ?, data_date = ? WHERE name = ?`,
 			st.Gen, zeroOrUnix(st.LastAttempt), zeroOrUnix(st.LastSuccess), zeroOrUnix(st.LastChange),
 			st.ETag, zeroOrUnix(st.SourceModified), st.SHA256, st.Encoding, st.Size,
-			st.Records, st.Dropped, string(releases), string(releaseState), string(selected), st.Name)
+			st.Records, st.Dropped, string(releases), string(releaseState), string(selected), st.DataVersion, st.DataDate, st.Name)
 		if err != nil {
 			return fmt.Errorf("feed %s: switch generation: %w", st.Name, err)
 		}
@@ -435,6 +449,66 @@ func (s *SQLite) InsertKEV(ctx context.Context, gen int64, entries []KEVEntry) e
 		}
 	}
 	return nil
+}
+
+// InsertEPSS implements Store.
+func (s *SQLite) InsertEPSS(ctx context.Context, gen int64, scores []EPSSScore) error {
+	for len(scores) > 0 {
+		n := min(len(scores), debianBatch)
+		batch := scores[:n]
+		scores = scores[n:]
+		err := s.tx(ctx, func(tx *sql.Tx) error {
+			stmt, err := tx.PrepareContext(ctx, `INSERT INTO feed_epss (gen, cve, epss, percentile) VALUES (?, ?, ?, ?)`)
+			if err != nil {
+				return fmt.Errorf("prepare: %w", err)
+			}
+			defer func() { _ = stmt.Close() }()
+			for _, e := range batch {
+				if _, err := stmt.ExecContext(ctx, gen, e.CVE, e.EPSS, e.Percentile); err != nil {
+					return fmt.Errorf("%s: %w", e.CVE, err)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("store EPSS scores: %w", err)
+		}
+	}
+	return nil
+}
+
+// EPSS implements Store.
+func (s *SQLite) EPSS(ctx context.Context, cves []string) (map[string]EPSSScore, error) {
+	out := map[string]EPSSScore{}
+	for len(cves) > 0 {
+		n := min(len(cves), 500)
+		batch := cves[:n]
+		cves = cves[n:]
+		args := make([]any, 0, len(batch))
+		for _, c := range batch {
+			args = append(args, c)
+		}
+		//nolint:gosec // G202: only placeholders are concatenated
+		rows, err := s.r.QueryContext(ctx, `SELECT cve, epss, percentile FROM feed_epss
+			WHERE gen = (SELECT gen FROM feed_state WHERE name = 'epss') AND cve IN (?`+strings.Repeat(", ?", len(batch)-1)+`)`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("read EPSS: %w", err)
+		}
+		for rows.Next() {
+			var e EPSSScore
+			if err := rows.Scan(&e.CVE, &e.EPSS, &e.Percentile); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("read EPSS: %w", err)
+			}
+			out[e.CVE] = e
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read EPSS: %w", err)
+		}
+	}
+	return out, nil
 }
 
 // KEV implements Store.

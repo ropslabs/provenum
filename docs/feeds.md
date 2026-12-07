@@ -12,6 +12,7 @@ freshness, which is shown, never findings.
 | CISA Known Exploited Vulnerabilities | `kev` | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | 6 h | 48 h | CC0 1.0 |
 | Debian Security Tracker | `debian-tracker` | `https://security-tracker.debian.org/tracker/data/json` | 6 h | 48 h | none stated ([ADR 0009](adr/0009-advisory-sources.md)) |
 | endoflife.date | `endoflife` | `https://endoflife.date/api/v1/products/full` | 24 h | 72 h | MIT |
+| FIRST EPSS | `epss` | `https://epss.empiricalsecurity.com/epss_scores-current.csv.gz` | 6 h | 72 h | free, attribution requested |
 
 `debian-tracker` is Provenum's only source of Debian advisories: per release and source package,
 the status (`resolved`, `open`, `undetermined`), the fixed version, the urgency and the no-dsa
@@ -52,7 +53,14 @@ Which date ends a release's support for Provenum is set in `internal/server/feed
 The import is rejected when a product of `eol_map.yaml` is missing from the data, even with
 `--force`: a renamed product would otherwise end the support checks silently.
 
-`debian-security-support` and FIRST EPSS follow in M3 ([ROADMAP](ROADMAP.md)). Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
+`epss` holds FIRST's EPSS score of every scored CVE (about 420,000, a 2.9 MB gzip-compressed CSV
+published daily, imported in about two seconds): the probability of exploitation activity in the
+next 30 days and its percentile. The model version and the date of the scores, from the file's
+comment line, are kept with the feed state (`provenum feeds --json`: `data_version`,
+`data_date`). Priorities use it (EPSS ≥ 0.1 is P1, [ADR 0010](adr/0010-finding-states-priority-kernel.md))
+and name the score and its date in their reasons.
+
+`debian-security-support` follows in M3 ([ROADMAP](ROADMAP.md)). Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
 
 The server needs outbound HTTPS to these hosts. It honours `HTTPS_PROXY` and `NO_PROXY`.
 
@@ -69,8 +77,9 @@ Provenum credits the publisher of every feed wherever it shows their data: in
   Provenum server downloads it itself, and the offline export leaves it out.
 
 - **endoflife.date**, endoflife.date contributors, [endoflife.date](https://endoflife.date), MIT.
-
-FIRST EPSS is added here with its feed.
+- **FIRST Exploit Prediction Scoring System (EPSS)**, EPSS Special Interest Group at FIRST,
+  [www.first.org/epss](https://www.first.org/epss/). Free to use without registration;
+  attribution is requested when EPSS data is used in products.
 
 ## Freshness
 
@@ -80,11 +89,13 @@ FEED            STATE  DATA FROM             CHECKED  RECORDS
 kev             ok     2026-12-04 18:49 UTC  12m ago  1814
 debian-tracker  ok     2026-12-07 10:51 UTC  12m ago  151175
 endoflife       ok     2026-12-07 00:08 UTC  12m ago  9506
+epss            ok     2026-12-07 13:30 UTC  12m ago  420485
 
 Data sources:
   kev             CISA Known Exploited Vulnerabilities Catalog, www.cisa.gov (CC0 1.0)
   debian-tracker  Debian Security Tracker, security-tracker.debian.org (no licence stated, see ADR 0009)
   endoflife       endoflife.date, endoflife.date contributors (MIT)
+  epss            FIRST Exploit Prediction Scoring System (EPSS), www.first.org/epss (free; attribution requested)
 ```
 
 - **STATE:**
@@ -195,6 +206,8 @@ feeds:
       releases: []          # empty: the releases with security support; or e.g. [bookworm, trixie]
     endoflife:
       interval: 24h
+    epss:
+      interval: 6h          # published once a day
 ```
 
 Set `releases` only to match a release Debian no longer supports with security updates, or one
@@ -224,6 +237,7 @@ Wrote feeds.tar (210944 bytes, created 2026-12-07 12:00 UTC).
   kev             1814 records  data from 2026-12-04 18:49 UTC  checked 2026-12-07 11:57 UTC
   debian-tracker  left out: the licence of the Debian tracker data is not clarified yet (ADR 0009); Debian hosts get no advisory matching
   endoflife       9506 records  data from 2026-12-07 00:08 UTC  checked 2026-12-07 11:57 UTC
+  epss            420485 records  data from 2026-12-07 13:30 UTC  checked 2026-12-07 11:57 UTC
 ```
 
 Copy the file to the offline network, then:

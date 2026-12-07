@@ -284,6 +284,11 @@ type Store interface {
 	// release: one of the OS IDs with the codename.
 	ReleaseInUse(ctx context.Context, osIDs []string, codename string) (bool, error)
 
+	// InsertEPSS adds scores to generation gen of the EPSS feed.
+	InsertEPSS(ctx context.Context, gen int64, scores []EPSSScore) error
+	// EPSS returns the current scores of the CVEs that have one.
+	EPSS(ctx context.Context, cves []string) (map[string]EPSSScore, error)
+
 	// InsertEOLReleases adds rows to generation gen of the endoflife.date
 	// feed.
 	InsertEOLReleases(ctx context.Context, gen int64, rows []EOLRelease) error
