@@ -145,6 +145,9 @@ type AvailableVersion struct {
 // Kernel describes the running and installed kernels.
 type Kernel struct {
 	Running string `json:"running" desc:"Running kernel release (uname -r)."`
+	// Build is empty when unknown. Debian kernels end it with the package
+	// version they were built from: "... Debian 6.1.192-3 (2026-11-20)".
+	Build string `json:"build,omitempty" desc:"Build of the running kernel (uname -v, /proc/sys/kernel/version). Absent when unknown."`
 	// RunningPackage is the package that installed the running kernel image,
 	// empty when the running kernel is not from a distribution package
 	// (e.g. WSL or a custom build).

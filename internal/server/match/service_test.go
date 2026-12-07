@@ -29,6 +29,8 @@ type env struct {
 	now time.Time
 	// release is the host's Debian codename in the next scan (bookworm).
 	release string
+	// kernel is the next scan's kernel; nil: the kernel collector did not run.
+	kernel *model.Kernel
 }
 
 const hostID = "id-web-01"
@@ -74,6 +76,10 @@ func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
 			{ID: "security", Codename: e.release + "-security", ModifiedAt: e.now.Add(-time.Hour)},
 		},
 		Available: offered,
+	}
+	if e.kernel != nil {
+		snap.Collectors = append(snap.Collectors, ok("kernel"))
+		snap.Host.Kernel = e.kernel
 	}
 	if pkgs == nil {
 		snap.Collectors[1] = model.CollectorRun{Name: "dpkg", Status: model.StatusFailed, Error: "dpkg database locked"}
@@ -435,7 +441,7 @@ func TestMatchStates(t *testing.T) {
 	e.match()
 	st := e.state()
 	if st.Status != store.MatchMatched || st.Ecosystem != "Debian:bookworm" || st.FeedGen == 0 ||
-		!slices.Equal(st.Gaps, []string{"kernel packages (source linux) are not matched yet"}) {
+		!slices.Equal(st.Gaps, []string{"kernel unknown (not collected): kernel advisories are not matched"}) {
 		t.Errorf("matched: %+v", st)
 	}
 	e.wantState("CVE-2099-0001", store.FindingFixAvailable)
@@ -480,5 +486,64 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("timed out")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The kernel through a reboot (ADR 0010): a fixed image installed but not
+// running is fix_available with "reboot needed"; the finding closes as
+// remediated only when the fixed build runs, never while the kernel is
+// unknown or its build is not known.
+func TestKernelReboot(t *testing.T) {
+	e := newEnv(t)
+	signed := func(name, version string) model.Package {
+		return model.Package{Name: name, Arch: "amd64", Version: version, SourceName: "linux-signed-amd64",
+			SourceVersion: strings.Replace(version, "-", "+", 1), Status: "installed", Want: "install"}
+	}
+	pkgs := []model.Package{signed("linux-image-6.1.0-56-amd64", "6.1.192-2"), signed("linux-image-6.1.0-57-amd64", "6.1.192-3")}
+	images := []model.KernelImage{
+		{Package: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Release: "6.1.0-57-amd64"},
+		{Package: "linux-image-6.1.0-56-amd64", Version: "6.1.192-2", Release: "6.1.0-56-amd64"},
+	}
+	running := func(release, pkg, build string) *model.Kernel {
+		return &model.Kernel{Running: release, Build: build, RunningPackage: pkg, Installed: images}
+	}
+	e.mustTracker(bookworm, adv("linux", "CVE-2099-0001", "resolved", "6.1.192-3"))
+
+	e.kernel = running("6.1.0-56-amd64", "linux-image-6.1.0-56-amd64", "#1 SMP PREEMPT_DYNAMIC Debian 6.1.192-2 (2026-11-14)")
+	e.scan(pkgs)
+	if r := e.match(); r.Opened != 1 {
+		t.Fatalf("first match: %+v", r)
+	}
+	f := e.wantState("CVE-2099-0001", store.FindingFixAvailable)
+	if want := []string{"fixed kernel 6.1.0-57-amd64 (6.1.192-3) installed, not running: reboot needed"}; !slices.Equal(f.Reasons, want) || f.Installed != "6.1.192-2" {
+		t.Errorf("before the reboot: %+v", f)
+	}
+
+	// Rebooted, but the kernel collector did not run: nothing closes.
+	e.kernel = nil
+	e.scan(pkgs)
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingFixAvailable)
+
+	// Rebooted, build unknown (an older collector): nothing closes.
+	e.kernel = running("6.1.0-57-amd64", "linux-image-6.1.0-57-amd64", "")
+	e.scan(pkgs)
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingFixAvailable)
+	if st := e.state(); len(st.Gaps) != 1 || !strings.Contains(st.Gaps[0], "build of the running kernel unknown") {
+		t.Errorf("gaps %q", st.Gaps)
+	}
+
+	e.kernel = running("6.1.0-57-amd64", "linux-image-6.1.0-57-amd64", "#1 SMP PREEMPT_DYNAMIC Debian 6.1.192-3 (2026-11-20)")
+	e.scan(pkgs)
+	if r := e.match(); r.Closed != 1 {
+		t.Fatalf("after the reboot: %+v", r)
+	}
+	f = e.wantState("CVE-2099-0001", store.FindingRemediated)
+	if want := []string{"fixed version 6.1.192-3 or newer running"}; !slices.Equal(f.Reasons, want) {
+		t.Errorf("reasons %q", f.Reasons)
+	}
+	if st := e.state(); len(st.Gaps) != 0 {
+		t.Errorf("gaps %q", st.Gaps)
 	}
 }

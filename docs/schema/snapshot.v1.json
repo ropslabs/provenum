@@ -344,6 +344,10 @@
     "Kernel": {
       "additionalProperties": false,
       "properties": {
+        "build": {
+          "description": "Build of the running kernel (uname -v, /proc/sys/kernel/version). Absent when unknown.",
+          "type": "string"
+        },
         "installed": {
           "description": "Installed kernel image packages (owning a /boot/vmlinuz-* file), newest first. Absent when unknown.",
           "items": {

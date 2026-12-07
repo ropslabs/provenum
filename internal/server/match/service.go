@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -136,13 +135,14 @@ type Result struct {
 
 // Host recomputes the findings of one host now.
 func (s *Service) Host(ctx context.Context, hostID string) (Result, error) {
-	apt, aptUnknown, collected, err := s.apt(ctx, hostID)
+	in, err := s.snapshot(ctx, hostID)
 	if err != nil {
 		return Result{}, err
 	}
+	in.MaxListAge = s.o.AptListsMaxAge
 	var res Result
 	err = s.st.MatchHost(ctx, hostID, func(v store.MatchView) (*store.FindingChanges, error) {
-		ch, err := s.plan(v, hostID, DebianInput{Apt: apt, AptUnknown: aptUnknown, CollectedAt: collected, MaxListAge: s.o.AptListsMaxAge})
+		ch, err := s.plan(v, hostID, in)
 		if ch != nil {
 			res = summarise(ch)
 		}
@@ -172,39 +172,60 @@ func summarise(ch *store.FindingChanges) Result {
 	return r
 }
 
-// snapshotApt is the part of a snapshot the matcher reads.
-type snapshotApt struct {
+// snapshotView is the part of a snapshot the matcher reads.
+type snapshotView struct {
 	CollectedAt time.Time                `json:"collected_at"`
 	Collectors  []model.CollectorRun     `json:"collectors"`
 	AptLists    []model.AptList          `json:"apt_lists"`
 	Available   []model.AvailablePackage `json:"available"`
+	Host        *struct {
+		Kernel *model.Kernel `json:"kernel"`
+	} `json:"host"`
 }
 
-// AptUnknown is the reason for fix_published when the host's package lists
-// are unknown (ADR 0010).
-const AptUnknown = "package lists unknown (aptsources failed)"
+// Reasons when a part of the latest snapshot is unknown (ADR 0010).
+const (
+	AptUnknown    = "package lists unknown (aptsources failed)"
+	KernelUnknown = "kernel unknown (kernel collector failed)"
+	kernelMissing = "kernel unknown (not collected)"
+	imagesUnknown = "installed kernels unknown (dpkg file index unavailable)"
+)
 
-// apt reads the host's package lists from its latest snapshot: they are
-// kept nowhere else.
-func (s *Service) apt(ctx context.Context, hostID string) (*Apt, string, time.Time, error) {
+// snapshot reads the host's package lists and kernel from its latest
+// snapshot: they are kept nowhere else.
+func (s *Service) snapshot(ctx context.Context, hostID string) (DebianInput, error) {
+	in := DebianInput{AptUnknown: AptUnknown, KernelUnknown: KernelUnknown}
 	snap, err := s.st.LatestSnapshot(ctx, hostID)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, AptUnknown, time.Time{}, nil
+		return in, nil
 	}
 	if err != nil {
-		return nil, "", time.Time{}, fmt.Errorf("latest snapshot: %w", err)
+		return in, fmt.Errorf("latest snapshot: %w", err)
 	}
-	var sa snapshotApt
-	if err := json.Unmarshal(snap.JSON, &sa); err != nil {
-		return nil, AptUnknown, time.Time{}, nil //nolint:nilerr // a stored snapshot that does not parse: unknown, not fatal
+	var sv snapshotView
+	if err := json.Unmarshal(snap.JSON, &sv); err != nil {
+		return in, nil //nolint:nilerr // a stored snapshot that does not parse: unknown, not fatal
 	}
-	ok := slices.ContainsFunc(sa.Collectors, func(c model.CollectorRun) bool {
-		return c.Name == "aptsources" && c.Status == model.StatusOK
-	})
-	if !ok {
-		return nil, AptUnknown, sa.CollectedAt, nil
+	in.CollectedAt = sv.CollectedAt
+	ok := func(name string) bool {
+		return slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == name && c.Status == model.StatusOK })
 	}
-	return NewApt(sa.AptLists, sa.Available), "", sa.CollectedAt, nil
+	if ok("aptsources") {
+		in.Apt, in.AptUnknown = NewApt(sv.AptLists, sv.Available), ""
+	}
+	if !slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == "kernel" }) {
+		in.KernelUnknown = kernelMissing
+	}
+	if ok("kernel") && sv.Host != nil && sv.Host.Kernel != nil {
+		k := sv.Host.Kernel
+		if k.Installed == nil {
+			in.KernelUnknown = imagesUnknown
+		} else {
+			in.Kernel = &KernelInput{Running: k.Running, Build: k.Build, RunningPackage: k.RunningPackage, Images: k.Installed}
+			in.KernelUnknown = ""
+		}
+	}
+	return in, nil
 }
 
 // plan computes the changes of one host inside the match transaction.
@@ -305,16 +326,7 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (*store
 	if in.Apt == nil {
 		ch.State.Gaps = append(ch.State.Gaps, in.AptUnknown+": fixes are not checked against the host's package sources")
 	}
-	var kernel []string
-	for src := range installed {
-		if kernelSource(src) {
-			kernel = append(kernel, src)
-		}
-	}
-	if len(kernel) > 0 {
-		slices.Sort(kernel)
-		ch.State.Gaps = append(ch.State.Gaps, fmt.Sprintf("kernel packages (source %s) are not matched yet", joinComma(kernel)))
-	}
+	ch.State.Gaps = append(ch.State.Gaps, KernelGaps(in)...)
 	return ch, nil
 }
 
@@ -327,5 +339,3 @@ func osName(a *store.Asset) string {
 	}
 	return "an unknown OS"
 }
-
-func joinComma(s []string) string { return strings.Join(s, ", ") }

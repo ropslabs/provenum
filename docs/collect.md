@@ -79,7 +79,7 @@ before trusting a section ("unknown is not absent").
 | `dpkg` | `/var/lib/dpkg/status` (or distroless `status.d/`) | `packages[]` | no |
 | `dpkgfiles` | `/var/lib/dpkg/info/*.list` | — (path → package index used by others) | no |
 | `aptsources` | `/var/lib/apt/lists/*` | `apt_lists[]`, `available[]` | no |
-| `kernel` | `/proc/sys/kernel/osrelease`, owners of `/boot/vmlinuz-*`, `/run/reboot-required` | `host.kernel` | no |
+| `kernel` | `/proc/sys/kernel/{osrelease,version}`, owners of `/boot/vmlinuz-*`, `/run/reboot-required` | `host.kernel` | no |
 | `systemd` | systemd over the system D-Bus | `units[]` | no |
 | `containers.docker` / `containers.podman` | Engine API on the unix socket | `containers[]` | socket access |
 | `containerpkgs` | `/proc/<pid>/root/…` of running containers | `containers[].inventory` | yes |
@@ -97,6 +97,9 @@ Notes:
   available" unless every relevant list was read.
 - `kernel.newest_installed` and `kernel.running_is_newest` are absent when unknown, e.g. when the
   running kernel is not from a distribution package (WSL, custom kernels).
+- `kernel.build` is `uname -v`. Debian kernels end it with the package version they were built
+  from (`Debian 6.1.192-3 (2026-11-20)`); the matcher compares that, because an upgrade can replace
+  the image of the running release in place.
 - A container runtime that is installed but whose socket is missing reports `failed` (its
   containers are unknown, not absent). Not installed → `skipped`. Podman needs
   `podman.socket` enabled.

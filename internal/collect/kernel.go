@@ -15,6 +15,11 @@ import (
 
 // Kernel facts:
 //   - running release: /proc/sys/kernel/osrelease (same as uname -r)
+//   - running build: /proc/sys/kernel/version (same as uname -v); Debian
+//     kernels name the package version they were built from, which the
+//     image package version does not tell once an upgrade replaced the
+//     image in place (same release name, e.g. 6.12.115+deb12-amd64 of
+//     linux-6.12 6.12.115-1~deb12u1 and -2~deb12u1)
 //   - installed images: packages owning /boot/vmlinuz-<release> (covers
 //     signed, unsigned and differently named image packages; meta packages
 //     such as linux-image-amd64 own no image and are ignored)
@@ -56,6 +61,11 @@ func (c KernelCollector) Collect(_ context.Context, run *Run) (Result, error) {
 		return nil, fmt.Errorf("running kernel: %w", err)
 	}
 	k := &model.Kernel{Running: strings.TrimSpace(string(b))}
+	if b, err := rootfs.ReadFile(c.Proc, "/sys/kernel/version", 4096); err == nil {
+		k.Build = strings.TrimSpace(string(b))
+	} else {
+		run.Warnf("running kernel build unknown: %v", err)
+	}
 
 	files, haveIndex := DepResult[*DpkgFilesResult](run, "dpkgfiles")
 	dp, haveDpkg := DepResult[*DpkgResult](run, "dpkg")

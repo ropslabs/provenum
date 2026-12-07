@@ -78,6 +78,9 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 			return f, false
 		}
 		state, reason = store.FindingRemediated, "fixed version "+o.FixedVersion+" or newer installed"
+		if o.Kind == Fixed && o.Kernel {
+			reason = "fixed version " + o.FixedVersion + " or newer running"
+		}
 	case hasOutcome && o.Kind == NotAffected:
 		// Its own reason, so it is told apart from a withdrawn advisory.
 		state, reason = store.FindingAdvisoryRemoved, ReasonNotAffected

@@ -77,6 +77,82 @@
     "outcome": "fixed"
   },
   {
+    "source": "linux",
+    "advisory": "CVE-2099-0009",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Debian:bookworm",
+      "state": "affected",
+      "installed": "6.1.192-2",
+      "binaries": [
+        {
+          "name": "linux-image-6.1.0-56-amd64",
+          "arch": "amd64",
+          "version": "6.1.192-2",
+          "source_version": "6.1.192-2",
+          "candidate": "6.1.192-2"
+        }
+      ],
+      "tracker_status": "open",
+      "urgency": "high"
+    }
+  },
+  {
+    "source": "linux",
+    "advisory": "CVE-2099-0012",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Debian:bookworm",
+      "state": "fix_available",
+      "reasons": [
+        "fixed kernel 6.1.0-57-amd64 (6.1.192-3) installed, not running: reboot needed"
+      ],
+      "installed": "6.1.192-2",
+      "fixed_version": "6.1.192-3",
+      "binaries": [
+        {
+          "name": "linux-image-6.1.0-56-amd64",
+          "arch": "amd64",
+          "version": "6.1.192-2",
+          "source_version": "6.1.192-2",
+          "candidate": "6.1.192-2"
+        }
+      ],
+      "tracker_status": "resolved",
+      "urgency": "high"
+    }
+  },
+  {
+    "source": "linux",
+    "advisory": "CVE-2099-0013",
+    "outcome": "fixed"
+  },
+  {
+    "source": "linux",
+    "advisory": "CVE-2099-0014",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Debian:bookworm",
+      "state": "fix_published",
+      "reasons": [
+        "the configured package sources offer linux 6.1.192-3 at most (linux-image-6.1.0-57-amd64), older than the fix"
+      ],
+      "installed": "6.1.192-2",
+      "fixed_version": "6.1.199-1",
+      "binaries": [
+        {
+          "name": "linux-image-6.1.0-56-amd64",
+          "arch": "amd64",
+          "version": "6.1.192-2",
+          "source_version": "6.1.192-2",
+          "candidate": "6.1.192-2"
+        }
+      ],
+      "tracker_status": "resolved",
+      "urgency": "high"
+    }
+  },
+  {
     "source": "openssl",
     "advisory": "CVE-2099-0007",
     "outcome": "vulnerable",
