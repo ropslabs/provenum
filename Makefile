@@ -134,6 +134,16 @@ run-server: build collectors ## Run a local dev server on 127.0.0.1:8080 with ./
 	fi
 	$(DEV_ENV) PROVENUM_LOG_LEVEL=debug $(BINARY) server --config /dev/null
 
+.PHONY: demo demo-down demo-clean
+demo: build collectors ## Local demo: server on 127.0.0.1:8090 and three SSH targets in Docker (docs/demo.md)
+	sh tools/demo/demo.sh up
+
+demo-down: ## Stop the demo server and remove its containers; keep ./demo-data
+	sh tools/demo/demo.sh down
+
+demo-clean: ## Remove the demo completely: containers, images, host key volumes and ./demo-data
+	sh tools/demo/demo.sh clean
+
 .PHONY: tools
 tools: $(GOLANGCI_LINT) $(NFPM) ## Install pinned dev tools into ./bin/tools (nothing outside the repo)
 

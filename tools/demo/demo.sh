@@ -1,0 +1,201 @@
+#!/bin/sh
+# Local demo environment (docs/demo.md): a Provenum server on 127.0.0.1 and
+# three SSH targets in Docker containers. Called by `make demo`,
+# `make demo-down` and `make demo-clean`; binaries are built by make.
+#
+#   demo.sh up      start (or restart) everything, add and scan the hosts
+#   demo.sh down    stop the server and remove the containers; keep the data
+#   demo.sh clean   down, then delete the demo data, the host key volumes and the images
+#
+# Nothing outside the repository and Docker objects named provenum-demo-*
+# is touched. Secrets (admin token) are never printed: the token goes from
+# the credentials file to `provenum login` through a pipe.
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+[ -n "$ROOT" ] && [ -f "$ROOT/go.mod" ] || {
+	echo "demo: repository root not found" >&2
+	exit 1
+}
+DEMO="$ROOT/demo-data"
+BIN="$ROOT/bin/provenum"
+PORT=${DEMO_PORT:-8090}
+SERVER="http://127.0.0.1:$PORT"
+
+# name | image | mode | SSH port on 127.0.0.1
+TARGETS="debian12|debian:12|ssh-installed|${DEMO_SSH_PORT_BASE:-2201}
+debian13|debian:13|ssh-installed|$((${DEMO_SSH_PORT_BASE:-2201} + 1))
+ubuntu2404|ubuntu:24.04|ssh-temporary|$((${DEMO_SSH_PORT_BASE:-2201} + 2))"
+
+say() { printf '==> %s\n' "$*"; }
+die() {
+	printf 'demo: %s\n' "$*" >&2
+	exit 1
+}
+
+# The server and the CLI of the demo use only demo-data: their own data
+# directory, master key and CLI configuration (never ~/.config/provenum).
+server_env() {
+	env PROVENUM_DATA_DIR="$DEMO/data" PROVENUM_MASTER_KEY_FILE="$DEMO/master.key" \
+		PROVENUM_COLLECTORS_DIR="$ROOT/bin/collectors" PROVENUM_LISTEN="127.0.0.1:$PORT" "$@"
+}
+cli() { XDG_CONFIG_HOME="$DEMO/config" PROVENUM_SERVER="$SERVER" "$BIN" "$@"; }
+
+arch() {
+	case $(docker info --format '{{.Architecture}}') in
+	x86_64 | amd64) echo amd64 ;;
+	aarch64 | arm64) echo arm64 ;;
+	*) die "unsupported Docker architecture" ;;
+	esac
+}
+
+server_running() {
+	[ -f "$DEMO/server.pid" ] || return 1
+	pid=$(cat "$DEMO/server.pid")
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+up() {
+	command -v docker >/dev/null || die "docker is needed"
+	[ -x "$BIN" ] || die "$BIN missing: run make demo"
+	mkdir -p "$DEMO"
+	chmod 700 "$DEMO"
+
+	if [ ! -f "$DEMO/data/provenum.db" ]; then
+		say "initialising the demo server in demo-data/"
+		server_env "$BIN" init --master-key file --config /dev/null \
+			--credentials-file "$DEMO/init-credentials.txt" >"$DEMO/init.txt"
+	fi
+	keyline=$(grep -o 'restrict,command=.*' "$DEMO/init.txt" | head -n 1)
+	[ -n "$keyline" ] || die "no authorized_keys line in demo-data/init.txt"
+
+	# The server verifies the collectors (SHA256SUMS) when it starts; make
+	# demo may have rebuilt them since.
+	if server_running && ! cmp -s "$ROOT/bin/collectors/SHA256SUMS" "$DEMO/collectors.sha256"; then
+		say "collectors rebuilt: restarting the server"
+		stop_server
+	fi
+	if server_running; then
+		say "server already running on $SERVER"
+	else
+		cp "$ROOT/bin/collectors/SHA256SUMS" "$DEMO/collectors.sha256"
+		say "starting the server on $SERVER (log: demo-data/server.log)"
+		# env replaces itself with the server, so $! is the server's PID.
+		nohup env PROVENUM_DATA_DIR="$DEMO/data" PROVENUM_MASTER_KEY_FILE="$DEMO/master.key" \
+			PROVENUM_COLLECTORS_DIR="$ROOT/bin/collectors" PROVENUM_LISTEN="127.0.0.1:$PORT" PROVENUM_LOG_LEVEL=info \
+			"$BIN" server --config /dev/null </dev/null >"$DEMO/server.log" 2>&1 &
+		echo $! >"$DEMO/server.pid"
+		i=0
+		until curl -fsS "$SERVER/healthz" >/dev/null 2>&1; do
+			i=$((i + 1))
+			[ "$i" -lt 60 ] || die "server did not start; see demo-data/server.log"
+			server_running || die "server exited; see demo-data/server.log"
+			sleep 0.5
+		done
+	fi
+
+	if [ ! -f "$DEMO/config/provenum/cli.yaml" ]; then
+		say "logging the demo CLI in (demo-data/config)"
+		awk -F': *' '$1=="admin_token"{print $2}' "$DEMO/init-credentials.txt" | cli login --server "$SERVER" >/dev/null
+	fi
+
+	collector="$ROOT/bin/collectors/provenum-collect-linux-$(arch)"
+	[ -x "$collector" ] || die "$collector missing: run make demo"
+
+	echo "$TARGETS" | while IFS='|' read -r name image mode port; do
+		tag="provenum-demo-target:$name"
+		say "building $tag from $image"
+		docker build -q -t "$tag" --build-arg BASE="$image" -f "$ROOT/tools/demo/target.Dockerfile" "$ROOT/tools/demo" >/dev/null
+		container="provenum-demo-$name"
+		docker rm -f "$container" >/dev/null 2>&1 || true
+		mount=""
+		if [ "$mode" = ssh-installed ]; then
+			mount="--volume=$collector:/usr/bin/provenum-collect:ro"
+		fi
+		say "starting $container ($image, $mode, ssh on 127.0.0.1:$port)"
+		# shellcheck disable=SC2086 # $mount is one option or empty
+		docker run -d --name "$container" --hostname "demo-$name" --label provenum-demo=1 \
+			-p "127.0.0.1:$port:22" -e MODE="$mode" -e KEYLINE="$keyline" \
+			--volume "provenum-demo-$name-keys:/keys" $mount "$tag" >/dev/null
+
+		# The fingerprint is read on the host itself (docker exec), as
+		# docs/hosts.md asks: never trusted on first use.
+		fp=""
+		i=0
+		while [ -z "$fp" ]; do
+			fp=$(docker exec "$container" ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $2}') || true
+			i=$((i + 1))
+			[ "$i" -lt 60 ] || die "$container did not come up: docker logs $container"
+			[ -n "$fp" ] || sleep 1
+		done
+		user=provenum
+		[ "$mode" = ssh-temporary ] && user=demo
+		if cli hosts show "demo-$name" >/dev/null 2>&1; then
+			say "host demo-$name exists"
+		else
+			cli hosts add "demo-$name" --address 127.0.0.1 --port "$port" --user "$user" --mode "$mode" \
+				--label demo --fingerprint "$fp" >/dev/null
+			say "added host demo-$name ($fp)"
+		fi
+	done
+
+	say "scanning"
+	cli scan || true
+	cat <<EOF
+
+The demo is running. Use the CLI with the demo's configuration:
+
+  . demo-data/env          # sets PATH and XDG_CONFIG_HOME for this shell
+  provenum hosts list
+  provenum hosts packages demo-debian12 | head
+  provenum hosts workloads demo-debian13
+  provenum journal --host demo-debian13
+  provenum feeds           # the Debian tracker is downloaded on the first start (a few minutes)
+
+Stop: make demo-down (keeps the data)   Remove everything: make demo-clean
+EOF
+	printf 'export PATH="%s:$PATH"\nexport XDG_CONFIG_HOME="%s"\nexport PROVENUM_SERVER="%s"\n' \
+		"$ROOT/bin" "$DEMO/config" "$SERVER" >"$DEMO/env"
+}
+
+stop_server() {
+	if server_running; then
+		pid=$(cat "$DEMO/server.pid")
+		say "stopping the server (pid $pid)"
+		kill "$pid"
+		i=0
+		while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 20 ]; do
+			i=$((i + 1))
+			sleep 0.5
+		done
+	fi
+	rm -f "$DEMO/server.pid"
+}
+
+down() {
+	stop_server
+	echo "$TARGETS" | while IFS='|' read -r name _ _ _; do
+		docker rm -f "provenum-demo-$name" >/dev/null 2>&1 && say "removed provenum-demo-$name" || true
+	done
+}
+
+clean() {
+	down
+	echo "$TARGETS" | while IFS='|' read -r name _ _ _; do
+		docker volume rm "provenum-demo-$name-keys" >/dev/null 2>&1 || true
+		docker image rm "provenum-demo-target:$name" >/dev/null 2>&1 || true
+	done
+	# A fixed path below the repository, never a variable that could be
+	# empty or point elsewhere.
+	if [ -d "$ROOT/demo-data" ] && [ -f "$ROOT/go.mod" ]; then
+		rm -rf "$ROOT/demo-data"
+		say "removed demo-data"
+	fi
+}
+
+case "${1:-}" in
+up) up ;;
+down) down ;;
+clean) clean ;;
+*) die "usage: demo.sh up|down|clean" ;;
+esac

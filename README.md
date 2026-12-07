@@ -41,6 +41,7 @@ make build            # ./bin/provenum (server, admin CLI) and ./bin/provenum-co
 ./bin/provenum version
 ./bin/provenum-collect -version
 make test lint vuln
+make demo             # local demo: server and three SSH targets in Docker (docs/demo.md)
 ```
 
 ## License
