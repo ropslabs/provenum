@@ -79,7 +79,10 @@ Provenum credits the publisher of every feed wherever it shows their data: in
 - **endoflife.date**, endoflife.date contributors, [endoflife.date](https://endoflife.date), MIT.
 - **FIRST Exploit Prediction Scoring System (EPSS)**, EPSS Special Interest Group at FIRST,
   [www.first.org/epss](https://www.first.org/epss/). Free to use without registration;
-  attribution is requested when EPSS data is used in products.
+  attribution is requested when EPSS data is used in products. FIRST names no exact wording and
+  no licence ([FAQ](https://www.first.org/epss/faq), checked 2026-12-07); Provenum credits EPSS
+  with the line above wherever its scores are shown: in `provenum feeds`, here, and with the
+  score and its date in the reasons of a priority ("EPSS 0.31 (2026-12-07)").
 
 ## Freshness
 

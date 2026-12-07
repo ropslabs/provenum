@@ -42,7 +42,7 @@ never merged.
 | containers of one runtime | `containers.docker`, `containers.podman` | workloads `container` (key: runtime + container ID) |
 | container packages | `containerpkgs` **and** the container's own `inventory.status` = `ok` | components of that container |
 
-`aptsources`, `procmaps`, `setuid` and `dpkgfiles` feed matching and priority in M3. Until then they are
+`aptsources`, `procmaps`, `privileged` and `dpkgfiles` feed matching and priority in M3. Until then they are
 used from the raw snapshot, which is kept, and they still get coverage rows.
 
 A section whose collector failed, was skipped or unsupported keeps its previous rows unchanged.
