@@ -268,4 +268,10 @@ type Store interface {
 	InsertKEV(ctx context.Context, gen int64, entries []KEVEntry) error
 	// KEV returns the current KEV entries of the given CVEs.
 	KEV(ctx context.Context, cves []string) (map[string]KEVEntry, error)
+	// InsertDebianAdvisories adds rows to generation gen of the Debian
+	// Security Tracker feed.
+	InsertDebianAdvisories(ctx context.Context, gen int64, rows []DebianAdvisory) error
+	// DebianAdvisories returns the current tracker rows of the given source
+	// packages in one release, ordered by source and advisory.
+	DebianAdvisories(ctx context.Context, release string, sources []string) ([]DebianAdvisory, error)
 }

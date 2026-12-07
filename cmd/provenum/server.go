@@ -81,7 +81,7 @@ func newServerCmd() *cobra.Command {
 			info := version.Get()
 			overrides := map[string]feeds.Override{}
 			for name, o := range cfg.Feeds.Sources {
-				overrides[name] = feeds.Override{Interval: o.Interval, MaxDownload: o.MaxDownloadMiB << 20, MaxSize: o.MaxSizeMiB << 20}
+				overrides[name] = feeds.Override{Interval: o.Interval, MaxDownload: o.MaxDownloadMiB << 20, MaxSize: o.MaxSizeMiB << 20, Releases: o.Releases}
 			}
 			feedSvc, err := feeds.New(ctx, st, log, feeds.Defaults(), feeds.Options{
 				Dir: cfg.FeedsDir(), Offline: cfg.Feeds.Offline, Contact: cfg.Feeds.Contact,

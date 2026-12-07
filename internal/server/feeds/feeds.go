@@ -49,9 +49,27 @@ type Source struct {
 	// records of the last good import; default 0.5.
 	MaxShrink float64
 
-	// Import parses r (decompressed and bounded by MaxSize) and writes the
-	// records to generation gen of the feed's tables.
-	Import func(ctx context.Context, r io.Reader, st store.Store, gen int64) (Imported, error)
+	// HasReleases: the feed's data is per distribution release, and
+	// feeds.sources.<name>.releases may select the releases to import.
+	HasReleases bool
+	// Releases are the releases to import, from the configuration. Empty:
+	// the import decides from the data (for the Debian tracker: the
+	// releases with security support).
+	Releases []string
+
+	// Import parses the download and writes the records to generation
+	// in.Gen of the feed's tables.
+	Import func(ctx context.Context, in ImportInput) (Imported, error)
+}
+
+// ImportInput is what an import works with.
+type ImportInput struct {
+	// Open returns the download from its start, decompressed and bounded by
+	// MaxSize. An import may read it more than once.
+	Open     func() (io.Reader, error)
+	Store    store.Store
+	Gen      int64
+	Releases []string // Source.Releases
 }
 
 // Override changes a source's defaults from the configuration (zero: keep).
@@ -59,6 +77,7 @@ type Override struct {
 	Interval    time.Duration
 	MaxDownload int64
 	MaxSize     int64
+	Releases    []string // only for feeds with HasReleases
 }
 
 // Options configure the service.
@@ -128,6 +147,12 @@ func New(ctx context.Context, st store.Store, log *slog.Logger, sources []Source
 			}
 			if ov.MaxSize > 0 {
 				src.MaxSize = ov.MaxSize
+			}
+			if len(ov.Releases) > 0 {
+				if !src.HasReleases {
+					return nil, fmt.Errorf("feeds.sources.%s.releases: this feed has no distribution releases", src.Name)
+				}
+				src.Releases = sortedUnique(ov.Releases)
 			}
 		}
 		if src.MaxShrink == 0 {
@@ -371,6 +396,11 @@ func (s *Service) fetchAndImport(ctx context.Context, src Source, start time.Tim
 		s.prune(ctx, src.Name)
 		return false, err
 	}
+	for _, r := range src.Releases {
+		if !slices.Contains(got.Releases, r) {
+			s.log.Warn("configured release not in the feed", "feed", src.Name, "release", r)
+		}
+	}
 	now := s.o.Now()
 	st := store.FeedState{
 		Name: src.Name, Gen: gen, LastAttempt: start, LastSuccess: now, LastChange: now,
@@ -417,21 +447,40 @@ func (s *Service) dataPath(name string) string { return filepath.Join(s.o.Dir, n
 
 // importFile parses the download into a new generation.
 func (s *Service) importFile(ctx context.Context, src Source, dl download) (Imported, int64, error) {
-	f, err := os.Open(dl.path)
-	if err != nil {
-		return Imported{}, 0, fmt.Errorf("open download: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	r, err := decode(f, dl.encoding, src.Gzipped, src.MaxSize)
-	if err != nil {
-		return Imported{}, 0, err
+	var (
+		files   []*os.File
+		readers []io.Reader
+	)
+	defer func() {
+		for _, f := range files {
+			_ = f.Close()
+		}
+	}()
+	open := func() (io.Reader, error) {
+		f, err := os.Open(dl.path)
+		if err != nil {
+			return nil, fmt.Errorf("open download: %w", err)
+		}
+		files = append(files, f)
+		r, err := decode(f, dl.encoding, src.Gzipped, src.MaxSize)
+		if err != nil {
+			return nil, err
+		}
+		readers = append(readers, r)
+		return r, nil
 	}
 	gen, err := s.st.BeginFeedImport(ctx, src.Name)
 	if err != nil {
 		return Imported{}, 0, err
 	}
-	got, err := src.Import(ctx, r, s.st, gen)
-	if err == nil {
+	got, err := src.Import(ctx, ImportInput{Open: open, Store: s.st, Gen: gen, Releases: src.Releases})
+	if err == nil && len(readers) == 0 {
+		err = errors.New("the import read nothing")
+	}
+	for _, r := range readers {
+		if err != nil {
+			break
+		}
 		// Read to the end: a gzip checksum error or an exceeded limit after
 		// the last record still rejects the import.
 		_, err = io.Copy(io.Discard, r)
@@ -453,7 +502,9 @@ func mandatory(got Imported) error {
 	return nil
 }
 
-// plausible compares an import with the last good one (ADR 0011).
+// plausible compares an import with the last good one (ADR 0011). A
+// release of the last good import must still be there, unless the
+// configuration no longer selects it.
 func plausible(src Source, prev, next store.FeedState) error {
 	if prev.Gen == 0 {
 		return nil
@@ -463,6 +514,9 @@ func plausible(src Source, prev, next store.FeedState) error {
 	}
 	var missing []string
 	for _, r := range prev.Releases {
+		if len(src.Releases) > 0 && !slices.Contains(src.Releases, r) {
+			continue
+		}
 		if !slices.Contains(next.Releases, r) {
 			missing = append(missing, r)
 		}
