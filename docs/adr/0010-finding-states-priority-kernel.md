@@ -83,12 +83,14 @@ Provenum imports `TEMP-…` IDs as advisory IDs of their own. Rules:
   Tracker". It is never counted as fixed: not on the summary, not in the journal, not in any
   "fixed" count.
 - **Only accepted imports close findings.** A failed, rejected or stale feed changes nothing
-  (principle 8). An import that drops far more records than before, or a whole release, is
-  rejected unless an admin forces it (ADR 0011).
+  (principle 8). An import that drops far more records than before is rejected unless an admin
+  forces it (ADR 0011).
 - **A whole release leaves the feed** (as bullseye did): its findings are never closed as
-  `advisory_removed`, also not after `--force`. They stay open, and the release's hosts get the
-  coverage gap "no advisory data for Debian 11", or `os-migration` when its support has ended
-  (ADR 0009). `advisory_removed` applies only while the release is still in the feed and only the
+  `advisory_removed`. Since 2026-12-07 its last good data is kept, frozen (ADR 0011): its hosts
+  are still matched against it, no finding closes, and they get the gap "advisory data for
+  bullseye is out of date: release missing from the Debian Security Tracker since …", and
+  `os-migration` when its support has ended (ADR 0009). A release that was never imported, or is
+  no longer configured, gets the gap "no advisory data for Debian 11". `advisory_removed` applies only while the release is still in the feed and only the
   advisory for this package is missing (decided 2026-12-06).
 - **TEMP → CVE:** Provenum does not link the two IDs, because the tracker publishes no mapping.
   The CVE opens a new finding when the host is still affected, and the TEMP finding is closed as
@@ -122,8 +124,8 @@ Tests in the matcher cover each case:
 - an advisory that disappears closes the finding as `advisory_removed`, not `remediated`;
 - a fixed version installed later still gives `remediated`;
 - a rejected import closes nothing;
-- a release that leaves the feed, also by a forced import, closes nothing: its hosts get the
-  coverage gap or `os-migration`.
+- a release that leaves the feed closes nothing: its data is kept frozen, its hosts get the gap,
+  and `os-migration` once its support has ended (`TestFrozenRelease`, `TestFrozenReleaseEnded`).
 
 ### Priority, and what it is based on
 

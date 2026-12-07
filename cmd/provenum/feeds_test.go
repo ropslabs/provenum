@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ropslabs/provenum/internal/server/api"
 	"github.com/ropslabs/provenum/internal/server/feeds"
@@ -157,5 +158,22 @@ func TestFeedsExportImport(t *testing.T) {
 	}
 	if _, err := cli(t, "", "feeds", "import", damaged); err == nil || !strings.Contains(err.Error(), "invalid bundle") {
 		t.Fatalf("damaged bundle: %v", err)
+	}
+}
+
+// A release missing from the source is shown with the time it went missing
+// (ADR 0011).
+func TestPrintFeedsFrozenRelease(t *testing.T) {
+	since := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)
+	resp := api.FeedsResponse{Feeds: []api.FeedInfo{{Name: "debian-tracker", State: "ok", Records: 15,
+		Attribution: "Debian Security Tracker", Releases: []string{"bookworm", "trixie"},
+		FrozenReleases: map[string]time.Time{"trixie": since}}}}
+	var b bytes.Buffer
+	if err := printFeeds(&b, resp, since.Add(5*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	want := "debian-tracker: release trixie missing from the source since 2026-12-07 02:00 UTC (5h ago); its last good data is kept, out of date\n"
+	if !strings.Contains(b.String(), want) {
+		t.Fatalf("got\n%s", b.String())
 	}
 }

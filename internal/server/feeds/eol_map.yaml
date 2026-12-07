@@ -1,17 +1,29 @@
 # How Provenum's names map to endoflife.date products (docs/feeds.md, ARCHITECTURE §5.2).
 # Embedded into the server; a change needs a new release.
 
-# Products Provenum uses. support_end names the endoflife.date date that ends a
-# release's security support for Provenum:
-#   eoas: end of active support, eol: end of life, eoes: end of extended support.
-# Debian: eol is the end of LTS; LTS counts as supported, ELTS only on hosts with
-# Freexian's ELTS sources configured (ADR 0009). Ubuntu: eol is the end of standard
-# security maintenance; ESM (Ubuntu Pro) is decided with Ubuntu support (M3b).
+# Products Provenum uses, and what their endoflife.date dates mean (docs/feeds.md):
+#   support_end:   the date that ends a release's security support for Provenum
+#                  (eoas: end of active support, eol: end of life, eoes: end of extended support);
+#   support_name:  the phase that ends then, for people;
+#   extended_end:  the date that ends a paid extended support after it, if any;
+#   extended_when: when that extended support counts:
+#                    elts_sources: only on hosts with Freexian's ELTS sources configured (ADR 0009);
+#                    unchecked:    not checked yet, so a release in it gets no os-migration.
+# Debian: eol is the end of LTS, so LTS counts as supported. Ubuntu: eol is the end of standard
+# security maintenance; whether ESM (Ubuntu Pro) counts is decided with Ubuntu support (M3b).
 products:
   debian:
     support_end: eol
+    support_name: LTS
+    extended_end: eoes
+    extended_name: ELTS
+    extended_when: elts_sources
   ubuntu:
     support_end: eol
+    support_name: standard security maintenance
+    extended_end: eoes
+    extended_name: ESM (Ubuntu Pro)
+    extended_when: unchecked
 
 # Operating systems by os-release ID. cycle names the os-release field that equals
 # the endoflife.date release cycle (Debian VERSION_ID 12 → cycle 12).

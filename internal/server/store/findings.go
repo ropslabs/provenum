@@ -98,6 +98,28 @@ type MatchState struct {
 	Ecosystem  string
 	FeedGen    int64
 	Gaps       []string // plain English
+	OSSupport  OSSupport
+}
+
+// Support states of a host's OS release (ARCHITECTURE §5.3, ADR 0009).
+const (
+	SupportSupported = "supported"
+	SupportEnding    = "ending" // within 90 days
+	SupportEnded     = "ended"  // the basis of os-migration
+	// SupportExtended: the release's support ended, but the host has the
+	// sources of a paid extended support (Debian ELTS) configured, which
+	// still runs: no os-migration, and no advisory data.
+	SupportExtended = "extended"
+	SupportUnknown  = "unknown" // no os-migration; Reason says why
+)
+
+// OSSupport is the support status of a host's OS release.
+type OSSupport struct {
+	Status  string `json:"status,omitempty"`
+	Product string `json:"product,omitempty"` // endoflife.date product, e.g. debian
+	Cycle   string `json:"cycle,omitempty"`   // e.g. 12
+	Ends    string `json:"ends,omitempty"`    // YYYY-MM-DD: the support end that applies, "" if unknown
+	Reason  string `json:"reason,omitempty"`  // plain English, with the source of the data
 }
 
 // MatchView reads an asset's inventory, findings and the current advisory
@@ -111,6 +133,8 @@ type MatchView interface {
 	// DebianAdvisories returns the current tracker rows of the sources in
 	// one release.
 	DebianAdvisories(release string, sources []string) ([]DebianAdvisory, error)
+	// EOLReleases returns the current endoflife.date cycles of a product.
+	EOLReleases(product string) ([]EOLRelease, error)
 }
 
 // FindingChanges are what a match writes.
@@ -130,6 +154,10 @@ func (t txMatch) Findings(scope int64) ([]Finding, error) {
 }
 
 func (t txMatch) FeedState(feed string) (FeedState, error) { return feedState(t.ctx, t.tx, feed) }
+
+func (t txMatch) EOLReleases(product string) ([]EOLRelease, error) {
+	return queryEOLReleases(t.ctx, t.tx, product)
+}
 
 func (t txMatch) DebianAdvisories(release string, sources []string) ([]DebianAdvisory, error) {
 	return queryDebianAdvisories(t.ctx, t.tx, release, sources)
@@ -152,10 +180,15 @@ func (s *SQLite) MatchHost(ctx context.Context, hostID string, fn func(MatchView
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO match_state (asset_id, computed_at, status, ecosystem, feed_gen, gaps)
-			VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (asset_id) DO UPDATE SET computed_at = excluded.computed_at,
-			status = excluded.status, ecosystem = excluded.ecosystem, feed_gen = excluded.feed_gen, gaps = excluded.gaps`,
-			hostID, st.ComputedAt.Unix(), st.Status, st.Ecosystem, st.FeedGen, gaps)
+		support, err := json.Marshal(st.OSSupport)
+		if err != nil {
+			return fmt.Errorf("match state: %w", err)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO match_state (asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support)
+			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (asset_id) DO UPDATE SET computed_at = excluded.computed_at,
+			status = excluded.status, ecosystem = excluded.ecosystem, feed_gen = excluded.feed_gen, gaps = excluded.gaps,
+			os_support = excluded.os_support`,
+			hostID, st.ComputedAt.Unix(), st.Status, st.Ecosystem, st.FeedGen, gaps, string(support))
 		if err != nil {
 			return fmt.Errorf("match state: %w", err)
 		}
@@ -303,9 +336,9 @@ func (s *SQLite) FindingEvents(ctx context.Context, findingID int64) ([]FindingE
 func (s *SQLite) MatchStateByHost(ctx context.Context, hostID string) (MatchState, error) {
 	var m MatchState
 	var at int64
-	var gaps string
-	err := s.r.QueryRowContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps FROM match_state WHERE asset_id = ?", hostID).
-		Scan(&m.HostID, &at, &m.Status, &m.Ecosystem, &m.FeedGen, &gaps)
+	var gaps, support string
+	err := s.r.QueryRowContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support FROM match_state WHERE asset_id = ?", hostID).
+		Scan(&m.HostID, &at, &m.Status, &m.Ecosystem, &m.FeedGen, &gaps, &support)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MatchState{}, ErrNotFound
 	}
@@ -314,6 +347,9 @@ func (s *SQLite) MatchStateByHost(ctx context.Context, hostID string) (MatchStat
 	}
 	if err := json.Unmarshal([]byte(gaps), &m.Gaps); err != nil {
 		return MatchState{}, fmt.Errorf("match state gaps: %w", err)
+	}
+	if err := json.Unmarshal([]byte(support), &m.OSSupport); err != nil {
+		return MatchState{}, fmt.Errorf("match state OS support: %w", err)
 	}
 	m.ComputedAt = time.Unix(at, 0).UTC()
 	return m, nil

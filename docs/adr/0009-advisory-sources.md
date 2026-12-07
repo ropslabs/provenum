@@ -55,19 +55,24 @@ same way: affected, no `fixed` event.
     `<codename>-security` suite (decided 2026-12-07). forky (testing) and sid are not imported.
     A new stable release or the end of a release's security support (including LTS, which uses
     the same suite) needs no code change. `feeds.sources.debian-tracker.releases` sets the list
-    explicitly instead. A release that leaves the list unconfigured is a missing release: the
-    import is rejected unless forced (ADR 0011), and its findings are not closed (ADR 0010).
+    explicitly instead. A release that leaves the list unconfigured is a missing release: its last
+    good data is kept, frozen, and its findings are not closed (ADR 0010, ADR 0011, changed
+    2026-12-07; before, the import was rejected unless forced).
   - Ubuntu 22.04, 24.04 and 26.04.
   - Ubuntu 20.04 only through its Pro data.
-  - Any other release (Debian 11, older or interim Ubuntu releases) gets no vulnerability matching.
-    It gets a visible coverage gap ("no advisory data for Debian 11"), never silence.
+  - Any other release (Debian 11, older or interim Ubuntu releases) gets no vulnerability matching,
+    except against the frozen data of a release that left the tracker (ADR 0011). It gets a
+    visible coverage gap ("no advisory data for Debian 11", or "advisory data … out of date"),
+    never silence.
   - `os-migration` for such a release comes from the EOL data, but not for a Debian release that
     has Freexian's Extended LTS (ELTS) sources configured. Such a host still receives security
     updates, so it gets the coverage gap "ELTS active, no advisory data" and no `os-migration`
     (decided 2026-12-06). `os-migration` follows only when no ELTS source is configured, or when
-    ELTS for that release has ended too. ELTS is recognised from the `aptsources` lists; the exact
-    rule (list origin, label or file name) is checked against a real ELTS `Release` file before it
-    is implemented.
+    ELTS for that release has ended too. ELTS is recognised from the `aptsources` lists. Checked on
+    2026-12-07 against Freexian's `Release` files of stretch, buster and bullseye
+    (`deb.freexian.com/extended-lts/dists/<codename>/Release`): a list with `Origin: Freexian`,
+    `Label: Freexian-Extended-LTS` and the host's codename. The end of ELTS is endoflife.date's
+    `eoesFrom` for Debian.
 - **Order:** Debian first, completely (feed, matcher including the kernel, actions, CLI), checked
   against the snapshot host (ROADMAP M3). Ubuntu after that.
 

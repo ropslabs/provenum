@@ -47,8 +47,12 @@ type FeedInfo struct {
 	Records  int64    `json:"records"`
 	Dropped  int64    `json:"dropped"`
 	Releases []string `json:"releases,omitempty"`
-	Size     int64    `json:"size"`
-	SHA256   string   `json:"sha256,omitempty"`
+	// FrozenReleases are releases the source no longer has, with the time
+	// they went missing: their last good data is kept and is out of date
+	// (ADR 0011).
+	FrozenReleases map[string]time.Time `json:"frozen_releases,omitempty"`
+	Size           int64                `json:"size"`
+	SHA256         string               `json:"sha256,omitempty"`
 }
 
 // FeedsResponse lists the feeds.
@@ -74,6 +78,14 @@ func feedInfo(st feeds.Status) FeedInfo {
 	}
 	if st.Failing() {
 		fi.LastError, fi.LastErrorAt = st.LastError, optTime(st.LastErrorAt)
+	}
+	for _, r := range st.Releases {
+		if since, frozen := st.Frozen(r); frozen {
+			if fi.FrozenReleases == nil {
+				fi.FrozenReleases = map[string]time.Time{}
+			}
+			fi.FrozenReleases[r] = since
+		}
 	}
 	return fi
 }

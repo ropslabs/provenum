@@ -24,6 +24,9 @@ type lifecycle struct {
 	// runningKernel is the advisory source of the running kernel when the
 	// latest scan proves it (its build); "" otherwise.
 	runningKernel string
+	// frozen: the release is missing from the tracker and its last good
+	// data is used (ADR 0011). No finding closes.
+	frozen bool
 }
 
 // plan returns the findings to write: new ones, changed ones, closed ones
@@ -101,6 +104,9 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 	default:
 		// Listed and installed, but no outcome: a source that is not
 		// matched (the kernel). Leave it as it is.
+		return f, false
+	}
+	if l.frozen {
 		return f, false
 	}
 	return closeFinding(f, state, reason, l.now), true

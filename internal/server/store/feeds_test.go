@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -204,5 +205,79 @@ func TestFeedImportsKeepDatabaseSize(t *testing.T) {
 		case i > 1 && bytes > afterSecond+afterSecond/10:
 			t.Fatalf("import %d: database grew from %d to %d bytes", i+1, afterSecond, bytes)
 		}
+	}
+}
+
+// Frozen releases (ADR 0011): rows are copied into the next generation,
+// and the release state round-trips.
+func TestCarryFeedReleases(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)
+	row := func(rel, src string) DebianAdvisory {
+		return DebianAdvisory{Release: rel, Source: src, Advisory: "CVE-2024-0001", Status: "resolved", FixedVersion: "1.2-3", Urgency: "high", NoDSA: "minor", NoDSAReason: "postponed", NextPointUpdate: true}
+	}
+	gen, _ := s.BeginFeedImport(ctx, "debian-tracker")
+	if err := s.InsertDebianAdvisories(ctx, gen, []DebianAdvisory{row("bookworm", "a"), row("trixie", "a"), row("trixie", "b")}); err != nil {
+		t.Fatal(err)
+	}
+	st := FeedState{Name: "debian-tracker", Gen: gen, LastSuccess: at, Records: 3, Releases: []string{"bookworm", "trixie"},
+		ReleaseState: map[string]ReleaseState{"bookworm": {Records: 1}, "trixie": {Records: 2}}}
+	if err := s.CommitFeedImport(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	gen2, _ := s.BeginFeedImport(ctx, "debian-tracker")
+	if err := s.InsertDebianAdvisories(ctx, gen2, []DebianAdvisory{row("bookworm", "a")}); err != nil {
+		t.Fatal(err)
+	}
+	carried, err := s.CarryFeedReleases(ctx, "debian-tracker", gen, gen2, []string{"trixie"})
+	if err != nil || carried["trixie"] != 2 || len(carried) != 1 {
+		t.Fatalf("carried %v %v", carried, err)
+	}
+	st.Gen, st.ReleaseState = gen2, map[string]ReleaseState{"bookworm": {Records: 1}, "trixie": {Records: 2, MissingSince: at}}
+	if err := s.CommitFeedImport(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.DebianAdvisories(ctx, "trixie", []string{"a", "b"})
+	if err != nil || len(got) != 2 || got[0] != row("trixie", "a") {
+		t.Fatalf("frozen rows %+v %v", got, err)
+	}
+	states, _ := s.FeedStates(ctx)
+	if since, frozen := states["debian-tracker"].Frozen("trixie"); !frozen || !since.Equal(at) {
+		t.Fatalf("state %+v", states["debian-tracker"])
+	}
+	if _, frozen := states["debian-tracker"].Frozen("bookworm"); frozen {
+		t.Fatal("bookworm frozen")
+	}
+	if _, err := s.CarryFeedReleases(ctx, "kev", 1, 2, []string{"x"}); err == nil {
+		t.Fatal("kev has no releases")
+	}
+}
+
+// Migration 0012 fills the release state of an existing tracker import.
+func TestFeedReleaseStateBackfill(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	gen, _ := s.BeginFeedImport(ctx, "debian-tracker")
+	rows := []DebianAdvisory{{Release: "bookworm", Source: "a", Advisory: "CVE-1", Status: "open"},
+		{Release: "trixie", Source: "a", Advisory: "CVE-1", Status: "open"}, {Release: "trixie", Source: "b", Advisory: "CVE-1", Status: "open"}}
+	if err := s.InsertDebianAdvisories(ctx, gen, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CommitFeedImport(ctx, FeedState{Name: "debian-tracker", Gen: gen, Records: 3, Releases: []string{"bookworm", "trixie"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	body, err := migrations.ReadFile("migrations/0012_feed_release_state.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := string(body[strings.Index(string(body), "UPDATE feed_state"):])
+	if _, err := s.w.ExecContext(ctx, update); err != nil {
+		t.Fatal(err)
+	}
+	states, _ := s.FeedStates(ctx)
+	if rs := states["debian-tracker"].ReleaseState; len(rs) != 2 || rs["bookworm"].Records != 1 || rs["trixie"].Records != 2 {
+		t.Fatalf("release state %+v", rs)
 	}
 }

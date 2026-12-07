@@ -25,16 +25,29 @@ code change. `feeds.sources.debian-tracker.releases` sets the list explicitly in
 ([Configuration](#configuration)). For bookworm and trixie: about 150,000 rows, a 16 MB download
 (gzip), imported in about six seconds.
 
-`endoflife` holds the release cycles of every product on endoflife.date (about 490 products, a
-3 MB download): release date, LTS, the end of active support, the end of life, the end of extended
-support, and the latest version. Provenum uses it for the support end of distribution releases,
-and later for upstream software and container images ([ROADMAP](ROADMAP.md)). Which product and
-which date count is set in `internal/server/feeds/eol_map.yaml`:
+### endoflife.date
 
-| Distribution | Product | Support ends with | Not counted |
-|---|---|---|---|
-| Debian | `debian` | `eolFrom`, the end of LTS: LTS counts as supported | ELTS, which counts only on hosts with Freexian's ELTS sources ([ADR 0009](adr/0009-advisory-sources.md)) |
-| Ubuntu | `ubuntu` | `eolFrom`, the end of standard security maintenance | ESM (Ubuntu Pro), decided with Ubuntu support (M3b) |
+`endoflife` holds the release cycles of every product on endoflife.date (about 490 products,
+9,506 cycles, a 3 MB download): release date, LTS, the end of active support, the end of life,
+the end of extended support, and the latest version. Provenum uses it for the support status of
+each host's OS release ([findings.md](findings.md#support-of-the-os-release)), and later for
+upstream software and container images ([ROADMAP](ROADMAP.md)).
+
+endoflife.date names three dates per cycle. What they mean differs per product (their own labels,
+checked on 2026-12-07):
+
+| endoflife.date field | Debian | Ubuntu |
+|---|---|---|
+| `eoasFrom` (end of active support) | End of regular security support by the Debian Security Team ("Debian Security Support") | End of hardware and maintenance updates ("Hardware & Maintenance") |
+| `eolFrom` (end of life) | End of **Debian LTS** ("Debian LTS") | End of **standard security maintenance** ("Maintenance & Security Support") |
+| `eoesFrom` (end of extended support) | End of Freexian's commercial **ELTS** ("ELTS") | End of **ESM**, Ubuntu Pro ("Expanded Security Maintenance") |
+
+Which date ends a release's support for Provenum is set in `internal/server/feeds/eol_map.yaml`:
+
+| Distribution | Support ends with | Extended support after it |
+|---|---|---|
+| Debian | `eolFrom`, the end of LTS: LTS counts as supported, as Debian's tracker covers it | ELTS until `eoesFrom`, only on hosts with Freexian's ELTS sources configured ([ADR 0009](adr/0009-advisory-sources.md)): no `os-migration`, gap "ELTS active, no advisory data" |
+| Ubuntu | `eolFrom`, the end of standard security maintenance | ESM until `eoesFrom`: not checked yet, so such a release gets no `os-migration`; decided with Ubuntu support (M3b) |
 
 The import is rejected when a product of `eol_map.yaml` is missing from the data, even with
 `--force`: a renamed product would otherwise end the support checks silently.
@@ -112,44 +125,40 @@ warning. An import is rejected when:
   count does not match its entries;
 - it contains no valid records, or more than half of its records are invalid;
 - it has more than 50 % fewer records than the last good import;
-- a distribution release that the last good import had is missing (advisory feeds). Only the
-  releases that are imported count: with `releases` configured, a release that is no longer
-  configured is not missing. A release whose support has ended is not missing either
-  ([below](#releases-at-their-support-end)).
+- one of its distribution releases has more than 50 % fewer records than in the last good import
+  (advisory feeds; each release is compared with its own count).
 
-The last two rules can be overridden when the change is real, for example when the source
-dropped a retired release: `provenum feeds sync --force FEED`. The override is written to
-the audit log. Malformed data and exceeded limits are never accepted.
+A missing release is no reason to reject: the other releases are imported, and the missing one is
+kept ([below](#releases-missing-from-the-tracker)).
 
-### Releases at their support end
+The record-count rules can be overridden when the change is real:
+`provenum feeds sync --force FEED`. The override is written to the audit log. Malformed data and
+exceeded limits are never accepted.
 
-When Debian ends a release's support (LTS included), the tracker drops its security suite, and
-the release leaves the import. This is expected, so the import is accepted without `--force`
-when fresh endoflife.date data says the release's support has ended:
+### Releases missing from the tracker
 
-- the `endoflife` feed has data, and its last successful check is within its staleness limit
-  (72 hours);
-- the release's codename is in that data (`trixie` matches Debian 13 "Trixie");
-- its support end ([table above](#feeds)) is today or earlier. When endoflife.date has no date,
-  its own end-of-life flag counts.
+A release never blocks the others ([ADR 0011](adr/0011-feed-data-is-untrusted.md)). When the
+tracker no longer has a release that the last good import had (for example when Debian ends its
+LTS and the tracker drops its security suite), the import is accepted without `--force`:
 
-The audit log records the accepted import as `feed.release-ended` by `provenum`, with the reason
-for each release. The rule for the record count allows for the releases that left: with one of
-two releases gone, about half of the records are expected.
+- the other releases are current;
+- the missing release's last good data is kept, **frozen**: copied into each new import, with the
+  time it went missing. `provenum feeds` shows it:
+  ```
+  debian-tracker: release bullseye missing from the source since 2026-08-31 06:10 UTC (98d ago); its last good data is kept, out of date
+  ```
+- its hosts are still matched against the frozen data, but no finding closes, and they show the
+  gap "advisory data for bullseye is out of date: release missing from the Debian Security Tracker
+  since …" ([findings.md](findings.md#when-findings-change));
+- when its support end per endoflife.date has been reached, its hosts get the support status
+  `ended`, which becomes `os-migration` ([findings.md](findings.md#support-of-the-os-release)).
 
-Any other missing release is rejected, and the error says why, for example:
-
-```
-releases missing that the last good import had: trixie (trixie: debian 13 is supported until 2030-06-30 per endoflife.date)
-```
-
-The other reasons: the endoflife.date data is stale, there is none yet, or the release is not in
-it. Should the tracker drop a release a few days before the date endoflife.date gives, the
-import is rejected until that date, or until it is forced.
-
-A forced import without a release does not mark that release's findings as fixed or closed: its
-hosts get the coverage gap "no advisory data", or `os-migration` when support has ended
-([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
+The audit log records the first import without the release as `feed.release-missing` by
+`provenum`, with what endoflife.date says about it, for example "bullseye: debian 11 support
+ended on 2026-08-31 per endoflife.date", or "trixie: debian 13 is supported until 2030-06-30 per
+endoflife.date" (unexpected; the server also logs a warning). A release that comes back is current
+again. With `releases` configured, a release that is no longer configured is dropped with the next
+change of the data, not kept.
 
 ## Disk space
 

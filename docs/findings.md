@@ -4,8 +4,8 @@ Provenum matches each host's installed packages against advisory data and keeps 
 **findings**: one per host, source package and advisory. Findings are evidence underneath actions;
 the action queue (`provenum actions`, a later milestone) is what you work from.
 
-So far Debian hosts are matched, against the [Debian Security Tracker](feeds.md). Ubuntu,
-containers and the kernel follow (see `ROADMAP.md`).
+So far Debian hosts are matched, against the [Debian Security Tracker](feeds.md), kernel included.
+Ubuntu and containers follow (see `ROADMAP.md`).
 
 ## How a host is matched
 
@@ -56,7 +56,8 @@ determined yet whether the release is affected. Unconfirmed findings will create
 ## When findings change
 
 Findings are recomputed after every scan or upload of a host, after an archived host is restored,
-after every accepted import of the tracker, and once when the server starts. Archived hosts keep
+after every accepted import of the tracker or of endoflife.date, once a day after midnight UTC
+(support states depend on the date), and once when the server starts. Archived hosts keep
 their findings as they were.
 
 Unknown is not absent:
@@ -64,7 +65,42 @@ Unknown is not absent:
 - While the dpkg collector fails, no finding closes because of the host.
 - A package inventory is used only for the release it was taken on: after an in-place upgrade
   with dpkg failing since, the host is not matched until dpkg succeeds again.
-- When the host's release is not in the tracker data (any more), its findings stay open and the
-  host shows the gap "no advisory data for Debian …".
+- When the tracker no longer has the host's release, its last good data is kept, frozen
+  ([feeds.md](feeds.md#releases-missing-from-the-tracker)). The host is still matched against it, and
+  new findings open, but none closes, and the host shows the gap "advisory data for bookworm is
+  out of date: release missing from the Debian Security Tracker since …".
+- When the host's release was never in the tracker data, or is no longer configured, its findings
+  stay open and the host shows the gap "no advisory data for Debian …".
 
 Every state change is recorded with its time and reason.
+
+## Support of the OS release
+
+Each host also gets the support status of its OS release, from endoflife.date
+([feeds.md](feeds.md#endoflifedate)). Only the release counts: software that the distribution
+packages (nginx from Debian 12) is supported as long as the release is, even when its upstream
+version is end of life. Upstream end of life applies only to software installed from upstream,
+such as container images (later, see `ROADMAP.md`).
+
+| Status | When | Leads to |
+|---|---|---|
+| `supported` | The support end (Debian: end of LTS) is more than 90 days away, or none is announced | — |
+| `ending` | The support end is within 90 days | P2 (later, with actions) |
+| `ended` | The support end is today or earlier, and no extended support applies | `os-migration` (P1, with actions) |
+| `extended` | Debian: LTS ended, Freexian's ELTS sources are configured and ELTS still runs | gap "ELTS active, no advisory data", no `os-migration` |
+| `unknown` | Provenum cannot tell; the reason says why | a gap, no `os-migration` |
+
+`unknown` reasons:
+- no endoflife.date data yet, or the data is stale (no successful check within 72 hours);
+- the release is not in the endoflife.date data, or the host has no `VERSION_ID` (testing, sid);
+- LTS ended and ELTS still runs, but the host's package lists are unknown (aptsources failed);
+- Ubuntu: standard security maintenance ended and ESM still runs; whether ESM counts is decided
+  with Ubuntu support.
+
+ELTS is recognised from the host's apt lists: a list whose `Release` file has `Origin: Freexian`,
+`Label: Freexian-Extended-LTS` and the host's codename (checked against Freexian's archive on
+2026-12-07). The reason names the source, for example "Debian GNU/Linux 11 (bullseye): LTS ended
+on 2026-08-31 per endoflife.date".
+
+The status is kept with each host's match; `provenum actions` (later in M3a) shows it and turns
+`ended` into an `os-migration` action.

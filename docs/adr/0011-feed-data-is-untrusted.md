@@ -36,14 +36,21 @@ If such data replaced the stored data, findings would silently disappear, the wo
   - it exceeds a limit;
   - it drops more than a configured share of records (default: more than half fewer records than
     the last good import);
-  - it lacks a release that the last good import had. Exception, with the endoflife.date import
-    (decided 2026-12-07): a release whose support end, per fresh EOL data, has been reached is
-    expected to leave. That import is accepted without `--force`, and the release's hosts go to
-    `os-migration`. Without fresh EOL data, the release counts as unexpectedly missing.
-    Implemented 2026-12-07: "fresh" is the `endoflife` feed within its staleness limit (72 h);
-    the support end per distribution is set in `internal/server/feeds/eol_map.yaml` (Debian: end
-    of LTS); the accepted import is audited as `feed.release-ended`; the record-count rule allows
-    for the releases that left ([feeds.md](../feeds.md#releases-at-their-support-end)).
+  - one of its releases (feeds with releases) has more than that share fewer records than in the
+    last good import; each release is compared with its own count.
+
+  **A release never blocks the others** (decided 2026-12-07, replacing the rule that a missing
+  release rejects the import, and the first exception for releases at their support end, which
+  existed for one day). When an import lacks a release that the last good import had, the other
+  releases are imported as usual. The missing release's last good data stays, **frozen**: its rows
+  are copied into the new generation, and the feed state records since when it is missing. It is
+  shown as out of date ("release missing from tracker since …") in `provenum feeds` and as a gap of
+  its hosts, which are still matched against it, but no finding closes. When its support end per
+  fresh endoflife.date data has been reached, its hosts go to `os-migration`. No `--force` is
+  needed in either case; `--force` remains only for the record-count rules. The first import
+  without the release is audited as `feed.release-missing`, with what endoflife.date says about it.
+  A release that the configuration no longer selects is dropped, not kept
+  ([feeds.md](../feeds.md#releases-missing-from-the-tracker)).
 
   A rejected import is recorded in `last_error`, and the server logs a warning.
 - **Freshness per feed:** `last_attempt`, `last_success`, `last_error`, the source's

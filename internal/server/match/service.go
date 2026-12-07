@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -25,30 +26,45 @@ const TrackerFeed = "debian-tracker"
 type Options struct {
 	Now            func() time.Time
 	AptListsMaxAge time.Duration
+	// EOLStaleAfter is how old the endoflife.date data may be to decide a
+	// release's support; default: the endoflife feed's staleness limit.
+	EOLStaleAfter time.Duration
 }
 
 // Service recomputes findings when a host's inventory or the advisory data
 // changes. Recomputes run one at a time, in the background.
 type Service struct {
-	st    store.Store
-	log   *slog.Logger
-	o     Options
-	mu    sync.Mutex
-	all   bool
-	hosts map[string]bool
-	wake  chan struct{}
+	st     store.Store
+	log    *slog.Logger
+	o      Options
+	eolMap feeds.EOLMap
+	mu     sync.Mutex
+	all    bool
+	hosts  map[string]bool
+	wake   chan struct{}
 }
 
 // New returns a Service. Every host is matched once when it runs, so that
 // findings follow data that changed while the server was down.
-func New(st store.Store, log *slog.Logger, o Options) *Service {
+func New(st store.Store, log *slog.Logger, o Options) (*Service, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
 	if o.AptListsMaxAge <= 0 {
 		o.AptListsMaxAge = DefaultAptListsMaxAge
 	}
-	return &Service{st: st, log: log, o: o, all: true, hosts: map[string]bool{}, wake: make(chan struct{}, 1)}
+	if o.EOLStaleAfter <= 0 {
+		for _, src := range feeds.Defaults() {
+			if src.Name == feeds.EOLFeed {
+				o.EOLStaleAfter = src.StaleAfter
+			}
+		}
+	}
+	m, err := feeds.LoadEOLMap()
+	if err != nil {
+		return nil, err
+	}
+	return &Service{st: st, log: log, o: o, eolMap: m, all: true, hosts: map[string]bool{}, wake: make(chan struct{}, 1)}, nil
 }
 
 // HostChanged schedules a recompute of the host: its inventory, snapshot or
@@ -64,7 +80,7 @@ func (s *Service) HostChanged(hostID string) {
 // matcher reads. Only accepted imports call it: a rejected import leaves the
 // current data, and so the findings, as they are.
 func (s *Service) FeedChanged(feed string) {
-	if feed != TrackerFeed {
+	if feed != TrackerFeed && feed != feeds.EOLFeed {
 		return
 	}
 	s.mu.Lock()
@@ -80,14 +96,22 @@ func (s *Service) signal() {
 	}
 }
 
-// Run recomputes scheduled hosts until ctx ends.
+// Run recomputes scheduled hosts until ctx ends, and every host once a day
+// after midnight UTC: support states depend on the date.
 func (s *Service) Run(ctx context.Context) {
 	s.signal()
+	day := time.NewTimer(untilNextDay(s.o.Now()))
+	defer day.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.wake:
+		case <-day.C:
+			s.mu.Lock()
+			s.all = true
+			s.mu.Unlock()
+			day.Reset(untilNextDay(s.o.Now()))
 		}
 		s.mu.Lock()
 		all, hosts := s.all, s.hosts
@@ -107,6 +131,12 @@ func (s *Service) Run(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// untilNextDay is the time to one minute after the next midnight UTC.
+func untilNextDay(now time.Time) time.Duration {
+	next := now.UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Minute)
+	return next.Sub(now)
 }
 
 // pending lists the hosts to recompute. Archived hosts are not collected,
@@ -211,7 +241,7 @@ func (s *Service) snapshot(ctx context.Context, hostID string) (DebianInput, err
 		return slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == name && c.Status == model.StatusOK })
 	}
 	if ok("aptsources") {
-		in.Apt, in.AptUnknown = NewApt(sv.AptLists, sv.Available), ""
+		in.Apt, in.AptUnknown, in.AptLists = NewApt(sv.AptLists, sv.Available), "", sv.AptLists
 	}
 	if !slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == "kernel" }) {
 		in.KernelUnknown = kernelMissing
@@ -229,13 +259,23 @@ func (s *Service) snapshot(ctx context.Context, hostID string) (DebianInput, err
 }
 
 // plan computes the changes of one host inside the match transaction.
-func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (*store.FindingChanges, error) {
+func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *store.FindingChanges, err error) {
 	asset, err := v.Asset()
 	if err != nil || asset == nil {
 		return nil, err // never ingested: nothing to match
 	}
 	now := s.o.Now().UTC().Truncate(time.Second)
 	ch := &store.FindingChanges{State: store.MatchState{HostID: hostID, ComputedAt: now}}
+	sup, err := s.support(v, asset, in, now)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		ch.State.OSSupport = sup
+		if g := supportGap(sup, s.eolMap.Products[sup.Product].ExtendedName); g != "" {
+			ch.State.Gaps = append(ch.State.Gaps, g)
+		}
+	}()
 	cov, err := v.Coverage()
 	if err != nil {
 		return nil, err
@@ -270,13 +310,15 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (*store
 		ch.State.Gaps = []string{"no advisory data: the Debian Security Tracker has not been imported yet"}
 		return ch, nil
 	case release == "" || !slices.Contains(feed.Releases, release):
-		// Also when a release left the feed: its findings stay open
-		// (ADR 0010); os-migration follows from the EOL data.
+		// Never imported, or no longer selected by the configuration: its
+		// findings stay open (ADR 0010). A release that left the tracker
+		// is kept, frozen (ADR 0011).
 		ch.State.Status = store.MatchNoAdvisoryData
 		ch.State.Gaps = []string{"no advisory data for " + osName(asset)}
 		return ch, nil
 	}
 	ch.State.Status, ch.State.Ecosystem, ch.State.FeedGen = store.MatchMatched, Ecosystem(release), feed.Gen
+	frozenSince, frozen := feed.Frozen(release)
 
 	components, err := v.Components(0)
 	if err != nil {
@@ -316,7 +358,7 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (*store
 	}
 	dpkgOK := dpkg.Status == string(model.StatusOK)
 	l := lifecycle{now: now, ecosystem: Ecosystem(release), release: release, dpkgOK: dpkgOK,
-		installed: installed, outcomes: Debian(in), listed: listed}
+		installed: installed, outcomes: Debian(in), listed: listed, frozen: frozen}
 	if rk := kernelOf(in, installed); rk.proven() {
 		l.runningKernel = rk.source
 	}
@@ -330,6 +372,9 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (*store
 		}
 	}
 
+	if frozen {
+		ch.State.Gaps = append(ch.State.Gaps, FrozenGap(release, frozenSince))
+	}
 	if !dpkgOK {
 		ch.State.Gaps = append(ch.State.Gaps, "package inventory from "+dpkg.LastSuccess.UTC().Format(time.DateTime)+
 			" UTC: dpkg failed since, so no finding closes until it succeeds again")
@@ -339,6 +384,30 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (*store
 	}
 	ch.State.Gaps = append(ch.State.Gaps, KernelGaps(in)...)
 	return ch, nil
+}
+
+// support decides the host's OS support status (support.go).
+func (s *Service) support(v store.MatchView, asset *store.Asset, in DebianInput, now time.Time) (store.OSSupport, error) {
+	si := supportInput{osID: asset.OSID, versionID: asset.OSVersionID, codename: asset.OSCodename, osName: osName(asset),
+		lists: in.AptLists, listsKnown: in.Apt != nil, staleAfter: s.o.EOLStaleAfter, now: now}
+	if rule, ok := s.eolMap.OS[asset.OSID]; ok {
+		var err error
+		if si.eolState, err = v.FeedState(feeds.EOLFeed); err != nil {
+			return store.OSSupport{}, err
+		}
+		if si.eolRows, err = v.EOLReleases(rule.Product); err != nil {
+			return store.OSSupport{}, err
+		}
+	}
+	return osSupport(s.eolMap, si), nil
+}
+
+// FrozenGap is the gap of a host whose release is missing from the
+// tracker: its last good data is kept, frozen, and no finding closes
+// (ADR 0011).
+func FrozenGap(release string, since time.Time) string {
+	return "advisory data for " + release + " is out of date: release missing from the Debian Security Tracker since " +
+		since.UTC().Format(time.DateTime) + " UTC; its last good data is used, and no finding closes"
 }
 
 func osName(a *store.Asset) string {

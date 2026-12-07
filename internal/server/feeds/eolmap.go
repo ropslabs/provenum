@@ -29,10 +29,20 @@ type EOLMap struct {
 	Feeds    map[string]EOLFeedMap `yaml:"feeds"`
 }
 
-// EOLProduct says which date ends a release's security support.
+// EOLProduct says which dates end a release's support (eol_map.yaml).
 type EOLProduct struct {
-	SupportEnd string `yaml:"support_end"` // eoas, eol or eoes
+	SupportEnd   string `yaml:"support_end"` // eoas, eol or eoes
+	SupportName  string `yaml:"support_name"`
+	ExtendedEnd  string `yaml:"extended_end"` // "" or eoas, eol, eoes
+	ExtendedName string `yaml:"extended_name"`
+	ExtendedWhen string `yaml:"extended_when"` // elts_sources or unchecked
 }
+
+// When an extended support counts (EOLProduct.ExtendedWhen).
+const (
+	ExtendedELTSSources = "elts_sources"
+	ExtendedUnchecked   = "unchecked"
+)
 
 // EOLOS maps an os-release ID to a product.
 type EOLOS struct {
@@ -59,9 +69,16 @@ func parseEOLMap(b []byte) (EOLMap, error) {
 	if len(m.Products) == 0 {
 		return EOLMap{}, errors.New("eol_map.yaml: no products")
 	}
+	dates := []string{"eoas", "eol", "eoes"}
 	for name, p := range m.Products {
-		if !slices.Contains([]string{"eoas", "eol", "eoes"}, p.SupportEnd) {
+		switch {
+		case !slices.Contains(dates, p.SupportEnd):
 			return EOLMap{}, fmt.Errorf("eol_map.yaml: products.%s.support_end %q: want eoas, eol or eoes", name, p.SupportEnd)
+		case p.SupportName == "":
+			return EOLMap{}, fmt.Errorf("eol_map.yaml: products.%s: support_name missing", name)
+		case p.ExtendedEnd != "" && (!slices.Contains(dates, p.ExtendedEnd) || p.ExtendedName == "" ||
+			(p.ExtendedWhen != ExtendedELTSSources && p.ExtendedWhen != ExtendedUnchecked)):
+			return EOLMap{}, fmt.Errorf("eol_map.yaml: products.%s: extended_end %q needs extended_name and extended_when (elts_sources or unchecked)", name, p.ExtendedEnd)
 		}
 	}
 	for id, o := range m.OS {
@@ -84,7 +101,21 @@ func (m EOLMap) ProductNames() []string { return slices.Sorted(maps.Keys(m.Produ
 // when the data has none, and whether the cycle is past it per the data's
 // own flag (used only when the date is unknown).
 func (m EOLMap) SupportEnd(r store.EOLRelease) (date string, flagged bool) {
-	switch m.Products[r.Product].SupportEnd {
+	return eolDate(r, m.Products[r.Product].SupportEnd)
+}
+
+// ExtendedEnd returns the date that ends the product's extended support,
+// "" when it has none or the data gives no date.
+func (m EOLMap) ExtendedEnd(r store.EOLRelease) string {
+	if p := m.Products[r.Product]; p.ExtendedEnd != "" {
+		d, _ := eolDate(r, p.ExtendedEnd)
+		return d
+	}
+	return ""
+}
+
+func eolDate(r store.EOLRelease, field string) (string, bool) {
+	switch field {
 	case "eoas":
 		return r.EOASFrom, false
 	case "eoes":

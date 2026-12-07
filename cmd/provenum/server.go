@@ -77,7 +77,10 @@ func newServerCmd() *cobra.Command {
 			}
 			ingester := ingest.New(st, log, ingest.Options{JournalRetention: cfg.JournalRetention,
 				ClockSkewTolerance: cfg.ClockSkewTolerance})
-			matcher := match.New(st, log, match.Options{AptListsMaxAge: cfg.AptListsMaxAge})
+			matcher, err := match.New(st, log, match.Options{AptListsMaxAge: cfg.AptListsMaxAge})
+			if err != nil {
+				return err
+			}
 			scans := scan.New(ctx, st, coll, log, scan.Options{
 				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval, History: cfg.ScanHistory, Ingest: ingester,
 				Changed: matcher.HostChanged,

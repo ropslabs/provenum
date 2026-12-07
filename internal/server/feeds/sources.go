@@ -99,7 +99,7 @@ func importKEV(ctx context.Context, in ImportInput) (Imported, error) {
 // configured, the releases with security support in the data itself (a
 // "<codename>-security" suite): bookworm and trixie on 2026-12-06, not
 // forky and sid. A release that leaves security support is then missing
-// from the import, which is rejected unless forced (ADR 0010, ADR 0011).
+// from the import: its last good data is kept, frozen (ADR 0011).
 func importDebian(ctx context.Context, in ImportInput) (Imported, error) {
 	releases := in.Releases
 	if len(releases) == 0 {
@@ -121,14 +121,18 @@ func importDebian(ctx context.Context, in ImportInput) (Imported, error) {
 		return Imported{}, err
 	}
 	b := newBatcher(ctx, 1000, func(rows []store.DebianAdvisory) error { return in.Store.InsertDebianAdvisories(ctx, in.Gen, rows) })
-	res, err := debian.Parse(r, debian.Only(releases), b.add)
+	counts := map[string]int64{}
+	res, err := debian.Parse(r, debian.Only(releases), func(a store.DebianAdvisory) error {
+		counts[a.Release]++
+		return b.add(a)
+	})
 	if err == nil {
 		err = b.flush()
 	}
 	if err != nil {
 		return Imported{}, err
 	}
-	return Imported{Records: res.Records, Dropped: res.Dropped, Releases: res.Releases}, nil
+	return Imported{Records: res.Records, Dropped: res.Dropped, Releases: res.Releases, ReleaseRecords: counts}, nil
 }
 
 // importEOL imports every release cycle of every product. The products of

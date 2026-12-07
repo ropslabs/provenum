@@ -62,6 +62,8 @@ type DebianInput struct {
 	// Apt is nil when unknown; AptUnknown then says why.
 	Apt        *Apt
 	AptUnknown string
+	// AptLists are the host's apt lists, set with Apt (for ELTS sources).
+	AptLists []model.AptList
 	// CollectedAt is when the apt data was collected; lists older than
 	// MaxListAge at that time count as stale.
 	CollectedAt time.Time

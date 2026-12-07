@@ -275,6 +275,11 @@ type Store interface {
 	// packages in one release, ordered by source and advisory.
 	DebianAdvisories(ctx context.Context, release string, sources []string) ([]DebianAdvisory, error)
 
+	// CarryFeedReleases copies the rows of releases from generation from to
+	// generation to of a feed with releases (frozen releases, ADR 0011), and
+	// returns the rows copied per release.
+	CarryFeedReleases(ctx context.Context, feed string, from, to int64, releases []string) (map[string]int64, error)
+
 	// InsertEOLReleases adds rows to generation gen of the endoflife.date
 	// feed.
 	InsertEOLReleases(ctx context.Context, gen int64, rows []EOLRelease) error
