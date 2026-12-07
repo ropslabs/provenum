@@ -66,6 +66,9 @@ type DebianInput struct {
 	// MaxListAge at that time count as stale.
 	CollectedAt time.Time
 	MaxListAge  time.Duration
+	// Kernel is nil when unknown; KernelUnknown then says why.
+	Kernel        *KernelInput
+	KernelUnknown string
 }
 
 // Outcome kinds of one advisory against one installed source package.
@@ -82,6 +85,8 @@ type Outcome struct {
 	Finding store.Finding
 	// FixedVersion is the tracker's fixed version (Fixed).
 	FixedVersion string
+	// Kernel: compared with the running kernel.
+	Kernel bool
 }
 
 // installedStates are dpkg states whose files are on disk. config-files
@@ -91,21 +96,18 @@ var installedStates = map[string]bool{
 	"triggers-awaited": true, "triggers-pending": true,
 }
 
-// Installed groups the installed deb packages by source package.
+// Installed groups the installed deb packages by the source package the
+// advisories name (AdvisorySource).
 func Installed(components []store.Component) map[string][]store.Component {
 	out := map[string][]store.Component{}
 	for _, c := range components {
 		if c.Kind == "deb" && installedStates[c.Status] {
-			out[c.SourceName] = append(out[c.SourceName], c)
+			src := AdvisorySource(c.SourceName)
+			out[src] = append(out[src], c)
 		}
 	}
 	return out
 }
-
-// kernelSource reports source packages of the kernel. They are compared by
-// the running kernel (ADR 0010), which is a later ROADMAP item; until then
-// they are not matched and the gap is shown.
-func kernelSource(src string) bool { return src == "linux" || strings.HasPrefix(src, "linux-signed-") }
 
 // Ecosystem names a Debian release for findings.
 func Ecosystem(release string) string { return "Debian:" + release }
@@ -115,25 +117,37 @@ func Ecosystem(release string) string { return "Debian:" + release }
 func Debian(in DebianInput) map[string]Outcome {
 	installed := Installed(in.Components)
 	global := aptReasons(in)
+	kernel := kernelOf(in, installed)
 	out := make(map[string]Outcome, len(in.Advisories))
 	for _, a := range in.Advisories {
 		bins := installed[a.Source]
-		if len(bins) == 0 || kernelSource(a.Source) || a.Release != in.Release {
+		if len(bins) == 0 || a.Release != in.Release {
 			continue
 		}
-		out[a.Source+"\x00"+a.Advisory] = evaluate(in, a, bins, global)
+		key := a.Source + "\x00" + a.Advisory
+		if kernelSource(a.Source) {
+			// Only the running kernel's source; the others are a gap.
+			if a.Source == kernel.source {
+				if o, ok := evaluateKernel(in, a, kernel, installed, global); ok {
+					out[key] = o
+				}
+			}
+			continue
+		}
+		out[key] = evaluate(in, a, bins, global)
 	}
 	return out
 }
 
-func evaluate(in DebianInput, a store.DebianAdvisory, bins []store.Component, global []string) Outcome {
-	f := store.Finding{Ecosystem: Ecosystem(in.Release), Source: a.Source, Advisory: a.Advisory, TrackerStatus: a.Status,
+// trackerFinding starts a finding from a tracker row and parses its fixed
+// version (nil when there is no fix, or it is invalid: then unconfirmed).
+func trackerFinding(in DebianInput, a store.DebianAdvisory) (f store.Finding, fixed *Version, notAffected bool) {
+	f = store.Finding{Ecosystem: Ecosystem(in.Release), Source: a.Source, Advisory: a.Advisory, TrackerStatus: a.Status,
 		Urgency: a.Urgency, NoDSA: a.NoDSA, NoDSAReason: a.NoDSAReason}
-	var fixed *Version
 	switch a.Status {
 	case "resolved":
 		if a.FixedVersion == "0" {
-			return Outcome{Kind: NotAffected}
+			return f, nil, true
 		}
 		v, ok := parseVersion(a.FixedVersion)
 		if !ok { // the feed parser refuses these; never guess
@@ -147,6 +161,14 @@ func evaluate(in DebianInput, a store.DebianAdvisory, bins []store.Component, gl
 	case "open":
 	default:
 		f.Unconfirmed = fmt.Sprintf("unknown tracker status %q", a.Status)
+	}
+	return f, fixed, false
+}
+
+func evaluate(in DebianInput, a store.DebianAdvisory, bins []store.Component, global []string) Outcome {
+	f, fixed, notAffected := trackerFinding(in, a)
+	if notAffected {
+		return Outcome{Kind: NotAffected}
 	}
 
 	var lowest *Version

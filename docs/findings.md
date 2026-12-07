@@ -15,8 +15,18 @@ containers and the kernel follow (see `ROADMAP.md`).
   the binary version, epoch included. An epoch that only the binary package carries (`bsdutils
   1:2.38.1-…` of source `util-linux 2.38.1-…`) is not added to the source version.
 - Packages whose files are not on disk (`config-files`) are not matched.
-- Kernel packages (source `linux`, `linux-signed-*`) are not matched yet: they will be compared by
-  the running kernel. The host shows this as a gap.
+- The kernel is compared by the **running** kernel, not by the newest installed one: its build
+  version from `uname -v` (Debian kernels end it with "Debian 6.1.192-3 (…)"). Signed images
+  (`linux-signed-amd64`) count as source `linux`, `linux-signed-6.12-amd64` as `linux-6.12`.
+  - A fixed kernel that is installed but not running: `fix_available`, "reboot needed".
+  - The build is unknown (an older `provenum-collect`): compared by the running image's package
+    version, and no kernel finding closes.
+  - A kernel not from a Debian package: on WSL and in containers the kernel is not matched; with
+    Debian images installed, the newest stands in and the findings are unconfirmed.
+  - Another installed kernel series than the running one is not matched. When a scan proves that
+    another series runs, the old series' findings close as `package_removed` ("running kernel
+    moved to linux-6.12").
+  Each of these shows as a gap of the host.
 
 ## States
 
@@ -25,7 +35,7 @@ containers and the kernel follow (see `ROADMAP.md`).
 | `affected` | Vulnerable; Debian has no fix (yet) |
 | `fix_published` | Debian has a fix, but the host's apt cannot install it yet. The finding says why |
 | `fix_available` | Every affected package has the fixed version (or newer) as its apt candidate |
-| `remediated` | A successful scan shows the fixed version or newer installed |
+| `remediated` | A successful scan shows the fixed version or newer installed (the kernel: running) |
 | `advisory_removed` | Closed: the tracker no longer lists the advisory for this package and release (reason `advisory … no longer listed …`), or now lists the release as not affected (reason `tracker: release not affected`). **Not a fix** |
 | `package_removed` | Closed: a successful scan shows no package of the source installed any more, or the host was upgraded to another release (reason e.g. `host upgraded bookworm → trixie`). **Not a fix** |
 
@@ -52,6 +62,8 @@ their findings as they were.
 Unknown is not absent:
 - A failed or rejected feed import changes nothing.
 - While the dpkg collector fails, no finding closes because of the host.
+- A package inventory is used only for the release it was taken on: after an in-place upgrade
+  with dpkg failing since, the host is not matched until dpkg succeeds again.
 - When the host's release is not in the tracker data (any more), its findings stay open and the
   host shows the gap "no advisory data for Debian …".
 

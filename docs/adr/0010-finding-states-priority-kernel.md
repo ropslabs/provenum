@@ -112,6 +112,10 @@ kept inventory may be outdated (principle 8):
   closed as `package_removed` with a reason that names the upgrade ("host upgraded bookworm →
   trixie"), not just "package removed"; the new release's findings open on their own.
 
+The matcher uses a package inventory only for the release it was taken on (decided 2026-12-07):
+when the host's OS changed since the last successful dpkg run (an in-place upgrade, dpkg failing
+since), the host is `no_inventory` and nothing is matched or closed until dpkg succeeds again.
+
 Archived hosts are not matched: their findings stay as they were until the host is restored.
 
 Tests in the matcher cover each case:
@@ -164,6 +168,33 @@ reachable in the package. Rules (confirmed 2026-12-06):
     needed" shown as its impact.
   - The running kernel is not from a package (WSL, custom build): the finding is unconfirmed, and
     coverage shows the gap.
+- **Debian, as implemented (2026-12-07).** Verified against the bookworm-security Packages and
+  Sources indices and Debian's kernel packaging:
+  - `linux-signed-<arch>` maps to `linux`, `linux-signed-<series>-<arch>` to `linux-<series>`
+    (bookworm also has `linux-6.12`). Image and meta packages (`linux-image-amd64`) carry the
+    `linux` version as their binary version.
+  - The running version is the **build** of the running kernel: Debian kernels end `uname -v`
+    with "Debian <linux version> (<date>)". The image package version is not enough, because
+    image names do not change with every upload (`linux-6.12` 6.12.115-1~deb12u1 and -2~deb12u1
+    both install `6.12.115+deb12-amd64`), so an upgrade can replace the running release's image
+    in place. Without the build (older collector, unparsable `uname -v`), the running image's
+    package version is compared: below the fix is certain, at or above is not, so no kernel
+    finding closes and the host shows the gap.
+  - A fixed image installed but not running: `fix_available` with the reason "fixed kernel …
+    installed, not running: reboot needed" (later `host-reboot`). apt offers the fix through an
+    image or meta package: `fix_available` with "…; reboot needed after the upgrade" (later
+    `package-upgrade`). Otherwise `fix_published`. Closed as `remediated` with "fixed version …
+    or newer running".
+  - The actions follow from the reason: "installed, not running" leads to `host-reboot`, never to
+    `package-upgrade` (confirmed 2026-12-07).
+  - Only the running kernel's source is matched; another installed kernel series is a gap. When a
+    successful scan proves by the build that another series runs (linux → linux-6.12), the old
+    series' open findings close as `package_removed` with "running kernel moved to linux-6.12",
+    not as `remediated` (decided 2026-12-07). A build whose series differs from the running image
+    package's is not trusted. A
+    running kernel that is not from a package: with no Debian image installed (WSL, containers)
+    the kernel is not matched (gap); with images installed, the newest stands in and the findings
+    are `unconfirmed`. Kernel unknown (collector failed or not run): not matched, findings stay.
 - **Unfixed kernel CVEs** (hundreds per release) appear on the watchlist as one counted line per
   host and kernel ("linux: 312 open CVEs without a fix"), not one line each. KEV entries among them
   are still shown on the summary.

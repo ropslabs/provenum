@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/ropslabs/provenum/internal/collect"
@@ -23,6 +24,12 @@ func repoTestdata(parts ...string) string {
 	return filepath.Join(append([]string{"..", "..", "..", "testdata"}, parts...)...)
 }
 
+// fixtureBuild is uname -v of the running kernel in the golden test: the
+// fixture has images 6.1.0-56-amd64 (6.1.192-2) and 6.1.0-57-amd64
+// (6.1.192-3), and the older one runs. /proc is synthetic, in the format of
+// Debian's kernel packaging.
+const fixtureBuild = "#1 SMP PREEMPT_DYNAMIC Debian 6.1.192-2 (2026-11-14)"
+
 // fixtureSnapshot collects the Debian 12 root filesystem fixture (official
 // debian:12 image, see testdata/rootfs/SOURCE.md) with the collectors the
 // matcher depends on.
@@ -33,8 +40,12 @@ func fixtureSnapshot(t *testing.T) *model.Snapshot {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = closer.Close() })
+	proc := fstest.MapFS{
+		"sys/kernel/osrelease": {Data: []byte("6.1.0-56-amd64\n")},
+		"sys/kernel/version":   {Data: []byte(fixtureBuild + "\n")},
+	}
 	runner, err := collect.NewRunner(30*time.Second, collect.OSReleaseCollector{Root: root}, collect.DpkgCollector{Root: root},
-		collect.AptSourcesCollector{Root: root})
+		collect.AptSourcesCollector{Root: root}, collect.DpkgFilesCollector{Root: root}, collect.KernelCollector{Root: root, Proc: proc})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +100,17 @@ func goldenAdvisories() []store.DebianAdvisory {
 		row("openssl", "CVE-2099-0007", "resolved", "3.0.23-1~deb12u1", "high"),
 		// Older than the installed version: no finding.
 		row("openssl", "CVE-2099-0008", "resolved", "3.0.11-1~deb12u2", "high"),
-		// The kernel is compared by its running version: not matched yet.
-		row("linux-signed-amd64", "CVE-2099-0009", "open", "", "high"),
+		// The kernel: compared with the running build 6.1.192-2, not with
+		// the newest installed image. No fix: affected.
+		row("linux", "CVE-2099-0009", "open", "", "high"),
+		// Fixed in the installed, not running image: reboot needed.
+		row("linux", "CVE-2099-0012", "resolved", "6.1.192-3", "high"),
+		// Fixed in the running build: no finding.
+		row("linux", "CVE-2099-0013", "resolved", "6.1.192-2", "high"),
+		// Fixed in a kernel neither installed nor in the lists: fix_published.
+		row("linux", "CVE-2099-0014", "resolved", "6.1.199-1", "high"),
+		// The tracker never names the signed template source.
+		row("linux-signed-amd64", "CVE-2099-0015", "open", "", "high"),
 		// Not installed: nothing.
 		row("apache2", "CVE-2099-0010", "resolved", "2.4.66-1~deb12u1", "high"),
 		// A fix the apt lists offer (zlib1g 1:1.2.13.dfsg-1+deb12u1 is in
@@ -112,8 +132,14 @@ func TestGoldenDebian12(t *testing.T) {
 			newest = l.ModifiedAt
 		}
 	}
-	out := Debian(DebianInput{Release: "bookworm", Components: fixtureComponents(snap), Advisories: goldenAdvisories(),
-		Apt: apt, CollectedAt: newest.Add(time.Hour), MaxListAge: DefaultAptListsMaxAge})
+	k := snap.Host.Kernel
+	in := DebianInput{Release: "bookworm", Components: fixtureComponents(snap), Advisories: goldenAdvisories(),
+		Apt: apt, CollectedAt: newest.Add(time.Hour), MaxListAge: DefaultAptListsMaxAge,
+		Kernel: &KernelInput{Running: k.Running, Build: k.Build, RunningPackage: k.RunningPackage, Images: k.Installed}}
+	if gaps := KernelGaps(in); len(gaps) != 0 {
+		t.Errorf("kernel gaps: %q", gaps)
+	}
+	out := Debian(in)
 
 	type golden struct {
 		Source   string         `json:"source"`

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -35,6 +36,14 @@ type Asset struct {
 	ClockSkew   time.Duration
 	// SnapshotHash is the sha256 of the raw snapshot last ingested.
 	SnapshotHash []byte
+	// InventoryOS is the OS (OSKey) when dpkg last succeeded: the stored
+	// packages belong to it. Empty when not recorded.
+	InventoryOS string
+}
+
+// OSKey identifies an OS release, e.g. "debian 12 bookworm".
+func OSKey(id, versionID, codename string) string {
+	return strings.Join(strings.Fields(id+" "+versionID+" "+codename), " ")
 }
 
 // Workload kinds.
@@ -242,17 +251,17 @@ func (s *SQLite) Ingest(ctx context.Context, hostID string, fn func(Inventory) (
 
 func applyInventory(ctx context.Context, tx *sql.Tx, hostID string, ch *InventoryChanges) error {
 	a := ch.Asset
-	_, err := tx.ExecContext(ctx, `INSERT INTO assets (`+assetCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO assets (`+assetCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (host_id) DO UPDATE SET hostname = excluded.hostname, machine_id = excluded.machine_id,
 		boot_id = excluded.boot_id, arch = excluded.arch, os_id = excluded.os_id, os_version_id = excluded.os_version_id,
 		os_codename = excluded.os_codename, os_pretty_name = excluded.os_pretty_name, kernel_running = excluded.kernel_running,
 		kernel_newest = excluded.kernel_newest, running_is_newest = excluded.running_is_newest,
 		reboot_required = excluded.reboot_required, collector_version = excluded.collector_version,
 		collector_root = excluded.collector_root, last_seen = excluded.last_seen, collected_at = excluded.collected_at,
-		clock_skew = excluded.clock_skew, snapshot_hash = excluded.snapshot_hash`,
+		clock_skew = excluded.clock_skew, snapshot_hash = excluded.snapshot_hash, inventory_os = excluded.inventory_os`,
 		hostID, a.Hostname, a.MachineID, a.BootID, a.Arch, a.OSID, a.OSVersionID, a.OSCodename, a.OSPrettyName,
 		a.KernelRunning, a.KernelNewest, nullBool(a.RunningIsNewest), a.RebootRequired, a.CollectorVersion,
-		a.CollectorRoot, a.FirstSeen.Unix(), a.LastSeen.Unix(), a.CollectedAt.Unix(), int64(a.ClockSkew/time.Second), a.SnapshotHash)
+		a.CollectorRoot, a.FirstSeen.Unix(), a.LastSeen.Unix(), a.CollectedAt.Unix(), int64(a.ClockSkew/time.Second), a.SnapshotHash, a.InventoryOS)
 	if err != nil {
 		return fmt.Errorf("ingest asset: %w", err)
 	}
@@ -389,7 +398,7 @@ func (s *SQLite) RecordCollectFailure(ctx context.Context, hostID string, at tim
 
 const assetCols = `host_id, hostname, machine_id, boot_id, arch, os_id, os_version_id, os_codename, os_pretty_name,
 	kernel_running, kernel_newest, running_is_newest, reboot_required, collector_version, collector_root, first_seen, last_seen,
-	collected_at, clock_skew, snapshot_hash`
+	collected_at, clock_skew, snapshot_hash, inventory_os`
 
 func scanAsset(row scanner) (Asset, error) {
 	var a Asset
@@ -397,7 +406,7 @@ func scanAsset(row scanner) (Asset, error) {
 	var first, last, collected, skew int64
 	err := row.Scan(&a.HostID, &a.Hostname, &a.MachineID, &a.BootID, &a.Arch, &a.OSID, &a.OSVersionID, &a.OSCodename,
 		&a.OSPrettyName, &a.KernelRunning, &a.KernelNewest, &newest, &a.RebootRequired, &a.CollectorVersion,
-		&a.CollectorRoot, &first, &last, &collected, &skew, &a.SnapshotHash)
+		&a.CollectorRoot, &first, &last, &collected, &skew, &a.SnapshotHash, &a.InventoryOS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Asset{}, ErrNotFound
 	}

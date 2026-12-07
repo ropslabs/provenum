@@ -3,15 +3,24 @@ package collect
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/ropslabs/provenum/internal/model"
 )
 
+// procWithKernel is /proc of a running Debian kernel. The build string has
+// the format of Debian's kernel packaging (debian/rules.real:
+// KBUILD_BUILD_VERSION_TIMESTAMP="$(DEB_VENDOR) $(SOURCEVERSION) (date)").
 func procWithKernel(release string) fstest.MapFS {
-	return fstest.MapFS{"sys/kernel/osrelease": {Data: []byte(release + "\n")}}
+	return fstest.MapFS{
+		"sys/kernel/osrelease": {Data: []byte(release + "\n")},
+		"sys/kernel/version":   {Data: []byte(testBuild + "\n")},
+	}
 }
+
+const testBuild = "#1 SMP PREEMPT_DYNAMIC Debian 6.1.192-3 (2026-11-20)"
 
 // fixtureDeps returns dpkg and dpkgfiles results for a fixture root.
 func fixtureDeps(t *testing.T, root string) map[string]Result {
@@ -63,7 +72,7 @@ func TestKernelFixtures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			k, warns := collectKernel(t, fstest.MapFS{}, tt.running, tt.deps)
-			if k.Running != tt.running || k.RunningPackage != tt.wantPkg || k.NewestInstalled != tt.wantNewest {
+			if k.Running != tt.running || k.Build != testBuild || k.RunningPackage != tt.wantPkg || k.NewestInstalled != tt.wantNewest {
 				t.Errorf("got %+v", k)
 			}
 			if !reflect.DeepEqual(k.RunningIsNewest, tt.wantIsNew) {
@@ -160,5 +169,24 @@ func TestKernelFlavourSelection(t *testing.T) {
 		if got := kernelFlavour(rel); got != want {
 			t.Errorf("flavour(%s) = %q, want %q", rel, got, want)
 		}
+	}
+}
+
+// Without /proc/sys/kernel/version the build is unknown: empty, with a
+// warning, and the rest is still reported.
+func TestKernelBuildUnknown(t *testing.T) {
+	run := &Run{results: fixtureDeps(t, "debian-12")}
+	proc := fstest.MapFS{"sys/kernel/osrelease": {Data: []byte("6.1.0-57-amd64\n")}}
+	res, err := KernelCollector{Root: fstest.MapFS{}, Proc: proc}.Collect(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s model.Snapshot
+	res.Apply(&s)
+	if k := s.Host.Kernel; k.Build != "" || k.RunningPackage != "linux-image-6.1.0-57-amd64" {
+		t.Errorf("got %+v", k)
+	}
+	if w := run.warnings(); len(w) != 1 || !strings.Contains(w[0], "build unknown") {
+		t.Errorf("warnings: %v", w)
 	}
 }
