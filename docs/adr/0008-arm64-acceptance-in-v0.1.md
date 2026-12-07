@@ -1,6 +1,7 @@
 # ADR 0008: arm64 on real hardware is a v0.1 release criterion, not an M2 one
 
-- Status: accepted (changes the M2 and M4 acceptance in `docs/ROADMAP.md`)
+- Status: accepted (changes the M2 and M4 acceptance in `docs/ROADMAP.md`; since ADR 0012 the
+  criterion is in the section "v0.1 release", after M3b)
 - Date: 2026-12-06
 
 ## Context

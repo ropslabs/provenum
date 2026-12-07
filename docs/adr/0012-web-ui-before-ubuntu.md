@@ -1,0 +1,47 @@
+# ADR 0012: the web UI (M4) comes before Ubuntu (M3b)
+
+- Status: accepted (changes the milestone order in `docs/ROADMAP.md`; amends the "M4" references
+  of ADR 0008, ADR 0009 and ADR 0011)
+- Date: 2026-12-07
+
+## Context
+
+The roadmap had M3 (feeds, matching, actions: M3a Debian, then M3b Ubuntu) before M4 (minimal web
+UI). M4 also held the v0.1 release items. The user wants to see the web UI earlier. Ubuntu support
+is independent of the UI: the UI shows actions, findings, reasons and coverage gaps, which the
+server provides for any ecosystem.
+
+## Decision
+
+- New order: **M3a** (Debian complete: tracker, matcher, kernel, EOL, actions, `provenum
+  actions`, the acceptance on the snapshot host) → **M4** (web UI, first for Debian) → **M3b**
+  (Ubuntu) → **v0.1 release**.
+- The v0.1 release conditions do not change: v0.1 is released only when M3a, M4 and M3b are
+  complete, including the acceptance of each. The release items that were part of M4 (README
+  quickstart with screenshots, the first GitHub release with signed binaries, `.deb` and SBOM,
+  branch protection, the tracker licence, arm64 on real hardware) move to a section "v0.1
+  release" after M3b. Where ADR 0008, 0009 and 0011 say "the v0.1 release (M4)", that section is
+  meant.
+- The M3 acceptance is split by distribution, without changing what is required:
+  - M3a: the Debian recall run on the snapshot host (including the kernel and the `uname -v`
+    check), no EOL action for distro-packaged software of a supported release, summary and queue
+    < 200 ms at loadgen scale.
+  - M3b: the Ubuntu recall run with the pinned `ubuntu:24.04` image, and the sample of 50 findings
+    across Debian and Ubuntu checked by hand (the user re-checks at least 10).
+- The M4 acceptance is met on Debian hosts. M3b then adds what Ubuntu needs in the UI.
+
+## Consequences
+
+- The UI is built against Debian data only. To avoid rework, it treats ecosystems, states, reasons
+  and data sources as data from the API, not as fixed Debian cases:
+  - reasons are shown as the server sends them (Ubuntu adds "fix only via Ubuntu Pro");
+  - finding and action states come from the API (Livepatch makes kernel findings `unconfirmed`);
+  - data source credits come from the feed list (`provenum feeds`), so that Canonical's data
+    (CC BY-SA 4.0, attribution required) is credited when M3b adds it.
+- M3b gets UI items of its own: the credit for Canonical's data and a check of the Ubuntu-specific
+  reasons and states in the UI.
+- The M4 acceptance ("what do I do today and why?" from the home screen; install to first action
+  in < 15 minutes on a fresh Debian 12 VM, nothing installed on the scanned hosts) needs no Ubuntu
+  host.
+- Ubuntu hosts already scanned show "no advisory data for Ubuntu …" as a coverage gap in the UI
+  until M3b, as they do in the CLI today.
