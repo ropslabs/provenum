@@ -587,21 +587,20 @@ func TestDebianTrackerSync(t *testing.T) {
 		t.Fatalf("state %+v", tr)
 	}
 
-	// A release that leaves the feed (or security support) is rejected
-	// unless forced (ADR 0011); its findings never close as
-	// advisory_removed (ADR 0010).
+	// A release that leaves the feed (or security support) does not block
+	// the others: its last good rows are kept, frozen (ADR 0011). Its
+	// findings never close as advisory_removed (ADR 0010).
 	f.srv.set(withoutRelease(t, data, "trixie"))
-	if err := f.sync(t, false); err == nil || !strings.Contains(err.Error(), "releases missing that the last good import had: trixie") {
+	if err := f.sync(t, false); err != nil {
 		t.Fatalf("missing release: %v", err)
 	}
+	tr := f.tracker(t)
+	if since, frozen := tr.Frozen("trixie"); tr.Gen != 3 || tr.Records != 15 || strings.Join(tr.Releases, " ") != "bookworm trixie" ||
+		!frozen || !since.Equal(f.now) || tr.ReleaseState["trixie"].Records != 7 || tr.ReleaseState["bookworm"].Records != 8 {
+		t.Fatalf("state %+v", tr)
+	}
 	if rows, _ := f.st.DebianAdvisories(ctx, "trixie", []string{"linux"}); len(rows) != 2 {
-		t.Fatalf("trixie data gone after a rejected import: %+v", rows)
-	}
-	if err := f.sync(t, true); err != nil {
-		t.Fatal(err)
-	}
-	if tr := f.tracker(t); tr.Gen != 3 || tr.Records != 8 || strings.Join(tr.Releases, " ") != "bookworm" {
-		t.Fatalf("forced state %+v", tr)
+		t.Fatalf("trixie data gone: %+v", rows)
 	}
 }
 
@@ -621,17 +620,22 @@ func TestDebianTrackerConfiguredReleases(t *testing.T) {
 		t.Fatalf("an unselected release left: %v", err)
 	}
 	f.srv.set(withoutRelease(t, data, "sid"))
-	if err := f.sync(t, false); err == nil || !strings.Contains(err.Error(), "missing that the last good import had: sid") {
+	if err := f.sync(t, false); err != nil {
 		t.Fatalf("a selected release left: %v", err)
 	}
+	if _, frozen := f.tracker(t).Frozen("sid"); !frozen {
+		t.Fatalf("sid not kept: %+v", f.tracker(t))
+	}
 
-	// The operator no longer selects sid: no --force needed.
+	// The operator no longer selects sid: its frozen data is dropped.
 	o := f.svc.o
 	o.Overrides = map[string]Override{"debian-tracker": {Releases: []string{"bookworm"}}}
 	svc, err := New(context.Background(), f.st, f.svc.log, []Source{f.src}, o)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// It is dropped with the next change of the data.
+	f.srv.set(append(withoutRelease(t, data, "sid"), ' '))
 	f.now = f.now.Add(7 * time.Hour)
 	if err := svc.Sync(context.Background(), nil, false, "test"); err != nil {
 		t.Fatalf("after the configuration change: %v", err)

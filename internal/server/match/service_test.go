@@ -31,6 +31,8 @@ type env struct {
 	release string
 	// kernel is the next scan's kernel; nil: the kernel collector did not run.
 	kernel *model.Kernel
+	// lists are added to the next scan's apt lists.
+	lists []model.AptList
 }
 
 const hostID = "id-web-01"
@@ -50,8 +52,35 @@ func newEnv(t *testing.T) *env {
 	}
 	now := func() time.Time { return e.now }
 	e.in = ingest.New(st, quiet, ingest.Options{Now: now})
-	e.m = New(st, quiet, Options{Now: now})
+	if e.m, err = New(st, quiet, Options{Now: now}); err != nil {
+		t.Fatal(err)
+	}
+	e.eol(t0, debianEOL...)
 	return e
+}
+
+// debianEOL are Debian's cycles on endoflife.date on 2026-12-07.
+var debianEOL = []store.EOLRelease{
+	{Product: "debian", Release: "13", Codename: "Trixie", EOASFrom: "2028-08-09", EOLFrom: "2030-06-30", EOESFrom: "2035-06-30", Maintained: true},
+	{Product: "debian", Release: "12", Codename: "Bookworm", EOASFrom: "2026-07-11", EOLFrom: "2028-06-30", EOESFrom: "2033-06-30", Maintained: true},
+	{Product: "debian", Release: "11", Codename: "Bullseye", EOASFrom: "2024-08-14", EOLFrom: "2026-08-31", EOL: true, EOESFrom: "2031-06-30"},
+}
+
+// eol imports rows as the endoflife.date data, last checked at checked.
+func (e *env) eol(checked time.Time, rows ...store.EOLRelease) {
+	e.t.Helper()
+	ctx := e.t.Context()
+	gen, err := e.st.BeginFeedImport(ctx, "endoflife")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.st.InsertEOLReleases(ctx, gen, rows); err != nil {
+		e.t.Fatal(err)
+	}
+	st := store.FeedState{Name: "endoflife", Gen: gen, LastAttempt: checked, LastSuccess: checked, LastChange: checked, Records: int64(len(rows))}
+	if err := e.st.CommitFeedImport(ctx, st, nil); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // pkg is an installed package whose binary and source versions are equal.
@@ -77,6 +106,7 @@ func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
 		},
 		Available: offered,
 	}
+	snap.AptLists = append(snap.AptLists, e.lists...)
 	if e.kernel != nil {
 		snap.Collectors = append(snap.Collectors, ok("kernel"))
 		snap.Host.Kernel = e.kernel
@@ -119,6 +149,30 @@ func (e *env) tracker(releases []string, reject bool, rows ...store.DebianAdviso
 		}
 		return nil, nil //nolint:nilnil // accepted, nothing to audit
 	})
+}
+
+// frozenTracker imports a generation in which release is kept frozen since
+// since, as the feeds service does for a release the tracker lacks.
+func (e *env) frozenTracker(releases []string, release string, since time.Time, rows ...store.DebianAdvisory) {
+	e.t.Helper()
+	ctx := e.t.Context()
+	gen, err := e.st.BeginFeedImport(ctx, TrackerFeed)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.st.InsertDebianAdvisories(ctx, gen, rows); err != nil {
+		e.t.Fatal(err)
+	}
+	rs := map[string]store.ReleaseState{}
+	for _, r := range releases {
+		rs[r] = store.ReleaseState{Records: 1}
+	}
+	rs[release] = store.ReleaseState{Records: 1, MissingSince: since}
+	st := store.FeedState{Name: TrackerFeed, Gen: gen, LastAttempt: e.now, LastSuccess: e.now, LastChange: e.now,
+		Records: int64(len(rows)), Releases: releases, ReleaseState: rs}
+	if err := e.st.CommitFeedImport(ctx, st, nil); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 func (e *env) mustTracker(releases []string, rows ...store.DebianAdvisory) {
@@ -176,7 +230,7 @@ func (e *env) state() store.MatchState {
 
 var bookworm = []string{"bookworm", "trixie"}
 
-var debianVersion = map[string]string{"bookworm": "12", "trixie": "13"}
+var debianVersion = map[string]string{"bullseye": "11", "bookworm": "12", "trixie": "13"}
 
 func (e *env) wantState(adv, state string) store.Finding {
 	e.t.Helper()
@@ -316,6 +370,46 @@ func TestReleaseLeavingTheFeedClosesNothing(t *testing.T) {
 	e.scan([]model.Package{})
 	e.match()
 	e.wantState("CVE-2099-0001", store.FindingAffected)
+}
+
+// ADR 0011: a release missing from the tracker keeps its last good data,
+// frozen. Its hosts are still matched against it, new findings open, but
+// none closes, and the gap says since when the data is out of date.
+func TestFrozenRelease(t *testing.T) {
+	e := newEnv(t)
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2"), pkg("zlib1g", "zlib", "1:1.2.13.dfsg-1")})
+	rows := []store.DebianAdvisory{
+		adv("openssl", "CVE-2099-0001", "resolved", "3.0.22-1~deb12u3"),
+		adv("zlib", "CVE-2099-0002", "open", ""),
+		adv("curl", "CVE-2099-0003", "open", ""),
+	}
+	e.mustTracker(bookworm, rows...)
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingFixPublished)
+
+	since := e.now
+	e.frozenTracker(bookworm, "bookworm", since, rows...)
+	// The fix is installed, zlib removed, curl installed.
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u3"), pkg("curl", "curl", "7.88.1-10")})
+	if r := e.match(); r.Status != store.MatchMatched || r.Opened != 1 || r.Closed != 0 {
+		t.Fatalf("frozen: %+v", r)
+	}
+	e.wantState("CVE-2099-0001", store.FindingFixPublished)
+	e.wantState("CVE-2099-0002", store.FindingAffected)
+	e.wantState("CVE-2099-0003", store.FindingAffected)
+	want := "advisory data for bookworm is out of date: release missing from the Debian Security Tracker since " +
+		since.UTC().Format(time.DateTime) + " UTC; its last good data is used, and no finding closes"
+	if st := e.state(); !slices.Contains(st.Gaps, want) {
+		t.Errorf("gaps %q", st.Gaps)
+	}
+
+	// Back in the tracker: the findings close.
+	e.mustTracker(bookworm, rows...)
+	if r := e.match(); r.Closed != 2 {
+		t.Fatalf("back: %+v", r)
+	}
+	e.wantState("CVE-2099-0001", store.FindingRemediated)
+	e.wantState("CVE-2099-0002", store.FindingPackageRemoved)
 }
 
 // ADR 0010: a closed advisory_removed finding reopens when the advisory
@@ -458,7 +552,10 @@ func TestRunFollowsChanges(t *testing.T) {
 	e := newEnv(t)
 	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
 	later := e.now.Add(24 * time.Hour) // Run reads the clock in its own goroutine
-	e.m = New(e.st, quiet, Options{Now: func() time.Time { return later }})
+	var err error
+	if e.m, err = New(e.st, quiet, Options{Now: func() time.Time { return later }}); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { e.m.Run(ctx); close(done) }()

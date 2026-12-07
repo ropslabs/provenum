@@ -31,9 +31,11 @@ func TestEOLMapLoads(t *testing.T) {
 	for _, bad := range []string{
 		"products: {}",
 		"products: {debian: {support_end: lts}}",
-		"products: {debian: {support_end: eol}}\nfeeds: {debian-tracker: {product: ubuntu, release: codename}}",
-		"products: {debian: {support_end: eol}}\nos: {debian: {product: debian, cycle: version}}",
-		"products: {debian: {support_end: eol}}\nunknown: 1",
+		"products: {debian: {support_end: eol}}",
+		"products: {debian: {support_end: eol, support_name: LTS, extended_end: eoes, extended_name: ELTS}}",
+		"products: {debian: {support_end: eol, support_name: LTS}}\nfeeds: {debian-tracker: {product: ubuntu, release: codename}}",
+		"products: {debian: {support_end: eol, support_name: LTS}}\nos: {debian: {product: debian, cycle: version}}",
+		"products: {debian: {support_end: eol, support_name: LTS}}\nunknown: 1",
 	} {
 		if _, err := parseEOLMap([]byte(bad)); err == nil {
 			t.Errorf("accepted %q", bad)
@@ -82,9 +84,12 @@ func (f *fixture) syncTracker(t *testing.T, force bool) error {
 	return f.svc.Sync(context.Background(), []string{"debian-tracker"}, force, "user:admin")
 }
 
-// A release that leaves the tracker after its support end (LTS included)
-// per fresh endoflife.date data is expected: the import is accepted
-// without --force (ADR 0011). Any other disappearance stays rejected.
+// A release that leaves the tracker never blocks the others (ADR 0011):
+// the import is accepted without --force, the other releases are current,
+// and the missing release's last good rows are kept, frozen, with the time
+// it went missing. The audit log says why it left, per fresh endoflife.date
+// data (support ended or not); the os-migration of its hosts is tested in
+// the matcher (TestFrozenRelease, TestOSSupport).
 func TestTrackerReleaseEnded(t *testing.T) {
 	bookworm := store.EOLRelease{Product: "debian", Release: "12", Codename: "Bookworm", EOASFrom: "2026-07-11", EOLFrom: "2028-06-30", EOESFrom: "2033-06-30"}
 	trixie := func(eoas, eol string, isEOL bool) store.EOLRelease {
@@ -93,6 +98,7 @@ func TestTrackerReleaseEnded(t *testing.T) {
 	// The fixture's clock: 2026-12-06 12:00 UTC, +7h per sync; the second
 	// sync, which drops releases, runs on 2026-12-07 at 02:00.
 	const today = "2026-12-07"
+	missingSince := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)
 	type seed struct {
 		age  time.Duration // since the last successful endoflife.date check
 		rows []store.EOLRelease
@@ -102,28 +108,27 @@ func TestTrackerReleaseEnded(t *testing.T) {
 		releases []string // configured tracker releases
 		seed     *seed
 		missing  []string // releases that leave the tracker data
-		err      string   // "": accepted without --force
-		ended    string   // in the audit detail when accepted
+		why      []string // per missing release, in the audit detail
 	}{
-		{name: "LTS ended: accepted", seed: &seed{time.Hour, []store.EOLRelease{bookworm, trixie("2026-01-01", "2026-12-01", true)}},
-			missing: []string{"trixie"}, ended: "trixie: debian 13 support ended on 2026-12-01 per endoflife.date"},
-		{name: "ends today: accepted", seed: &seed{time.Hour, []store.EOLRelease{bookworm, trixie("2026-01-01", today, false)}},
-			missing: []string{"trixie"}, ended: "support ended on " + today},
-		{name: "no date, flagged end of life: accepted", seed: &seed{time.Hour, []store.EOLRelease{bookworm, trixie("", "", true)}},
-			missing: []string{"trixie"}, ended: "trixie: debian 13 support has ended per endoflife.date"},
-		{name: "regular support ended, LTS not: rejected", seed: &seed{time.Hour, []store.EOLRelease{bookworm, trixie("2026-01-01", "2030-06-30", false)}},
-			missing: []string{"trixie"}, err: "releases missing that the last good import had: trixie (trixie: debian 13 is supported until 2030-06-30 per endoflife.date)"},
-		{name: "no date, not flagged: rejected", seed: &seed{time.Hour, []store.EOLRelease{bookworm, trixie("", "", false)}},
-			missing: []string{"trixie"}, err: "endoflife.date has no support end for debian 13"},
-		{name: "stale EOL data: rejected", seed: &seed{73 * time.Hour, []store.EOLRelease{bookworm, trixie("2026-01-01", "2026-12-01", true)}},
-			missing: []string{"trixie"}, err: "the endoflife.date data is stale (last checked 2026-12-04 01:00:00 UTC)"},
-		{name: "no EOL data: rejected",
-			missing: []string{"trixie"}, err: "no endoflife.date data yet"},
-		{name: "release not in the EOL data: rejected", seed: &seed{time.Hour, []store.EOLRelease{bookworm}},
-			missing: []string{"trixie"}, err: "trixie: not in the endoflife.date data for debian"},
-		{name: "one of two ended: rejected, the other named", releases: []string{"bookworm", "sid", "trixie"},
+		{name: "LTS ended", seed: &seed{time.Hour, []store.EOLRelease{bookworm, trixie("2026-01-01", "2026-12-01", true)}},
+			missing: []string{"trixie"}, why: []string{"trixie: debian 13 support ended on 2026-12-01 per endoflife.date"}},
+		{name: "ends today", seed: &seed{time.Hour, []store.EOLRelease{bookworm, trixie("2026-01-01", today, false)}},
+			missing: []string{"trixie"}, why: []string{"support ended on " + today}},
+		{name: "no date, flagged end of life", seed: &seed{time.Hour, []store.EOLRelease{bookworm, trixie("", "", true)}},
+			missing: []string{"trixie"}, why: []string{"trixie: debian 13 support has ended per endoflife.date"}},
+		{name: "regular support ended, LTS not", seed: &seed{time.Hour, []store.EOLRelease{bookworm, trixie("2026-01-01", "2030-06-30", false)}},
+			missing: []string{"trixie"}, why: []string{"trixie: debian 13 is supported until 2030-06-30 per endoflife.date"}},
+		{name: "no date, not flagged", seed: &seed{time.Hour, []store.EOLRelease{bookworm, trixie("", "", false)}},
+			missing: []string{"trixie"}, why: []string{"endoflife.date has no support end for debian 13"}},
+		{name: "stale EOL data", seed: &seed{73 * time.Hour, []store.EOLRelease{bookworm, trixie("2026-01-01", "2026-12-01", true)}},
+			missing: []string{"trixie"}, why: []string{"the endoflife.date data is stale (last checked 2026-12-04 01:00:00 UTC)"}},
+		{name: "no EOL data",
+			missing: []string{"trixie"}, why: []string{"no endoflife.date data yet"}},
+		{name: "release not in the EOL data", seed: &seed{time.Hour, []store.EOLRelease{bookworm}},
+			missing: []string{"trixie"}, why: []string{"trixie: not in the endoflife.date data for debian"}},
+		{name: "two missing, one ended", releases: []string{"bookworm", "sid", "trixie"},
 			seed:    &seed{time.Hour, []store.EOLRelease{bookworm, trixie("2026-01-01", "2026-12-01", true)}},
-			missing: []string{"sid", "trixie"}, err: "releases missing that the last good import had: sid (sid: not in the endoflife.date data for debian)"},
+			missing: []string{"sid", "trixie"}, why: []string{"sid: not in the endoflife.date data for debian", "trixie: debian 13 support ended on 2026-12-01"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newEndFixture(t, tc.releases...)
@@ -136,64 +141,117 @@ func TestTrackerReleaseEnded(t *testing.T) {
 				// The sync below runs 7h after now.
 				f.seedEOL(t, f.now.Add(7*time.Hour-tc.seed.age), tc.seed.rows...)
 			}
-			data := trackerFixtureData(t)
+			full := trackerFixtureData(t)
+			data := full
 			for _, r := range tc.missing {
 				data = withoutRelease(t, data, r)
 			}
 			f.srv.set(data)
-			err := f.syncTracker(t, false)
-			if tc.err != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.err) {
-					t.Fatalf("err %v, want %q", err, tc.err)
+			if err := f.syncTracker(t, false); err != nil {
+				t.Fatalf("a missing release blocked the import: %v", err)
+			}
+			tr := f.tracker(t)
+			if tr.Gen != before.Gen+1 || !slices.Equal(tr.Releases, before.Releases) || tr.Records != before.Records {
+				t.Fatalf("state %+v, before %+v", tr, before)
+			}
+			for _, r := range tr.Releases {
+				since, frozen := tr.Frozen(r)
+				if want := slices.Contains(tc.missing, r); frozen != want || (frozen && !since.Equal(missingSince)) {
+					t.Errorf("%s: frozen %v since %v, want frozen %v since %v", r, frozen, since, want, missingSince)
 				}
-				if tr := f.tracker(t); tr.Gen != before.Gen {
-					t.Fatalf("rejected import became current: %+v", tr)
+				if tr.ReleaseState[r].Records != before.ReleaseState[r].Records || tr.ReleaseState[r].Records == 0 {
+					t.Errorf("%s: %d records, %d before", r, tr.ReleaseState[r].Records, before.ReleaseState[r].Records)
 				}
-				return
 			}
-			if err != nil {
-				t.Fatal(err)
+			// The frozen rows are still read.
+			if rows, err := f.st.DebianAdvisories(ctx, tc.missing[0], []string{"linux"}); err != nil || len(rows) == 0 {
+				t.Fatalf("%s rows gone: %v", tc.missing[0], err)
 			}
-			if tr := f.tracker(t); tr.Gen != before.Gen+1 || strings.Join(tr.Releases, " ") != "bookworm" {
-				t.Fatalf("state %+v", tr)
-			}
-			audit, err := f.st.ListAudit(ctx, 1)
-			if err != nil || len(audit) != 1 || audit[0].Action != "feed.release-ended" || audit[0].Actor != "provenum" ||
+			audit, err := f.st.ListAudit(ctx, 10)
+			if err != nil || len(audit) != 1 || audit[0].Action != "feed.release-missing" || audit[0].Actor != "provenum" ||
 				audit[0].Target != "feed:debian-tracker" {
 				t.Fatalf("audit %+v %v", audit, err)
 			}
-			var detail struct{ Ended []string }
-			if err := json.Unmarshal([]byte(audit[0].Detail), &detail); err != nil || len(detail.Ended) != 1 || !strings.Contains(detail.Ended[0], tc.ended) {
-				t.Fatalf("audit detail %s, want %q", audit[0].Detail, tc.ended)
+			var detail struct {
+				Missing []string `json:"missing_releases"`
+			}
+			if err := json.Unmarshal([]byte(audit[0].Detail), &detail); err != nil || len(detail.Missing) != len(tc.why) {
+				t.Fatalf("audit detail %s", audit[0].Detail)
+			}
+			for i, why := range tc.why {
+				if !strings.Contains(detail.Missing[i], why) {
+					t.Errorf("audit detail %q, want %q", detail.Missing[i], why)
+				}
+			}
+
+			// Still missing: frozen since the first time, audited once.
+			data = append(data[:len(data):len(data)], ' ') // a new download, same content
+			f.srv.set(data)
+			if err := f.syncTracker(t, false); err != nil {
+				t.Fatal(err)
+			}
+			if since, frozen := f.tracker(t).Frozen(tc.missing[0]); !frozen || !since.Equal(missingSince) {
+				t.Fatalf("second import: frozen %v since %v", frozen, since)
+			}
+			if audit, _ := f.st.ListAudit(ctx, 10); len(audit) != 1 {
+				t.Fatalf("audited again: %+v", audit)
+			}
+
+			// Back in the data: current again.
+			f.srv.set(full)
+			if err := f.syncTracker(t, false); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range tc.missing {
+				if _, frozen := f.tracker(t).Frozen(r); frozen {
+					t.Errorf("%s still frozen after it came back", r)
+				}
 			}
 		})
 	}
 }
 
-// Without the ended release's records the import may be smaller than the
-// shrink rule allows against the whole last import.
-func TestPlausibleShrinkWithEndedRelease(t *testing.T) {
+// The shrink rule compares each release the source still has with its own
+// count; a frozen release neither hides nor causes a shrink.
+func TestPlausibleShrinkPerRelease(t *testing.T) {
 	src := Source{Name: "debian-tracker", HasReleases: true, MaxShrink: 0.5}
-	prev := store.FeedState{Gen: 1, Records: 150_000, Releases: []string{"bookworm", "trixie"}}
-	ended := func(string) (bool, string) { return true, "support ended" }
-	notEnded := func(string) (bool, string) { return false, "supported" }
-
-	next := store.FeedState{Records: 60_000, Releases: []string{"trixie"}}
-	if got, err := plausible(src, prev, next, ended); err != nil || len(got) != 1 || got[0] != "bookworm: support ended" {
-		t.Fatalf("ended release: %v %v", got, err)
+	since := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)
+	prev := store.FeedState{Gen: 1, Records: 150_000, ReleaseState: map[string]store.ReleaseState{
+		"bookworm": {Records: 75_000}, "trixie": {Records: 75_000}}}
+	next := func(bookworm, trixie int64, trixieFrozen bool) store.FeedState {
+		st := store.FeedState{Records: bookworm + trixie, ReleaseState: map[string]store.ReleaseState{
+			"bookworm": {Records: bookworm}, "trixie": {Records: trixie}}}
+		if trixieFrozen {
+			st.ReleaseState["trixie"] = store.ReleaseState{Records: trixie, MissingSince: since}
+		}
+		return st
 	}
-	if _, err := plausible(src, prev, next, notEnded); err == nil || !strings.Contains(err.Error(), "bookworm: supported") {
-		t.Fatalf("not ended: %v", err)
+	if err := plausible(src, prev, next(70_000, 75_000, true)); err != nil {
+		t.Fatalf("trixie frozen, bookworm complete: %v", err)
 	}
-	// Still rejected when the remaining release lost records too.
-	next.Records = 30_000
-	if _, err := plausible(src, prev, next, ended); err == nil || !strings.Contains(err.Error(), "rejected as incomplete") {
-		t.Fatalf("shrunk remaining release: %v", err)
+	// The total (105,000) would pass; bookworm alone lost 60 %.
+	if err := plausible(src, prev, next(30_000, 75_000, true)); err == nil || !strings.Contains(err.Error(), "bookworm: only 30000 records, 75000 in the last good import") {
+		t.Fatalf("bookworm shrank: %v", err)
 	}
-	// Feeds the map does not cover: unchanged.
-	if _, err := plausible(src, prev, store.FeedState{Records: 150_000, Releases: []string{"trixie"}}, nil); err == nil ||
-		err.Error() != "releases missing that the last good import had: bookworm" {
-		t.Fatalf("unmapped feed: %v", err)
+	if err := plausible(src, prev, next(30_000, 30_000, false)); err == nil {
+		t.Fatal("both shrank: accepted")
+	}
+	// One release shrank, though the total did not.
+	if err := plausible(src, prev, next(140_000, 10_000, false)); err == nil || !strings.Contains(err.Error(), "trixie: only 10000") {
+		t.Fatalf("trixie shrank: %v", err)
+	}
+	// A frozen release that comes back is compared with its frozen count.
+	prevFrozen := prev
+	prevFrozen.ReleaseState = map[string]store.ReleaseState{"bookworm": {Records: 75_000}, "trixie": {Records: 75_000, MissingSince: since}}
+	if err := plausible(src, prevFrozen, next(75_000, 74_000, false)); err != nil {
+		t.Fatalf("returning release: %v", err)
+	}
+	if err := plausible(src, prevFrozen, next(75_000, 1_000, false)); err == nil {
+		t.Fatal("returning release with 1,000 of 75,000 records: accepted")
+	}
+	// Without per-release counts (before migration 0012): the totals.
+	if err := plausible(src, store.FeedState{Gen: 1, Records: 150_000}, next(30_000, 30_000, false)); err == nil {
+		t.Fatal("totals: accepted")
 	}
 }
 

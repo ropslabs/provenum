@@ -33,6 +33,23 @@ type FeedState struct {
 	Records        int64
 	Dropped        int64    // invalid records skipped
 	Releases       []string // distribution releases in the data, sorted
+	// ReleaseState is per release in Releases (feeds with releases).
+	ReleaseState map[string]ReleaseState
+}
+
+// ReleaseState is one release of a feed's current generation.
+type ReleaseState struct {
+	Records int64 `json:"records"`
+	// MissingSince is set when the source no longer has the release: its
+	// last good rows are kept, frozen (ADR 0011). It is when an import
+	// first lacked it.
+	MissingSince time.Time `json:"missing_since,omitzero"`
+}
+
+// Frozen reports whether the release's data is kept from an earlier import.
+func (st FeedState) Frozen(release string) (since time.Time, frozen bool) {
+	rs, ok := st.ReleaseState[release]
+	return rs.MissingSince, ok && !rs.MissingSince.IsZero()
 }
 
 // KEVEntry is one entry of CISA's Known Exploited Vulnerabilities catalog.
@@ -98,20 +115,26 @@ func tablesOf(feed string) ([]string, error) {
 }
 
 const feedCols = `name, gen, last_attempt, last_success, last_change, last_error, last_error_at,
-	etag, source_modified, sha256, encoding, size, records, dropped, releases`
+	etag, source_modified, sha256, encoding, size, records, dropped, releases, release_state`
 
 func scanFeedState(sc interface{ Scan(...any) error }) (FeedState, error) {
 	var f FeedState
 	var attempt, success, change, errAt, modified int64
-	var releases string
+	var releases, releaseState string
 	if err := sc.Scan(&f.Name, &f.Gen, &attempt, &success, &change, &f.LastError, &errAt,
-		&f.ETag, &modified, &f.SHA256, &f.Encoding, &f.Size, &f.Records, &f.Dropped, &releases); err != nil {
+		&f.ETag, &modified, &f.SHA256, &f.Encoding, &f.Size, &f.Records, &f.Dropped, &releases, &releaseState); err != nil {
 		return FeedState{}, err
 	}
 	f.LastAttempt, f.LastSuccess, f.LastChange = unixOrZero(attempt), unixOrZero(success), unixOrZero(change)
 	f.LastErrorAt, f.SourceModified = unixOrZero(errAt), unixOrZero(modified)
 	if err := json.Unmarshal([]byte(releases), &f.Releases); err != nil {
 		return FeedState{}, fmt.Errorf("feed %s: releases: %w", f.Name, err)
+	}
+	if err := json.Unmarshal([]byte(releaseState), &f.ReleaseState); err != nil {
+		return FeedState{}, fmt.Errorf("feed %s: release state: %w", f.Name, err)
+	}
+	if len(f.ReleaseState) == 0 {
+		f.ReleaseState = nil
 	}
 	return f, nil
 }
@@ -218,15 +241,21 @@ func (s *SQLite) CommitFeedImport(ctx context.Context, st FeedState, check func(
 		if err != nil {
 			return fmt.Errorf("feed %s: releases: %w", st.Name, err)
 		}
+		releaseState := []byte("{}")
+		if len(st.ReleaseState) > 0 {
+			if releaseState, err = json.Marshal(st.ReleaseState); err != nil {
+				return fmt.Errorf("feed %s: release state: %w", st.Name, err)
+			}
+		}
 		if err := ensureFeedState(ctx, tx, st.Name); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE feed_state SET gen = ?, last_attempt = ?, last_success = ?, last_change = ?,
 			last_error = '', last_error_at = 0, etag = ?, source_modified = ?, sha256 = ?, encoding = ?, size = ?,
-			records = ?, dropped = ?, releases = ? WHERE name = ?`,
+			records = ?, dropped = ?, releases = ?, release_state = ? WHERE name = ?`,
 			st.Gen, zeroOrUnix(st.LastAttempt), zeroOrUnix(st.LastSuccess), zeroOrUnix(st.LastChange),
 			st.ETag, zeroOrUnix(st.SourceModified), st.SHA256, st.Encoding, st.Size,
-			st.Records, st.Dropped, string(releases), st.Name)
+			st.Records, st.Dropped, string(releases), string(releaseState), st.Name)
 		if err != nil {
 			return fmt.Errorf("feed %s: switch generation: %w", st.Name, err)
 		}
@@ -246,6 +275,39 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// releaseTables are the feed tables with a release column, and their
+// columns after gen, for CarryFeedReleases.
+var releaseTables = map[string]struct{ table, cols string }{
+	"debian-tracker": {"feed_debian", "release, source, advisory, status, fixed_version, urgency, nodsa, nodsa_reason, next_point_update"},
+}
+
+// CarryFeedReleases implements Store.
+func (s *SQLite) CarryFeedReleases(ctx context.Context, feed string, from, to int64, releases []string) (map[string]int64, error) {
+	t, ok := releaseTables[feed]
+	if !ok {
+		return nil, fmt.Errorf("feed %s has no releases", feed)
+	}
+	out := map[string]int64{}
+	for _, r := range releases {
+		err := s.tx(ctx, func(tx *sql.Tx) error {
+			//nolint:gosec // G202: table and columns come from releaseTables, never from input
+			res, err := tx.ExecContext(ctx, `INSERT INTO `+t.table+` (gen, `+t.cols+`) SELECT ?, `+t.cols+` FROM `+t.table+`
+				WHERE gen = ? AND release = ?`, to, from, r)
+			if err != nil {
+				return fmt.Errorf("feed %s: keep release %s: %w", feed, r, err)
+			}
+			if out[r], err = res.RowsAffected(); err != nil {
+				return fmt.Errorf("feed %s: keep release %s: %w", feed, r, err)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // RecordFeedAttempt implements Store.
@@ -479,7 +541,11 @@ func (s *SQLite) InsertEOLReleases(ctx context.Context, gen int64, rows []EOLRel
 
 // EOLReleases implements Store.
 func (s *SQLite) EOLReleases(ctx context.Context, product string) ([]EOLRelease, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT product, release, codename, release_date, lts, eoas_from, eol_from, eol,
+	return queryEOLReleases(ctx, s.r, product)
+}
+
+func queryEOLReleases(ctx context.Context, q querier, product string) ([]EOLRelease, error) {
+	rows, err := q.QueryContext(ctx, `SELECT product, release, codename, release_date, lts, eoas_from, eol_from, eol,
 		eoes_from, maintained, latest FROM feed_eol
 		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'endoflife') AND product = ? ORDER BY rowid`, product)
 	if err != nil {

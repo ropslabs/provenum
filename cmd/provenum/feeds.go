@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -87,6 +88,12 @@ func printFeeds(out io.Writer, resp api.FeedsResponse, now time.Time) error {
 			keep = "no data yet"
 		}
 		fmt.Fprintf(out, "%s: last attempt failed%s (%s): %s\n", f.Name, when, keep, printable(f.LastError))
+	}
+	for _, f := range resp.Feeds {
+		for _, r := range slices.Sorted(maps.Keys(f.FrozenReleases)) {
+			fmt.Fprintf(out, "%s: release %s missing from the source since %s UTC (%s); its last good data is kept, out of date\n",
+				f.Name, printable(r), f.FrozenReleases[r].UTC().Format("2006-01-02 15:04"), ago(now.Sub(f.FrozenReleases[r])))
+		}
 	}
 	for _, f := range resp.Feeds {
 		if f.Note != "" {
