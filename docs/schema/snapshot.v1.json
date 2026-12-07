@@ -570,6 +570,28 @@
       ],
       "type": "object"
     },
+    "SetuidFile": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "description": "Permission bits in octal, special bits included, e.g. 4755.",
+          "type": "string"
+        },
+        "package": {
+          "description": "name:arch of the owning package.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "package",
+        "mode"
+      ],
+      "type": "object"
+    },
     "Unit": {
       "additionalProperties": false,
       "properties": {
@@ -692,6 +714,13 @@
     "schema": {
       "description": "Snapshot schema version (1).",
       "type": "integer"
+    },
+    "setuid_files": {
+      "description": "Package files with the setuid or setgid bit (collector setuid).",
+      "items": {
+        "$ref": "#/$defs/SetuidFile"
+      },
+      "type": "array"
     },
     "units": {
       "description": "systemd services and timers (collector systemd).",

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"path"
 	"strings"
 
@@ -69,6 +70,20 @@ func (ix *FileIndex) PathsWithPrefix(prefix string) map[string]string {
 		}
 	}
 	return out
+}
+
+// All yields every indexed (canonical) path with its owner, in no order.
+func (ix *FileIndex) All() iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		if ix == nil {
+			return
+		}
+		for p, i := range ix.owners {
+			if !yield(p, ix.refs[i]) {
+				return
+			}
+		}
+	}
 }
 
 func (ix *FileIndex) canonical(p string) string {

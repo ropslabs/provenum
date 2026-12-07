@@ -222,6 +222,7 @@ HTTP client for the container socket) so it can be tested with fixtures.
 | `containerpkgs` | Read package DB **through `/proc/<State.Pid>/root/`** (e.g. `.../var/lib/dpkg/status`, `/etc/os-release`). Works for Docker (overlay2 and containerd image store), Podman and containerd without pulling images. | per-container OS + packages. Unsupported distro in container → record `unsupported` with os-release info, no guessing |
 | `aptsources` | `/var/lib/apt/lists/*_Packages` (read files only — never run `apt-get update`) | candidate versions per binary package from the configured sources + age of the lists (mtime). Basis for `fix_published` vs `fix_available` |
 | `procmaps` | `/proc/*/maps` and `/proc/*/exe` | (a) files **in use** by running processes (executables **and** shared libraries) → mapped to packages via `dpkgfiles`; (b) mapped files marked `(deleted)` → processes needing restart. Each process is attributed to a systemd unit (via `/proc/<pid>/cgroup`) or container |
+| `setuid` | `lstat` of the files the `dpkgfiles` index names, outside data trees | package files with the setuid or setgid bit (`sudo`, `pkexec`, …): programs any user can start with raised privileges. "Not in use" never downgrades their findings, since `procmaps` sees only what runs at scan time |
 
 "Running" / "in use" is decided by `procmaps`, not only by a unit's ExecStart binary: a vulnerable
 `libssl3` loaded by nginx counts as in use even though nginx's binary belongs to another package.
