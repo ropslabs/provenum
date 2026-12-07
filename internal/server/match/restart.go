@@ -1,0 +1,71 @@
+package match
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// Reasons when the latest procmaps data cannot tell what still runs
+// replaced files (ADR 0010). A fixed finding then closes as remediated
+// with the reason added.
+const (
+	RestartUnknown      = "restart state unknown (procmaps failed)"
+	restartNotCollected = "restart state unknown (procmaps not collected)"
+	restartIndexMissing = "restart state unknown (host processes could not be mapped to packages)"
+)
+
+// Restart is what still runs replaced package files on a host, from the
+// latest snapshot's procmaps: by binary package name, the systemd units
+// or processes ("comm (pid N)") that map deleted files of it.
+type Restart struct {
+	// Unknown says why it cannot be told; "" when it can.
+	Unknown string
+	targets map[string][]string
+}
+
+// NewRestart indexes the host's process groups. Container groups are left
+// out: their files belong to the container, not to the host's packages.
+func NewRestart(groups []model.ProcessGroup) Restart {
+	r := Restart{targets: map[string][]string{}}
+	for _, g := range groups {
+		if g.Kind == model.WorkloadContainer {
+			continue
+		}
+		if g.PackageIndex != "ok" {
+			// Deleted files cannot be attributed to packages.
+			return Restart{Unknown: restartIndexMissing}
+		}
+		for _, p := range g.RestartNeeded {
+			target := g.Unit
+			if g.Kind != model.WorkloadUnit || target == "" {
+				target = p.Comm + " (pid " + strconv.Itoa(p.PID) + ")"
+			}
+			for _, d := range p.DeletedFiles {
+				name, _, _ := strings.Cut(d.Package, ":")
+				if name != "" && !slices.Contains(r.targets[name], target) {
+					r.targets[name] = append(r.targets[name], target)
+				}
+			}
+		}
+	}
+	return r
+}
+
+// of returns, sorted, what still runs replaced files of the given binary
+// packages (all of one source).
+func (r Restart) of(bins []store.Component) []string {
+	var out []string
+	for _, b := range bins {
+		for _, t := range r.targets[b.Name] {
+			if !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}

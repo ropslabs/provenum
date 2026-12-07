@@ -28,6 +28,8 @@ type lifecycle struct {
 	// data is used (ADR 0011). An advisory missing from it closes nothing;
 	// what the host shows (a fix installed, a package removed) still does.
 	frozen bool
+	// restart is what still runs replaced files, from the latest procmaps.
+	restart Restart
 }
 
 // plan returns the findings to write: new ones, changed ones, closed ones
@@ -88,10 +90,29 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 		if !l.dpkgOK {
 			return f, false
 		}
-		state, reason = store.FindingRemediated, "fixed version "+o.FixedVersion+" or newer installed"
-		if o.Kind == Fixed && o.Kernel {
-			reason = "fixed version " + o.FixedVersion + " or newer running"
+		if o.Kernel {
+			return closeFinding(f, store.FindingRemediated, "fixed version "+o.FixedVersion+" or newer running", l.now), true
 		}
+		installed := "fixed version " + o.FixedVersion + " or newer installed"
+		if l.restart.Unknown != "" {
+			// Closed as the host shows the fix; whether old code still runs
+			// is not known (ADR 0010).
+			n := closeFinding(f, store.FindingRemediated, installed, l.now)
+			n.Reasons = append(n.Reasons, l.restart.Unknown)
+			return n, true
+		}
+		if targets := l.restart.of(l.installed[f.Source]); len(targets) > 0 {
+			// Fixed on disk, old code still loaded: open until restarted.
+			n := f
+			n.State, n.Reasons, n.Restart, n.Reboot = store.FindingFixAvailable, []string{installed + "; restart needed: " + names(targets)}, targets, false
+			n.Installed, n.Binaries = installedNow(l.installed[f.Source])
+			if same(f, n) {
+				return f, false
+			}
+			n.UpdatedAt = l.now
+			return n, true
+		}
+		state, reason = store.FindingRemediated, installed
 	case hasOutcome && o.Kind == NotAffected:
 		// Its own reason, so it is told apart from a withdrawn advisory.
 		state, reason = store.FindingAdvisoryRemoved, ReasonNotAffected
@@ -113,6 +134,24 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 	return closeFinding(f, state, reason, l.now), true
 }
 
+// installedNow describes what is installed of a source now: its lowest
+// source version and its binary packages.
+func installedNow(bins []store.Component) (string, []store.FindingBinary) {
+	var lowest *Version
+	out := make([]store.FindingBinary, 0, len(bins))
+	for _, b := range bins {
+		out = append(out, store.FindingBinary{Name: b.Name, Arch: b.Arch, Version: b.Version, SourceVersion: b.SourceVersion})
+		if v, ok := parseVersion(b.SourceVersion); ok && (lowest == nil || less(v, lowest.v)) {
+			lowest = &Version{s: b.SourceVersion, v: v}
+		}
+	}
+	slices.SortFunc(out, func(a, b store.FindingBinary) int { return strings.Compare(a.Name+":"+a.Arch, b.Name+":"+b.Arch) })
+	if lowest == nil {
+		return "", out
+	}
+	return lowest.s, out
+}
+
 // ReasonNotAffected closes a finding as advisory_removed when the tracker
 // now lists the release as not affected (fixed version 0).
 const ReasonNotAffected = "tracker: release not affected"
@@ -130,6 +169,7 @@ func reasonUpgraded(from, to string) string {
 
 func closeFinding(f store.Finding, state, reason string, now time.Time) store.Finding {
 	f.State, f.Reasons, f.UpdatedAt, f.ClosedAt = state, []string{reason}, now, now
+	f.Restart, f.Reboot = nil, false
 	return f
 }
 
@@ -138,6 +178,7 @@ func closeFinding(f store.Finding, state, reason string, now time.Time) store.Fi
 func same(a, b store.Finding) bool {
 	return a.State == b.State && slices.Equal(a.Reasons, b.Reasons) && a.Unconfirmed == b.Unconfirmed &&
 		a.Installed == b.Installed && a.FixedVersion == b.FixedVersion && slices.Equal(a.Binaries, b.Binaries) &&
+		slices.Equal(a.Restart, b.Restart) && a.Reboot == b.Reboot &&
 		a.TrackerStatus == b.TrackerStatus && a.Urgency == b.Urgency && a.NoDSA == b.NoDSA &&
 		a.NoDSAReason == b.NoDSAReason && a.OpenedAt.Equal(b.OpenedAt) && a.ClosedAt.Equal(b.ClosedAt)
 }

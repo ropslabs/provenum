@@ -76,7 +76,8 @@ Decided 2026-12-06. Advisories disappear from feeds:
 
 Provenum imports `TEMP-…` IDs as advisory IDs of their own. Rules:
 - **`remediated` has one cause only:** a fresh, successful scan shows the fixed version (or
-  newer) installed on the host (ARCHITECTURE §3).
+  newer) installed on the host (ARCHITECTURE §3), and, since 2026-12-07, no running process still
+  maps replaced files of the source's packages (below).
 - **Advisory removed:** when an accepted import no longer lists the advisory for the finding's
   source package and release, the finding is closed as `advisory_removed`. Its reason names
   what changed, for example "advisory TEMP-0000000-1A2B3C no longer in the Debian Security
@@ -122,12 +123,41 @@ since), the host is `no_inventory` and nothing is matched or closed until dpkg s
 
 Archived hosts are not matched: their findings stay as they were until the host is restored.
 
+### Fixed on disk, old code still running: restart before `remediated` (decided 2026-12-07)
+
+As with the kernel, a fix on disk does not help a process that loaded the old files. A finding
+(library or program) is `remediated` only when the fix is installed **and** no running process
+still maps deleted files of a binary package of its source (`procmaps`, `restart_needed[]` of the
+latest snapshot):
+- Until then it stays open as `fix_available` with the reason "fixed version … or newer installed;
+  restart needed: cron.service, bash (pid 900)" and the targets in the finding's `restart` list:
+  systemd units, or "comm (pid N)" for processes outside a unit. This leads to `service-restart`,
+  not to `package-upgrade`. The finding's installed version and binaries show what is installed
+  now.
+- `procmaps` failed, was not collected, or could not map host processes to packages: the finding
+  closes as `remediated`, with the second reason "restart state unknown (procmaps failed)" (or
+  "… not collected", "… host processes could not be mapped to packages").
+- Only findings that were open stay open for a restart. A fix that is already installed at the
+  first scan opens nothing: which advisories the running old code has is not known, and every
+  past advisory of the source would open.
+- Processes in containers are not counted for host findings: they map the container's files.
+- Which version a process loaded is not known: a process that maps files replaced twice (both
+  versions fixed) still counts as needing a restart.
+- The `service-restart` action takes the finding's priority (a KEV fix not restarted is P0);
+  restarts without a finding are P3 (with the actions).
+
+The kernel's counterpart is the finding's `reboot` flag: the fixed kernel is installed, not
+running ("… installed, not running: reboot needed"); it leads to `host-reboot`.
+
 Tests in the matcher cover each case:
 - an advisory that disappears closes the finding as `advisory_removed`, not `remediated`;
 - a fixed version installed later still gives `remediated`;
 - a rejected import closes nothing;
 - a release that leaves the feed closes nothing by itself: its data is kept frozen, its hosts get the gap,
   and `os-migration` once its support has ended (`TestFrozenRelease`, `TestFrozenReleaseEnded`).
+- a fixed library still loaded stays `fix_available` with "restart needed" until restarted;
+  unknown restart state closes with the reason (`TestRestartNeeded`, `TestRestartUnknown`,
+  `TestRestartOpensNothingNew`).
 
 ### Priority, and what it is based on
 

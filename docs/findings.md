@@ -34,8 +34,8 @@ Ubuntu and containers follow (see `ROADMAP.md`).
 |---|---|
 | `affected` | Vulnerable; Debian has no fix (yet) |
 | `fix_published` | Debian has a fix, but the host's apt cannot install it yet. The finding says why |
-| `fix_available` | Every affected package has the fixed version (or newer) as its apt candidate |
-| `remediated` | A successful scan shows the fixed version or newer installed (the kernel: running) |
+| `fix_available` | Every affected package has the fixed version (or newer) as its apt candidate; or the fix is installed, but still needs a restart (`restart needed: …`) or a reboot (the kernel) |
+| `remediated` | A successful scan shows the fixed version or newer installed (the kernel: running), and no running process still uses the old files |
 | `advisory_removed` | Closed: the tracker no longer lists the advisory for this package and release (reason `advisory … no longer listed …`), or now lists the release as not affected (reason `tracker: release not affected`). **Not a fix** |
 | `package_removed` | Closed: a successful scan shows no package of the source installed any more, or the host was upgraded to another release (reason e.g. `host upgraded bookworm → trixie`). **Not a fix** |
 
@@ -49,6 +49,19 @@ Reasons for `fix_published`:
 
 The apt candidate is the highest version in a list apt upgrades to by default. Lists marked
 `NotAutomatic` (backports) count only with `ButAutomaticUpgrades`. Pins are not evaluated.
+
+## Restart needed
+
+Upgrading a package replaces its files on disk, but a running process keeps the old ones loaded
+until it restarts. A finding is therefore `remediated` only when the fix is installed and no running
+process still maps deleted files of the source's packages (from `procmaps`, which needs root):
+- Until then it stays `fix_available` with "fixed version … or newer installed; restart needed:
+  cron.service, bash (pid 900)": systemd units, or the process name and PID outside a unit.
+- When Provenum cannot tell (procmaps failed or was not collected, or host processes could not be
+  mapped to packages), the finding closes as `remediated` with the second reason "restart state
+  unknown (procmaps failed)".
+- A fix that is already installed when Provenum first sees the host opens no finding, even while
+  old code still runs. Processes in containers do not count for host findings.
 
 A finding is **unconfirmed** when Provenum cannot decide reliably, for example when Debian has not
 determined yet whether the release is affected. Unconfirmed findings will create no actions.

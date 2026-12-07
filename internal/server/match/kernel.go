@@ -193,15 +193,16 @@ func evaluateKernel(in DebianInput, a store.DebianAdvisory, rk runningKernel, in
 	f.Binaries = []store.FindingBinary{fb}
 	f.State = store.FindingAffected
 	if fixed != nil {
-		f.State, f.Reasons = kernelFixState(in, rk, installed[rk.source], *fixed, global)
+		f.State, f.Reasons, f.Reboot = kernelFixState(in, rk, installed[rk.source], *fixed, global)
 	}
 	return Outcome{Kind: Vulnerable, Finding: f, Kernel: true}, true
 }
 
 // kernelFixState decides how a kernel fix reaches the running kernel
 // (ADR 0010): an installed image has it (reboot), apt offers it (upgrade,
-// then reboot), or not yet.
-func kernelFixState(in DebianInput, rk runningKernel, comps []store.Component, fixed Version, global []string) (string, []string) {
+// then reboot), or not yet. reboot: the fix is installed and only a reboot
+// is missing.
+func kernelFixState(in DebianInput, rk runningKernel, comps []store.Component, fixed Version, global []string) (state string, reasons []string, reboot bool) {
 	byName := make(map[string]store.Component, len(comps))
 	for _, c := range comps {
 		byName[c.Name] = c
@@ -211,11 +212,11 @@ func kernelFixState(in DebianInput, rk runningKernel, comps []store.Component, f
 			continue
 		}
 		if v, ok := parseVersion(img.Version); ok && !less(v, fixed.v) {
-			return store.FindingFixAvailable, []string{fmt.Sprintf("fixed kernel %s (%s) installed, not running: reboot needed", img.Release, img.Version)}
+			return store.FindingFixAvailable, []string{fmt.Sprintf("fixed kernel %s (%s) installed, not running: reboot needed", img.Release, img.Version)}, true
 		}
 	}
 	if in.Apt == nil {
-		return store.FindingFixPublished, []string{in.AptUnknown}
+		return store.FindingFixPublished, []string{in.AptUnknown}, false
 	}
 	// Image and meta packages (linux-image-amd64) have the linux version
 	// as their binary version; the meta package's candidate is the newest
@@ -232,13 +233,13 @@ func kernelFixState(in DebianInput, rk runningKernel, comps []store.Component, f
 		}
 	}
 	if best != nil && !less(best.v, fixed.v) {
-		return store.FindingFixAvailable, []string{fmt.Sprintf("%s %s in the configured package sources; reboot needed after the upgrade", bestName, best.s)}
+		return store.FindingFixAvailable, []string{fmt.Sprintf("%s %s in the configured package sources; reboot needed after the upgrade", bestName, best.s)}, false
 	}
-	reasons := slices.Clone(global)
+	reasons = slices.Clone(global)
 	if best == nil {
 		reasons = append(reasons, "no kernel image of "+rk.source+" in the configured package sources (no meta package such as linux-image-amd64 installed?)")
 	} else {
 		reasons = append(reasons, fmt.Sprintf("the configured package sources offer %s %s at most (%s), older than the fix", rk.source, best.s, bestName))
 	}
-	return store.FindingFixPublished, reasons
+	return store.FindingFixPublished, reasons, false
 }
