@@ -11,7 +11,9 @@ containers and the kernel follow (see `ROADMAP.md`).
 
 - The installed **source** version of each package is compared with the fixed version the tracker
   names for the host's release (Debian version rules, backports included). It is used exactly as
-  dpkg records it in the `Source:` field.
+  dpkg records it in the `Source:` field; when that field names no version, the source version is
+  the binary version, epoch included. An epoch that only the binary package carries (`bsdutils
+  1:2.38.1-…` of source `util-linux 2.38.1-…`) is not added to the source version.
 - Packages whose files are not on disk (`config-files`) are not matched.
 - Kernel packages (source `linux`, `linux-signed-*`) are not matched yet: they will be compared by
   the running kernel. The host shows this as a gap.
@@ -24,8 +26,8 @@ containers and the kernel follow (see `ROADMAP.md`).
 | `fix_published` | Debian has a fix, but the host's apt cannot install it yet. The finding says why |
 | `fix_available` | Every affected package has the fixed version (or newer) as its apt candidate |
 | `remediated` | A successful scan shows the fixed version or newer installed |
-| `advisory_removed` | Closed: the tracker no longer lists the advisory for this package and release, or now lists the release as not affected. **Not a fix** |
-| `package_removed` | Closed: a successful scan shows no package of the source installed any more. **Not a fix** |
+| `advisory_removed` | Closed: the tracker no longer lists the advisory for this package and release (reason `advisory … no longer listed …`), or now lists the release as not affected (reason `tracker: release not affected`). **Not a fix** |
+| `package_removed` | Closed: a successful scan shows no package of the source installed any more, or the host was upgraded to another release (reason e.g. `host upgraded bookworm → trixie`). **Not a fix** |
 
 Reasons for `fix_published`:
 - `package lists unknown (aptsources failed)`

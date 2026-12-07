@@ -96,8 +96,9 @@ Provenum imports `TEMP-…` IDs as advisory IDs of their own. Rules:
 - **Advisory back:** a closed `advisory_removed` finding reopens when the advisory returns for the
   same package and release.
 - **Not affected after all:** when the tracker changes the release to "not affected" (fixed version
-  `0`), the host did not change: the finding is closed as `advisory_removed` with the reason "… now
-  lists … as not affected", not `remediated` (2026-12-07).
+  `0`), the host did not change: the finding is closed as `advisory_removed` with its own reason
+  "tracker: release not affected", so it is told apart from a withdrawn advisory ("advisory … no
+  longer listed …"), and never as `remediated` (2026-12-07).
 
 ### Closing because of the host needs a successful scan (2026-12-07)
 
@@ -108,8 +109,8 @@ kept inventory may be outdated (principle 8):
   Removing a package removes the vulnerability but is not a fix: like `advisory_removed`, it is never
   counted as fixed. Reinstalled, the finding reopens.
 - After an in-place release upgrade (bookworm → trixie), the open findings of the old release are
-  closed as `package_removed` with the reason "the host now runs …"; the new release's findings
-  open on their own.
+  closed as `package_removed` with a reason that names the upgrade ("host upgraded bookworm →
+  trixie"), not just "package removed"; the new release's findings open on their own.
 
 Archived hosts are not matched: their findings stay as they were until the host is restored.
 

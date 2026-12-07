@@ -2,6 +2,7 @@ package match
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -78,7 +79,8 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 		}
 		state, reason = store.FindingRemediated, "fixed version "+o.FixedVersion+" or newer installed"
 	case hasOutcome && o.Kind == NotAffected:
-		state, reason = store.FindingAdvisoryRemoved, "the Debian Security Tracker now lists "+f.Source+" in "+l.release+" as not affected by "+f.Advisory
+		// Its own reason, so it is told apart from a withdrawn advisory.
+		state, reason = store.FindingAdvisoryRemoved, ReasonNotAffected
 	case len(l.installed[f.Source]) == 0:
 		if !l.dpkgOK {
 			return f, false
@@ -92,6 +94,21 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 		return f, false
 	}
 	return closeFinding(f, state, reason, l.now), true
+}
+
+// ReasonNotAffected closes a finding as advisory_removed when the tracker
+// now lists the release as not affected (fixed version 0).
+const ReasonNotAffected = "tracker: release not affected"
+
+// reasonUpgraded closes the findings of an earlier release of the host as
+// package_removed, e.g. "host upgraded bookworm → trixie".
+func reasonUpgraded(from, to string) string {
+	fromDistro, fromRelease, _ := strings.Cut(from, ":")
+	toDistro, toRelease, _ := strings.Cut(to, ":")
+	if fromDistro == toDistro && fromRelease != "" && toRelease != "" {
+		from, to = fromRelease, toRelease
+	}
+	return "host upgraded " + from + " → " + to
 }
 
 func closeFinding(f store.Finding, state, reason string, now time.Time) store.Finding {

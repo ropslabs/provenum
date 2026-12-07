@@ -17,6 +17,9 @@ func TestCandidateSource(t *testing.T) {
 		"same version":     {"3.0.22-1~deb12u2", "3.0.22-1~deb12u2", "3.0.23-1~deb12u1", "3.0.23-1~deb12u1", true},
 		"same, binNMU":     {"3.0.22-1~deb12u2", "3.0.22-1~deb12u2", "3.0.23-1~deb12u1+b1", "3.0.23-1~deb12u1", true},
 		"binNMU installed": {"1:2.66-4+deb12u3+b1", "1:2.66-4+deb12u3", "1:2.66-4+deb12u4", "1:2.66-4+deb12u4", true},
+		// zlib1g: "Source: zlib" without a version, so the source carries
+		// the binary's epoch, and so does the candidate.
+		"source epoch": {"1:1.2.13.dfsg-1", "1:1.2.13.dfsg-1", "1:1.2.13.dfsg-1+deb12u1", "1:1.2.13.dfsg-1+deb12u1", true},
 		// testdata/dpkg/source-epoch: the source has no epoch, and the
 		// tracker's fixed versions of util-linux have none either.
 		"binary-only epoch":          {"1:2.38.1-5+deb12u3", "2.38.1-5+deb12u3", "1:2.38.1-5+deb12u4", "2.38.1-5+deb12u4", true},
@@ -34,30 +37,48 @@ func TestCandidateSource(t *testing.T) {
 	}
 }
 
-// The source epoch case of testdata/dpkg/source-epoch: dpkg's Source
-// version is used as it is. Reconstructing an epoch from the binary
-// (1:2.38.1-5+deb12u3) would sort above every fixed version of
-// util-linux and hide all its advisories.
+// The epoch cases of testdata/dpkg/source-epoch: dpkg's Source version is
+// used as it is, in both directions.
+//   - Epoch of the binary only (bsdutils 1:2.38.1-5+deb12u3, source
+//     util-linux 2.38.1-5+deb12u3): reconstructing the epoch would sort
+//     above every fixed version of util-linux and hide all its advisories.
+//   - Epoch of the source, "Source: zlib" without a version (zlib1g
+//     1:1.2.13.dfsg-1): the source version is the binary version with its
+//     epoch; without it, 1.2.13.dfsg-1 would sort below every fix the
+//     tracker names (1:1.2.13.dfsg-1+deb12u1, but also 1:1.2.11.dfsg-4).
 func TestSourceVersionIsUsedAsIs(t *testing.T) {
 	in := baseInput()
 	in.Components = []store.Component{
 		deb("bsdutils", "amd64", "1:2.38.1-5+deb12u3", "util-linux", "2.38.1-5+deb12u3"),
 		deb("libcap2", "amd64", "1:2.66-4+deb12u3+b1", "libcap2", "1:2.66-4+deb12u3"),
+		// As the dpkg collector records "Source: zlib" (TestDpkgSourceEpochFixture).
+		deb("zlib1g", "amd64", "1:1.2.13.dfsg-1", "zlib", "1:1.2.13.dfsg-1"),
 	}
 	in.Advisories = []store.DebianAdvisory{
 		adv("util-linux", "CVE-2099-0001", "resolved", "2.38.1-5+deb12u4"),
+		adv("util-linux", "CVE-2099-0004", "resolved", "2.38.1-5+deb12u3"),
 		adv("libcap2", "CVE-2099-0002", "resolved", "1:2.66-4+deb12u4"),
 		adv("libcap2", "CVE-2099-0003", "resolved", "1:2.66-4+deb12u3"),
+		adv("zlib", "CVE-2099-0005", "resolved", "1:1.2.13.dfsg-1+deb12u1"),
+		adv("zlib", "CVE-2099-0006", "resolved", "1:1.2.11.dfsg-4"),
+		adv("zlib", "CVE-2099-0007", "resolved", "1:1.2.13.dfsg-1"),
 	}
 	out := Debian(in)
-	if o := out["util-linux\x00CVE-2099-0001"]; o.Kind != Vulnerable || o.Finding.Installed != "2.38.1-5+deb12u3" {
-		t.Errorf("util-linux: %+v", o)
-	}
-	if o := out["libcap2\x00CVE-2099-0002"]; o.Kind != Vulnerable {
-		t.Errorf("libcap2 below the fix: %+v", o)
-	}
-	if o := out["libcap2\x00CVE-2099-0003"]; o.Kind != Fixed {
-		t.Errorf("libcap2 binNMU of the fixed version: %+v", o)
+	for key, want := range map[string]struct {
+		kind, installed string
+	}{
+		"util-linux\x00CVE-2099-0001": {Vulnerable, "2.38.1-5+deb12u3"}, // binary-only epoch, below the fix
+		"util-linux\x00CVE-2099-0004": {Fixed, ""},                      // binary-only epoch, the fixed version
+		"libcap2\x00CVE-2099-0002":    {Vulnerable, "1:2.66-4+deb12u3"}, // binNMU below the fix
+		"libcap2\x00CVE-2099-0003":    {Fixed, ""},                      // binNMU of the fixed version
+		"zlib\x00CVE-2099-0005":       {Vulnerable, "1:1.2.13.dfsg-1"},  // source epoch, below the fix
+		"zlib\x00CVE-2099-0006":       {Fixed, ""},                      // source epoch, older fix
+		"zlib\x00CVE-2099-0007":       {Fixed, ""},                      // source epoch, the fixed version
+	} {
+		o := out[key]
+		if o.Kind != want.kind || (want.kind == Vulnerable && o.Finding.Installed != want.installed) {
+			t.Errorf("%q: got %s (installed %q), want %s (installed %q)", key, o.Kind, o.Finding.Installed, want.kind, want.installed)
+		}
 	}
 }
 

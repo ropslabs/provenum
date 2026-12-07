@@ -294,7 +294,7 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (*store
 	for _, f := range existing {
 		if f.Ecosystem != Ecosystem(release) && store.FindingOpen(f.State) && dpkgOK {
 			ch.Findings = append(ch.Findings, closeFinding(f, store.FindingPackageRemoved,
-				"the host now runs "+osName(asset)+"; its packages are matched against that release", now))
+				reasonUpgraded(f.Ecosystem, Ecosystem(release)), now))
 		}
 	}
 

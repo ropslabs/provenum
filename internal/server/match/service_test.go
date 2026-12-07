@@ -27,6 +27,8 @@ type env struct {
 	in  *ingest.Ingester
 	m   *Service
 	now time.Time
+	// release is the host's Debian codename in the next scan (bookworm).
+	release string
 }
 
 const hostID = "id-web-01"
@@ -38,7 +40,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	e := &env{t: t, st: st, now: t0}
+	e := &env{t: t, st: st, now: t0, release: "bookworm"}
 	h := store.Host{ID: hostID, Name: "web-01", Address: "web-01", Port: 22, User: "provenum", Mode: store.ModeSSHInstalled,
 		KeyStatus: store.KeyPending, CreatedAt: t0, UpdatedAt: t0}
 	if err := st.CreateHost(t.Context(), h, store.AuditEntry{Actor: "t", Action: "host.create"}); err != nil {
@@ -64,12 +66,12 @@ func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
 	snap := model.Snapshot{Schema: model.SnapshotSchemaVersion, CollectedAt: e.now,
 		Agent:      model.Agent{Name: "provenum-collect", Version: "test", Root: true},
 		Collectors: []model.CollectorRun{ok("osrelease"), ok("dpkg"), ok("aptsources")},
-		Host: &model.Host{Hostname: "web-01", OS: &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm",
-			PrettyName: "Debian GNU/Linux 12 (bookworm)"}},
+		Host: &model.Host{Hostname: "web-01", OS: &model.OSRelease{ID: "debian", VersionID: debianVersion[e.release],
+			VersionCodename: e.release, PrettyName: "Debian GNU/Linux " + debianVersion[e.release] + " (" + e.release + ")"}},
 		Packages: pkgs,
 		AptLists: []model.AptList{
-			{ID: "main", Codename: "bookworm", ModifiedAt: e.now.Add(-time.Hour)},
-			{ID: "security", Codename: "bookworm-security", ModifiedAt: e.now.Add(-time.Hour)},
+			{ID: "main", Codename: e.release, ModifiedAt: e.now.Add(-time.Hour)},
+			{ID: "security", Codename: e.release + "-security", ModifiedAt: e.now.Add(-time.Hour)},
 		},
 		Available: offered,
 	}
@@ -167,6 +169,8 @@ func (e *env) state() store.MatchState {
 }
 
 var bookworm = []string{"bookworm", "trixie"}
+
+var debianVersion = map[string]string{"bookworm": "12", "trixie": "13"}
 
 func (e *env) wantState(adv, state string) store.Finding {
 	e.t.Helper()
@@ -342,8 +346,47 @@ func TestNotAffectedIsNotRemediated(t *testing.T) {
 	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", "0"))
 	e.match()
 	f := e.wantState("CVE-2099-0001", store.FindingAdvisoryRemoved)
-	if !strings.Contains(f.Reasons[0], "as not affected") {
+	if !slices.Equal(f.Reasons, []string{ReasonNotAffected}) {
 		t.Errorf("reasons %q", f.Reasons)
+	}
+	if ReasonNotAffected != "tracker: release not affected" {
+		t.Errorf("the reason is part of the documented interface: %q", ReasonNotAffected)
+	}
+}
+
+// After an in-place upgrade (bookworm → trixie) the open findings of the old
+// release close as package_removed with a reason that names the upgrade;
+// the new release's findings open on their own. Only a successful scan
+// closes them.
+func TestReleaseUpgradeClosesOldFindings(t *testing.T) {
+	e := newEnv(t)
+	trixieRow := func(src, id, status, fixed string) store.DebianAdvisory {
+		r := adv(src, id, status, fixed)
+		r.Release = "trixie"
+		return r
+	}
+	e.mustTracker(bookworm,
+		adv("openssl", "CVE-2099-0001", "open", ""),
+		trixieRow("openssl", "CVE-2099-0002", "open", ""))
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+
+	e.release = "trixie"
+	e.scan(nil) // upgraded, but dpkg failed: the old findings stay open
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+
+	e.scan([]model.Package{pkg("libssl3t64", "openssl", "3.5.4-1~deb13u1")})
+	if r := e.match(); r.Closed != 1 {
+		t.Fatalf("after the upgrade: %+v", r)
+	}
+	old := e.wantState("CVE-2099-0001", store.FindingPackageRemoved)
+	if !slices.Equal(old.Reasons, []string{"host upgraded bookworm → trixie"}) || old.Ecosystem != "Debian:bookworm" {
+		t.Errorf("old release: %+v", old)
+	}
+	if f := e.wantState("CVE-2099-0002", store.FindingAffected); f.Ecosystem != "Debian:trixie" {
+		t.Errorf("new release: %+v", f)
 	}
 }
 
