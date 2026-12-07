@@ -37,12 +37,23 @@ jobs:
           ls -l bin/provenum bin/provenum-collect bin/collectors/
       - name: Test
         run: make test
-      - name: Fuzz the parsers of untrusted input briefly (ADR 0011)
-        run: make fuzz FUZZTIME=10s
       - name: Packages (amd64, arm64)
         run: |
           make debs
           for f in bin/packages/*.deb; do dpkg-deb --info "$f" | grep -E '^ (Package|Version|Architecture):'; done
+
+  # A job of its own, so that every new parser adds to this job and not to
+  # "Build and test". The seed corpora also run in make test.
+  fuzz:
+    name: Fuzz (parsers of untrusted input, ADR 0011)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Fuzz every target briefly
+        run: make fuzz FUZZTIME=10s
 
   integration:
     name: Integration (collectors, SSH modes, packages, Ansible role in containers)
