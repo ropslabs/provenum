@@ -10,8 +10,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	gossh "golang.org/x/crypto/ssh"
 )
@@ -27,19 +29,79 @@ type Binary struct {
 	Path   string
 	SHA256 string // hex
 	Size   int64
+	info   os.FileInfo // of the verified file
 }
 
-// Binaries are the shipped collectors, verified against SHA256SUMS.
-type Binaries struct{ byArch map[string]Binary }
+// Binaries are the shipped collectors in a directory, verified against its
+// SHA256SUMS. They are checked again before every use: when SHA256SUMS or a
+// collector changed on disk (a package upgrade, `make collectors`), the
+// directory is read and verified anew, so replacing the collectors needs
+// no server restart. Unchanged files are not hashed again.
+type Binaries struct {
+	dir    string
+	mu     sync.Mutex
+	sums   os.FileInfo // of SHA256SUMS when last verified
+	byArch map[string]Binary
+}
+
+// NewBinaries returns the collectors of dir, read on first use.
+func NewBinaries(dir string) *Binaries { return &Binaries{dir: dir} }
 
 // LoadBinaries reads SHA256SUMS in dir and verifies every listed collector.
 func LoadBinaries(dir string) (*Binaries, error) {
+	b := NewBinaries(dir)
+	if _, err := b.current(); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// current returns the verified collectors by architecture, verifying the
+// directory again if anything in it changed since the last check.
+func (b *Binaries) current() (map[string]Binary, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sums, err := os.Stat(filepath.Join(b.dir, "SHA256SUMS"))
+	if err != nil {
+		b.sums, b.byArch = nil, nil
+		return nil, fmt.Errorf("collectors: %w", err)
+	}
+	if b.byArch != nil && unchanged(b.sums, sums) && b.binariesUnchanged() {
+		return b.byArch, nil
+	}
+	byArch, err := verifyDir(b.dir)
+	if err != nil {
+		b.sums, b.byArch = nil, nil
+		return nil, err
+	}
+	b.sums, b.byArch = sums, byArch
+	return byArch, nil
+}
+
+func (b *Binaries) binariesUnchanged() bool {
+	for _, bin := range b.byArch {
+		fi, err := os.Stat(bin.Path)
+		if err != nil || !unchanged(bin.info, fi) {
+			return false
+		}
+	}
+	return true
+}
+
+// unchanged reports whether a file is the same one, with the same size and
+// modification time, as when it was verified.
+func unchanged(was, now os.FileInfo) bool {
+	return was != nil && now != nil && os.SameFile(was, now) && was.Size() == now.Size() && was.ModTime().Equal(now.ModTime())
+}
+
+// verifyDir reads SHA256SUMS in dir and verifies every listed collector.
+func verifyDir(dir string) (map[string]Binary, error) {
 	f, err := os.Open(filepath.Join(dir, "SHA256SUMS"))
 	if err != nil {
 		return nil, fmt.Errorf("collectors: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	b := &Binaries{byArch: map[string]Binary{}}
+	byArch := map[string]Binary{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		sum, name, ok := strings.Cut(strings.TrimSpace(sc.Text()), "  ")
@@ -48,45 +110,83 @@ func LoadBinaries(dir string) (*Binaries, error) {
 			continue
 		}
 		p := filepath.Join(dir, "provenum-collect-linux-"+arch)
-		got, size, err := fileSHA256(p)
+		got, info, err := fileSHA256(p)
 		if err != nil {
 			return nil, fmt.Errorf("collectors: %w", err)
 		}
 		if got != sum {
 			return nil, fmt.Errorf("collectors: %s does not match SHA256SUMS", p)
 		}
-		b.byArch[arch] = Binary{Arch: arch, Path: p, SHA256: sum, Size: size}
+		byArch[arch] = Binary{Arch: arch, Path: p, SHA256: sum, Size: info.Size(), info: info}
 	}
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("collectors: %w", err)
 	}
-	if len(b.byArch) == 0 {
+	if len(byArch) == 0 {
 		return nil, fmt.Errorf("collectors: %s/SHA256SUMS lists no provenum-collect-linux-<arch>", dir)
 	}
-	return b, nil
+	return byArch, nil
 }
 
-// Arches lists the shipped architectures.
-func (b *Binaries) Arches() []string {
-	var out []string
-	for a := range b.byArch {
+// Arches lists the shipped architectures, verifying the directory again
+// if it changed.
+func (b *Binaries) Arches() ([]string, error) {
+	byArch, err := b.current()
+	if err != nil {
+		return nil, err
+	}
+	return arches(byArch), nil
+}
+
+func arches(byArch map[string]Binary) []string {
+	out := make([]string, 0, len(byArch))
+	for a := range byArch {
 		out = append(out, a)
 	}
+	slices.Sort(out)
 	return out
 }
 
-func fileSHA256(p string) (string, int64, error) {
+// fileSHA256 hashes a file and returns what it hashed: the FileInfo of the
+// open file, so that a file replaced while hashing is never taken for it.
+func fileSHA256(p string) (string, os.FileInfo, error) {
 	f, err := os.Open(p)
 	if err != nil {
-		return "", 0, err //nolint:wrapcheck // the caller adds context
+		return "", nil, err //nolint:wrapcheck // the caller adds context
 	}
 	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	n, err := io.Copy(h, f)
+	info, err := f.Stat()
 	if err != nil {
-		return "", 0, err //nolint:wrapcheck // the caller adds context
+		return "", nil, err //nolint:wrapcheck // the caller adds context
 	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", nil, err //nolint:wrapcheck // the caller adds context
+	}
+	after, err := f.Stat()
+	if err != nil {
+		return "", nil, err //nolint:wrapcheck // the caller adds context
+	}
+	if !unchanged(info, after) {
+		return "", nil, fmt.Errorf("%s changed while it was read", p)
+	}
+	return hex.EncodeToString(h.Sum(nil)), info, nil
+}
+
+// open opens a verified collector for copying. It refuses a file that is
+// no longer the one verified (replaced since): the next scan verifies the
+// new one.
+func (bin Binary) open() (*os.File, error) {
+	f, err := os.Open(bin.Path)
+	if err != nil {
+		return nil, fmt.Errorf("collector: %w", err)
+	}
+	fi, err := f.Stat()
+	if err != nil || !unchanged(bin.info, fi) {
+		_ = f.Close()
+		return nil, fmt.Errorf("collector %s was replaced during the scan; the next scan uses the new one", bin.Path)
+	}
+	return f, nil
 }
 
 // goArch maps `uname -m` to the collector's architecture.
@@ -157,6 +257,10 @@ func (c Collector) Temporary(ctx context.Context, t Target) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	byArch, err := c.Binaries.current()
+	if err != nil {
+		return Result{}, fmt.Errorf("SSH temporary mode is not available: %w", err)
+	}
 	var arch string
 	res, err := c.session(ctx, t, func(cl *gossh.Client) (Result, error) {
 		sess, err := cl.NewSession()
@@ -170,15 +274,15 @@ func (c Collector) Temporary(ctx context.Context, t Target) (Result, error) {
 		}
 		machine := strings.TrimSpace(string(out))
 		if arch = goArch(machine); arch == "" {
-			return Result{}, fmt.Errorf("%w: %q (shipped: %s)", ErrNoCollector, machine, strings.Join(c.Binaries.Arches(), ", "))
+			return Result{}, fmt.Errorf("%w: %q (shipped: %s)", ErrNoCollector, machine, strings.Join(arches(byArch), ", "))
 		}
-		bin, ok := c.Binaries.byArch[arch]
+		bin, ok := byArch[arch]
 		if !ok {
-			return Result{}, fmt.Errorf("%w: %s (shipped: %s)", ErrNoCollector, arch, strings.Join(c.Binaries.Arches(), ", "))
+			return Result{}, fmt.Errorf("%w: %s (shipped: %s)", ErrNoCollector, arch, strings.Join(arches(byArch), ", "))
 		}
-		f, err := os.Open(bin.Path)
+		f, err := bin.open()
 		if err != nil {
-			return Result{}, fmt.Errorf("collector: %w", err)
+			return Result{}, err
 		}
 		defer func() { _ = f.Close() }()
 		return c.exec(ctx, cl, temporaryScript(base, bin), f)

@@ -107,12 +107,18 @@ vault-encrypted values, and groups that are used but never defined.
 > arguments.
 
 In **SSH temporary mode** the server asks `uname -m`, picks its own collector for that
-architecture (amd64 or arm64, shipped in `collectors_dir` with `SHA256SUMS` and verified at
-start), and in one shell session: creates a private directory with `umask 077` and `mktemp -d`
+architecture (amd64 or arm64, shipped in `collectors_dir` with `SHA256SUMS`), and in one shell
+session: creates a private directory with `umask 077` and `mktemp -d`
 under the user's home (`ssh_temp_dir` to choose another place; `/tmp` is often mounted
 `noexec`), copies the binary, checks its SHA-256 **on the host**, runs it with `sudo -n`, and
 removes the directory on every exit, also when the connection drops. Other architectures, a
 failed checksum, a `noexec` directory and a sudo password prompt are reported with the reason.
+
+The collectors are verified against `SHA256SUMS` on the server before every scan in this mode,
+again whenever `SHA256SUMS` or a collector changed on disk (unchanged files are not hashed again).
+Replacing them, by a package upgrade or `make collectors`, therefore needs no server restart. A
+collector that does not match `SHA256SUMS` is refused and nothing is sent; one replaced between
+the check and the copy is not sent either, and the next scan uses the new one.
 
 ## Scans
 

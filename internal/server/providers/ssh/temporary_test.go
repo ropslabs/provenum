@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,6 +49,14 @@ func localShell(t *testing.T, home, machine string) func(string, io.Reader, io.W
 func fakeCollectors(t *testing.T, script string) string {
 	t.Helper()
 	dir := t.TempDir()
+	writeCollectors(t, dir, script)
+	return dir
+}
+
+// writeCollectors writes (or replaces, like `make collectors` or a package
+// upgrade) the collectors and SHA256SUMS in dir.
+func writeCollectors(t *testing.T, dir, script string) {
+	t.Helper()
 	var sums []string
 	for _, arch := range []string{"amd64", "arm64"} {
 		body := []byte("#!/bin/sh\n" + script)
@@ -59,7 +69,6 @@ func fakeCollectors(t *testing.T, script string) string {
 	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(strings.Join(sums, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return dir
 }
 
 func leftovers(t *testing.T, home string) []string {
@@ -98,12 +107,12 @@ func TestTemporaryFailures(t *testing.T) {
 	for name, tt := range map[string]struct {
 		machine string
 		script  string // collector body; "" = good
-		tamper  bool   // change the binary after loading: the host-side check fails
+		tamper  bool   // change the binary after loading: refused before anything is sent
 		tempDir string
 		want    string
 	}{
 		"unknown arch":    {machine: "mips64", want: "no collector for this architecture"},
-		"checksum":        {machine: "x86_64", tamper: true, want: "SHA-256 check"},
+		"checksum":        {machine: "x86_64", tamper: true, want: "does not match SHA256SUMS"},
 		"collector fails": {machine: "x86_64", script: "echo boom >&2\nexit 3\n", want: "exited with status 3"},
 		"not executable": {machine: "x86_64", script: "echo 'sudo: unable to execute /x: Permission denied' >&2\nexit 1\n",
 			want: "(mounted noexec?): set ssh_temp_dir in server.yaml to a directory on the host where files may be executed (sudo: unable to execute /x: Permission denied)"},
@@ -147,8 +156,11 @@ func TestTemporaryFailures(t *testing.T) {
 func TestLoadBinaries(t *testing.T) {
 	dir := fakeCollectors(t, "exit 0\n")
 	b, err := LoadBinaries(dir)
-	if err != nil || len(b.Arches()) != 2 {
-		t.Fatalf("%v %v", b, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := b.Arches(); err != nil || !slices.Equal(a, []string{"amd64", "arm64"}) {
+		t.Fatalf("%v %v", a, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "provenum-collect-linux-arm64"), []byte("changed"), 0o644); err != nil {
 		t.Fatal(err)
@@ -164,5 +176,67 @@ func TestLoadBinaries(t *testing.T) {
 	}
 	if _, err := shellQuote("/x'y"); err == nil {
 		t.Error("quote in temp dir accepted")
+	}
+}
+
+// Replacing the collectors (a package upgrade, make collectors) needs no
+// server restart: the next temporary-mode scan verifies and copies the new
+// ones. A collector that no longer matches SHA256SUMS is refused, and works
+// again once SHA256SUMS fits.
+func TestTemporaryFollowsReplacedCollectors(t *testing.T) {
+	host, client := signer(t, "ed25519"), signer(t, "ed25519")
+	d := startSSHD(t, []gossh.Signer{host}, client.PublicKey())
+	d.exec = localShell(t, t.TempDir(), "x86_64")
+	version := func(n int) string {
+		return "echo '" + strings.Replace(snapshot, "10:00:00Z", fmt.Sprintf("10:00:0%dZ", n), 1) + "'\n"
+	}
+	want := func(n int) string { return strings.Replace(snapshot, "10:00:00Z", fmt.Sprintf("10:00:0%dZ", n), 1) }
+	dir := fakeCollectors(t, version(1))
+	c := Collector{Signer: client, Binaries: NewBinaries(dir)}
+	scan := func() (string, error) {
+		res, err := c.Temporary(context.Background(), target(d, host.PublicKey()))
+		return strings.TrimSpace(string(res.Snapshot)), err
+	}
+	if got, err := scan(); err != nil || got != want(1) {
+		t.Fatalf("first: %q %v", got, err)
+	}
+
+	writeCollectors(t, dir, version(2))
+	if got, err := scan(); err != nil || got != want(2) {
+		t.Fatalf("after replacing the collectors: %q %v", got, err)
+	}
+
+	// Only the binary replaced, SHA256SUMS not (yet): refused, nothing runs.
+	bin := filepath.Join(dir, "provenum-collect-linux-amd64")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+version(3)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scan(); err == nil || !strings.Contains(err.Error(), "does not match SHA256SUMS") {
+		t.Fatalf("tampered collector: %v", err)
+	}
+	writeCollectors(t, dir, version(3))
+	if got, err := scan(); err != nil || got != want(3) {
+		t.Fatalf("after SHA256SUMS fits again: %q %v", got, err)
+	}
+}
+
+// A collector replaced after it was verified is not sent.
+func TestBinaryOpenRefusesReplacedFile(t *testing.T) {
+	dir := fakeCollectors(t, "exit 0\n")
+	byArch, err := NewBinaries(dir).current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := byArch["amd64"]
+	tmp := bin.Path + ".new"
+	if err := os.WriteFile(tmp, []byte("#!/bin/sh\nexit 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, bin.Path); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := bin.open(); err == nil {
+		_ = f.Close()
+		t.Fatal("replaced collector opened")
 	}
 }
