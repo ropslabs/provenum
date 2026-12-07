@@ -3,9 +3,11 @@ package feeds
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/feeds/debian"
+	"github.com/ropslabs/provenum/internal/server/feeds/eol"
 	"github.com/ropslabs/provenum/internal/server/feeds/kev"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -35,6 +37,16 @@ func Defaults() []Source {
 			HasReleases: true,
 			NotInBundle: "the licence of the Debian tracker data is not clarified yet (ADR 0009); Debian hosts get no advisory matching",
 			Import:      importDebian,
+		},
+		{
+			// 3.0 MB of JSON (284 KB gzip-compressed), 490 products on
+			// 2026-12-07. All products are kept: upstream software and
+			// images use more than the distributions (ROADMAP).
+			Name: EOLFeed, Title: "endoflife.date", URL: eol.URL,
+			Attribution: "endoflife.date, endoflife.date contributors (MIT)",
+			Interval:    24 * time.Hour, StaleAfter: 72 * time.Hour, Timeout: 2 * time.Minute,
+			MaxDownload: 16 * mib, MaxSize: 16 * mib,
+			Import: importEOL,
 		},
 	}
 }
@@ -117,4 +129,36 @@ func importDebian(ctx context.Context, in ImportInput) (Imported, error) {
 		return Imported{}, err
 	}
 	return Imported{Records: res.Records, Dropped: res.Dropped, Releases: res.Releases}, nil
+}
+
+// importEOL imports every release cycle of every product. The products of
+// eol_map.yaml must be in the data: without them a format or naming change
+// would silently end the support checks.
+func importEOL(ctx context.Context, in ImportInput) (Imported, error) {
+	m, err := LoadEOLMap()
+	if err != nil {
+		return Imported{}, err
+	}
+	r, err := in.Open()
+	if err != nil {
+		return Imported{}, err
+	}
+	seen := map[string]bool{}
+	b := newBatcher(ctx, 500, func(rows []store.EOLRelease) error { return in.Store.InsertEOLReleases(ctx, in.Gen, rows) })
+	res, err := eol.Parse(r, func(rel store.EOLRelease) error {
+		seen[rel.Product] = true
+		return b.add(rel)
+	})
+	if err == nil {
+		err = b.flush()
+	}
+	if err != nil {
+		return Imported{}, err
+	}
+	for _, p := range m.ProductNames() {
+		if !seen[p] {
+			return Imported{}, fmt.Errorf("product %s is not in the data (renamed, or a format change?)", p)
+		}
+	}
+	return Imported{Records: res.Records, Dropped: res.Dropped}, nil
 }

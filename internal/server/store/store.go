@@ -275,6 +275,13 @@ type Store interface {
 	// packages in one release, ordered by source and advisory.
 	DebianAdvisories(ctx context.Context, release string, sources []string) ([]DebianAdvisory, error)
 
+	// InsertEOLReleases adds rows to generation gen of the endoflife.date
+	// feed.
+	InsertEOLReleases(ctx context.Context, gen int64, rows []EOLRelease) error
+	// EOLReleases returns the current release cycles of one product, in the
+	// source's order (newest first).
+	EOLReleases(ctx context.Context, product string) ([]EOLRelease, error)
+
 	// Findings (ARCHITECTURE §5.3, ADR 0010).
 
 	// MatchHost runs fn in one write transaction with read access to the

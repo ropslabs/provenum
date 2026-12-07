@@ -11,6 +11,7 @@ freshness, which is shown, never findings.
 |---|---|---|---|---|---|
 | CISA Known Exploited Vulnerabilities | `kev` | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | 6 h | 48 h | CC0 1.0 |
 | Debian Security Tracker | `debian-tracker` | `https://security-tracker.debian.org/tracker/data/json` | 6 h | 48 h | none stated ([ADR 0009](adr/0009-advisory-sources.md)) |
+| endoflife.date | `endoflife` | `https://endoflife.date/api/v1/products/full` | 24 h | 72 h | MIT |
 
 `debian-tracker` is Provenum's only source of Debian advisories: per release and source package,
 the status (`resolved`, `open`, `undetermined`), the fixed version, the urgency and the no-dsa
@@ -24,7 +25,21 @@ code change. `feeds.sources.debian-tracker.releases` sets the list explicitly in
 ([Configuration](#configuration)). For bookworm and trixie: about 150,000 rows, a 16 MB download
 (gzip), imported in about six seconds.
 
-`debian-security-support`, FIRST EPSS and endoflife.date follow in M3 ([ROADMAP](ROADMAP.md)). Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
+`endoflife` holds the release cycles of every product on endoflife.date (about 490 products, a
+3 MB download): release date, LTS, the end of active support, the end of life, the end of extended
+support, and the latest version. Provenum uses it for the support end of distribution releases,
+and later for upstream software and container images ([ROADMAP](ROADMAP.md)). Which product and
+which date count is set in `internal/server/feeds/eol_map.yaml`:
+
+| Distribution | Product | Support ends with | Not counted |
+|---|---|---|---|
+| Debian | `debian` | `eolFrom`, the end of LTS: LTS counts as supported | ELTS, which counts only on hosts with Freexian's ELTS sources ([ADR 0009](adr/0009-advisory-sources.md)) |
+| Ubuntu | `ubuntu` | `eolFrom`, the end of standard security maintenance | ESM (Ubuntu Pro), decided with Ubuntu support (M3b) |
+
+The import is rejected when a product of `eol_map.yaml` is missing from the data, even with
+`--force`: a renamed product would otherwise end the support checks silently.
+
+`debian-security-support` and FIRST EPSS follow in M3 ([ROADMAP](ROADMAP.md)). Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
 
 The server needs outbound HTTPS to these hosts. It honours `HTTPS_PROXY` and `NO_PROXY`.
 
@@ -40,7 +55,9 @@ Provenum credits the publisher of every feed wherever it shows their data: in
   licence statement; the project has asked the Debian Security Team (ADR 0009). Until then, every
   Provenum server downloads it itself, and the offline export leaves it out.
 
-FIRST EPSS and endoflife.date are added here with their feeds.
+- **endoflife.date**, endoflife.date contributors, [endoflife.date](https://endoflife.date), MIT.
+
+FIRST EPSS is added here with its feed.
 
 ## Freshness
 
@@ -49,10 +66,12 @@ $ provenum feeds
 FEED            STATE  DATA FROM             CHECKED  RECORDS
 kev             ok     2026-12-04 18:49 UTC  12m ago  1814
 debian-tracker  ok     2026-12-07 10:51 UTC  12m ago  151175
+endoflife       ok     2026-12-07 00:08 UTC  12m ago  9506
 
 Data sources:
   kev             CISA Known Exploited Vulnerabilities Catalog, www.cisa.gov (CC0 1.0)
   debian-tracker  Debian Security Tracker, security-tracker.debian.org (no licence stated, see ADR 0009)
+  endoflife       endoflife.date, endoflife.date contributors (MIT)
 ```
 
 - **STATE:**
@@ -95,11 +114,38 @@ warning. An import is rejected when:
 - it has more than 50 % fewer records than the last good import;
 - a distribution release that the last good import had is missing (advisory feeds). Only the
   releases that are imported count: with `releases` configured, a release that is no longer
-  configured is not missing. Without it, a release that leaves security support is missing.
+  configured is not missing. A release whose support has ended is not missing either
+  ([below](#releases-at-their-support-end)).
 
 The last two rules can be overridden when the change is real, for example when the source
 dropped a retired release: `provenum feeds sync --force FEED`. The override is written to
 the audit log. Malformed data and exceeded limits are never accepted.
+
+### Releases at their support end
+
+When Debian ends a release's support (LTS included), the tracker drops its security suite, and
+the release leaves the import. This is expected, so the import is accepted without `--force`
+when fresh endoflife.date data says the release's support has ended:
+
+- the `endoflife` feed has data, and its last successful check is within its staleness limit
+  (72 hours);
+- the release's codename is in that data (`trixie` matches Debian 13 "Trixie");
+- its support end ([table above](#feeds)) is today or earlier. When endoflife.date has no date,
+  its own end-of-life flag counts.
+
+The audit log records the accepted import as `feed.release-ended` by `provenum`, with the reason
+for each release. The rule for the record count allows for the releases that left: with one of
+two releases gone, about half of the records are expected.
+
+Any other missing release is rejected, and the error says why, for example:
+
+```
+releases missing that the last good import had: trixie (trixie: debian 13 is supported until 2030-06-30 per endoflife.date)
+```
+
+The other reasons: the endoflife.date data is stale, there is none yet, or the release is not in
+it. Should the tracker drop a release a few days before the date endoflife.date gives, the
+import is rejected until that date, or until it is forced.
 
 A forced import without a release does not mark that release's findings as fixed or closed: its
 hosts get the coverage gap "no advisory data", or `os-migration` when support has ended
@@ -127,6 +173,8 @@ feeds:
       max_size_mib: 8       # bytes after decompression
     debian-tracker:
       releases: []          # empty: the releases with security support; or e.g. [bookworm, trixie]
+    endoflife:
+      interval: 24h
 ```
 
 Set `releases` only to match a release Debian no longer supports with security updates, or one
@@ -155,6 +203,7 @@ $ provenum feeds export -o feeds.tar
 Wrote feeds.tar (210944 bytes, created 2026-12-07 12:00 UTC).
   kev             1814 records  data from 2026-12-04 18:49 UTC  checked 2026-12-07 11:57 UTC
   debian-tracker  left out: the licence of the Debian tracker data is not clarified yet (ADR 0009); Debian hosts get no advisory matching
+  endoflife       9506 records  data from 2026-12-07 00:08 UTC  checked 2026-12-07 11:57 UTC
 ```
 
 Copy the file to the offline network, then:

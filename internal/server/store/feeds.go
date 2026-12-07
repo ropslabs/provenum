@@ -62,6 +62,22 @@ type DebianAdvisory struct {
 	NextPointUpdate bool   // the fix is scheduled for the next point release
 }
 
+// EOLRelease is one release cycle of a product on endoflife.date. Dates are
+// YYYY-MM-DD, "" when unknown or not applicable.
+type EOLRelease struct {
+	Product     string // endoflife.date product, e.g. debian
+	Release     string // release cycle, e.g. 12
+	Codename    string // e.g. Bookworm, "" if none
+	ReleaseDate string
+	LTS         bool
+	EOASFrom    string // end of active support (Debian: regular security support)
+	EOLFrom     string // end of life (Debian: end of LTS)
+	EOL         bool   // isEol when the data was generated
+	EOESFrom    string // end of extended support (Debian: ELTS, Ubuntu: ESM)
+	Maintained  bool   // isMaintained when the data was generated
+	Latest      string // latest version of the cycle
+}
+
 // ErrFeedRejected wraps the reason a check refused an import.
 var ErrFeedRejected = errors.New("import rejected")
 
@@ -70,6 +86,7 @@ var ErrFeedRejected = errors.New("import rejected")
 var feedTables = map[string][]string{
 	"kev":            {"feed_kev"},
 	"debian-tracker": {"feed_debian"},
+	"endoflife":      {"feed_eol"},
 }
 
 func tablesOf(feed string) ([]string, error) {
@@ -428,6 +445,58 @@ func queryDebianAdvisories(ctx context.Context, q querier, release string, sourc
 		if err != nil {
 			return nil, fmt.Errorf("read Debian advisories: %w", err)
 		}
+	}
+	return out, nil
+}
+
+// InsertEOLReleases implements Store.
+func (s *SQLite) InsertEOLReleases(ctx context.Context, gen int64, rows []EOLRelease) error {
+	for len(rows) > 0 {
+		n := min(len(rows), kevBatch)
+		batch := rows[:n]
+		rows = rows[n:]
+		err := s.tx(ctx, func(tx *sql.Tx) error {
+			stmt, err := tx.PrepareContext(ctx, `INSERT INTO feed_eol (gen, product, release, codename, release_date, lts,
+				eoas_from, eol_from, eol, eoes_from, maintained, latest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			if err != nil {
+				return fmt.Errorf("prepare: %w", err)
+			}
+			defer func() { _ = stmt.Close() }()
+			for _, r := range batch {
+				if _, err := stmt.ExecContext(ctx, gen, r.Product, r.Release, r.Codename, r.ReleaseDate, r.LTS,
+					r.EOASFrom, r.EOLFrom, r.EOL, r.EOESFrom, r.Maintained, r.Latest); err != nil {
+					return fmt.Errorf("%s %s: %w", r.Product, r.Release, err)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("store endoflife.date releases: %w", err)
+		}
+	}
+	return nil
+}
+
+// EOLReleases implements Store.
+func (s *SQLite) EOLReleases(ctx context.Context, product string) ([]EOLRelease, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT product, release, codename, release_date, lts, eoas_from, eol_from, eol,
+		eoes_from, maintained, latest FROM feed_eol
+		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'endoflife') AND product = ? ORDER BY rowid`, product)
+	if err != nil {
+		return nil, fmt.Errorf("endoflife.date releases: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []EOLRelease
+	for rows.Next() {
+		var r EOLRelease
+		if err := rows.Scan(&r.Product, &r.Release, &r.Codename, &r.ReleaseDate, &r.LTS, &r.EOASFrom, &r.EOLFrom, &r.EOL,
+			&r.EOESFrom, &r.Maintained, &r.Latest); err != nil {
+			return nil, fmt.Errorf("endoflife.date releases: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("endoflife.date releases: %w", err)
 	}
 	return out, nil
 }

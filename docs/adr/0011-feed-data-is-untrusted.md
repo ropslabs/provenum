@@ -40,6 +40,10 @@ If such data replaced the stored data, findings would silently disappear, the wo
     (decided 2026-12-07): a release whose support end, per fresh EOL data, has been reached is
     expected to leave. That import is accepted without `--force`, and the release's hosts go to
     `os-migration`. Without fresh EOL data, the release counts as unexpectedly missing.
+    Implemented 2026-12-07: "fresh" is the `endoflife` feed within its staleness limit (72 h);
+    the support end per distribution is set in `internal/server/feeds/eol_map.yaml` (Debian: end
+    of LTS); the accepted import is audited as `feed.release-ended`; the record-count rule allows
+    for the releases that left ([feeds.md](../feeds.md#releases-at-their-support-end)).
 
   A rejected import is recorded in `last_error`, and the server logs a warning.
 - **Freshness per feed:** `last_attempt`, `last_success`, `last_error`, the source's
