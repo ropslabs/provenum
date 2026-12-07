@@ -2,6 +2,8 @@ package feeds
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -237,8 +239,10 @@ func (s *Service) source(name string) (Source, bool) {
 }
 
 // Run checks every minute which feeds are due and syncs them, until ctx
-// ends. With Offline set it does nothing.
+// ends. With Offline set it fetches nothing. First it applies a changed
+// release selection to the kept data (reselect).
 func (s *Service) Run(ctx context.Context) {
+	s.reselect(ctx)
 	if s.o.Offline {
 		s.log.Info("feeds.offline is set: no feeds are fetched")
 		return
@@ -253,6 +257,59 @@ func (s *Service) Run(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// reselect imports a feed's kept download again when the configured
+// release selection differs from the one its current data was imported
+// with, so that a configuration change takes effect when the server
+// starts, not with the next change of the data (ADR 0011).
+func (s *Service) reselect(ctx context.Context) {
+	states, err := s.st.FeedStates(ctx)
+	if err != nil {
+		s.log.Error("read feed states", "err", err)
+		return
+	}
+	for _, src := range s.sources {
+		st := states[src.Name]
+		if !src.HasReleases || st.Gen == 0 || slices.Equal(st.Selected, src.Releases) {
+			continue
+		}
+		if err := s.reimport(ctx, src, st); err != nil {
+			s.log.Warn("release selection not applied; it is with the next change of the data", "feed", src.Name, "err", err)
+			continue
+		}
+		s.log.Info("release selection applied to the kept data", "feed", src.Name, "releases", src.Releases)
+	}
+}
+
+// reimport imports the kept download of the current data again.
+func (s *Service) reimport(ctx context.Context, src Source, st store.FeedState) error {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	in, err := os.Open(s.dataPath(src.Name))
+	if err != nil {
+		return fmt.Errorf("kept download: %w", err)
+	}
+	defer func() { _ = in.Close() }()
+	tmp, err := os.CreateTemp(s.o.Dir, src.Name+".reselect-*")
+	if err != nil {
+		return fmt.Errorf("copy kept download: %w", err)
+	}
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(tmp, h), in)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && hex.EncodeToString(h.Sum(nil)) != st.SHA256 {
+		err = errors.New("the kept download is not the current data (SHA-256 differs)")
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+		return fmt.Errorf("copy kept download: %w", err)
+	}
+	dl := download{path: tmp.Name(), sha256: st.SHA256, size: st.Size, encoding: st.Encoding, etag: st.ETag, modified: st.SourceModified}
+	_, err = s.apply(ctx, src, dl, applyOptions{start: st.LastAttempt, checked: st.LastSuccess})
+	return err
 }
 
 func (s *Service) syncDue(ctx context.Context) {
@@ -442,11 +499,11 @@ func (s *Service) apply(ctx context.Context, src Source, dl download, ao applyOp
 	st := store.FeedState{
 		Name: src.Name, Gen: gen, LastAttempt: ao.start, LastSuccess: checked, LastChange: now,
 		ETag: dl.etag, SourceModified: dl.modified, SHA256: dl.sha256, Encoding: dl.encoding, Size: dl.size,
-		Records: got.Records, Dropped: got.Dropped, Releases: sortedUnique(got.Releases),
+		Records: got.Records, Dropped: got.Dropped, Releases: sortedUnique(got.Releases), Selected: src.Releases,
 	}
-	var newlyMissing []string
+	var newlyMissing, dropped []string
 	if src.HasReleases {
-		if newlyMissing, err = s.freeze(ctx, src, &st, got, now); err != nil {
+		if newlyMissing, dropped, err = s.freeze(ctx, src, &st, got, now); err != nil {
 			s.prune(ctx, src.Name)
 			return false, err
 		}
@@ -487,15 +544,22 @@ func (s *Service) apply(ctx context.Context, src Source, dl download, ao applyOp
 		if len(missingWhy) > 0 {
 			detail["missing_releases"] = missingWhy
 		}
+		if len(dropped) > 0 {
+			detail["dropped_releases"] = dropped
+		}
 		var entry *store.AuditEntry
 		switch {
 		case reason != nil:
 			detail["overridden"] = reason.Error()
 			entry = &store.AuditEntry{At: now, Actor: ao.actor, Action: "feed.force-import", Target: "feed:" + src.Name}
-		case len(missingWhy) > 0:
-			// Accepted: the other releases are current, the missing
-			// ones are kept frozen (ADR 0011).
-			entry = &store.AuditEntry{At: now, Actor: "provenum", Action: "feed.release-missing", Target: "feed:" + src.Name}
+		case len(missingWhy) > 0 || len(dropped) > 0:
+			// Accepted: the other releases are current, the missing ones
+			// are kept frozen or dropped (ADR 0011).
+			action := "feed.release-missing"
+			if len(missingWhy) == 0 {
+				action = "feed.release-dropped"
+			}
+			entry = &store.AuditEntry{At: now, Actor: "provenum", Action: action, Target: "feed:" + src.Name}
 		default:
 			return nil, nil
 		}
@@ -511,6 +575,9 @@ func (s *Service) apply(ctx context.Context, src Source, dl download, ao applyOp
 		s.log.Warn("keep feed download", "feed", src.Name, "err", err)
 	} else {
 		dl.path = ""
+	}
+	for _, d := range dropped {
+		s.log.Info("frozen release dropped", "feed", src.Name, "release", d)
 	}
 	s.log.Info("feed updated", "feed", src.Name, "records", got.Records, "dropped", got.Dropped,
 		"source_modified", dl.modified, "bytes", dl.size)
@@ -597,16 +664,21 @@ func notOlder(prev, next store.FeedState) error {
 		next.SourceModified.UTC().Format(time.DateTime+" UTC"), prev.SourceModified.UTC().Format(time.DateTime+" UTC"))
 }
 
+// FrozenRetention is how long frozen data is kept once no active host
+// runs its release (ADR 0011).
+const FrozenRetention = 30 * 24 * time.Hour
+
 // freeze keeps the releases of the current generation that the import
 // lacks (ADR 0011): their rows are copied into the new generation, frozen,
 // so that one release never blocks the others. A release the
-// configuration no longer selects is dropped. It sets st's releases,
-// release state and records, and returns the releases missing for the
-// first time.
-func (s *Service) freeze(ctx context.Context, src Source, st *store.FeedState, got Imported, now time.Time) ([]string, error) {
+// configuration no longer selects is dropped, and so is one that no
+// active host has run for FrozenRetention. It sets st's releases, release
+// state and records, and returns the releases missing for the first time
+// and the frozen releases dropped (with the reason).
+func (s *Service) freeze(ctx context.Context, src Source, st *store.FeedState, got Imported, now time.Time) (newly, dropped []string, err error) {
 	states, err := s.st.FeedStates(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	prev := states[src.Name]
 	st.ReleaseState = map[string]store.ReleaseState{}
@@ -614,35 +686,58 @@ func (s *Service) freeze(ctx context.Context, src Source, st *store.FeedState, g
 		st.ReleaseState[r] = store.ReleaseState{Records: got.ReleaseRecords[r]}
 	}
 	if prev.Gen == 0 || prev.Gen != st.Gen-1 {
-		return nil, nil // nothing to keep; or another import ran, which the commit refuses
+		return nil, nil, nil // nothing to keep; or another import ran, which the commit refuses
 	}
-	var missing, newly []string
+	now = now.UTC().Truncate(time.Second)
+	osIDs := s.eolMap.OSIDs(src.Name)
+	var keep []string
 	for _, r := range prev.Releases {
-		if len(src.Releases) > 0 && !slices.Contains(src.Releases, r) {
+		if len(src.Releases) > 0 && !slices.Contains(src.Releases, r) || slices.Contains(st.Releases, r) {
 			continue
 		}
-		if !slices.Contains(st.Releases, r) {
-			missing = append(missing, r)
-		}
-	}
-	if len(missing) == 0 {
-		return nil, nil
-	}
-	carried, err := s.st.CarryFeedReleases(ctx, src.Name, prev.Gen, st.Gen, missing)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range missing {
+		rs := prev.ReleaseState[r]
 		since, frozen := prev.Frozen(r)
 		if !frozen {
-			since = now.UTC().Truncate(time.Second)
+			since = now
+		}
+		used := osIDs == nil // a feed eol_map.yaml does not cover: kept
+		if !used {
+			if used, err = s.st.ReleaseInUse(ctx, osIDs, r); err != nil {
+				return nil, nil, err
+			}
+		}
+		lastUsed := rs.LastUsed
+		if used || lastUsed.IsZero() {
+			// Newly missing, or frozen before last_used was kept: the
+			// retention starts now.
+			lastUsed = now
+		}
+		if now.Sub(lastUsed) >= FrozenRetention {
+			dropped = append(dropped, fmt.Sprintf("%s: no host has run it since %s (missing from the source since %s)",
+				r, lastUsed.Format(time.DateOnly), since.Format(time.DateOnly)))
+			continue
+		}
+		if !frozen {
 			newly = append(newly, r)
 		}
-		st.ReleaseState[r] = store.ReleaseState{Records: carried[r], MissingSince: since}
+		keep = append(keep, r)
+		st.ReleaseState[r] = store.ReleaseState{MissingSince: since, LastUsed: lastUsed}
+	}
+	if len(keep) == 0 {
+		return newly, dropped, nil
+	}
+	carried, err := s.st.CarryFeedReleases(ctx, src.Name, prev.Gen, st.Gen, keep)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range keep {
+		rs := st.ReleaseState[r]
+		rs.Records = carried[r]
+		st.ReleaseState[r] = rs
 		st.Records += carried[r]
 	}
-	st.Releases = sortedUnique(append(st.Releases, missing...))
-	return newly, nil
+	st.Releases = sortedUnique(append(st.Releases, keep...))
+	return newly, dropped, nil
 }
 
 // plausible compares an import with the last good one (ADR 0011): it must

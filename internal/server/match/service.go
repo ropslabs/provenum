@@ -403,11 +403,11 @@ func (s *Service) support(v store.MatchView, asset *store.Asset, in DebianInput,
 }
 
 // FrozenGap is the gap of a host whose release is missing from the
-// tracker: its last good data is kept, frozen, and no finding closes
-// (ADR 0011).
+// tracker: its last good data is kept, frozen, and an advisory missing
+// from it closes nothing (ADR 0011).
 func FrozenGap(release string, since time.Time) string {
 	return "advisory data for " + release + " is out of date: release missing from the Debian Security Tracker since " +
-		since.UTC().Format(time.DateTime) + " UTC; its last good data is used, and no finding closes"
+		since.UTC().Format(time.DateTime) + " UTC; its last good data is used, and an advisory missing from it closes nothing"
 }
 
 func osName(a *store.Asset) string {

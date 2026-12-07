@@ -147,9 +147,11 @@ LTS and the tracker drops its security suite), the import is accepted without `-
   ```
   debian-tracker: release bullseye missing from the source since 2026-08-31 06:10 UTC (98d ago); its last good data is kept, out of date
   ```
-- its hosts are still matched against the frozen data, but no finding closes, and they show the
-  gap "advisory data for bullseye is out of date: release missing from the Debian Security Tracker
-  since …" ([findings.md](findings.md#when-findings-change));
+- its hosts are still matched against the frozen data. An advisory missing from it closes nothing
+  (no `advisory_removed`); what the host shows still closes findings: the known fix installed
+  (`remediated`), the package removed. They show the gap "advisory data for bullseye is out of
+  date: release missing from the Debian Security Tracker since …"
+  ([findings.md](findings.md#when-findings-change));
 - when its support end per endoflife.date has been reached, its hosts get the support status
   `ended`, which becomes `os-migration` ([findings.md](findings.md#support-of-the-os-release)).
 
@@ -157,8 +159,17 @@ The audit log records the first import without the release as `feed.release-miss
 `provenum`, with what endoflife.date says about it, for example "bullseye: debian 11 support
 ended on 2026-08-31 per endoflife.date", or "trixie: debian 13 is supported until 2030-06-30 per
 endoflife.date" (unexpected; the server also logs a warning). A release that comes back is current
-again. With `releases` configured, a release that is no longer configured is dropped with the next
-change of the data, not kept.
+again.
+
+**How long frozen data is kept:** as long as at least one active (not archived) host runs the
+release. Once no host has run it for 30 days, the next import drops it, audited as
+`feed.release-dropped` ("bullseye: no host has run it since 2026-11-02"). Its hosts, should one come
+back, get the gap "no advisory data"; their findings stay open.
+
+**Configured releases:** with `releases` configured, a release that is no longer configured is
+dropped, not kept. When the server starts with a release selection different from the one the
+current data was imported with, it imports its kept download again (after checking its SHA-256),
+so the change takes effect right away rather than with the next change of the data.
 
 ## Disk space
 

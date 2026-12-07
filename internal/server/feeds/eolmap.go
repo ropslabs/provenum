@@ -94,6 +94,23 @@ func parseEOLMap(b []byte) (EOLMap, error) {
 	return m, nil
 }
 
+// OSIDs returns the os-release IDs whose product is the one of a feed with
+// releases, sorted; nil when the map does not cover the feed.
+func (m EOLMap) OSIDs(feed string) []string {
+	f, ok := m.Feeds[feed]
+	if !ok {
+		return nil
+	}
+	var ids []string
+	for id, o := range m.OS {
+		if o.Product == f.Product {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 // ProductNames returns the products the map uses, sorted.
 func (m EOLMap) ProductNames() []string { return slices.Sorted(maps.Keys(m.Products)) }
 

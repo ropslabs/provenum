@@ -45,11 +45,19 @@ If such data replaced the stored data, findings would silently disappear, the wo
   releases are imported as usual. The missing release's last good data stays, **frozen**: its rows
   are copied into the new generation, and the feed state records since when it is missing. It is
   shown as out of date ("release missing from tracker since …") in `provenum feeds` and as a gap of
-  its hosts, which are still matched against it, but no finding closes. When its support end per
-  fresh endoflife.date data has been reached, its hosts go to `os-migration`. No `--force` is
-  needed in either case; `--force` remains only for the record-count rules. The first import
-  without the release is audited as `feed.release-missing`, with what endoflife.date says about it.
-  A release that the configuration no longer selects is dropped, not kept
+  its hosts, which are still matched against it. An advisory missing from the frozen data closes
+  nothing (no `advisory_removed`); `remediated` depends only on the host, so a host with at least
+  the known fixed version installed closes the finding, frozen data or not (likewise a removed
+  package). When its support end per fresh endoflife.date data has been reached, its hosts go to
+  `os-migration`. No `--force` is needed in either case; `--force` remains only for the
+  record-count rules. The first import without the release is audited as `feed.release-missing`,
+  with what endoflife.date says about it.
+
+  **Retention (decided 2026-12-07):** frozen data is kept as long as at least one active (not
+  archived) host runs the release. Once no host has run it for 30 days, the next import drops it
+  (audited as `feed.release-dropped`). A release that the configuration no longer selects is
+  dropped, not kept; when the server starts with a changed selection, it imports the kept
+  download again, so that the change takes effect without waiting for new data
   ([feeds.md](../feeds.md#releases-missing-from-the-tracker)).
 
   A rejected import is recorded in `last_error`, and the server logs a warning.

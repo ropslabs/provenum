@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -304,5 +305,155 @@ func TestEOLSync(t *testing.T) {
 	}
 	if rows, _ := f.st.EOLReleases(ctx, "ubuntu"); len(rows) != 5 {
 		t.Fatalf("last good data gone: %d ubuntu rows", len(rows))
+	}
+}
+
+// hostOn creates an active host running a Debian release.
+func (f *fixture) hostOn(t *testing.T, name, codename string) {
+	t.Helper()
+	ctx := context.Background()
+	h := store.Host{ID: "id-" + name, Name: name, Address: name, Port: 22, User: "provenum", Mode: store.ModeSSHInstalled,
+		KeyStatus: store.KeyPending, CreatedAt: f.now, UpdatedAt: f.now}
+	if err := f.st.CreateHost(ctx, h, store.AuditEntry{Actor: "t", Action: "host.create"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Ingest(ctx, h.ID, func(store.Inventory) (*store.InventoryChanges, error) {
+		return &store.InventoryChanges{Asset: store.Asset{HostID: h.ID, OSID: "debian", OSCodename: codename, FirstSeen: f.now, LastSeen: f.now}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Frozen data is kept while an active host runs the release, and dropped
+// once none has for 30 days (ADR 0011).
+func TestFrozenReleaseRetention(t *testing.T) {
+	f := newTrackerFixture(t)
+	ctx := context.Background()
+	full := trackerFixtureData(t)
+	if err := f.syncTracker(t, false); err != nil {
+		t.Fatal(err)
+	}
+	f.hostOn(t, "web-01", "trixie")
+	data := withoutRelease(t, full, "trixie")
+	// Each import needs a change of the data.
+	resync := func(at time.Time) store.FeedState {
+		t.Helper()
+		data = append(data[:len(data):len(data)], ' ')
+		f.srv.set(data)
+		f.now = at.Add(-7 * time.Hour) // syncTracker adds 7h
+		if err := f.syncTracker(t, false); err != nil {
+			t.Fatal(err)
+		}
+		return f.tracker(t)
+	}
+	start := f.now.Add(7 * time.Hour)
+	if _, frozen := resync(start).Frozen("trixie"); !frozen {
+		t.Fatal("trixie not frozen")
+	}
+	// The host runs trixie for 40 days: kept, last used moves on.
+	used := start.Add(40 * 24 * time.Hour)
+	if tr := resync(used); !tr.ReleaseState["trixie"].LastUsed.Equal(used) {
+		t.Fatalf("last used %v, want %v", tr.ReleaseState["trixie"].LastUsed, used)
+	}
+
+	// The host moves to bookworm.
+	if _, err := f.st.ArchiveHost(ctx, "web-01", store.AuditEntry{At: used, Actor: "t", Action: "host.archive"}); err != nil {
+		t.Fatal(err)
+	}
+	f.hostOn(t, "web-02", "bookworm")
+	if tr := resync(used.Add(30*24*time.Hour - time.Minute)); !slices.Contains(tr.Releases, "trixie") {
+		t.Fatalf("dropped before 30 days: %+v", tr)
+	}
+	tr := resync(used.Add(30 * 24 * time.Hour))
+	if slices.Contains(tr.Releases, "trixie") || tr.Records != 8 {
+		t.Fatalf("not dropped after 30 days: %+v", tr)
+	}
+	if rows, _ := f.st.DebianAdvisories(ctx, "trixie", []string{"linux"}); len(rows) != 0 {
+		t.Fatalf("trixie rows kept: %+v", rows)
+	}
+	audit, err := f.st.ListAudit(ctx, 1)
+	if err != nil || len(audit) != 1 || audit[0].Action != "feed.release-dropped" || audit[0].Actor != "provenum" ||
+		!strings.Contains(audit[0].Detail, "trixie: no host has run it since "+used.Format(time.DateOnly)) {
+		t.Fatalf("audit %+v %v", audit, err)
+	}
+}
+
+// No host ever ran the release: dropped 30 days after it went missing.
+func TestFrozenReleaseWithoutHosts(t *testing.T) {
+	f := newTrackerFixture(t)
+	if err := f.syncTracker(t, false); err != nil {
+		t.Fatal(err)
+	}
+	data := withoutRelease(t, trackerFixtureData(t), "trixie")
+	f.srv.set(data)
+	if err := f.syncTracker(t, false); err != nil {
+		t.Fatal(err)
+	}
+	since, _ := f.tracker(t).Frozen("trixie")
+	f.srv.set(append(data, ' '))
+	f.now = since.Add(30*24*time.Hour - 7*time.Hour)
+	if err := f.syncTracker(t, false); err != nil {
+		t.Fatal(err)
+	}
+	if tr := f.tracker(t); slices.Contains(tr.Releases, "trixie") {
+		t.Fatalf("kept: %+v", tr)
+	}
+}
+
+// A changed release selection is applied to the kept download when the
+// server starts, without a new download.
+func TestReselectAtStart(t *testing.T) {
+	f := newTrackerFixture(t, "bookworm", "sid")
+	ctx := context.Background()
+	if err := f.syncTracker(t, false); err != nil {
+		t.Fatal(err)
+	}
+	before := f.tracker(t)
+	if !slices.Equal(before.Selected, []string{"bookworm", "sid"}) || !slices.Contains(before.Releases, "sid") {
+		t.Fatalf("state %+v", before)
+	}
+	requests := len(f.srv.requests)
+
+	restart := func(releases ...string) *Service {
+		t.Helper()
+		o := f.svc.o
+		o.Overrides = nil
+		if len(releases) > 0 {
+			o.Overrides = map[string]Override{"debian-tracker": {Releases: releases}}
+		}
+		svc, err := New(ctx, f.st, f.svc.log, []Source{Defaults()[1]}, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.reselect(ctx)
+		return svc
+	}
+	restart("bookworm", "sid") // unchanged: nothing imported
+	if tr := f.tracker(t); tr.Gen != before.Gen {
+		t.Fatalf("re-imported without a change: %+v", tr)
+	}
+	restart("bookworm")
+	tr := f.tracker(t)
+	if tr.Gen != before.Gen+1 || strings.Join(tr.Releases, " ") != "bookworm" || !slices.Equal(tr.Selected, []string{"bookworm"}) ||
+		!tr.LastSuccess.Equal(before.LastSuccess) || tr.SHA256 != before.SHA256 {
+		t.Fatalf("after the restart: %+v", tr)
+	}
+	// Back to the releases the data selects: bookworm and trixie.
+	restart()
+	if tr := f.tracker(t); strings.Join(tr.Releases, " ") != "bookworm trixie" || tr.Selected != nil {
+		t.Fatalf("default selection: %+v", tr)
+	}
+	if len(f.srv.requests) != requests {
+		t.Fatal("reselect downloaded")
+	}
+
+	// A kept download that is not the current data is not used.
+	if err := os.WriteFile(filepath.Join(f.dir, "debian-tracker.data"), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gen := f.tracker(t).Gen
+	restart("bookworm")
+	if tr := f.tracker(t); tr.Gen != gen {
+		t.Fatalf("applied a changed kept download: %+v", tr)
 	}
 }

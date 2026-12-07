@@ -66,9 +66,11 @@ Unknown is not absent:
 - A package inventory is used only for the release it was taken on: after an in-place upgrade
   with dpkg failing since, the host is not matched until dpkg succeeds again.
 - When the tracker no longer has the host's release, its last good data is kept, frozen
-  ([feeds.md](feeds.md#releases-missing-from-the-tracker)). The host is still matched against it, and
-  new findings open, but none closes, and the host shows the gap "advisory data for bookworm is
-  out of date: release missing from the Debian Security Tracker since …".
+  ([feeds.md](feeds.md#releases-missing-from-the-tracker)). The host is still matched against it and
+  new findings open. An advisory missing from the frozen data closes nothing; the known fix
+  installed still closes a finding as `remediated`, and a removed package as `package_removed`. The
+  host shows the gap "advisory data for bookworm is out of date: release missing from the Debian
+  Security Tracker since …".
 - When the host's release was never in the tracker data, or is no longer configured, its findings
   stay open and the host shows the gap "no advisory data for Debian …".
 

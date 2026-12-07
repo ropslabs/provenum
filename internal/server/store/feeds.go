@@ -35,6 +35,9 @@ type FeedState struct {
 	Releases       []string // distribution releases in the data, sorted
 	// ReleaseState is per release in Releases (feeds with releases).
 	ReleaseState map[string]ReleaseState
+	// Selected is the configured release selection the generation was
+	// imported with; empty: the data selected the releases.
+	Selected []string
 }
 
 // ReleaseState is one release of a feed's current generation.
@@ -44,6 +47,10 @@ type ReleaseState struct {
 	// last good rows are kept, frozen (ADR 0011). It is when an import
 	// first lacked it.
 	MissingSince time.Time `json:"missing_since,omitzero"`
+	// LastUsed is, for a frozen release, when an import last saw an
+	// active host on it. Frozen data no host has used for 30 days is
+	// dropped (ADR 0011).
+	LastUsed time.Time `json:"last_used,omitzero"`
 }
 
 // Frozen reports whether the release's data is kept from an earlier import.
@@ -115,14 +122,14 @@ func tablesOf(feed string) ([]string, error) {
 }
 
 const feedCols = `name, gen, last_attempt, last_success, last_change, last_error, last_error_at,
-	etag, source_modified, sha256, encoding, size, records, dropped, releases, release_state`
+	etag, source_modified, sha256, encoding, size, records, dropped, releases, release_state, selected`
 
 func scanFeedState(sc interface{ Scan(...any) error }) (FeedState, error) {
 	var f FeedState
 	var attempt, success, change, errAt, modified int64
-	var releases, releaseState string
+	var releases, releaseState, selected string
 	if err := sc.Scan(&f.Name, &f.Gen, &attempt, &success, &change, &f.LastError, &errAt,
-		&f.ETag, &modified, &f.SHA256, &f.Encoding, &f.Size, &f.Records, &f.Dropped, &releases, &releaseState); err != nil {
+		&f.ETag, &modified, &f.SHA256, &f.Encoding, &f.Size, &f.Records, &f.Dropped, &releases, &releaseState, &selected); err != nil {
 		return FeedState{}, err
 	}
 	f.LastAttempt, f.LastSuccess, f.LastChange = unixOrZero(attempt), unixOrZero(success), unixOrZero(change)
@@ -135,6 +142,12 @@ func scanFeedState(sc interface{ Scan(...any) error }) (FeedState, error) {
 	}
 	if len(f.ReleaseState) == 0 {
 		f.ReleaseState = nil
+	}
+	if err := json.Unmarshal([]byte(selected), &f.Selected); err != nil {
+		return FeedState{}, fmt.Errorf("feed %s: selected releases: %w", f.Name, err)
+	}
+	if len(f.Selected) == 0 {
+		f.Selected = nil
 	}
 	return f, nil
 }
@@ -247,15 +260,19 @@ func (s *SQLite) CommitFeedImport(ctx context.Context, st FeedState, check func(
 				return fmt.Errorf("feed %s: release state: %w", st.Name, err)
 			}
 		}
+		selected, err := json.Marshal(nonNil(st.Selected))
+		if err != nil {
+			return fmt.Errorf("feed %s: selected releases: %w", st.Name, err)
+		}
 		if err := ensureFeedState(ctx, tx, st.Name); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE feed_state SET gen = ?, last_attempt = ?, last_success = ?, last_change = ?,
 			last_error = '', last_error_at = 0, etag = ?, source_modified = ?, sha256 = ?, encoding = ?, size = ?,
-			records = ?, dropped = ?, releases = ?, release_state = ? WHERE name = ?`,
+			records = ?, dropped = ?, releases = ?, release_state = ?, selected = ? WHERE name = ?`,
 			st.Gen, zeroOrUnix(st.LastAttempt), zeroOrUnix(st.LastSuccess), zeroOrUnix(st.LastChange),
 			st.ETag, zeroOrUnix(st.SourceModified), st.SHA256, st.Encoding, st.Size,
-			st.Records, st.Dropped, string(releases), string(releaseState), st.Name)
+			st.Records, st.Dropped, string(releases), string(releaseState), string(selected), st.Name)
 		if err != nil {
 			return fmt.Errorf("feed %s: switch generation: %w", st.Name, err)
 		}
@@ -308,6 +325,24 @@ func (s *SQLite) CarryFeedReleases(ctx context.Context, feed string, from, to in
 		}
 	}
 	return out, nil
+}
+
+// ReleaseInUse implements Store.
+func (s *SQLite) ReleaseInUse(ctx context.Context, osIDs []string, codename string) (bool, error) {
+	if len(osIDs) == 0 || codename == "" {
+		return false, nil
+	}
+	args := []any{codename}
+	for _, id := range osIDs {
+		args = append(args, id)
+	}
+	var used bool
+	err := s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM assets a JOIN hosts h ON h.id = a.host_id
+		WHERE h.archived_at IS NULL AND a.os_codename = ? AND a.os_id IN (?`+strings.Repeat(", ?", len(osIDs)-1)+`))`, args...).Scan(&used)
+	if err != nil {
+		return false, fmt.Errorf("hosts on %s: %w", codename, err)
+	}
+	return used, nil
 }
 
 // RecordFeedAttempt implements Store.

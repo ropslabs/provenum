@@ -373,43 +373,51 @@ func TestReleaseLeavingTheFeedClosesNothing(t *testing.T) {
 }
 
 // ADR 0011: a release missing from the tracker keeps its last good data,
-// frozen. Its hosts are still matched against it, new findings open, but
-// none closes, and the gap says since when the data is out of date.
+// frozen. Its hosts are still matched against it and new findings open. An
+// advisory missing from the frozen data closes nothing; what the host
+// shows still closes: the known fix installed (remediated), the package
+// removed.
 func TestFrozenRelease(t *testing.T) {
 	e := newEnv(t)
-	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2"), pkg("zlib1g", "zlib", "1:1.2.13.dfsg-1")})
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2"), pkg("zlib1g", "zlib", "1:1.2.13.dfsg-1"),
+		pkg("libxml2", "libxml2", "2.9.14+dfsg-1.3~deb12u1")})
 	rows := []store.DebianAdvisory{
 		adv("openssl", "CVE-2099-0001", "resolved", "3.0.22-1~deb12u3"),
 		adv("zlib", "CVE-2099-0002", "open", ""),
 		adv("curl", "CVE-2099-0003", "open", ""),
+		adv("libxml2", "CVE-2099-0004", "open", ""),
 	}
 	e.mustTracker(bookworm, rows...)
 	e.match()
 	e.wantState("CVE-2099-0001", store.FindingFixPublished)
+	e.wantState("CVE-2099-0004", store.FindingAffected)
 
+	// Frozen data without the libxml2 advisory (the last good import
+	// before the release left the tracker no longer had it).
 	since := e.now
-	e.frozenTracker(bookworm, "bookworm", since, rows...)
-	// The fix is installed, zlib removed, curl installed.
-	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u3"), pkg("curl", "curl", "7.88.1-10")})
-	if r := e.match(); r.Status != store.MatchMatched || r.Opened != 1 || r.Closed != 0 {
-		t.Fatalf("frozen: %+v", r)
+	e.frozenTracker(bookworm, "bookworm", since, rows[:3]...)
+	if r := e.match(); r.Closed != 0 {
+		t.Fatalf("an advisory missing from frozen data closed a finding: %+v", r)
 	}
-	e.wantState("CVE-2099-0001", store.FindingFixPublished)
-	e.wantState("CVE-2099-0002", store.FindingAffected)
-	e.wantState("CVE-2099-0003", store.FindingAffected)
+	e.wantState("CVE-2099-0004", store.FindingAffected)
 	want := "advisory data for bookworm is out of date: release missing from the Debian Security Tracker since " +
-		since.UTC().Format(time.DateTime) + " UTC; its last good data is used, and no finding closes"
+		since.UTC().Format(time.DateTime) + " UTC; its last good data is used, and an advisory missing from it closes nothing"
 	if st := e.state(); !slices.Contains(st.Gaps, want) {
 		t.Errorf("gaps %q", st.Gaps)
 	}
 
-	// Back in the tracker: the findings close.
-	e.mustTracker(bookworm, rows...)
-	if r := e.match(); r.Closed != 2 {
-		t.Fatalf("back: %+v", r)
+	// The known fix installed, zlib removed, curl installed.
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u3"), pkg("curl", "curl", "7.88.1-10"),
+		pkg("libxml2", "libxml2", "2.9.14+dfsg-1.3~deb12u1")})
+	if r := e.match(); r.Status != store.MatchMatched || r.Opened != 1 || r.Closed != 2 {
+		t.Fatalf("frozen: %+v", r)
 	}
-	e.wantState("CVE-2099-0001", store.FindingRemediated)
+	if f := e.wantState("CVE-2099-0001", store.FindingRemediated); !strings.Contains(strings.Join(f.Reasons, " "), "3.0.22-1~deb12u3") {
+		t.Errorf("remediated reasons %q", f.Reasons)
+	}
 	e.wantState("CVE-2099-0002", store.FindingPackageRemoved)
+	e.wantState("CVE-2099-0003", store.FindingAffected)
+	e.wantState("CVE-2099-0004", store.FindingAffected)
 }
 
 // ADR 0010: a closed advisory_removed finding reopens when the advisory

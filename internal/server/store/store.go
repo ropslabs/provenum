@@ -280,6 +280,10 @@ type Store interface {
 	// returns the rows copied per release.
 	CarryFeedReleases(ctx context.Context, feed string, from, to int64, releases []string) (map[string]int64, error)
 
+	// ReleaseInUse reports whether an active (not archived) host runs a
+	// release: one of the OS IDs with the codename.
+	ReleaseInUse(ctx context.Context, osIDs []string, codename string) (bool, error)
+
 	// InsertEOLReleases adds rows to generation gen of the endoflife.date
 	// feed.
 	InsertEOLReleases(ctx context.Context, gen int64, rows []EOLRelease) error

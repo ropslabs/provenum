@@ -25,7 +25,8 @@ type lifecycle struct {
 	// latest scan proves it (its build); "" otherwise.
 	runningKernel string
 	// frozen: the release is missing from the tracker and its last good
-	// data is used (ADR 0011). No finding closes.
+	// data is used (ADR 0011). An advisory missing from it closes nothing;
+	// what the host shows (a fix installed, a package removed) still does.
 	frozen bool
 }
 
@@ -100,13 +101,13 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 		}
 		state, reason = store.FindingPackageRemoved, "no binary package of "+f.Source+" is installed any more"
 	case !l.listed[key]:
+		if l.frozen {
+			return f, false
+		}
 		state, reason = store.FindingAdvisoryRemoved, "advisory "+f.Advisory+" no longer listed for "+f.Source+" in "+l.release+" by the Debian Security Tracker"
 	default:
 		// Listed and installed, but no outcome: a source that is not
 		// matched (the kernel). Leave it as it is.
-		return f, false
-	}
-	if l.frozen {
 		return f, false
 	}
 	return closeFinding(f, state, reason, l.now), true
