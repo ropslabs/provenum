@@ -33,6 +33,10 @@ type env struct {
 	kernel *model.Kernel
 	// lists are added to the next scan's apt lists.
 	lists []model.AptList
+	// processes are the next scan's procmaps data; procmaps is its status
+	// ("": ok, "-": not collected).
+	processes []model.ProcessGroup
+	procmaps  model.CollectorStatus
 }
 
 const hostID = "id-web-01"
@@ -110,6 +114,14 @@ func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
 	if e.kernel != nil {
 		snap.Collectors = append(snap.Collectors, ok("kernel"))
 		snap.Host.Kernel = e.kernel
+	}
+	switch e.procmaps {
+	case "":
+		snap.Collectors = append(snap.Collectors, ok("procmaps"))
+		snap.Processes = append([]model.ProcessGroup{}, e.processes...)
+	case "-":
+	default:
+		snap.Collectors = append(snap.Collectors, model.CollectorRun{Name: "procmaps", Status: e.procmaps, Error: "permission denied"})
 	}
 	if pkgs == nil {
 		snap.Collectors[1] = model.CollectorRun{Name: "dpkg", Status: model.StatusFailed, Error: "dpkg database locked"}
@@ -623,7 +635,7 @@ func TestKernelReboot(t *testing.T) {
 		t.Fatalf("first match: %+v", r)
 	}
 	f := e.wantState("CVE-2099-0001", store.FindingFixAvailable)
-	if want := []string{"fixed kernel 6.1.0-57-amd64 (6.1.192-3) installed, not running: reboot needed"}; !slices.Equal(f.Reasons, want) || f.Installed != "6.1.192-2" {
+	if want := []string{"fixed kernel 6.1.0-57-amd64 (6.1.192-3) installed, not running: reboot needed"}; !slices.Equal(f.Reasons, want) || f.Installed != "6.1.192-2" || !f.Reboot {
 		t.Errorf("before the reboot: %+v", f)
 	}
 

@@ -211,6 +211,7 @@ type snapshotView struct {
 	Collectors  []model.CollectorRun     `json:"collectors"`
 	AptLists    []model.AptList          `json:"apt_lists"`
 	Available   []model.AvailablePackage `json:"available"`
+	Processes   []model.ProcessGroup     `json:"processes"`
 	Host        *struct {
 		Kernel *model.Kernel `json:"kernel"`
 	} `json:"host"`
@@ -227,7 +228,7 @@ const (
 // snapshot reads the host's package lists and kernel from its latest
 // snapshot: they are kept nowhere else.
 func (s *Service) snapshot(ctx context.Context, hostID string) (DebianInput, error) {
-	in := DebianInput{AptUnknown: AptUnknown, KernelUnknown: KernelUnknown}
+	in := DebianInput{AptUnknown: AptUnknown, KernelUnknown: KernelUnknown, Restart: Restart{Unknown: restartNotCollected}}
 	snap, err := s.st.LatestSnapshot(ctx, hostID)
 	if errors.Is(err, store.ErrNotFound) {
 		return in, nil
@@ -245,6 +246,12 @@ func (s *Service) snapshot(ctx context.Context, hostID string) (DebianInput, err
 	}
 	if ok("aptsources") {
 		in.Apt, in.AptUnknown, in.AptLists = NewApt(sv.AptLists, sv.Available), "", sv.AptLists
+	}
+	switch {
+	case ok("procmaps"):
+		in.Restart = NewRestart(sv.Processes)
+	case slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == "procmaps" }):
+		in.Restart = Restart{Unknown: RestartUnknown}
 	}
 	if !slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == "kernel" }) {
 		in.KernelUnknown = kernelMissing
@@ -361,7 +368,7 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 	}
 	dpkgOK := dpkg.Status == string(model.StatusOK)
 	l := lifecycle{now: now, ecosystem: Ecosystem(release), release: release, dpkgOK: dpkgOK,
-		installed: installed, outcomes: Debian(in), listed: listed, frozen: frozen}
+		installed: installed, outcomes: Debian(in), listed: listed, frozen: frozen, restart: in.Restart}
 	if rk := kernelOf(in, installed); rk.proven() {
 		l.runningKernel = rk.source
 	}

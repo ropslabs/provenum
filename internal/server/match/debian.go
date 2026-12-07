@@ -68,6 +68,8 @@ type DebianInput struct {
 	// MaxListAge at that time count as stale.
 	CollectedAt time.Time
 	MaxListAge  time.Duration
+	// Restart is what still runs replaced package files (procmaps).
+	Restart Restart
 	// Kernel is nil when unknown; KernelUnknown then says why.
 	Kernel        *KernelInput
 	KernelUnknown string

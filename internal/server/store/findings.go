@@ -56,10 +56,16 @@ type Finding struct {
 	Reasons []string
 	// Unconfirmed is why Provenum cannot decide reliably; "" if it can
 	// (ADR 0010). Unconfirmed findings create no actions.
-	Unconfirmed   string
-	Installed     string // lowest affected installed source version
-	FixedVersion  string // "" when the distribution has no fix
-	Binaries      []FindingBinary
+	Unconfirmed  string
+	Installed    string // lowest affected installed source version
+	FixedVersion string // "" when the distribution has no fix
+	Binaries     []FindingBinary
+	// Restart lists what still runs the old code although the fix is
+	// installed (fix_available): systemd units, or "comm (pid N)" for
+	// processes outside a unit. A service-restart, not an upgrade, fixes it.
+	Restart []string
+	// Reboot: the fixed kernel is installed but not running (fix_available).
+	Reboot        bool
 	TrackerStatus string
 	Urgency       string
 	NoDSA         string
@@ -205,6 +211,10 @@ func writeFinding(ctx context.Context, tx *sql.Tx, hostID string, f Finding) err
 	if err != nil {
 		return err
 	}
+	restart, err := jsonArray(f.Restart)
+	if err != nil {
+		return err
+	}
 	var closed any
 	if !f.ClosedAt.IsZero() {
 		closed = f.ClosedAt.Unix()
@@ -213,10 +223,10 @@ func writeFinding(ctx context.Context, tx *sql.Tx, hostID string, f Finding) err
 	id := f.ID
 	if id == 0 {
 		err = tx.QueryRowContext(ctx, `INSERT INTO findings (asset_id, scope, ecosystem, source, advisory, state, reasons,
-			unconfirmed, installed, fixed_version, binaries, tracker_status, urgency, nodsa, nodsa_reason, opened_at,
-			updated_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			unconfirmed, installed, fixed_version, binaries, restart, reboot, tracker_status, urgency, nodsa, nodsa_reason, opened_at,
+			updated_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			hostID, f.Scope, f.Ecosystem, f.Source, f.Advisory, f.State, reasons, f.Unconfirmed, f.Installed,
-			f.FixedVersion, binaries, f.TrackerStatus, f.Urgency, f.NoDSA, f.NoDSAReason, f.OpenedAt.Unix(),
+			f.FixedVersion, binaries, restart, f.Reboot, f.TrackerStatus, f.Urgency, f.NoDSA, f.NoDSAReason, f.OpenedAt.Unix(),
 			f.UpdatedAt.Unix(), closed).Scan(&id)
 		if err != nil {
 			return fmt.Errorf("insert finding %s %s: %w", f.Source, f.Advisory, err)
@@ -230,9 +240,9 @@ func writeFinding(ctx context.Context, tx *sql.Tx, hostID string, f Finding) err
 			return fmt.Errorf("read finding %d: %w", f.ID, err)
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE findings SET state = ?, reasons = ?, unconfirmed = ?, installed = ?,
-			fixed_version = ?, binaries = ?, tracker_status = ?, urgency = ?, nodsa = ?, nodsa_reason = ?, opened_at = ?,
-			updated_at = ?, closed_at = ? WHERE id = ?`,
-			f.State, reasons, f.Unconfirmed, f.Installed, f.FixedVersion, binaries, f.TrackerStatus, f.Urgency, f.NoDSA,
+			fixed_version = ?, binaries = ?, restart = ?, reboot = ?, tracker_status = ?, urgency = ?, nodsa = ?, nodsa_reason = ?,
+			opened_at = ?, updated_at = ?, closed_at = ? WHERE id = ?`,
+			f.State, reasons, f.Unconfirmed, f.Installed, f.FixedVersion, binaries, restart, f.Reboot, f.TrackerStatus, f.Urgency, f.NoDSA,
 			f.NoDSAReason, f.OpenedAt.Unix(), f.UpdatedAt.Unix(), closed, f.ID)
 		if err != nil {
 			return fmt.Errorf("update finding %d: %w", f.ID, err)
@@ -262,7 +272,7 @@ func jsonArray[T any](v []T) (string, error) {
 }
 
 const findingCols = `id, asset_id, scope, ecosystem, source, advisory, state, reasons, unconfirmed, installed, fixed_version,
-	binaries, tracker_status, urgency, nodsa, nodsa_reason, opened_at, updated_at, closed_at`
+	binaries, restart, reboot, tracker_status, urgency, nodsa, nodsa_reason, opened_at, updated_at, closed_at`
 
 func queryFindings(ctx context.Context, q querier, where string, args ...any) ([]Finding, error) {
 	rows, err := q.QueryContext(ctx, "SELECT "+findingCols+" FROM findings "+where+
@@ -274,11 +284,11 @@ func queryFindings(ctx context.Context, q querier, where string, args ...any) ([
 	var out []Finding
 	for rows.Next() {
 		var f Finding
-		var reasons, binaries string
+		var reasons, binaries, restart string
 		var opened, updated int64
 		var closed sql.NullInt64
 		if err := rows.Scan(&f.ID, &f.HostID, &f.Scope, &f.Ecosystem, &f.Source, &f.Advisory, &f.State, &reasons,
-			&f.Unconfirmed, &f.Installed, &f.FixedVersion, &binaries, &f.TrackerStatus, &f.Urgency, &f.NoDSA,
+			&f.Unconfirmed, &f.Installed, &f.FixedVersion, &binaries, &restart, &f.Reboot, &f.TrackerStatus, &f.Urgency, &f.NoDSA,
 			&f.NoDSAReason, &opened, &updated, &closed); err != nil {
 			return nil, fmt.Errorf("findings: %w", err)
 		}
@@ -287,6 +297,12 @@ func queryFindings(ctx context.Context, q querier, where string, args ...any) ([
 		}
 		if err := json.Unmarshal([]byte(binaries), &f.Binaries); err != nil {
 			return nil, fmt.Errorf("finding %d binaries: %w", f.ID, err)
+		}
+		if err := json.Unmarshal([]byte(restart), &f.Restart); err != nil {
+			return nil, fmt.Errorf("finding %d restart: %w", f.ID, err)
+		}
+		if len(f.Restart) == 0 {
+			f.Restart = nil
 		}
 		f.OpenedAt, f.UpdatedAt = time.Unix(opened, 0).UTC(), time.Unix(updated, 0).UTC()
 		if closed.Valid {
