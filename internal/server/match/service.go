@@ -246,6 +246,14 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (*store
 		ch.State.Gaps = []string{"no package inventory yet (dpkg has not succeeded on this host)"}
 		return ch, nil
 	}
+	if now := store.OSKey(asset.OSID, asset.OSVersionID, asset.OSCodename); asset.InventoryOS != "" && asset.InventoryOS != now {
+		// Upgraded in place, and dpkg failed since: the kept packages are
+		// those of the old release. Matching them would guess.
+		ch.State.Status = store.MatchNoInventory
+		ch.State.Gaps = []string{"package inventory is from " + asset.InventoryOS + ", but the host now runs " + osName(asset) +
+			": not matched until dpkg succeeds again"}
+		return ch, nil
+	}
 	if asset.OSID != "debian" {
 		ch.State.Status = store.MatchNoAdvisoryData
 		ch.State.Gaps = []string{"no advisory data for " + osName(asset) + ": Provenum matches Debian hosts so far"}
@@ -309,6 +317,9 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (*store
 	dpkgOK := dpkg.Status == string(model.StatusOK)
 	l := lifecycle{now: now, ecosystem: Ecosystem(release), release: release, dpkgOK: dpkgOK,
 		installed: installed, outcomes: Debian(in), listed: listed}
+	if rk := kernelOf(in, installed); rk.proven() {
+		l.runningKernel = rk.source
+	}
 	ch.Findings = l.plan(existing)
 
 	// Findings of an earlier release of the host (upgraded in place).

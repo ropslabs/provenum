@@ -208,3 +208,28 @@ Use the role with `provenum_target_mode: upload` on the server VM itself (host `
 - [ ] `PROVENUM_SSH_SCALE=50` for `TestSSHScale` on the server VM (optional; needs Docker there).
 
 When done: `terraform destroy` (the user does this).
+
+# M3a acceptance run (Debian, snapshot host)
+
+The acceptance of milestone M3a ([ROADMAP](../../../docs/ROADMAP.md), "Acceptance" under M3a): a
+Debian 12 target whose apt sources point to snapshot.debian.org at a fixed date about six months
+back, matched against the Debian Security Tracker. The steps are added here as the M3a items land;
+the full run comes when M3a is complete. As above, nothing from the VMs is committed.
+
+## K. Kernel build (mandatory)
+
+The kernel findings compare the **build** of the running kernel (`uname -v`, snapshot field
+`host.kernel.build`, ADR 0010). Its format was checked against Debian's kernel packaging only; this
+step checks it on a real Debian kernel.
+
+- [ ] On the snapshot host: `uname -v` ends with `Debian <version> (<date>)`, and `<version>` equals
+      the version of the running image package:
+      `dpkg-query -W -f='${Version}\n' "linux-image-$(uname -r)"`. (After an upgrade that replaced
+      the running release's image in place and before a reboot, `<version>` is older; note it if
+      seen.)
+- [ ] `sudo provenum-collect | grep -o '"build":"[^"]*"'` prints the same string as `uname -v`.
+- [ ] The host's match state has no gap "build of the running kernel unknown", and its kernel
+      findings name that version as installed (`provenum actions show …` once it exists).
+- [ ] If the snapshot host runs an older kernel than an installed one: the kernel findings fixed in
+      the installed image say "fixed kernel … installed, not running: reboot needed"; after a
+      reboot and a scan they are `remediated` ("… or newer running").

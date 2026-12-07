@@ -23,7 +23,9 @@ containers and the kernel follow (see `ROADMAP.md`).
     version, and no kernel finding closes.
   - A kernel not from a Debian package: on WSL and in containers the kernel is not matched; with
     Debian images installed, the newest stands in and the findings are unconfirmed.
-  - Another installed kernel series than the running one is not matched.
+  - Another installed kernel series than the running one is not matched. When a scan proves that
+    another series runs, the old series' findings close as `package_removed` ("running kernel
+    moved to linux-6.12").
   Each of these shows as a gap of the host.
 
 ## States
@@ -60,6 +62,8 @@ their findings as they were.
 Unknown is not absent:
 - A failed or rejected feed import changes nothing.
 - While the dpkg collector fails, no finding closes because of the host.
+- A package inventory is used only for the release it was taken on: after an in-place upgrade
+  with dpkg failing since, the host is not matched until dpkg succeeds again.
 - When the host's release is not in the tracker data (any more), its findings stay open and the
   host shows the gap "no advisory data for Debian …".
 

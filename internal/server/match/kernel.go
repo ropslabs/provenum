@@ -82,6 +82,19 @@ type runningKernel struct {
 	gaps        []string
 }
 
+// proven: the latest scan shows which kernel runs (its build), so the
+// findings of another kernel series may close.
+func (rk runningKernel) proven() bool { return rk.source != "" && rk.exact && rk.unconfirmed == "" }
+
+// series is "6.1" of "6.1.192-3".
+func series(version string) string {
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[0] + "." + parts[1]
+}
+
 // kernelOf finds the running kernel and the gaps of kernel matching.
 func kernelOf(in DebianInput, installed map[string][]store.Component) runningKernel {
 	var sources []string
@@ -125,7 +138,7 @@ func kernelOf(in DebianInput, installed map[string][]store.Component) runningKer
 		}
 		rk.image = c
 		if b := debianBuildVersion(k.Build); b != "" {
-			if v, ok := parseVersion(b); ok {
+			if v, ok := parseVersion(b); ok && series(b) == series(c.Version) {
 				rk.version, rk.exact = Version{s: b, v: v}, true
 			}
 		}

@@ -112,6 +112,10 @@ kept inventory may be outdated (principle 8):
   closed as `package_removed` with a reason that names the upgrade ("host upgraded bookworm →
   trixie"), not just "package removed"; the new release's findings open on their own.
 
+The matcher uses a package inventory only for the release it was taken on (decided 2026-12-07):
+when the host's OS changed since the last successful dpkg run (an in-place upgrade, dpkg failing
+since), the host is `no_inventory` and nothing is matched or closed until dpkg succeeds again.
+
 Archived hosts are not matched: their findings stay as they were until the host is restored.
 
 Tests in the matcher cover each case:
@@ -181,7 +185,13 @@ reachable in the package. Rules (confirmed 2026-12-06):
     image or meta package: `fix_available` with "…; reboot needed after the upgrade" (later
     `package-upgrade`). Otherwise `fix_published`. Closed as `remediated` with "fixed version …
     or newer running".
-  - Only the running kernel's source is matched; another installed kernel series is a gap. A
+  - The actions follow from the reason: "installed, not running" leads to `host-reboot`, never to
+    `package-upgrade` (confirmed 2026-12-07).
+  - Only the running kernel's source is matched; another installed kernel series is a gap. When a
+    successful scan proves by the build that another series runs (linux → linux-6.12), the old
+    series' open findings close as `package_removed` with "running kernel moved to linux-6.12",
+    not as `remediated` (decided 2026-12-07). A build whose series differs from the running image
+    package's is not trusted. A
     running kernel that is not from a package: with no Debian image installed (WSL, containers)
     the kernel is not matched (gap); with images installed, the newest stands in and the findings
     are `unconfirmed`. Kernel unknown (collector failed or not run): not matched, findings stay.

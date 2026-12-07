@@ -21,6 +21,9 @@ type lifecycle struct {
 	outcomes  map[string]Outcome           // by source\x00advisory
 	// listed: the current feed data has a row for source\x00advisory.
 	listed map[string]bool
+	// runningKernel is the advisory source of the running kernel when the
+	// latest scan proves it (its build); "" otherwise.
+	runningKernel string
 }
 
 // plan returns the findings to write: new ones, changed ones, closed ones
@@ -73,6 +76,10 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 	}
 	var state, reason string
 	switch {
+	case l.runningKernel != "" && kernelSource(f.Source) && f.Source != l.runningKernel && l.dpkgOK:
+		// Another kernel series runs now (linux → linux-6.12): the old
+		// series' advisories no longer apply. Not a fix.
+		state, reason = store.FindingPackageRemoved, "running kernel moved to "+l.runningKernel
 	case hasOutcome && o.Kind == Fixed:
 		if !l.dpkgOK {
 			return f, false

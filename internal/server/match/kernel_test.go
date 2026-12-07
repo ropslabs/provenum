@@ -188,6 +188,15 @@ func TestKernelOutcomes(t *testing.T) {
 			gaps: []string{"kernel linux is installed but not running: its advisories are not matched"},
 		},
 		{
+			// A build of another series than the running image's
+			// package: not trusted, compared by the package version.
+			name: "build of another series: not exact",
+			in:   kernelInput("6.1.0-57-amd64", "6.12.118-1~deb12u1", k57.Name, []store.Component{k57}, i57),
+			adv:  adv("linux", "CVE-2099-0001", "resolved", "6.1.192-3"),
+			want: none,
+			gaps: []string{"build of the running kernel unknown"},
+		},
+		{
 			name: "not affected",
 			in:   kernelInput("6.1.0-57-amd64", "6.1.192-3", k57.Name, []store.Component{k57}, i57),
 			adv:  adv("linux", "CVE-2099-0001", "resolved", "0"),

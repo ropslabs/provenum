@@ -382,9 +382,12 @@ func TestReleaseUpgradeClosesOldFindings(t *testing.T) {
 	e.scan(nil) // upgraded, but dpkg failed: the old findings stay open
 	e.match()
 	e.wantState("CVE-2099-0001", store.FindingAffected)
+	if _, ok := e.findings()["CVE-2099-0002"]; ok {
+		t.Error("the bookworm inventory was matched against trixie")
+	}
 
 	e.scan([]model.Package{pkg("libssl3t64", "openssl", "3.5.4-1~deb13u1")})
-	if r := e.match(); r.Closed != 1 {
+	if r := e.match(); r.Opened != 1 || r.Closed != 1 {
 		t.Fatalf("after the upgrade: %+v", r)
 	}
 	old := e.wantState("CVE-2099-0001", store.FindingPackageRemoved)
@@ -546,4 +549,80 @@ func TestKernelReboot(t *testing.T) {
 	if st := e.state(); len(st.Gaps) != 0 {
 		t.Errorf("gaps %q", st.Gaps)
 	}
+}
+
+// The matcher uses a package inventory only for the release it was taken
+// on: upgraded in place with dpkg failing since, the host has no usable
+// inventory, and nothing is matched or closed until dpkg succeeds again.
+func TestInventoryMustMatchRelease(t *testing.T) {
+	e := newEnv(t)
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "open", ""))
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
+	e.match()
+	if st := e.state(); st.Status != store.MatchMatched {
+		t.Fatalf("bookworm: %+v", st)
+	}
+
+	e.release = "trixie"
+	e.scan(nil)
+	if r := e.match(); r.Opened+r.Changed+r.Closed != 0 {
+		t.Errorf("changed findings without a usable inventory: %+v", r)
+	}
+	st := e.state()
+	if want := []string{"package inventory is from debian 12 bookworm, but the host now runs Debian GNU/Linux 13 (trixie): not matched until dpkg succeeds again"}; st.Status != store.MatchNoInventory || !slices.Equal(st.Gaps, want) {
+		t.Errorf("after the upgrade: %+v", st)
+	}
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+
+	e.scan([]model.Package{pkg("libssl3t64", "openssl", "3.5.4-1~deb13u1")})
+	e.match()
+	if st := e.state(); st.Status != store.MatchMatched || st.Ecosystem != "Debian:trixie" {
+		t.Errorf("dpkg back: %+v", st)
+	}
+}
+
+// When a successful scan proves (by uname -v) that another kernel series
+// runs, the old series' findings close as package_removed, not remediated;
+// the new series is matched as usual. Without the build nothing closes.
+func TestKernelSeriesChange(t *testing.T) {
+	e := newEnv(t)
+	k61 := model.Package{Name: "linux-image-6.1.0-57-amd64", Arch: "amd64", Version: "6.1.192-3", SourceName: "linux-signed-amd64",
+		SourceVersion: "6.1.192+3", Status: "installed", Want: "install"}
+	k612 := model.Package{Name: "linux-image-6.12.118+deb12-amd64", Arch: "amd64", Version: "6.12.118-1~deb12u1",
+		SourceName: "linux-signed-6.12-amd64", SourceVersion: "6.12.118+1~deb12u1", Status: "installed", Want: "install"}
+	images := []model.KernelImage{
+		{Package: k612.Name, Version: k612.Version, Release: "6.12.118+deb12-amd64"},
+		{Package: k61.Name, Version: k61.Version, Release: "6.1.0-57-amd64"},
+	}
+	e.mustTracker(bookworm,
+		adv("linux", "CVE-2099-0001", "open", ""),
+		adv("linux-6.12", "CVE-2099-0002", "open", ""))
+
+	e.kernel = &model.Kernel{Running: "6.1.0-57-amd64", Build: "#1 SMP PREEMPT_DYNAMIC Debian 6.1.192-3 (2026-11-20)",
+		RunningPackage: k61.Name, Installed: images}
+	e.scan([]model.Package{k61, k612})
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+	if _, ok := e.findings()["CVE-2099-0002"]; ok {
+		t.Error("linux-6.12 matched while 6.1 runs")
+	}
+
+	// 6.12 runs, but its build is unknown: not proven, nothing closes.
+	e.kernel = &model.Kernel{Running: "6.12.118+deb12-amd64", RunningPackage: k612.Name, Installed: images}
+	e.scan([]model.Package{k61, k612})
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingAffected)
+	// Below a fix (here: no fix) is certain even by the package version.
+	e.wantState("CVE-2099-0002", store.FindingAffected)
+
+	e.kernel.Build = "#1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1~deb12u1 (2026-11-28)"
+	e.scan([]model.Package{k61, k612})
+	if r := e.match(); r.Closed != 1 {
+		t.Fatalf("after moving to 6.12: %+v", r)
+	}
+	old := e.wantState("CVE-2099-0001", store.FindingPackageRemoved)
+	if !slices.Equal(old.Reasons, []string{"running kernel moved to linux-6.12"}) {
+		t.Errorf("reasons %q", old.Reasons)
+	}
+	e.wantState("CVE-2099-0002", store.FindingAffected)
 }

@@ -218,6 +218,10 @@ func (p *planner) plan() (*store.InventoryChanges, error) {
 	a.LastSeen, a.CollectedAt, a.ClockSkew, a.SnapshotHash = p.observed, p.snap.CollectedAt.UTC(), p.skew, p.digest
 	a.CollectorVersion, a.CollectorRoot = p.snap.Agent.Version, p.snap.Agent.Root
 	p.host(&a, cur)
+	if p.ok(colDpkg) {
+		// The packages of this snapshot belong to the OS as now known.
+		a.InventoryOS = store.OSKey(a.OSID, a.OSVersionID, a.OSCodename)
+	}
 	p.ch.Asset = a
 
 	if err := p.packages(); err != nil {
