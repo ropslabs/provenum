@@ -179,7 +179,11 @@ left out   debian-tracker: the licence of the Debian tracker data is not clarifi
   import. An old bundle shows as `stale`.
 - **Trust:** the SHA-256 sums detect a damaged or altered file, but not one whose manifest was
   rewritten too. Import only bundles from a server you trust, and move them the way you move
-  other software into the offline network.
+  other software into the offline network. Signed bundles are planned ([ROADMAP](ROADMAP.md), Later).
+- **Archive entries:** the import reads only `manifest.json` and the files the manifest names
+  (`feeds/<name>.data`). It never creates a file from a name in the archive. Any other entry, path
+  (`../`, absolute, `./`), link, device, directory or a name that appears twice rejects the whole
+  bundle.
 - **Debian tracker:** left out of bundles until the licence of its data is clarified
   ([ADR 0009](adr/0009-advisory-sources.md)). An offline server says so in `provenum feeds`. With the
   matcher (M3a), its Debian hosts get the coverage gap "Debian advisory data not in the offline

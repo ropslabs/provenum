@@ -233,6 +233,7 @@ Ubuntu after that (M3b).
 - OS release upgrade assistant (e.g. Debian 11 → 12 readiness report)
 - Kubernetes; language-package scanning; plugin interface
 - Notifications (Matrix/Slack, webhooks) for new P0 actions
+- Signed offline bundles: the exporting server signs a bundle with its own key, and an offline server accepts only bundles signed by keys it was given (decided 2026-12-07). Today's SHA-256 sums detect damage, not a rewritten manifest
 - `listen` on a unix socket, for a TLS proxy on the same host (`insecure_http` stays for proxies elsewhere)
 - Cleanup of containers whose runtime is no longer installed (collector `skipped`): today they stay as stale rows (ADR 0007). Either a command (`provenum hosts forget-containers HOST --runtime docker`, journaled as removed with the reason and audited) or a rule (drop them after the runtime was reported `skipped` for N days, journaled as removed with that reason)
 

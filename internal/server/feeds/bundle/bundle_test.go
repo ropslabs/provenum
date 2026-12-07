@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -37,8 +38,14 @@ func build(m any, entries ...entry) ([]byte, error) {
 			typ = tar.TypeReg
 		}
 		hdr := &tar.Header{Typeflag: typ, Name: e.name, Size: int64(len(e.data)), Mode: 0o644}
-		if typ != tar.TypeReg {
+		switch typ {
+		case tar.TypeReg:
+		case tar.TypeSymlink, tar.TypeLink:
 			hdr.Size, hdr.Linkname = 0, "/etc/passwd"
+		case tar.TypeChar, tar.TypeBlock:
+			hdr.Size, hdr.Devmajor, hdr.Devminor = 0, 1, 3
+		default:
+			hdr.Size = 0
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
 			return nil, err
@@ -127,8 +134,23 @@ func TestReadRejects(t *testing.T) {
 		{"missing data", mustBuild(t, m), nil, "in the manifest but not in the bundle"},
 		{"extra entry", mustBuild(t, m, kev, entry{name: "feeds/epss.data", data: []byte("x")}), nil, "not in the manifest"},
 		{"path traversal", mustBuild(t, m, kev, entry{name: "../../etc/cron.d/x", data: []byte("x")}), nil, "not in the manifest"},
+		{"path traversal to the data", mustBuild(t, m, entry{name: "../feeds/kev.data", data: data}), nil, "not in the manifest"},
+		{"dot path", mustBuild(t, m, entry{name: "./feeds/kev.data", data: data}), nil, "not in the manifest"},
+		{"inner dot-dot", mustBuild(t, m, entry{name: "feeds/../feeds/kev.data", data: data}), nil, "not in the manifest"},
+		{"absolute path", mustBuild(t, m, entry{name: "/tmp/feeds/kev.data", data: data}), nil, "not in the manifest"},
 		{"symlink", mustBuild(t, m, entry{name: "feeds/kev.data", typ: tar.TypeSymlink}), nil, "not a regular file"},
+		{"hard link", mustBuild(t, m, entry{name: "feeds/kev.data", typ: tar.TypeLink}), nil, "not a regular file"},
+		{"character device", mustBuild(t, m, entry{name: "feeds/kev.data", typ: tar.TypeChar}), nil, "not a regular file"},
+		{"block device", mustBuild(t, m, entry{name: "feeds/kev.data", typ: tar.TypeBlock}), nil, "not a regular file"},
+		{"fifo", mustBuild(t, m, entry{name: "feeds/kev.data", typ: tar.TypeFifo}), nil, "not a regular file"},
+		{"directory", mustBuild(t, m, entry{name: "feeds/", typ: tar.TypeDir}, kev), nil, "not a regular file"},
+		{"manifest as a symlink", mustBuild(t, nil, entry{name: ManifestName, typ: tar.TypeSymlink}, kev), nil, "the first entry must be manifest.json"},
+		{"manifest path in the manifest", mustBuild(t, with(func(c *Manifest) { c.Feeds[0].File = "/etc/cron.d/x" }), entry{name: "/etc/cron.d/x", data: data}), nil, `want "feeds/kev.data"`},
 		{"twice", mustBuild(t, m, kev, kev), nil, "appears twice"},
+		{"manifest twice", func() []byte {
+			raw, _ := json.Marshal(m)
+			return mustBuild(t, m, kev, entry{name: ManifestName, data: raw})
+		}(), nil, "not in the manifest"},
 		{"wrong size", mustBuild(t, with(func(c *Manifest) { c.Feeds[0].Size++ }), kev), nil, "the manifest says"},
 		{"unknown version", mustBuild(t, with(func(c *Manifest) { c.Version = 2 }), kev), nil, "this server reads provenum-feeds-bundle version 1"},
 		{"unknown field", mustBuild(t, map[string]any{"format": Format, "version": 1, "extra": true}), nil, "unknown field"},
@@ -146,7 +168,12 @@ func TestReadRejects(t *testing.T) {
 		{"refused by check", good, func(Feed) error { return errors.New("not wanted") }, "manifest: kev: not wanted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			// Nothing may appear next to the import directory either.
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "import")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			_, files, err := Read(bytes.NewReader(tc.bundle), dir, tc.check)
 			if err == nil || !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.err) {
 				t.Fatalf("err %v, want %q", err, tc.err)
@@ -156,6 +183,9 @@ func TestReadRejects(t *testing.T) {
 			}
 			if left, _ := os.ReadDir(dir); len(left) != 0 {
 				t.Errorf("files left: %v", left)
+			}
+			if around, _ := os.ReadDir(parent); len(around) != 1 {
+				t.Errorf("files written outside the import directory: %v", around)
 			}
 		})
 	}
