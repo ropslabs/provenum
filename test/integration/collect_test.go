@@ -82,6 +82,7 @@ func TestCollectInDistroContainers(t *testing.T) {
 				"containers.podman": model.StatusSkipped,
 				"containerpkgs":     model.StatusSkipped,
 				"procmaps":          model.StatusOK,
+				"setuid":            model.StatusOK,
 			}
 			for name, st := range expect {
 				if got := status[name]; got.Status != st {
@@ -118,6 +119,16 @@ func TestCollectInDistroContainers(t *testing.T) {
 			}
 			if !foundLibc {
 				t.Errorf("libc6 should be in use: %+v", s.Processes)
+			}
+			// passwd ships /usr/bin/passwd setuid root in both distributions.
+			foundPasswd := false
+			for _, f := range s.SetuidFiles {
+				if f.Path == "/usr/bin/passwd" && strings.HasPrefix(f.Package, "passwd:") && f.Mode == "4755" {
+					foundPasswd = true
+				}
+			}
+			if !foundPasswd {
+				t.Errorf("/usr/bin/passwd should be setuid: %+v", s.SetuidFiles)
 			}
 		})
 	}

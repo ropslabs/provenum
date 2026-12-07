@@ -53,6 +53,7 @@ func NewDefaultRunner(o Options) (*Runner, io.Closer, error) {
 		OSReleaseCollector{Root: root},
 		DpkgCollector{Root: root},
 		DpkgFilesCollector{Root: root},
+		SetuidCollector{Root: root},
 		AptSourcesCollector{Root: root},
 		KernelCollector{Root: root, Proc: proc},
 		SystemdCollector{Root: root, Connect: ConnectSystemd},

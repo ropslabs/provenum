@@ -28,7 +28,11 @@ type Snapshot struct {
 	// Containers are reported per runtime; see collectors containers.docker and containers.podman.
 	Containers []Container    `json:"containers,omitzero" desc:"Containers of all runtimes whose collector succeeded."`
 	Processes  []ProcessGroup `json:"processes,omitzero" desc:"Files in use by running processes, grouped by workload (collector procmaps)."`
-	Runtime    *Runtime       `json:"runtime,omitempty" desc:"Resource use of the collect process itself."`
+	// SetuidFiles are the host's package files with the setuid or setgid
+	// bit: programs any user can start with raised privileges, whether or
+	// not they run at scan time.
+	SetuidFiles []SetuidFile `json:"setuid_files,omitzero" desc:"Package files with the setuid or setgid bit (collector setuid)."`
+	Runtime     *Runtime     `json:"runtime,omitempty" desc:"Resource use of the collect process itself."`
 }
 
 // Runtime describes the resource use of the process that produced the
@@ -257,6 +261,13 @@ type RestartNeeded struct {
 	PID          int           `json:"pid"`
 	Comm         string        `json:"comm"`
 	DeletedFiles []DeletedFile `json:"deleted_files"`
+}
+
+// SetuidFile is a package file with the setuid or setgid bit.
+type SetuidFile struct {
+	Path    string `json:"path"`
+	Package string `json:"package" desc:"name:arch of the owning package."`
+	Mode    string `json:"mode" desc:"Permission bits in octal, special bits included, e.g. 4755."`
 }
 
 // DeletedFile is a mapped file that has been deleted or replaced on disk.
