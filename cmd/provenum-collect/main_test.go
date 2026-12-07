@@ -94,7 +94,7 @@ func TestCollectAgainstFixtureRoot(t *testing.T) {
 		"dpkg": "ok", "dpkgfiles": "ok", "aptsources": "ok", "osrelease": "ok",
 		"kernel": "failed", "systemd": "unsupported", "containers.docker": "skipped",
 		"containers.podman": "skipped", "containerpkgs": "skipped", "procmaps": "ok",
-		"setuid": "ok",
+		"privileged": "ok",
 	}
 	for name, st := range want {
 		if got[name] != st {
