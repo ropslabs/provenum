@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -122,9 +123,12 @@ func newServerCmd() *cobra.Command {
 			} else {
 				log.Info("scheduled scans are off (scan_interval: 0); scans run only on request")
 			}
-			go scans.Run(ctx)
-			go ingester.Maintain(ctx)
-			go matcher.Run(ctx)
+			// Every background loop ends with ctx; the server returns only
+			// after they have, so none uses the store or logs afterwards.
+			var loops sync.WaitGroup
+			loops.Go(func() { scans.Run(ctx) })
+			loops.Go(func() { ingester.Maintain(ctx) })
+			loops.Go(func() { matcher.Run(ctx) })
 			feedsDone := make(chan struct{})
 			go func() { feedSvc.Run(ctx); close(feedsDone) }()
 			err = api.Serve(ctx, log, api.New(st, log, api.Options{
@@ -138,6 +142,7 @@ func newServerCmd() *cobra.Command {
 			scans.Wait() // running collections end with the context
 			<-feedsDone
 			feedSvc.Wait()
+			loops.Wait()
 			if err != nil {
 				return err
 			}
