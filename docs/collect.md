@@ -84,17 +84,20 @@ before trusting a section ("unknown is not absent").
 | `containers.docker` / `containers.podman` | Engine API on the unix socket | `containers[]` | socket access |
 | `containerpkgs` | `/proc/<pid>/root/…` of running containers | `containers[].inventory` | yes |
 | `procmaps` | `/proc/<pid>/{exe,maps,cgroup,comm}` | `processes[]` | yes |
-| `setuid` | `lstat` of the files in `/var/lib/dpkg/info/*.list` | `setuid_files[]` | no |
+| `privileged` | `lstat` and the `security.capability` attribute of the files in `/var/lib/dpkg/info/*.list` | `privileged_files[]` | no |
 
 Notes:
 
-- `setuid_files[]` lists the host's package files with the setuid or setgid bit (`sudo`, `pkexec`,
-  `passwd`, …) with their owning package and octal mode (`4755`). Their flaws are exploited by
-  starting them, so they count whether or not they run at scan time. Only files registered by dpkg
-  are checked, with `lstat` (symlinks are never followed); data trees are skipped (`/usr/share`,
-  `/usr/include`, `/usr/src`, `/etc`, `/var`, `/boot`, kernel modules and firmware). A file that
-  cannot be checked fails the collector rather than being left out. Container images are not
-  checked.
+- `privileged_files[]` lists the host's package files that start with raised privileges: the
+  setuid or setgid bit (`sudo`, `pkexec`, `passwd`) or file capabilities (`ping` with
+  `cap_net_raw`), with their owning package, octal mode (`4755`) and capabilities by name
+  (`permitted`, `inheritable`, `effective`, as `getcap` shows them). Their flaws are exploited by
+  starting them, so they count whether or not they run at scan time. Only files registered by
+  dpkg are checked, with `lstat` and `lgetxattr` (symlinks are never followed); data trees are
+  skipped (`/usr/share`, `/usr/include`, `/usr/src`, `/etc`, `/var`, `/boot`, kernel modules and
+  firmware). A file whose mode cannot be checked fails the collector rather than being left out. A
+  file whose capabilities cannot be read is listed with `capabilities_unknown` (the reason), since
+  it may have any. Container images are not checked.
 - `machine_id` is **not unique** across cloned VMs; never use it as the only identity.
 - `available[]` lists the versions present in apt's lists. It does not evaluate pinning or
   `NotAutomatic` archives (e.g. backports); `apt_lists[]` carries that metadata.

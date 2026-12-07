@@ -28,11 +28,11 @@ type Snapshot struct {
 	// Containers are reported per runtime; see collectors containers.docker and containers.podman.
 	Containers []Container    `json:"containers,omitzero" desc:"Containers of all runtimes whose collector succeeded."`
 	Processes  []ProcessGroup `json:"processes,omitzero" desc:"Files in use by running processes, grouped by workload (collector procmaps)."`
-	// SetuidFiles are the host's package files with the setuid or setgid
-	// bit: programs any user can start with raised privileges, whether or
-	// not they run at scan time.
-	SetuidFiles []SetuidFile `json:"setuid_files,omitzero" desc:"Package files with the setuid or setgid bit (collector setuid)."`
-	Runtime     *Runtime     `json:"runtime,omitempty" desc:"Resource use of the collect process itself."`
+	// PrivilegedFiles are the host's package files that start with raised
+	// privileges (setuid or setgid bit, file capabilities), whether or not
+	// they run at scan time.
+	PrivilegedFiles []PrivilegedFile `json:"privileged_files,omitzero" desc:"Package files with the setuid or setgid bit or file capabilities (collector privileged)."`
+	Runtime         *Runtime         `json:"runtime,omitempty" desc:"Resource use of the collect process itself."`
 }
 
 // Runtime describes the resource use of the process that produced the
@@ -263,11 +263,24 @@ type RestartNeeded struct {
 	DeletedFiles []DeletedFile `json:"deleted_files"`
 }
 
-// SetuidFile is a package file with the setuid or setgid bit.
-type SetuidFile struct {
-	Path    string `json:"path"`
-	Package string `json:"package" desc:"name:arch of the owning package."`
-	Mode    string `json:"mode" desc:"Permission bits in octal, special bits included, e.g. 4755."`
+// PrivilegedFile is a package file with the setuid or setgid bit, file
+// capabilities, or capabilities that could not be read.
+type PrivilegedFile struct {
+	Path         string            `json:"path"`
+	Package      string            `json:"package" desc:"name:arch of the owning package."`
+	Mode         string            `json:"mode" desc:"Permission bits in octal, special bits included, e.g. 4755."`
+	Capabilities *FileCapabilities `json:"capabilities,omitempty" desc:"File capabilities (security.capability), if any."`
+	// CapabilitiesUnknown says why the capabilities could not be read; the
+	// file is listed because it may have any.
+	CapabilitiesUnknown string `json:"capabilities_unknown,omitempty" desc:"Why the file's capabilities could not be read; the file is listed because it may have any."`
+}
+
+// FileCapabilities are the capabilities a file grants when started
+// (capabilities(7)), by name, e.g. cap_net_raw.
+type FileCapabilities struct {
+	Permitted   []string `json:"permitted,omitzero"`
+	Inheritable []string `json:"inheritable,omitzero"`
+	Effective   bool     `json:"effective" desc:"The permitted capabilities are effective at once (the e in getcap output)."`
 }
 
 // DeletedFile is a mapped file that has been deleted or replaced on disk.

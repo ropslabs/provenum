@@ -294,6 +294,31 @@
       ],
       "type": "object"
     },
+    "FileCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "effective": {
+          "description": "The permitted capabilities are effective at once (the e in getcap output).",
+          "type": "boolean"
+        },
+        "inheritable": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "permitted": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "effective"
+      ],
+      "type": "object"
+    },
     "Host": {
       "additionalProperties": false,
       "properties": {
@@ -482,6 +507,36 @@
       ],
       "type": "object"
     },
+    "PrivilegedFile": {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/FileCapabilities",
+          "description": "File capabilities (security.capability), if any."
+        },
+        "capabilities_unknown": {
+          "description": "Why the file's capabilities could not be read; the file is listed because it may have any.",
+          "type": "string"
+        },
+        "mode": {
+          "description": "Permission bits in octal, special bits included, e.g. 4755.",
+          "type": "string"
+        },
+        "package": {
+          "description": "name:arch of the owning package.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "package",
+        "mode"
+      ],
+      "type": "object"
+    },
     "ProcessGroup": {
       "additionalProperties": false,
       "properties": {
@@ -567,28 +622,6 @@
       },
       "required": [
         "max_rss_kb"
-      ],
-      "type": "object"
-    },
-    "SetuidFile": {
-      "additionalProperties": false,
-      "properties": {
-        "mode": {
-          "description": "Permission bits in octal, special bits included, e.g. 4755.",
-          "type": "string"
-        },
-        "package": {
-          "description": "name:arch of the owning package.",
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "path",
-        "package",
-        "mode"
       ],
       "type": "object"
     },
@@ -700,6 +733,13 @@
       },
       "type": "array"
     },
+    "privileged_files": {
+      "description": "Package files with the setuid or setgid bit or file capabilities (collector privileged).",
+      "items": {
+        "$ref": "#/$defs/PrivilegedFile"
+      },
+      "type": "array"
+    },
     "processes": {
       "description": "Files in use by running processes, grouped by workload (collector procmaps).",
       "items": {
@@ -714,13 +754,6 @@
     "schema": {
       "description": "Snapshot schema version (1).",
       "type": "integer"
-    },
-    "setuid_files": {
-      "description": "Package files with the setuid or setgid bit (collector setuid).",
-      "items": {
-        "$ref": "#/$defs/SetuidFile"
-      },
-      "type": "array"
     },
     "units": {
       "description": "systemd services and timers (collector systemd).",
