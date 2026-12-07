@@ -103,6 +103,7 @@ Asset (host)
   | `fix_available` | The fixed (or newer) version is installable from the host's configured sources / the registry |
   | `remediated` | A later **successful, fresh** scan shows the fixed version — verified, not assumed |
   | `advisory_removed` | Closed because an accepted feed import no longer lists the advisory for this package and release (e.g. Debian `TEMP-…` replaced by a CVE ID, advisory withdrawn). **Never** counted as fixed ([ADR 0010](adr/0010-finding-states-priority-kernel.md)) |
+  | `package_removed` | Closed because a successful scan shows no binary package of the source installed any more. **Never** counted as fixed ([ADR 0010](adr/0010-finding-states-priority-kernel.md)) |
   | `dismissed` | Accepted risk by a user, with reason and expiry date |
 
   A source-package finding is always mapped to the **installed binary packages** built from that
