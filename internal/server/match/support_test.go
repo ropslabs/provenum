@@ -99,7 +99,7 @@ func TestOSSupport(t *testing.T) {
 
 // ADR 0011: a release that left the tracker keeps its frozen data; once its
 // support end per endoflife.date is reached, its hosts go to os-migration
-// (status ended). Nothing closes either way.
+// (status ended). The open finding stays open.
 func TestFrozenReleaseEnded(t *testing.T) {
 	e := newEnv(t)
 	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
@@ -120,7 +120,7 @@ func TestFrozenReleaseEnded(t *testing.T) {
 	ended := slices.Clone(debianEOL)
 	ended[1].EOLFrom, ended[1].EOL = "2026-12-01", true
 	e.eol(e.now, ended...)
-	e.scan([]model.Package{})
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
 	if r := e.match(); r.Closed != 0 {
 		t.Fatalf("closed: %+v", r)
 	}

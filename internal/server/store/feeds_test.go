@@ -281,3 +281,48 @@ func TestFeedReleaseStateBackfill(t *testing.T) {
 		t.Fatalf("release state %+v", rs)
 	}
 }
+
+// addAsset creates an active host with an asset on osID/codename.
+func addAsset(t *testing.T, s *SQLite, name, osID, codename string) {
+	t.Helper()
+	ctx := context.Background()
+	h := Host{ID: "id-" + name, Name: name, Address: name, Port: 22, User: "provenum", Mode: ModeSSHInstalled,
+		KeyStatus: KeyPending, CreatedAt: t0, UpdatedAt: t0}
+	if err := s.CreateHost(ctx, h, AuditEntry{Actor: "t", Action: "host.create"}); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Ingest(ctx, h.ID, func(Inventory) (*InventoryChanges, error) {
+		return &InventoryChanges{Asset: Asset{HostID: h.ID, OSID: osID, OSCodename: codename, FirstSeen: t0, LastSeen: t0}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReleaseInUse(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	addAsset(t, s, "web-01", "debian", "bookworm")
+	addAsset(t, s, "web-02", "ubuntu", "trixie") // not a Debian host
+	for _, tc := range []struct {
+		ids      []string
+		codename string
+		want     bool
+	}{
+		{[]string{"debian"}, "bookworm", true},
+		{[]string{"debian"}, "trixie", false},
+		{[]string{"debian", "ubuntu"}, "trixie", true},
+		{nil, "bookworm", false},
+	} {
+		if got, err := s.ReleaseInUse(ctx, tc.ids, tc.codename); err != nil || got != tc.want {
+			t.Errorf("%v %s: %v %v, want %v", tc.ids, tc.codename, got, err, tc.want)
+		}
+	}
+	// An archived host runs nothing.
+	if _, err := s.ArchiveHost(ctx, "web-01", AuditEntry{At: t0, Actor: "t", Action: "host.archive"}); err != nil {
+		t.Fatal(err)
+	}
+	if used, _ := s.ReleaseInUse(ctx, []string{"debian"}, "bookworm"); used {
+		t.Error("archived host counted")
+	}
+}

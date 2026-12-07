@@ -87,7 +87,9 @@ Provenum imports `TEMP-…` IDs as advisory IDs of their own. Rules:
   forces it (ADR 0011).
 - **A whole release leaves the feed** (as bullseye did): its findings are never closed as
   `advisory_removed`. Since 2026-12-07 its last good data is kept, frozen (ADR 0011): its hosts
-  are still matched against it, no finding closes, and they get the gap "advisory data for
+  are still matched against it; an advisory missing from it closes nothing, but what the host
+  shows still does (the known fix installed: `remediated`; the package removed:
+  `package_removed`). They get the gap "advisory data for
   bullseye is out of date: release missing from the Debian Security Tracker since …", and
   `os-migration` when its support has ended (ADR 0009). A release that was never imported, or is
   no longer configured, gets the gap "no advisory data for Debian 11". `advisory_removed` applies only while the release is still in the feed and only the
@@ -124,7 +126,7 @@ Tests in the matcher cover each case:
 - an advisory that disappears closes the finding as `advisory_removed`, not `remediated`;
 - a fixed version installed later still gives `remediated`;
 - a rejected import closes nothing;
-- a release that leaves the feed closes nothing: its data is kept frozen, its hosts get the gap,
+- a release that leaves the feed closes nothing by itself: its data is kept frozen, its hosts get the gap,
   and `os-migration` once its support has ended (`TestFrozenRelease`, `TestFrozenReleaseEnded`).
 
 ### Priority, and what it is based on
