@@ -143,6 +143,16 @@ type HostPending struct {
 	// Reboot says why a reboot is pending ("" if none is known): a newer
 	// kernel installed, or /run/reboot-required.
 	Reboot string `json:"reboot,omitempty"`
+	// AptSources are host-wide causes that keep published fixes from
+	// being installable: stale apt lists, no security repository.
+	AptSources []AptIssue `json:"apt_sources,omitempty"`
+}
+
+// AptIssue is one cause in the host's package sources (ADR 0010).
+type AptIssue struct {
+	Variant string `json:"variant"`         // AptRefresh, AptAddSecurity, AptEnableESM
+	Reason  string `json:"reason"`          // as in the findings' reasons, e.g. "apt lists 3 days old"
+	Suite   string `json:"suite,omitempty"` // add-security: the missing suite, e.g. bookworm-security
 }
 
 // PendingRestart is one unit ("nginx.service") or process ("bash (pid

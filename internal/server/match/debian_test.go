@@ -244,3 +244,35 @@ func TestOutcomes(t *testing.T) {
 		t.Errorf("unknown tracker status is not unconfirmed: %+v", o)
 	}
 }
+
+// The host-wide causes in the package sources, each the variant of an
+// apt-sources action (ADR 0010, decided 2026-12-08).
+func TestAptIssues(t *testing.T) {
+	lists := []model.AptList{
+		{ID: "main", Codename: "bookworm", ModifiedAt: t0},
+		{ID: "security", Codename: "bookworm-security", ModifiedAt: t0},
+	}
+	in := func(lists []model.AptList, age time.Duration) DebianInput {
+		return DebianInput{Release: "bookworm", Apt: NewApt(lists, nil), CollectedAt: t0.Add(age), MaxListAge: 48 * time.Hour}
+	}
+	security := store.AptIssue{Variant: store.AptAddSecurity, Suite: "bookworm-security",
+		Reason: "security repository not configured (no package list for bookworm-security)"}
+	for name, c := range map[string]struct {
+		in   DebianInput
+		want []store.AptIssue
+	}{
+		"fine":                   {in(lists, time.Hour), nil},
+		"no security repository": {in(lists[:1], time.Hour), []store.AptIssue{security}},
+		"stale lists":            {in(lists, 50*time.Hour), []store.AptIssue{{Variant: store.AptRefresh, Reason: "apt lists 2 days old"}}},
+		"both": {in(lists[:1], 9*24*time.Hour), []store.AptIssue{security,
+			{Variant: store.AptRefresh, Reason: "apt lists 9 days old"}}},
+		"aptsources failed: unknown, no cause": {DebianInput{Release: "bookworm", AptUnknown: AptUnknown}, nil},
+		"no release yet":                       {DebianInput{Apt: NewApt(lists[:1], nil)}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := aptIssues(c.in); !slices.Equal(got, c.want) {
+				t.Errorf("got %+v\nwant %+v", got, c.want)
+			}
+		})
+	}
+}

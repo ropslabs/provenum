@@ -119,6 +119,7 @@ Asset (host)
   | `service-restart` | host | Restart 6 services on web-03 that still use replaced libraries |
   | `host-reboot` | host | Reboot 3 hosts running an outdated kernel |
   | `os-migration` | host | Debian 11 support ends in 74 days on 9 hosts — plan migration |
+  | `apt-sources` | host | web-01 has no security repository — 3 published fixes not installable (variants `refresh`, `add-security`, `enable-esm`) |
   | `image-refresh` | container (upstream image) | New digest for `nginx:1.27` — pull and recreate 4 containers |
   | `image-version-bump` | container (upstream image) | `postgres:13` track reaches EOL — move to a newer major (breaking) |
   | `image-rebuild` | container (own image) | Base image of `registry.example/app` has fixes — rebuild via your CI/CD |
@@ -331,6 +332,9 @@ keeps its ID when hosts join or leave it (decided 2026-12-07).
   every open advisory of the source on its targets, the action says so: "closes 2 of 3 CVEs",
   with the reason for each one not closed (no fix yet, fix not installable)
 - `service-restart:<asset>` / `host-reboot:<asset>`
+- `apt-sources:<variant>:<asset>` → one per host and cause that keeps published fixes from being
+  installable (`refresh`, `add-security`, `enable-esm`), with the priority of the host's
+  `fix_published` findings (ADR 0010, decided 2026-12-08)
 - `os-migration:<os>:<release>`
 - `image-refresh:<repo>:<tag>` / `image-version-bump:<repo>:<from-track>` / `image-rebuild:<repo>`
 

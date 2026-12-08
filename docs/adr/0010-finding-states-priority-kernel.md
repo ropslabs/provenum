@@ -202,6 +202,20 @@ Use (decided 2026-12-07):
 - When KEV or EPSS data is missing or stale, every vulnerability action says so in its reasons
   ("no CISA KEV data yet: priority without it").
 
+`apt-sources` (decided 2026-12-08). A `fix_published` finding has no `package-upgrade`: apt cannot
+install the fix. When the cause lies in the host's package sources, the host gets an `apt-sources`
+action, one per host and cause (the variant), so the gap shows in the action queue:
+- `refresh`: the apt lists are older than `apt_lists_max_age` — "Refresh the package lists
+  (apt update)";
+- `add-security`: no list of the release's security suite — "Add the security repository";
+- `enable-esm`: the fix exists only via Ubuntu Pro — with Ubuntu (M3b).
+
+Its priority is the highest of the host's open `fix_published` findings (KEV: P0); without such a
+finding a cause makes no action, since nothing is missing. The matcher cannot tell which cause
+blocks which fix, so each finding counts for every cause of its host. A `fix_published` finding
+without a host-wide cause (aptsources failed, a pin, a mirror that lags behind) makes no action;
+its reason stays on the finding and in the `package-upgrade` of its source ("not closed: …").
+
 Debian urgency `unimportant` and Ubuntu priority `negligible` cap a finding at P3. KEV still
 lifts it to P0. Debian usually assigns `unimportant` when the vulnerable code is not shipped or not
 reachable in the package. Rules (confirmed 2026-12-06):

@@ -66,7 +66,9 @@ func fleet() Input {
 				{Target: "bash (pid 900)", Packages: []string{"libfoo1:amd64"}},
 				{Target: "cron.service", Packages: []string{"libxml2:amd64"}},
 			}}},
-			"id-web-02": {HostID: "id-web-02", Pending: store.HostPending{Reboot: "kernel 6.1.0-57-amd64 installed, 6.1.0-56-amd64 running"}},
+			"id-web-02": {HostID: "id-web-02", Pending: store.HostPending{Reboot: "kernel 6.1.0-57-amd64 installed, 6.1.0-56-amd64 running",
+				AptSources: []store.AptIssue{{Variant: store.AptAddSecurity, Suite: "bookworm-security",
+					Reason: "security repository not configured (no package list for bookworm-security)"}}}},
 			"id-db-02": {HostID: "id-db-02", Pending: store.HostPending{Restarts: []store.PendingRestart{
 				{Target: "ssh.service", Packages: []string{"libc6:amd64"}}}}},
 			"id-old-01": {HostID: "id-old-01", OSSupport: store.OSSupport{Status: store.SupportEnded, Product: "debian", Cycle: "11",
@@ -101,6 +103,7 @@ func TestBuild(t *testing.T) {
 		"os-migration:debian:12",                      // P2: support ends within 90 days
 		"host-reboot:id-web-02",                       // P3: no finding
 		"service-restart:id-db-02",                    // P3: no finding
+		"apt-sources:add-security:id-web-02",          // P3: CVE-2099-0002 P2, not in use
 	}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("keys\n%q\nwant\n%q", keys, want)
@@ -219,5 +222,98 @@ func TestFeedNotes(t *testing.T) {
 	feeds[kevFeed] = store.FeedState{Gen: 4, LastSuccess: now}
 	if got := feedNotes(feeds, stale, now); got != nil {
 		t.Errorf("fresh: %q", got)
+	}
+}
+
+// apt-sources: one action per host and cause, with the highest priority of
+// the host's fix_published findings (ADR 0010, decided 2026-12-08).
+func TestAptSources(t *testing.T) {
+	refresh := store.AptIssue{Variant: store.AptRefresh, Reason: "apt lists 9 days old"}
+	security := store.AptIssue{Variant: store.AptAddSecurity, Suite: "bookworm-security",
+		Reason: "security repository not configured (no package list for bookworm-security)"}
+	published := func(id int64, src, adv string, usage store.Usage) store.Finding {
+		f := finding(id, "id-web-01", src, adv, store.FindingFixPublished, usage)
+		f.Reasons = []string{security.Reason, refresh.Reason}
+		return f
+	}
+	unconfirmed := published(4, "curl", "CVE-2021-4034", inUse)
+	unconfirmed.Unconfirmed = "Debian has not determined yet whether curl in bookworm is affected"
+
+	tests := []struct {
+		name     string
+		issues   []store.AptIssue
+		findings []store.Finding
+		want     map[string]int // key -> priority
+	}{
+		{"KEV fix not installable: P0, both causes", []store.AptIssue{security, refresh}, []store.Finding{
+			published(1, "policykit-1", "CVE-2021-4034", privileged),
+			published(2, "openssl", "CVE-2099-0002", notInUse),
+		}, map[string]int{"apt-sources:add-security:id-web-01": P0, "apt-sources:refresh:id-web-01": P0}},
+		{"not in use: lowered by one level", []store.AptIssue{refresh}, []store.Finding{
+			published(3, "openssl", "CVE-2099-0042", notInUse),
+		}, map[string]int{"apt-sources:refresh:id-web-01": P2}},
+		{"no fix_published finding: nothing missing", []store.AptIssue{refresh, security}, []store.Finding{
+			finding(5, "id-web-01", "openssl", "CVE-2099-0042", store.FindingFixAvailable, inUse),
+			finding(6, "id-web-01", "openssl", "TEMP-0000000-1A2B3C", store.FindingAffected, inUse),
+		}, map[string]int{"package-upgrade:Debian:bookworm:openssl": P1}},
+		{"unconfirmed makes none", []store.AptIssue{security}, []store.Finding{unconfirmed}, map[string]int{}},
+		{"no cause known: none (the upgrade says why)", nil, []store.Finding{
+			published(7, "openssl", "CVE-2099-0042", inUse),
+		}, map[string]int{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			in := Input{Now: now, Data: testData(),
+				Hosts:    map[string]store.Host{"id-web-01": {ID: "id-web-01", Name: "web-01"}},
+				States:   map[string]store.MatchState{"id-web-01": {HostID: "id-web-01", Pending: store.HostPending{AptSources: tc.issues}}},
+				Findings: tc.findings,
+			}
+			got := map[string]int{}
+			for _, a := range Build(in) {
+				got[a.Key] = a.Priority
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+			for k, p := range tc.want {
+				if g, ok := got[k]; !ok || g != p {
+					t.Errorf("%s: got P%d (%v), want P%d", k, g, ok, p)
+				}
+			}
+		})
+	}
+
+	in := Input{Now: now, Data: testData(), Notes: []string{"no EPSS data yet: priority without it"},
+		Hosts:  map[string]store.Host{"id-web-01": {ID: "id-web-01", Name: "web-01"}},
+		States: map[string]store.MatchState{"id-web-01": {HostID: "id-web-01", Pending: store.HostPending{AptSources: []store.AptIssue{security, refresh}}}},
+		Findings: []store.Finding{
+			published(1, "policykit-1", "CVE-2021-4034", privileged),
+			published(2, "openssl", "CVE-2099-0002", notInUse),
+			published(3, "openssl", "CVE-2099-0042", inUse),
+		},
+	}
+	as := byKey(Build(in))
+	sec := as["apt-sources:add-security:id-web-01"]
+	if sec.Kind != store.ActionAptSources || sec.Variant != store.AptAddSecurity || sec.InUse != 1 ||
+		sec.Title != "Add the security repository bookworm-security on web-01: 3 published fixes not installable" {
+		t.Errorf("add-security: %+v", sec)
+	}
+	wantReasons := []string{
+		security.Reason,
+		"CVE-2021-4034: in CISA KEV since 2022-06-27",
+		"CVE-2021-4034: not in use by a running process (KEV: stays P0)",
+		"no EPSS data yet: priority without it",
+	}
+	if !slices.Equal(sec.Reasons, wantReasons) {
+		t.Errorf("reasons\n%q\nwant\n%q", sec.Reasons, wantReasons)
+	}
+	if tg := sec.Targets[0]; tg.Priority != P0 || !slices.Equal(tg.Findings, []int64{1, 2, 3}) || !slices.Equal(tg.Detail, []string{
+		security.Reason, "fixes waiting: openssl (CVE-2099-0002, CVE-2099-0042), policykit-1 (CVE-2021-4034)",
+	}) {
+		t.Errorf("target %+v", tg)
+	}
+	if r := as["apt-sources:refresh:id-web-01"]; r.Variant != store.AptRefresh ||
+		r.Title != "Refresh the package lists on web-01 (apt update): apt lists 9 days old, 3 published fixes not installable" {
+		t.Errorf("refresh: %+v", r)
 	}
 }

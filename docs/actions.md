@@ -15,6 +15,7 @@ when a host is archived or restored. Showing them (`provenum actions`) follows w
 | `service-restart` | host | a fix is installed, but a service or process still uses the old files; or any service still uses replaced files |
 | `host-reboot` | host | a fixed kernel is installed but not running; or a newer kernel is installed, or `/run/reboot-required` exists |
 | `os-migration` | OS release (e.g. Debian 11) | the release's support has ended, or ends within 90 days ([findings.md](findings.md#support-of-the-os-release)) |
+| `apt-sources` | host and cause (`variant`) | a fix is published but apt cannot install it (`fix_published`) because of the host's package sources (below) |
 
 An action keeps its ID while it is needed, also when hosts join or leave it; when it is needed
 again later, it reopens with the same ID. Unconfirmed findings create no action. Archived hosts
@@ -26,11 +27,33 @@ each other one stays open: "not closed: CVE-… (no fix in Debian yet)" or "(fix
 security repository not configured …)". Its impact names the services that use the package
 ("restart after the upgrade: nginx.service"), or "reboot needed after the upgrade" for the kernel.
 
+### Package sources (`apt-sources`)
+
+When apt cannot install a published fix, the finding is `fix_published` and no upgrade is possible
+yet. If the cause lies in the host's package sources, the host gets one `apt-sources` action per
+cause, named by its `variant`:
+
+| Variant | Cause | Title |
+|---|---|---|
+| `refresh` | the apt lists are older than `apt_lists_max_age` (default 48 hours, [server.md](server.md)) | "Refresh the package lists on web-01 (apt update): apt lists 9 days old, 3 published fixes not installable" |
+| `add-security` | no package list of the release's security suite | "Add the security repository bookworm-security on web-01: 3 published fixes not installable" |
+| `enable-esm` | the fix exists only via Ubuntu Pro | with Ubuntu support (M3b) |
+
+Its priority is the highest of the host's open `fix_published` findings: a KEV fix that apt cannot
+install makes a P0 `apt-sources` action. The target lists the fixes waiting ("fixes waiting:
+openssl (CVE-…), policykit-1 (CVE-…)"). Provenum cannot tell which cause blocks which fix, so with
+both causes a host gets both actions, with the same findings. Once the sources are fixed, the next
+scan closes the action and opens the `package-upgrade`.
+
+A cause without a `fix_published` finding makes no action: nothing is missing. A `fix_published`
+finding without one of these causes (aptsources failed, a pinned package, a lagging mirror) makes no
+action; its reason is on the finding and in the `package-upgrade` of its package ("not closed: …").
+
 ## Priority
 
 | Priority | When |
 |---|---|
-| P0 | A vulnerability in CISA KEV, whether its package is in use or not |
+| P0 | A vulnerability in CISA KEV, whether its package is in use or not (also when apt cannot install its fix yet: `apt-sources`) |
 | P1 | EPSS ≥ 0.1 or Debian urgency `high`; OS release support has ended |
 | P2 | Other fixable vulnerabilities; OS release support ends within 90 days |
 | P3 | Debian urgency `unimportant` (unless in KEV); P2 findings not in use (below); restarts and reboots no finding waits for |
