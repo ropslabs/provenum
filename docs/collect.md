@@ -107,10 +107,14 @@ Notes:
 - `machine_id` is **not unique** across cloned VMs; never use it as the only identity.
 - `available[]` lists the versions present in apt's lists. It does not evaluate pinning or
   `NotAutomatic` archives (e.g. backports); `apt_lists[]` carries that metadata.
-- apt lists are read uncompressed or gzip-compressed. Lists stored with **lz4** (the default in
-  Docker base images via `Acquire::GzipIndexes`), xz, zstd, bzip2 or lzma are **reported as
-  unreadable**: the list keeps its `apt_lists[]` entry with an `error`, a warning names it, and its
-  versions are missing from `available[]`. A missing version there therefore never means "no fix
+- apt lists are read uncompressed, gzip- or **lz4**-compressed (lz4 is how Docker's Debian images
+  keep them, via `Acquire::GzipIndexes`). The lz4 decoder is Provenum's own
+  (`internal/collect/lz4`, standard library only, verified against the reference implementation
+  by a fuzz test); like every list, the decompressed size is capped, and a frame that is damaged
+  or uses a feature apt never writes (dictionaries, the legacy format) is an error, not a guess.
+  Lists stored with xz, zstd, bzip2 or lzma are **reported as unreadable**: the list keeps its
+  `apt_lists[]` entry with an `error`, a warning names it, and its versions are missing from
+  `available[]`. A missing version there therefore never means "no fix
   available" unless every relevant list was read.
 - `kernel.newest_installed` and `kernel.running_is_newest` are absent when unknown, e.g. when the
   running kernel is not from a distribution package (WSL, custom kernels).

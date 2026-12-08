@@ -41,8 +41,9 @@ Ubuntu and containers follow (see `ROADMAP.md`).
 
 Reasons for `fix_published`:
 - `package lists unknown (aptsources failed)`
-- `apt candidate unknown: N package lists could not be read (unsupported compression lz4)` (a list
-  apt uses exists but could not be read, as in Docker's Debian images; also a coverage gap)
+- `apt candidate unknown: N package lists could not be read (unsupported compression zst)` (a list
+  apt uses exists but could not be read: a compression the collector does not support, or a
+  damaged file; also a coverage gap)
 - `security repository not configured (no source for bookworm-security)`
 - `bookworm-security is configured, but apt has no package list for it (apt update has not run since it was added)`
 - `no package lists for bookworm (apt update has not run, or the lists were removed)`
