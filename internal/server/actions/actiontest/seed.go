@@ -39,7 +39,7 @@ type Fleet struct {
 //   - web-01: nginx uses libssl3, pkexec is setuid; the security repository
 //     offers both fixes (package-upgrade policykit-1 P0, openssl P1);
 //   - web-02: like web-01 but nothing runs (openssl P2 there);
-//   - db-01: no security repository, so neither fix is installable
+//   - db-01: no security repository configured, so neither fix is installable
 //     (apt-sources add-security P0).
 func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -134,6 +134,8 @@ func snapshot(name string, at time.Time, nginx, security bool) model.Snapshot {
 			PrettyName: "Debian GNU/Linux 12 (bookworm)"}},
 		Packages: []model.Package{pkg("libssl3", "openssl", OpenSSLOld), pkg("pkexec", "policykit-1", PolkitOld)},
 		AptLists: []model.AptList{{ID: "main", Codename: "bookworm", ModifiedAt: at.Add(-time.Hour)}},
+		AptSources: []model.AptSource{{File: "/etc/apt/sources.list.d/debian.sources", Types: []string{"deb"},
+			Suites: []string{"bookworm", "bookworm-updates"}, Components: []string{"main"}}},
 		Available: []model.AvailablePackage{
 			{Name: "libssl3", Arch: "amd64", Versions: []model.AvailableVersion{{Version: OpenSSLOld, Lists: []string{"main"}}}},
 			{Name: "pkexec", Arch: "amd64", Versions: []model.AvailableVersion{{Version: PolkitOld, Lists: []string{"main"}}}},
@@ -143,6 +145,8 @@ func snapshot(name string, at time.Time, nginx, security bool) model.Snapshot {
 	}
 	if security {
 		s.AptLists = append(s.AptLists, model.AptList{ID: "security", Codename: "bookworm-security", ModifiedAt: at.Add(-time.Hour)})
+		s.AptSources = append(s.AptSources, model.AptSource{File: "/etc/apt/sources.list.d/debian.sources", Types: []string{"deb"},
+			Suites: []string{"bookworm-security"}, Components: []string{"main"}})
 		s.Available = []model.AvailablePackage{
 			{Name: "libssl3", Arch: "amd64", Versions: []model.AvailableVersion{{Version: OpenSSLFix, Lists: []string{"security"}}}},
 			{Name: "pkexec", Arch: "amd64", Versions: []model.AvailableVersion{{Version: PolkitFix, Lists: []string{"security"}}}},

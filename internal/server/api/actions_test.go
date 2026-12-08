@@ -84,7 +84,7 @@ func TestListActions(t *testing.T) {
 	var r ActionsResponse
 	f.get(t, "/api/v1/actions", &r)
 	a := r.Actions[1]
-	if a.Variant != store.AptAddSecurity || a.Priority != 0 || a.Reasons[0] != "security repository not configured (no package list for bookworm-security)" ||
+	if a.Variant != store.AptAddSecurity || a.Priority != 0 || a.Reasons[0] != "security repository not configured (no source for bookworm-security)" ||
 		a.Status != store.ActionOpen || a.ClosedAt != nil {
 		t.Errorf("apt-sources %+v", a)
 	}
@@ -145,7 +145,7 @@ func TestGetAction(t *testing.T) {
 	f.get(t, "/api/v1/actions?kind=apt-sources", &r)
 	f.get(t, "/api/v1/actions/"+r.Actions[0].ID+"?evidence=1", &kev)
 	if len(kev.Evidence) != 2 || kev.Evidence[0].KEV == nil || kev.Evidence[0].KEV.DateAdded != "2022-06-27" ||
-		kev.Evidence[0].State != store.FindingFixPublished || kev.Evidence[0].Reasons[0] != "security repository not configured (no package list for bookworm-security)" {
+		kev.Evidence[0].State != store.FindingFixPublished || kev.Evidence[0].Reasons[0] != "security repository not configured (no source for bookworm-security)" {
 		t.Errorf("KEV evidence %+v", kev.Evidence)
 	}
 
