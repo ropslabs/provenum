@@ -32,6 +32,36 @@ type SummaryResponse struct {
 	// feeds.
 	Feeds     []FeedFreshness `json:"feeds"`
 	Watchlist WatchlistCounts `json:"watchlist"`
+	// Unconfirmed counts the findings Provenum cannot decide reliably:
+	// they create no actions and need a review (ADR 0010).
+	Unconfirmed UnconfirmedCounts `json:"unconfirmed"`
+}
+
+// UnconfirmedCounts counts the unconfirmed findings by cause.
+type UnconfirmedCounts struct {
+	Findings int         `json:"findings"`
+	Hosts    int         `json:"hosts"`
+	KEV      int         `json:"kev"` // distinct advisories in CISA KEV
+	Causes   []CauseInfo `json:"causes"`
+}
+
+// UnconfirmedResponse lists the unconfirmed findings for review, grouped
+// by source package and cause (the running kernel: per host).
+type UnconfirmedResponse struct {
+	Items []UnconfirmedItemInfo `json:"items"`
+}
+
+// UnconfirmedItemInfo is one group of unconfirmed findings.
+type UnconfirmedItemInfo struct {
+	Ecosystem  string   `json:"ecosystem"`
+	Source     string   `json:"source"`
+	Cause      string   `json:"cause"`
+	Kernel     bool     `json:"kernel,omitempty"`
+	Host       string   `json:"host,omitempty"` // kernel items only
+	Hosts      []string `json:"hosts"`
+	Advisories []string `json:"advisories"`
+	KEV        int      `json:"kev,omitempty"`
+	Reasons    []string `json:"reasons"`
 }
 
 // SummaryActions counts the open actions.
@@ -130,7 +160,7 @@ func (s *Server) overview(r *http.Request) (actions.Input, actions.Overview, err
 	if err != nil {
 		return in, actions.Overview{}, err
 	}
-	return in, actions.Summarise(in, match.FixCause), nil
+	return in, actions.Summarise(in, actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}), nil
 }
 
 func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
@@ -196,6 +226,10 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		resp.Feeds = feedFreshness(sts)
 	}
 	resp.Watchlist = watchlistCounts(in, o)
+	resp.Unconfirmed = UnconfirmedCounts{Findings: o.Unconfirmed.Findings, Hosts: o.Unconfirmed.Hosts, KEV: o.Unconfirmed.KEV, Causes: []CauseInfo{}}
+	for _, c := range o.Unconfirmed.Causes {
+		resp.Unconfirmed.Causes = append(resp.Unconfirmed.Causes, CauseInfo(c))
+	}
 	resp.Sentence = summarySentence(resp)
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -209,6 +243,19 @@ func (s *Server) getWatchlist(w http.ResponseWriter, r *http.Request) {
 	resp := WatchlistResponse{Items: make([]WatchItemInfo, 0, len(o.Watchlist))}
 	for _, wi := range o.Watchlist {
 		resp.Items = append(resp.Items, WatchItemInfo(wi))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) getUnconfirmed(w http.ResponseWriter, r *http.Request) {
+	_, o, err := s.overview(r)
+	if err != nil {
+		s.internalError(w, "unconfirmed failed", err)
+		return
+	}
+	resp := UnconfirmedResponse{Items: make([]UnconfirmedItemInfo, 0, len(o.Unconfirmed.Items))}
+	for _, it := range o.Unconfirmed.Items {
+		resp.Items = append(resp.Items, UnconfirmedItemInfo(it))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -353,6 +400,13 @@ func summarySentence(s SummaryResponse) string {
 	}
 	if n := s.NotInstallable.Findings; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d published %s not installable", n, plural(n, "fix", "fixes")))
+	}
+	if n := s.Unconfirmed.Findings; n > 0 {
+		u := fmt.Sprintf("%d %s unconfirmed", n, plural(n, "finding", "findings"))
+		if s.Unconfirmed.KEV > 0 {
+			u += fmt.Sprintf(" (%d in CISA KEV)", s.Unconfirmed.KEV)
+		}
+		parts = append(parts, u+", to review")
 	}
 	if n := len(s.Gaps); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s with coverage gaps", n, plural(n, "host", "hosts")))

@@ -193,16 +193,16 @@ func trackerFinding(in DebianInput, a store.DebianAdvisory) (f store.Finding, fi
 		}
 		v, ok := parseVersion(a.FixedVersion)
 		if !ok { // the feed parser refuses these; never guess
-			f.Unconfirmed = fmt.Sprintf("the fixed version %q is not a valid Debian version", a.FixedVersion)
+			f.Unconfirmed = fmt.Sprintf(unconfirmedFixedVersion+"%q"+unconfirmedInvalidVersion, a.FixedVersion)
 		} else {
 			fixed = &Version{s: a.FixedVersion, v: v}
 		}
 		f.FixedVersion = a.FixedVersion
 	case "undetermined":
-		f.Unconfirmed = "Debian has not determined yet whether " + a.Source + " in " + in.Release + " is affected"
+		f.Unconfirmed = unconfirmedUndetermined + a.Source + " in " + in.Release + " is affected"
 	case "open":
 	default:
-		f.Unconfirmed = fmt.Sprintf("unknown tracker status %q", a.Status)
+		f.Unconfirmed = fmt.Sprintf(unconfirmedStatus+"%q", a.Status)
 	}
 	return f, fixed, false
 }
@@ -217,7 +217,7 @@ func evaluate(in DebianInput, a store.DebianAdvisory, bins []store.Component, gl
 	for _, b := range bins {
 		sv, ok := parseVersion(b.SourceVersion)
 		if !ok {
-			f.Unconfirmed = fmt.Sprintf("the installed source version %q of %s is not a valid Debian version", b.SourceVersion, b.Name)
+			f.Unconfirmed = fmt.Sprintf(unconfirmedInstalled+"%q of %s"+unconfirmedInvalidVersion, b.SourceVersion, b.Name)
 		} else if fixed != nil && !less(sv, fixed.v) {
 			continue // this binary has the fix
 		}
@@ -278,6 +278,43 @@ const (
 	CauseOlderInSources  = "only an older version in the package sources"
 	CauseOther           = "other"
 )
+
+// Why a finding is unconfirmed (ADR 0010); UnconfirmedCause sorts them.
+const (
+	unconfirmedUndetermined   = "Debian has not determined yet whether "
+	unconfirmedStatus         = "unknown tracker status "
+	unconfirmedFixedVersion   = "the fixed version "
+	unconfirmedInstalled      = "the installed source version "
+	unconfirmedInvalidVersion = " is not a valid Debian version"
+	unconfirmedKernel         = " is not from a Debian package; compared with the newest installed image "
+)
+
+// Causes of unconfirmed findings, as the summary counts them.
+const (
+	UnconfirmedUndetermined  = "Debian has not determined yet whether the package is affected"
+	UnconfirmedTrackerStatus = "unknown tracker status"
+	UnconfirmedFixedVersion  = "the fixed version is not a valid Debian version"
+	UnconfirmedInstalled     = "the installed version is not a valid Debian version"
+	UnconfirmedRunningKernel = "the running kernel is not from a Debian package"
+)
+
+// UnconfirmedCause sorts the reason of an unconfirmed finding into one of
+// the causes above, CauseOther if it is none of them.
+func UnconfirmedCause(reason string) string {
+	switch {
+	case strings.HasPrefix(reason, unconfirmedUndetermined):
+		return UnconfirmedUndetermined
+	case strings.HasPrefix(reason, unconfirmedStatus):
+		return UnconfirmedTrackerStatus
+	case strings.HasPrefix(reason, unconfirmedFixedVersion) && strings.HasSuffix(reason, unconfirmedInvalidVersion):
+		return UnconfirmedFixedVersion
+	case strings.HasPrefix(reason, unconfirmedInstalled) && strings.Contains(reason, unconfirmedInvalidVersion):
+		return UnconfirmedInstalled
+	case strings.HasPrefix(reason, "the running kernel ") && strings.Contains(reason, unconfirmedKernel):
+		return UnconfirmedRunningKernel
+	}
+	return CauseOther
+}
 
 // FixCause sorts a reason of a fix_published finding into one of the
 // causes above. Provenum does not evaluate apt pinning, so a pin is not a

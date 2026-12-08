@@ -63,6 +63,19 @@ func printSummary(out io.Writer, s api.SummaryResponse) error {
 			ni.Hosts, plural(ni.Hosts, "host", "hosts"), printable(strings.Join(cs, ", ")))
 	}
 
+	if u := s.Unconfirmed; u.Findings > 0 {
+		var cs []string
+		for _, c := range u.Causes {
+			cs = append(cs, fmt.Sprintf("%s (%d)", c.Cause, c.Findings))
+		}
+		kev := ""
+		if u.KEV > 0 {
+			kev = fmt.Sprintf(", %d in CISA KEV", u.KEV)
+		}
+		fmt.Fprintf(out, "\nUnconfirmed: %d %s on %d %s%s, no actions: %s. Review: provenum actions --unconfirmed\n",
+			u.Findings, plural(u.Findings, "finding", "findings"), u.Hosts, plural(u.Hosts, "host", "hosts"), kev, printable(strings.Join(cs, ", ")))
+	}
+
 	if len(s.Gaps) > 0 {
 		fmt.Fprintf(out, "\nCoverage gaps on %d %s:\n", len(s.Gaps), plural(len(s.Gaps), "host", "hosts"))
 		for i, h := range s.Gaps {
@@ -166,5 +179,47 @@ func printWatchlist(out io.Writer, w api.WatchlistResponse) error {
 	}
 	fmt.Fprintln(out, "\nNo fix in the distribution yet: no action until there is one. KEV entries among them are on the summary.")
 	fmt.Fprintln(out, "Unimportant: Debian rates the issue as minor or not reachable in the package (never an action without a fix).")
+	return nil
+}
+
+func printUnconfirmed(out io.Writer, u api.UnconfirmedResponse) error {
+	if len(u.Items) == 0 {
+		fmt.Fprintln(out, "No unconfirmed findings.")
+		return nil
+	}
+	for _, it := range u.Items {
+		eco := strings.ReplaceAll(it.Ecosystem, ":", " ")
+		where := fmt.Sprintf("%s (%s) on %s", it.Source, eco, hostList(it.Hosts))
+		if it.Kernel {
+			where = fmt.Sprintf("%s on %s (running kernel, %s)", it.Source, it.Host, eco)
+		}
+		counts := fmt.Sprintf("%d %s", len(it.Advisories), plural(len(it.Advisories), "advisory", "advisories"))
+		if it.KEV > 0 {
+			counts += fmt.Sprintf(", %d in CISA KEV", it.KEV)
+		}
+		fmt.Fprintf(out, "%s: %s, %s\n", printable(where), counts, printable(it.Cause))
+		reasons := it.Reasons
+		if len(reasons) > summaryGapsByHost {
+			reasons = reasons[:summaryGapsByHost]
+		}
+		for _, r := range reasons {
+			fmt.Fprintf(out, "    %s\n", printable(r))
+		}
+		if n := len(it.Reasons) - len(reasons); n > 0 {
+			fmt.Fprintf(out, "    (%d more reasons: --json)\n", n)
+		}
+		if it.Kernel && len(it.Advisories) > watchAdvisories {
+			continue // hundreds: counted only; --json lists them
+		}
+		advs := it.Advisories
+		more := ""
+		if len(advs) > watchAdvisories {
+			more = fmt.Sprintf(" and %d more", len(advs)-watchAdvisories)
+			advs = advs[:watchAdvisories]
+		}
+		fmt.Fprintf(out, "    %s%s\n", printable(strings.Join(advs, ", ")), more)
+	}
+	fmt.Fprintln(out, "\nUnconfirmed: Provenum cannot decide these reliably, so they create no actions (ADR 0010).")
+	fmt.Fprintln(out, "Check them against the Debian Security Tracker; they are decided when the data allows it.")
 	return nil
 }

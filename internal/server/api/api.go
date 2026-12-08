@@ -116,6 +116,7 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("GET /api/v1/actions/{id}", s.require(auth.ScopeRead, s.getAction))
 	s.mux.Handle("GET /api/v1/summary", s.require(auth.ScopeRead, s.getSummary))
 	s.mux.Handle("GET /api/v1/watchlist", s.require(auth.ScopeRead, s.getWatchlist))
+	s.mux.Handle("GET /api/v1/unconfirmed", s.require(auth.ScopeRead, s.getUnconfirmed))
 	s.mux.Handle("POST /api/v1/feeds/sync", s.require(auth.ScopeAdmin, s.syncFeeds))
 	s.mux.Handle("GET /api/v1/feeds/export", s.require(auth.ScopeAdmin, s.exportFeeds))
 	s.mux.Handle("POST /api/v1/feeds/import", s.require(auth.ScopeAdmin, s.importFeeds))
