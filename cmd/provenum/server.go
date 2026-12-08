@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/api"
 	"github.com/ropslabs/provenum/internal/server/config"
 	"github.com/ropslabs/provenum/internal/server/feeds"
@@ -78,7 +79,12 @@ func newServerCmd() *cobra.Command {
 			}
 			ingester := ingest.New(st, log, ingest.Options{JournalRetention: cfg.JournalRetention,
 				ClockSkewTolerance: cfg.ClockSkewTolerance})
-			matcher, err := match.New(st, log, match.Options{AptListsMaxAge: cfg.AptListsMaxAge})
+			staleAfter := map[string]time.Duration{}
+			for _, src := range feeds.Defaults() {
+				staleAfter[src.Name] = src.StaleAfter
+			}
+			actionSvc := actions.New(st, log, actions.Options{Settle: 2 * time.Second, StaleAfter: staleAfter})
+			matcher, err := match.New(st, log, match.Options{AptListsMaxAge: cfg.AptListsMaxAge, Matched: actionSvc.Changed})
 			if err != nil {
 				return err
 			}
@@ -94,7 +100,7 @@ func newServerCmd() *cobra.Command {
 			}
 			feedSvc, err := feeds.New(ctx, st, log, feeds.Defaults(), feeds.Options{
 				Dir: cfg.FeedsDir(), Offline: cfg.Feeds.Offline, Contact: cfg.Feeds.Contact,
-				Version: info.Version, Overrides: overrides, Changed: matcher.FeedChanged,
+				Version: info.Version, Overrides: overrides, Changed: func(feed string) { matcher.FeedChanged(feed); actionSvc.FeedChanged(feed) },
 			})
 			if err != nil {
 				return err
@@ -129,13 +135,14 @@ func newServerCmd() *cobra.Command {
 			loops.Go(func() { scans.Run(ctx) })
 			loops.Go(func() { ingester.Maintain(ctx) })
 			loops.Go(func() { matcher.Run(ctx) })
+			loops.Go(func() { actionSvc.Run(ctx) })
 			feedsDone := make(chan struct{})
 			go func() { feedSvc.Run(ctx); close(feedsDone) }()
 			err = api.Serve(ctx, log, api.New(st, log, api.Options{
 				Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans,
 				StaleAfterRuns: cfg.StaleAfterRuns, AssetStaleAfter: cfg.AssetStaleAfter,
 				ClockSkewTolerance: cfg.ClockSkewTolerance, Ingest: ingester, ScanHistory: cfg.ScanHistory,
-				Feeds: feedSvc, HostChanged: matcher.HostChanged,
+				Feeds: feedSvc, HostChanged: func(id string) { matcher.HostChanged(id); actionSvc.Changed() },
 			}).Handler(), api.ServeOptions{
 				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
 			})

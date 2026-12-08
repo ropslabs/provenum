@@ -37,6 +37,10 @@ type env struct {
 	// ("": ok, "-": not collected).
 	processes []model.ProcessGroup
 	procmaps  model.CollectorStatus
+	// privileged are the next scan's privileged files; privStatus is the
+	// collector's status ("": ok, "-": not collected).
+	privileged []model.PrivilegedFile
+	privStatus model.CollectorStatus
 }
 
 const hostID = "id-web-01"
@@ -122,6 +126,14 @@ func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
 	case "-":
 	default:
 		snap.Collectors = append(snap.Collectors, model.CollectorRun{Name: "procmaps", Status: e.procmaps, Error: "permission denied"})
+	}
+	switch e.privStatus {
+	case "":
+		snap.Collectors = append(snap.Collectors, ok("privileged"))
+		snap.PrivilegedFiles = append([]model.PrivilegedFile{}, e.privileged...)
+	case "-":
+	default:
+		snap.Collectors = append(snap.Collectors, model.CollectorRun{Name: "privileged", Status: e.privStatus, Error: "could not check"})
 	}
 	if pkgs == nil {
 		snap.Collectors[1] = model.CollectorRun{Name: "dpkg", Status: model.StatusFailed, Error: "dpkg database locked"}

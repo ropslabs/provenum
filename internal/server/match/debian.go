@@ -70,6 +70,10 @@ type DebianInput struct {
 	MaxListAge  time.Duration
 	// Restart is what still runs replaced package files (procmaps).
 	Restart Restart
+	// Usage is what uses the host's packages (procmaps, privileged).
+	Usage Usage
+	// Reboot says why a reboot is pending, "" if none is known.
+	Reboot string
 	// Kernel is nil when unknown; KernelUnknown then says why.
 	Kernel        *KernelInput
 	KernelUnknown string
@@ -133,12 +137,19 @@ func Debian(in DebianInput) map[string]Outcome {
 			// Only the running kernel's source; the others are a gap.
 			if a.Source == kernel.source {
 				if o, ok := evaluateKernel(in, a, kernel, installed, global); ok {
+					if o.Kind == Vulnerable {
+						o.Finding.Usage = kernelUsage()
+					}
 					out[key] = o
 				}
 			}
 			continue
 		}
-		out[key] = evaluate(in, a, bins, global)
+		o := evaluate(in, a, bins, global)
+		if o.Kind == Vulnerable {
+			o.Finding.Usage = in.Usage.of(bins)
+		}
+		out[key] = o
 	}
 	return out
 }

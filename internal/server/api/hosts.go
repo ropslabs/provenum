@@ -452,6 +452,7 @@ func (s *Server) archiveHost(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "archive host failed", err)
 	default:
 		s.log.Info("host archived", "host", name, "by", callerFrom(r.Context()).principal.Actor())
+		s.hostChanged(h.ID) // its actions go
 		writeJSON(w, http.StatusOK, hostInfo(h))
 	}
 }

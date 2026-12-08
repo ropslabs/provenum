@@ -1,0 +1,223 @@
+package actions
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+var now = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
+const bookworm = "Debian:bookworm"
+
+func finding(id int64, host, src, adv, state string, usage store.Usage) store.Finding {
+	f := store.Finding{ID: id, HostID: host, Ecosystem: bookworm, Source: src, Advisory: adv, State: state,
+		Urgency: "medium", Usage: usage, FixedVersion: "1.1"}
+	if state == store.FindingFixAvailable {
+		f.Binaries = []store.FindingBinary{{Name: src + "-bin", Arch: "amd64", Version: "1.0", SourceVersion: "1.0", Candidate: "1.1"}}
+	}
+	return f
+}
+
+// fleet: web-01 and web-02 run nginx with openssl, db-01 has sudo (not
+// running) and a fixed kernel waiting for a reboot, old-01 runs Debian 11
+// past its support, gone-01 is archived.
+func fleet() Input {
+	hosts := map[string]store.Host{}
+	for _, n := range []string{"web-01", "web-02", "db-01", "db-02", "old-01", "soon-01"} {
+		hosts["id-"+n] = store.Host{ID: "id-" + n, Name: n}
+	}
+	debian := func(v, code string) store.Asset {
+		return store.Asset{OSID: "debian", OSVersionID: v, OSCodename: code, OSPrettyName: "Debian GNU/Linux " + v + " (" + code + ")"}
+	}
+	assets := map[string]store.Asset{}
+	for id := range hosts {
+		assets[id] = debian("12", "bookworm")
+	}
+	assets["id-old-01"] = debian("11", "bullseye")
+
+	restartFinding := finding(20, "id-web-01", "libxml2", "CVE-2099-0002", store.FindingFixAvailable,
+		store.Usage{InUse: store.UsageYes, By: []string{"cron.service"}, Privileged: store.UsageNo})
+	restartFinding.Restart = []string{"cron.service"}
+	kernel := finding(30, "id-db-01", "linux", "CVE-2099-0042", store.FindingFixAvailable,
+		store.Usage{InUse: store.UsageYes, By: []string{store.UsageRunningKernel}})
+	kernel.Reboot, kernel.Reasons = true, []string{"fixed kernel 6.1.0-57-amd64 (6.1.192-3) installed, not running: reboot needed"}
+	unconfirmed := finding(40, "id-db-01", "openssl", "CVE-2099-0042", store.FindingFixAvailable, inUse)
+	unconfirmed.Unconfirmed = "Debian has not determined yet whether openssl in bookworm is affected"
+	notInstallable := finding(12, "id-web-02", "openssl", "CVE-2099-0002", store.FindingFixPublished, notInUse)
+	notInstallable.Reasons = []string{"security repository not configured (no package list for bookworm-security)"}
+
+	return Input{
+		Now: now, Hosts: hosts, Assets: assets, Data: testData(),
+		Findings: []store.Finding{
+			finding(10, "id-web-01", "openssl", "CVE-2099-0042", store.FindingFixAvailable, inUse),
+			finding(11, "id-web-02", "openssl", "CVE-2099-0042", store.FindingFixAvailable, notInUse),
+			notInstallable,
+			finding(13, "id-web-01", "openssl", "TEMP-0000000-1A2B3C", store.FindingAffected, inUse),
+			finding(14, "id-db-01", "policykit-1", "CVE-2021-4034", store.FindingFixAvailable, privileged),
+			restartFinding, kernel, unconfirmed,
+			finding(50, "id-gone-01", "openssl", "CVE-2099-0042", store.FindingFixAvailable, inUse), // archived
+		},
+		States: map[string]store.MatchState{
+			"id-web-01": {HostID: "id-web-01", Pending: store.HostPending{Restarts: []store.PendingRestart{
+				{Target: "bash (pid 900)", Packages: []string{"libfoo1:amd64"}},
+				{Target: "cron.service", Packages: []string{"libxml2:amd64"}},
+			}}},
+			"id-web-02": {HostID: "id-web-02", Pending: store.HostPending{Reboot: "kernel 6.1.0-57-amd64 installed, 6.1.0-56-amd64 running"}},
+			"id-db-02": {HostID: "id-db-02", Pending: store.HostPending{Restarts: []store.PendingRestart{
+				{Target: "ssh.service", Packages: []string{"libc6:amd64"}}}}},
+			"id-old-01": {HostID: "id-old-01", OSSupport: store.OSSupport{Status: store.SupportEnded, Product: "debian", Cycle: "11",
+				Ends: "2026-08-31", Reason: "Debian GNU/Linux 11 (bullseye): LTS ended on 2026-08-31 per endoflife.date"}},
+			"id-soon-01": {HostID: "id-soon-01", OSSupport: store.OSSupport{Status: store.SupportEnding, Product: "debian", Cycle: "12",
+				Ends: "2027-01-31", Reason: "Debian GNU/Linux 12 (bookworm): LTS ends on 2027-01-31 (in 55 days) per endoflife.date"}},
+		},
+	}
+}
+
+func byKey(as []store.Action) map[string]store.Action {
+	out := map[string]store.Action{}
+	for _, a := range as {
+		out[a.Key] = a
+	}
+	return out
+}
+
+func TestBuild(t *testing.T) {
+	got := Build(fleet())
+	var keys []string
+	for _, a := range got {
+		keys = append(keys, a.Key)
+	}
+	// Ordered by priority, then use, then number of targets.
+	want := []string{
+		"package-upgrade:Debian:bookworm:policykit-1", // P0: KEV, not running, privileged
+		"package-upgrade:Debian:bookworm:openssl",     // P1 on web-01; 2 hosts
+		"host-reboot:id-db-01",                        // P1: kernel fix installed, EPSS 0.42
+		"os-migration:debian:11",                      // P1: support ended
+		"service-restart:id-web-01",                   // P2: libxml2 fix not restarted
+		"os-migration:debian:12",                      // P2: support ends within 90 days
+		"host-reboot:id-web-02",                       // P3: no finding
+		"service-restart:id-db-02",                    // P3: no finding
+	}
+	if !slices.Equal(keys, want) {
+		t.Fatalf("keys\n%q\nwant\n%q", keys, want)
+	}
+	as := byKey(got)
+
+	up := as["package-upgrade:Debian:bookworm:openssl"]
+	if up.Priority != P1 || up.Closes != 1 || up.Advisories != 3 || up.InUse != 1 || len(up.Targets) != 2 {
+		t.Errorf("openssl: %+v", up)
+	}
+	if want := "Upgrade openssl on 2 hosts (Debian bookworm): closes 1 of 3 advisories"; up.Title != want {
+		t.Errorf("title %q", up.Title)
+	}
+	wantReasons := []string{
+		"CVE-2099-0042: EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)",
+		"CVE-2099-0042: used by nginx.service",
+		"not closed: CVE-2099-0002 (fix not installable: security repository not configured (no package list for bookworm-security))",
+		"not closed: TEMP-0000000-1A2B3C (no fix in Debian yet)",
+	}
+	if !slices.Equal(up.Reasons, wantReasons) {
+		t.Errorf("reasons\n%q\nwant\n%q", up.Reasons, wantReasons)
+	}
+	if up.Targets[0].HostID != "id-web-01" || up.Targets[0].Priority != P1 || up.Targets[1].Priority != P2 ||
+		!slices.Equal(up.Targets[0].Detail, []string{"openssl-bin 1.0 → 1.1"}) || !slices.Equal(up.Targets[0].Findings, []int64{10}) {
+		t.Errorf("targets %+v", up.Targets)
+	}
+	if !slices.Equal(up.Impact, []string{"restart after the upgrade: nginx.service"}) {
+		t.Errorf("impact %q", up.Impact)
+	}
+
+	pk := as["package-upgrade:Debian:bookworm:policykit-1"]
+	if pk.Priority != P0 || pk.Title != "Upgrade policykit-1 on db-01 (Debian bookworm): closes CVE-2021-4034" ||
+		!slices.Contains(pk.Reasons, "CVE-2021-4034: in CISA KEV since 2022-06-27") {
+		t.Errorf("policykit-1: %+v", pk)
+	}
+
+	rs := as["service-restart:id-web-01"]
+	if rs.Priority != P2 || rs.Title != "Restart bash (pid 900), cron.service on web-01: still using replaced files" ||
+		!slices.Equal(rs.Targets[0].Detail, []string{
+			"bash (pid 900): replaced files of libfoo1:amd64 (no open finding)",
+			"cron.service: replaced files of libxml2:amd64 (CVE-2099-0002)",
+		}) || !slices.Equal(rs.Targets[0].Findings, []int64{20}) {
+		t.Errorf("restart web-01: %+v", rs)
+	}
+	if r := as["service-restart:id-db-02"]; r.Priority != P3 ||
+		!slices.Equal(r.Reasons, []string{"no open finding waits for it: replaced files are still loaded (P3)"}) {
+		t.Errorf("restart db-02: %+v", r)
+	}
+
+	rb := as["host-reboot:id-db-01"]
+	if rb.Priority != P1 || rb.Title != "Reboot db-01: fixed kernel 6.1.0-57-amd64 (6.1.192-3) installed, not running" {
+		t.Errorf("reboot db-01: %+v", rb)
+	}
+	if r := as["host-reboot:id-web-02"]; r.Priority != P3 || r.Title != "Reboot web-02: kernel 6.1.0-57-amd64 installed, 6.1.0-56-amd64 running" {
+		t.Errorf("reboot web-02: %+v", r)
+	}
+
+	mig := as["os-migration:debian:11"]
+	if mig.Priority != P1 || mig.Title != "Migrate old-01 off Debian GNU/Linux 11 (bullseye): support has ended" ||
+		!slices.Equal(mig.Reasons, []string{"Debian GNU/Linux 11 (bullseye): LTS ended on 2026-08-31 per endoflife.date",
+			"distribution support has ended: no more security updates (P1)"}) {
+		t.Errorf("migration: %+v", mig)
+	}
+	if m := as["os-migration:debian:12"]; m.Priority != P2 || !strings.HasPrefix(m.Title, "Plan the migration of soon-01") {
+		t.Errorf("ending: %+v", m)
+	}
+
+	// Unconfirmed findings and archived hosts make no action.
+	for _, a := range got {
+		for _, tg := range a.Targets {
+			if slices.Contains(tg.Findings, 40) || tg.HostID == "id-gone-01" {
+				t.Errorf("%s has unconfirmed or archived: %+v", a.Key, tg)
+			}
+		}
+	}
+}
+
+// The key never holds the set of hosts: a new host keeps the action.
+func TestKeyWithoutHosts(t *testing.T) {
+	in := fleet()
+	before := byKey(Build(in))["package-upgrade:Debian:bookworm:openssl"]
+	in.Hosts["id-web-03"] = store.Host{ID: "id-web-03", Name: "web-03"}
+	in.Findings = append(in.Findings, finding(60, "id-web-03", "openssl", "CVE-2099-0042", store.FindingFixAvailable, inUse))
+	after := byKey(Build(in))["package-upgrade:Debian:bookworm:openssl"]
+	if store.ActionID(before.Key) != store.ActionID(after.Key) || len(after.Targets) != 3 || after.InUse != 2 {
+		t.Errorf("before %+v\nafter %+v", before, after)
+	}
+}
+
+// When the candidate fixes all, the title says so; with notes about
+// missing exploitation data, the reasons say what the priority lacks.
+func TestBuildClosesAllWithNotes(t *testing.T) {
+	in := Input{Now: now, Hosts: map[string]store.Host{"h": {ID: "h", Name: "h1"}},
+		Findings: []store.Finding{
+			finding(1, "h", "curl", "CVE-2099-0002", store.FindingFixAvailable, inUse),
+			finding(2, "h", "curl", "CVE-2099-0001", store.FindingFixAvailable, inUse),
+		},
+		Notes: []string{"no CISA KEV data yet: priority without it"},
+	}
+	as := Build(in)
+	if len(as) != 1 || as[0].Title != "Upgrade curl on h1 (Debian bookworm): closes 2 CVEs" || as[0].Priority != P2 ||
+		as[0].Reasons[len(as[0].Reasons)-1] != "no CISA KEV data yet: priority without it" {
+		t.Errorf("%+v", as)
+	}
+}
+
+func TestFeedNotes(t *testing.T) {
+	stale := map[string]time.Duration{kevFeed: 48 * time.Hour, epssFeed: 72 * time.Hour}
+	feeds := map[string]store.FeedState{kevFeed: {Gen: 3, LastSuccess: now.Add(-49 * time.Hour)}}
+	got := feedNotes(feeds, stale, now)
+	want := []string{"CISA KEV data is stale (last checked 2026-12-05 11:00:00 UTC)", "no EPSS data yet: priority without it"}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	feeds[epssFeed] = store.FeedState{Gen: 1, LastSuccess: now}
+	feeds[kevFeed] = store.FeedState{Gen: 4, LastSuccess: now}
+	if got := feedNotes(feeds, stale, now); got != nil {
+		t.Errorf("fresh: %q", got)
+	}
+}

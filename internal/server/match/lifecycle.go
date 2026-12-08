@@ -30,6 +30,7 @@ type lifecycle struct {
 	frozen bool
 	// restart is what still runs replaced files, from the latest procmaps.
 	restart Restart
+	usage   Usage
 }
 
 // plan returns the findings to write: new ones, changed ones, closed ones
@@ -106,6 +107,8 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 			n := f
 			n.State, n.Reasons, n.Restart, n.Reboot = store.FindingFixAvailable, []string{installed + "; restart needed: " + names(targets)}, targets, false
 			n.Installed, n.Binaries = installedNow(l.installed[f.Source])
+			n.Usage = l.usage.of(l.installed[f.Source])
+			n.Usage.InUse, n.Usage.By = store.UsageYes, targets // what maps the old files uses it
 			if same(f, n) {
 				return f, false
 			}
@@ -169,7 +172,7 @@ func reasonUpgraded(from, to string) string {
 
 func closeFinding(f store.Finding, state, reason string, now time.Time) store.Finding {
 	f.State, f.Reasons, f.UpdatedAt, f.ClosedAt = state, []string{reason}, now, now
-	f.Restart, f.Reboot = nil, false
+	f.Restart, f.Reboot, f.Usage = nil, false, store.Usage{}
 	return f
 }
 
@@ -178,7 +181,12 @@ func closeFinding(f store.Finding, state, reason string, now time.Time) store.Fi
 func same(a, b store.Finding) bool {
 	return a.State == b.State && slices.Equal(a.Reasons, b.Reasons) && a.Unconfirmed == b.Unconfirmed &&
 		a.Installed == b.Installed && a.FixedVersion == b.FixedVersion && slices.Equal(a.Binaries, b.Binaries) &&
-		slices.Equal(a.Restart, b.Restart) && a.Reboot == b.Reboot &&
+		slices.Equal(a.Restart, b.Restart) && a.Reboot == b.Reboot && sameUsage(a.Usage, b.Usage) &&
 		a.TrackerStatus == b.TrackerStatus && a.Urgency == b.Urgency && a.NoDSA == b.NoDSA &&
 		a.NoDSAReason == b.NoDSAReason && a.OpenedAt.Equal(b.OpenedAt) && a.ClosedAt.Equal(b.ClosedAt)
+}
+
+func sameUsage(a, b store.Usage) bool {
+	return a.InUse == b.InUse && slices.Equal(a.By, b.By) && a.Privileged == b.Privileged &&
+		slices.Equal(a.Files, b.Files) && slices.Equal(a.Unknown, b.Unknown)
 }

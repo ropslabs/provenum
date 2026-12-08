@@ -23,14 +23,15 @@ const (
 // or processes ("comm (pid N)") that map deleted files of it.
 type Restart struct {
 	// Unknown says why it cannot be told; "" when it can.
-	Unknown string
-	targets map[string][]string
+	Unknown  string
+	targets  map[string][]string
+	packages map[string][]string // target -> name:arch of its replaced files
 }
 
 // NewRestart indexes the host's process groups. Container groups are left
 // out: their files belong to the container, not to the host's packages.
 func NewRestart(groups []model.ProcessGroup) Restart {
-	r := Restart{targets: map[string][]string{}}
+	r := Restart{targets: map[string][]string{}, packages: map[string][]string{}}
 	for _, g := range groups {
 		if g.Kind == model.WorkloadContainer {
 			continue
@@ -46,8 +47,14 @@ func NewRestart(groups []model.ProcessGroup) Restart {
 			}
 			for _, d := range p.DeletedFiles {
 				name, _, _ := strings.Cut(d.Package, ":")
-				if name != "" && !slices.Contains(r.targets[name], target) {
+				if name == "" {
+					continue
+				}
+				if !slices.Contains(r.targets[name], target) {
 					r.targets[name] = append(r.targets[name], target)
+				}
+				if !slices.Contains(r.packages[target], d.Package) {
+					r.packages[target] = append(r.packages[target], d.Package)
 				}
 			}
 		}
@@ -67,5 +74,21 @@ func (r Restart) of(bins []store.Component) []string {
 		}
 	}
 	slices.Sort(out)
+	return out
+}
+
+// pending lists every target with the packages whose replaced files it
+// still maps, sorted by target.
+func (r Restart) pending() []store.PendingRestart {
+	out := make([]store.PendingRestart, 0, len(r.packages))
+	for t, pkgs := range r.packages {
+		p := slices.Clone(pkgs)
+		slices.Sort(p)
+		out = append(out, store.PendingRestart{Target: t, Packages: p})
+	}
+	slices.SortFunc(out, func(a, b store.PendingRestart) int { return strings.Compare(a.Target, b.Target) })
+	if len(out) == 0 {
+		return nil
+	}
 	return out
 }

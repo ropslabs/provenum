@@ -309,4 +309,19 @@ type Store interface {
 	// MatchStateByHost returns what the host's latest match was based on
 	// (ErrNotFound if it was never matched).
 	MatchStateByHost(ctx context.Context, hostID string) (MatchState, error)
+	// MatchStates returns the latest match state of every active host.
+	MatchStates(ctx context.Context) (map[string]MatchState, error)
+	// OpenFindings returns the open findings of every active host.
+	OpenFindings(ctx context.Context) ([]Finding, error)
+
+	// Actions (ARCHITECTURE §5.4).
+
+	// ApplyActions makes want the open actions, matched by key: new ones
+	// open, changed ones are updated, closed ones reopen with their ID, and
+	// open ones missing from want close.
+	ApplyActions(ctx context.Context, want []Action, now time.Time) (ActionChanges, error)
+	// Actions returns the open actions, or all with closed.
+	Actions(ctx context.Context, closed bool) ([]Action, error)
+	// ActionByID returns one action (ErrNotFound if there is none).
+	ActionByID(ctx context.Context, id string) (Action, error)
 }

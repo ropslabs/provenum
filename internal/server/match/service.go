@@ -29,6 +29,9 @@ type Options struct {
 	// EOLStaleAfter is how old the endoflife.date data may be to decide a
 	// release's support; default: the endoflife feed's staleness limit.
 	EOLStaleAfter time.Duration
+	// Matched is called after every successful match of a host (the
+	// actions recompute from it); nil: nothing is called.
+	Matched func()
 }
 
 // Service recomputes findings when a host's inventory or the advisory data
@@ -184,6 +187,9 @@ func (s *Service) Host(ctx context.Context, hostID string) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("match host %s: %w", hostID, err)
 	}
+	if s.o.Matched != nil {
+		s.o.Matched()
+	}
 	if res.Opened+res.Changed+res.Closed > 0 {
 		s.log.Info("findings updated", "host_id", hostID, "status", res.Status, "opened", res.Opened, "changed", res.Changed, "closed", res.Closed)
 	}
@@ -212,6 +218,7 @@ type snapshotView struct {
 	AptLists    []model.AptList          `json:"apt_lists"`
 	Available   []model.AvailablePackage `json:"available"`
 	Processes   []model.ProcessGroup     `json:"processes"`
+	Privileged  []model.PrivilegedFile   `json:"privileged_files"`
 	Host        *struct {
 		Kernel *model.Kernel `json:"kernel"`
 	} `json:"host"`
@@ -228,7 +235,8 @@ const (
 // snapshot reads the host's package lists and kernel from its latest
 // snapshot: they are kept nowhere else.
 func (s *Service) snapshot(ctx context.Context, hostID string) (DebianInput, error) {
-	in := DebianInput{AptUnknown: AptUnknown, KernelUnknown: KernelUnknown, Restart: Restart{Unknown: restartNotCollected}}
+	in := DebianInput{AptUnknown: AptUnknown, KernelUnknown: KernelUnknown, Restart: Restart{Unknown: restartNotCollected},
+		Usage: usageUnknown()}
 	snap, err := s.st.LatestSnapshot(ctx, hostID)
 	if errors.Is(err, store.ErrNotFound) {
 		return in, nil
@@ -247,11 +255,21 @@ func (s *Service) snapshot(ctx context.Context, hostID string) (DebianInput, err
 	if ok("aptsources") {
 		in.Apt, in.AptUnknown, in.AptLists = NewApt(sv.AptLists, sv.Available), "", sv.AptLists
 	}
+	ran := func(name string) bool {
+		return slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == name })
+	}
 	switch {
 	case ok("procmaps"):
 		in.Restart = NewRestart(sv.Processes)
-	case slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == "procmaps" }):
-		in.Restart = Restart{Unknown: RestartUnknown}
+		in.Usage.setProcesses(sv.Processes)
+	case ran("procmaps"):
+		in.Restart, in.Usage.procUnknown = Restart{Unknown: RestartUnknown}, useProcmapsFailed
+	}
+	switch {
+	case ok("privileged"):
+		in.Usage.setPrivileged(sv.Privileged)
+	case ran("privileged"):
+		in.Usage.privUnknown = usePrivilegedFailed
 	}
 	if !slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == "kernel" }) {
 		in.KernelUnknown = kernelMissing
@@ -264,8 +282,23 @@ func (s *Service) snapshot(ctx context.Context, hostID string) (DebianInput, err
 			in.Kernel = &KernelInput{Running: k.Running, Build: k.Build, RunningPackage: k.RunningPackage, Images: k.Installed}
 			in.KernelUnknown = ""
 		}
+		in.Reboot = rebootPending(k)
 	}
 	return in, nil
+}
+
+// rebootPending says why the host needs a reboot apart from its findings:
+// a newer kernel installed than the one running, or /run/reboot-required.
+func rebootPending(k *model.Kernel) string {
+	switch {
+	case k.RunningIsNewest != nil && !*k.RunningIsNewest && k.NewestInstalled != "":
+		return "kernel " + k.NewestInstalled + " installed, " + k.Running + " running"
+	case k.RebootRequired && len(k.RebootRequiredPackages) > 0:
+		return "/run/reboot-required (" + names(k.RebootRequiredPackages) + ")"
+	case k.RebootRequired:
+		return "/run/reboot-required"
+	}
+	return ""
 }
 
 // plan computes the changes of one host inside the match transaction.
@@ -281,6 +314,7 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 		return nil, err
 	}
 	defer func() {
+		ch.State.Pending = store.HostPending{Restarts: in.Restart.pending(), RestartUnknown: in.Restart.Unknown, Reboot: in.Reboot}
 		ch.State.OSSupport = sup
 		if g := supportGap(sup, s.eolMap.Products[sup.Product].ExtendedName); g != "" {
 			ch.State.Gaps = append(ch.State.Gaps, g)
@@ -368,7 +402,7 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 	}
 	dpkgOK := dpkg.Status == string(model.StatusOK)
 	l := lifecycle{now: now, ecosystem: Ecosystem(release), release: release, dpkgOK: dpkgOK,
-		installed: installed, outcomes: Debian(in), listed: listed, frozen: frozen, restart: in.Restart}
+		installed: installed, outcomes: Debian(in), listed: listed, frozen: frozen, restart: in.Restart, usage: in.Usage}
 	if rk := kernelOf(in, installed); rk.proven() {
 		l.runningKernel = rk.source
 	}
