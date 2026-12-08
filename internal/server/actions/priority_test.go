@@ -63,9 +63,11 @@ func TestRate(t *testing.T) {
 			[]string{"no EPSS score", "Debian urgency: low"}, "used by nginx.service", true},
 		{"TEMP id", "TEMP-0000000-1A2B3C", "", inUse, P2,
 			[]string{"no severity from Debian (urgency not yet assigned)"}, "used by nginx.service", true},
-		// Not in use lowers to P3 ...
-		{"EPSS high, not in use", "CVE-2099-0042", "medium", notInUse, P3,
-			[]string{"EPSS 0.42 (2026-12-07)", "Debian urgency: medium"}, "not in use by a running process (P1 → P3)", false},
+		// Not in use lowers by one level, not straight to P3 ...
+		{"EPSS high, not in use", "CVE-2099-0042", "medium", notInUse, P2,
+			[]string{"EPSS 0.42 (2026-12-07)", "Debian urgency: medium"}, "not in use by a running process (P1 → P2)", false},
+		{"urgency high, not in use", "CVE-2099-0002", "high", notInUse, P2,
+			[]string{"EPSS 0.02 (2026-12-07)", "Debian urgency: high"}, "not in use by a running process (P1 → P2)", false},
 		{"plain, not in use", "CVE-2099-0002", "medium", notInUse, P3,
 			[]string{"EPSS 0.02 (2026-12-07)", "Debian urgency: medium"}, "not in use by a running process (P2 → P3)", false},
 		// ... but never a privileged program, nor when use is unknown.

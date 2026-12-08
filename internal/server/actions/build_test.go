@@ -123,7 +123,7 @@ func TestBuild(t *testing.T) {
 	if !slices.Equal(up.Reasons, wantReasons) {
 		t.Errorf("reasons\n%q\nwant\n%q", up.Reasons, wantReasons)
 	}
-	if up.Targets[0].HostID != "id-web-01" || up.Targets[0].Priority != P1 || up.Targets[1].Priority != P3 ||
+	if up.Targets[0].HostID != "id-web-01" || up.Targets[0].Priority != P1 || up.Targets[1].Priority != P2 ||
 		!slices.Equal(up.Targets[0].Detail, []string{"openssl-bin 1.0 → 1.1"}) || !slices.Equal(up.Targets[0].Findings, []int64{10}) {
 		t.Errorf("targets %+v", up.Targets)
 	}

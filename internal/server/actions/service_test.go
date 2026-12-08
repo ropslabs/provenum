@@ -158,7 +158,7 @@ func TestServiceEndToEnd(t *testing.T) {
 	}
 	id := a.ID
 
-	// EPSS arrives: P1 because nginx uses it on web-01; db-01 stays P3.
+	// EPSS arrives: P1 because nginx uses it on web-01; not in use on db-01: P2.
 	e.feed(epssFeed, func(gen int64) error {
 		return e.st.InsertEPSS(ctx, gen, []store.EPSSScore{{CVE: "CVE-2099-0042", EPSS: 0.42, Percentile: 0.97}})
 	}, 1, "2026-12-07T12:00:35Z")
@@ -166,7 +166,7 @@ func TestServiceEndToEnd(t *testing.T) {
 		t.Fatalf("after EPSS: %+v", ch)
 	}
 	a = e.actions()[key]
-	if a.ID != id || a.Priority != P1 || a.Targets[0].HostID != web || a.Targets[0].Priority != P1 || a.Targets[1].Priority != P3 {
+	if a.ID != id || a.Priority != P1 || a.Targets[0].HostID != web || a.Targets[0].Priority != P1 || a.Targets[1].Priority != P2 {
 		t.Fatalf("after EPSS: %+v", a)
 	}
 	if a.Reasons[0] != "CVE-2099-0042: EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)" {

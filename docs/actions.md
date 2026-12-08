@@ -33,13 +33,15 @@ security repository not configured …)". Its impact names the services that use
 | P0 | A vulnerability in CISA KEV, whether its package is in use or not |
 | P1 | EPSS ≥ 0.1 or Debian urgency `high`; OS release support has ended |
 | P2 | Other fixable vulnerabilities; OS release support ends within 90 days |
-| P3 | Debian urgency `unimportant` (unless in KEV); not in use (below); restarts and reboots no finding waits for |
+| P3 | Debian urgency `unimportant` (unless in KEV); P2 findings not in use (below); restarts and reboots no finding waits for |
 
 An action has the highest priority of the findings it resolves. A restart or reboot that a fix
 waits for has that fix's priority: a KEV fix not yet restarted is P0.
 
-**Not in use.** A finding not in KEV goes to P3 when the scan shows that no running process (outside
-containers) has its packages loaded. This never happens:
+**Not in use.** A finding not in KEV goes down one level (P1 → P2, P2 → P3) when the scan shows
+that no running process (outside containers) has its packages loaded. Only one level: not in use
+is not "not exploitable" — an attacker can start the program, and a cron job can run it after the
+scan. It is never lowered:
 - to a package with a privileged program (setuid, setgid or file capabilities, such as `sudo`,
   `pkexec`, `ping`): such programs are exploited by starting them, whether they ran at scan time
   or not;
@@ -54,7 +56,7 @@ Every action lists the basis of its priority, per advisory, and what it lacks:
 - `CVE-2021-4034: in CISA KEV since 2022-06-27`
 - `CVE-2099-0042: EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)`
 - `CVE-2099-0042: used by nginx.service, other processes`
-- `CVE-2099-0042: not in use by a running process (P1 → P3)`
+- `CVE-2099-0042: not in use by a running process (P1 → P2)`
 - `CVE-2099-0042: privileged program /usr/bin/sudo (setuid, setgid or capabilities): not lowered`
 - `CVE-2099-0042: use unknown (procmaps failed): not lowered`
 - `no CISA KEV data yet: priority without it`, `EPSS data is stale (last checked …)`

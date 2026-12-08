@@ -347,9 +347,10 @@ priority of the findings it resolves:
   upstream EOL.
 - **P3**: everything else (minor/patch outdated; restarts and reboots no finding waits for).
 
-"Not in use" lowers a finding to P3 only when it is not in KEV, its packages are known not to be
-loaded by a running process (`procmaps`) **and** known to hold no privileged program (setuid,
-setgid or file capabilities; collector `privileged`). When either is unknown, nothing is lowered.
+"Not in use" lowers a finding by one level (P1 → P2, P2 → P3) only when it is not in KEV, its
+packages are known not to be loaded by a running process (`procmaps`) **and** known to hold no
+privileged program (setuid, setgid or file capabilities; collector `privileged`). When either is
+unknown, nothing is lowered. Only one level: not in use is not "not exploitable".
 Within the same priority, use orders the actions (more targets using it first).
 
 A finding whose fix is installed but not yet loaded leads to `service-restart` (a restart) or

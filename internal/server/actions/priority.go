@@ -43,8 +43,10 @@ type rated struct {
 //   - EPSS ≥ 0.1 or Debian urgency high: P1;
 //   - otherwise P2;
 //   - not in use by a running process lowers a finding that is not in KEV
-//     to P3, unless its packages hold privileged programs (setuid, setgid,
-//     file capabilities), or either is unknown.
+//     by one level (P1 → P2, P2 → P3), unless its packages hold privileged
+//     programs (setuid, setgid, file capabilities), or either is unknown.
+//     Not in use is not "not exploitable": an attacker or a cron job can
+//     start the program after the scan (decided 2026-12-08).
 func rate(f store.Finding, d Data) rated {
 	r := rated{f: f, p: P2}
 	if k, ok := d.KEV[f.Advisory]; ok {
@@ -85,8 +87,8 @@ func rate(f store.Finding, d Data) rated {
 	}
 	r.use, r.inUse = useReason(f.Usage)
 	if !r.inUse && r.p < P3 {
-		r.use = fmt.Sprintf("%s (P%d → P3)", r.use, r.p)
-		r.p = P3
+		r.use = fmt.Sprintf("%s (P%d → P%d)", r.use, r.p, r.p+1)
+		r.p++
 	}
 	return r
 }
