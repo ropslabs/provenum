@@ -216,6 +216,7 @@ type snapshotView struct {
 	CollectedAt time.Time                `json:"collected_at"`
 	Collectors  []model.CollectorRun     `json:"collectors"`
 	AptLists    []model.AptList          `json:"apt_lists"`
+	AptSources  []model.AptSource        `json:"apt_sources"`
 	Available   []model.AvailablePackage `json:"available"`
 	Processes   []model.ProcessGroup     `json:"processes"`
 	Privileged  []model.PrivilegedFile   `json:"privileged_files"`
@@ -253,7 +254,7 @@ func (s *Service) snapshot(ctx context.Context, hostID string) (DebianInput, err
 		return slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == name && c.Status == model.StatusOK })
 	}
 	if ok("aptsources") {
-		in.Apt, in.AptUnknown, in.AptLists = NewApt(sv.AptLists, sv.Available), "", sv.AptLists
+		in.Apt, in.AptUnknown, in.AptLists, in.AptSources = NewApt(sv.AptLists, sv.Available), "", sv.AptLists, sv.AptSources
 	}
 	ran := func(name string) bool {
 		return slices.ContainsFunc(sv.Collectors, func(c model.CollectorRun) bool { return c.Name == name })
@@ -426,6 +427,8 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 	}
 	if in.Apt == nil {
 		ch.State.Gaps = append(ch.State.Gaps, in.AptUnknown+": fixes are not checked against the host's package sources")
+	} else if u := in.Apt.Unreadable(); u != "" {
+		ch.State.Gaps = append(ch.State.Gaps, u+": a fix apt does not offer from the other lists stays fix_published, with the candidate unknown")
 	}
 	ch.State.Gaps = append(ch.State.Gaps, KernelGaps(in)...)
 	return ch, nil

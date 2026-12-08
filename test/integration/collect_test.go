@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -129,6 +130,25 @@ func TestCollectInDistroContainers(t *testing.T) {
 			}
 			if !foundPasswd {
 				t.Errorf("/usr/bin/passwd should be setuid: %+v", s.PrivilegedFiles)
+			}
+			// The stock images configure the security suite (debian:11 in
+			// sources.list, the others in deb822 .sources); URIs are never
+			// reported.
+			security := s.Host.OS.VersionCodename + "-security"
+			foundSecurity := false
+			for _, src := range s.AptSources {
+				if src.Error != "" {
+					t.Errorf("apt source %s: %s", src.File, src.Error)
+				}
+				if slices.Contains(src.Types, "deb") && slices.Contains(src.Suites, security) {
+					foundSecurity = true
+				}
+			}
+			if !foundSecurity {
+				t.Errorf("%s should be configured: %+v", security, s.AptSources)
+			}
+			if b, err := json.Marshal(s.AptSources); err != nil || strings.Contains(string(b), "://") {
+				t.Errorf("apt_sources with a URI: %s %v", b, err)
 			}
 		})
 	}

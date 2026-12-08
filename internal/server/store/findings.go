@@ -153,6 +153,7 @@ type AptIssue struct {
 	Variant string `json:"variant"`         // AptRefresh, AptAddSecurity, AptEnableESM
 	Reason  string `json:"reason"`          // as in the findings' reasons, e.g. "apt lists 3 days old"
 	Suite   string `json:"suite,omitempty"` // add-security: the missing suite, e.g. bookworm-security
+	Short   string `json:"short,omitempty"` // refresh: the cause for a title, e.g. "apt lists 3 days old"
 }
 
 // PendingRestart is one unit ("nginx.service") or process ("bash (pid

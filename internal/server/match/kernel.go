@@ -236,6 +236,9 @@ func kernelFixState(in DebianInput, rk runningKernel, comps []store.Component, f
 		return store.FindingFixAvailable, []string{fmt.Sprintf("%s %s in the configured package sources; reboot needed after the upgrade", bestName, best.s)}, false
 	}
 	reasons = slices.Clone(global)
+	if u := in.Apt.Unreadable(); u != "" {
+		return store.FindingFixPublished, append(reasons, "apt candidate unknown: "+u), false
+	}
 	if best == nil {
 		reasons = append(reasons, "no kernel image of "+rk.source+" in the configured package sources (no meta package such as linux-image-amd64 installed?)")
 	} else {

@@ -21,10 +21,13 @@ type Snapshot struct {
 	Host        *Host          `json:"host,omitempty"`
 	// Packages lists every entry in the dpkg database except those marked
 	// not-installed (same set as `dpkg-query -W`), including config-files.
-	Packages  []Package          `json:"packages,omitzero" desc:"dpkg packages (collector dpkg). Same set as dpkg-query -W."`
-	AptLists  []AptList          `json:"apt_lists,omitzero" desc:"Package lists apt has downloaded (collector aptsources)."`
-	Available []AvailablePackage `json:"available,omitzero" desc:"Versions of installed packages present in apt's lists (collector aptsources). No pin/priority evaluation."`
-	Units     []Unit             `json:"units,omitzero" desc:"systemd services and timers (collector systemd)."`
+	Packages []Package `json:"packages,omitzero" desc:"dpkg packages (collector dpkg). Same set as dpkg-query -W."`
+	AptLists []AptList `json:"apt_lists,omitzero" desc:"Package lists apt has downloaded (collector aptsources)."`
+	// AptSources is empty, not nil, when apt has no sources configured;
+	// nil means unknown (collector did not run, or an older collector).
+	AptSources []AptSource        `json:"apt_sources,omitzero" desc:"Source entries apt is configured with: types, suites and components only (collector aptsources)."`
+	Available  []AvailablePackage `json:"available,omitzero" desc:"Versions of installed packages present in apt's lists (collector aptsources). No pin/priority evaluation."`
+	Units      []Unit             `json:"units,omitzero" desc:"systemd services and timers (collector systemd)."`
 	// Containers are reported per runtime; see collectors containers.docker and containers.podman.
 	Containers []Container    `json:"containers,omitzero" desc:"Containers of all runtimes whose collector succeeded."`
 	Processes  []ProcessGroup `json:"processes,omitzero" desc:"Files in use by running processes, grouped by workload (collector procmaps)."`
@@ -113,6 +116,17 @@ type Package struct {
 
 // Ref returns the package reference used throughout the snapshot: "name:arch".
 func (p Package) Ref() string { return p.Name + ":" + p.Arch }
+
+// AptSource is one source entry of apt's configuration (sources.list,
+// sources.list.d). URIs and options are never reported: they can carry
+// credentials.
+type AptSource struct {
+	File       string   `json:"file"`
+	Types      []string `json:"types,omitempty" desc:"deb, deb-src."`
+	Suites     []string `json:"suites,omitempty" desc:"e.g. bookworm-security."`
+	Components []string `json:"components,omitempty"`
+	Error      string   `json:"error,omitempty" desc:"Set when the file could not be read or parsed; its entries are missing."`
+}
 
 // AptList is one Packages index apt has downloaded, with metadata from the
 // matching (In)Release file.
