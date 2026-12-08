@@ -238,6 +238,16 @@ counts as present, and the candidate as unknown. A `fix_published` finding
 without a host-wide cause (aptsources failed, a pin, a mirror that lags behind) makes no action;
 its reason stays on the finding and in the `package-upgrade` of its source ("not closed: …").
 
+Summary (decided 2026-12-08): such findings are counted on the summary by cause ("2 published
+fixes on 1 host: package lists unknown (aptsources failed) (2)"); the causes are the matcher's own
+(`match.FixCause`): package lists unknown, lists not readable, not in the configured sources, only
+an older version in the sources, version not comparable. Provenum does not evaluate apt pinning,
+so "a pin" above shows as the version the lists offer, not as a cause of its own. "aptsources
+failed" and lists that cannot be read are also coverage gaps of the host. A finding in CISA KEV
+that no action fixes (no fix in the distribution, or a published fix no `apt-sources` action
+covers) is listed on the summary with CISA's `requiredAction` and `notes`, which the KEV import
+keeps since then (migration 0019 makes the next sync import the catalog again).
+
 Debian urgency `unimportant` and Ubuntu priority `negligible` cap a finding at P3. KEV still
 lifts it to P0. Debian usually assigns `unimportant` when the vulnerable code is not shipped or not
 reachable in the package. Rules (confirmed 2026-12-06):

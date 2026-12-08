@@ -258,6 +258,46 @@ type Version struct {
 	v debversion.Version
 }
 
+// Reasons of a fix_published finding that are not host-wide; FixCause
+// sorts them into causes.
+const (
+	reasonCandidateUnknown = "apt candidate unknown: "
+	reasonNotInSources     = "not in the configured package sources: "
+	reasonNotComparable    = "candidate version not comparable: "
+	reasonOlderPrefix      = "the configured package sources offer "
+	reasonOlderSuffix      = ", older than the fix"
+)
+
+// Causes of a fix_published finding without a host-wide cause, as the
+// summary counts them (decided 2026-12-08).
+const (
+	CauseListsUnknown    = "package lists unknown (aptsources failed)"
+	CauseListsUnreadable = "package lists not readable"
+	CauseNotInSources    = "not in the configured package sources"
+	CauseNotComparable   = "candidate version not comparable"
+	CauseOlderInSources  = "only an older version in the package sources"
+	CauseOther           = "other"
+)
+
+// FixCause sorts a reason of a fix_published finding into one of the
+// causes above. Provenum does not evaluate apt pinning, so a pin is not a
+// cause of its own: a pinned package shows the version the lists offer.
+func FixCause(reason string) string {
+	switch {
+	case reason == AptUnknown:
+		return CauseListsUnknown
+	case strings.HasPrefix(reason, reasonCandidateUnknown):
+		return CauseListsUnreadable
+	case strings.HasPrefix(reason, reasonNotInSources):
+		return CauseNotInSources
+	case strings.HasPrefix(reason, reasonNotComparable):
+		return CauseNotComparable
+	case strings.HasPrefix(reason, reasonOlderPrefix) && strings.HasSuffix(reason, reasonOlderSuffix):
+		return CauseOlderInSources
+	}
+	return CauseOther
+}
+
 // fixState decides between fix_available and fix_published (ADR 0010).
 func fixState(in DebianInput, src string, bins []store.FindingBinary, fixed Version, global []string) (string, []string) {
 	if in.Apt == nil {
@@ -287,13 +327,13 @@ func fixState(in DebianInput, src string, bins []store.FindingBinary, fixed Vers
 	}
 	reasons := slices.Clone(global)
 	if u := in.Apt.Unreadable(); u != "" {
-		return store.FindingFixPublished, append(reasons, "apt candidate unknown: "+u)
+		return store.FindingFixPublished, append(reasons, reasonCandidateUnknown+u)
 	}
 	if len(missing) > 0 {
-		reasons = append(reasons, "not in the configured package sources: "+names(missing))
+		reasons = append(reasons, reasonNotInSources+names(missing))
 	}
 	for _, nc := range notComparable {
-		reasons = append(reasons, "candidate version not comparable: "+nc)
+		reasons = append(reasons, reasonNotComparable+nc)
 	}
 	versions := make([]string, 0, len(older))
 	for v := range older {
@@ -301,7 +341,7 @@ func fixState(in DebianInput, src string, bins []store.FindingBinary, fixed Vers
 	}
 	slices.Sort(versions)
 	for _, v := range versions {
-		reasons = append(reasons, fmt.Sprintf("the configured package sources offer %s %s at most (%s), older than the fix", src, v, names(older[v])))
+		reasons = append(reasons, fmt.Sprintf(reasonOlderPrefix+"%s %s at most (%s)"+reasonOlderSuffix, src, v, names(older[v])))
 	}
 	return store.FindingFixPublished, reasons
 }

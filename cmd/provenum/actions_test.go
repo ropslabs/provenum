@@ -78,6 +78,16 @@ func TestActionsCmd(t *testing.T) {
 		}
 	}
 
+	// KEV evidence carries CISA's texts.
+	out, err = cli(t, "", "actions", "--kind", "package-upgrade", "--priority", "P0")
+	if err != nil || !strings.HasPrefix(out, "P0  Upgrade policykit-1") {
+		t.Fatalf("polkit: %v\n%s", err, out)
+	}
+	out, err = cli(t, "", "actions", "show", strings.Fields(strings.Split(out, "\n")[1])[0], "--raw")
+	if err != nil || !strings.Contains(out, "      data: CISA KEV since 2022-06-27\n            CISA: Apply updates per vendor instructions.\n") {
+		t.Errorf("polkit raw: %v\n%s", err, out)
+	}
+
 	if _, err := cli(t, "", "actions", "show", "a0000000000"); err == nil || !strings.Contains(err.Error(), "no such action") {
 		t.Errorf("unknown: %v", err)
 	}

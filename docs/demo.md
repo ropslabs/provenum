@@ -51,6 +51,7 @@ provenum hosts packages demo-debian12 | head
 provenum scan demo-debian13                  # scan now (the server also scans every 15 minutes)
 provenum journal --host demo-debian13        # what changed, from the first scan on
 provenum feeds                               # feed state and data sources
+provenum actions --summary                   # where the fleet stands, and what no action covers
 provenum actions                             # what to do, most urgent first (after the feeds' first sync)
 provenum actions show ID --raw               # an action's hosts and the evidence
 ```

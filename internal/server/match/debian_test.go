@@ -124,6 +124,7 @@ func TestFixState(t *testing.T) {
 		change  func(in *DebianInput)
 		state   string
 		reasons []string
+		cause   string // FixCause of the last reason
 	}{
 		"fix in the security lists": {
 			change: func(in *DebianInput) { in.Apt = NewApt(in.Apt.Lists, offered("security")) },
@@ -140,6 +141,7 @@ func TestFixState(t *testing.T) {
 			change:  func(in *DebianInput) { in.Apt, in.AptUnknown = nil, AptUnknown },
 			state:   store.FindingFixPublished,
 			reasons: []string{"package lists unknown (aptsources failed)"},
+			cause:   CauseListsUnknown,
 		},
 		"no security repository, stale lists": {
 			change: func(in *DebianInput) {
@@ -150,6 +152,7 @@ func TestFixState(t *testing.T) {
 			state: store.FindingFixPublished,
 			reasons: []string{"no package list for bookworm-security (the security repository is not configured, or apt update has not run since it was added)",
 				"apt lists 3 days old", "the configured package sources offer openssl 3.0.22-1~deb12u2 at most (libssl3), older than the fix"},
+			cause: CauseOlderInSources,
 		},
 		"only in a NotAutomatic list": {
 			change: func(in *DebianInput) {
@@ -158,6 +161,7 @@ func TestFixState(t *testing.T) {
 			},
 			state:   store.FindingFixPublished,
 			reasons: []string{"the configured package sources offer openssl 3.0.22-1~deb12u2 at most (libssl3), older than the fix"},
+			cause:   CauseOlderInSources,
 		},
 		"NotAutomatic with ButAutomaticUpgrades": {
 			change: func(in *DebianInput) {
@@ -176,10 +180,12 @@ func TestFixState(t *testing.T) {
 			// repository is configured (ADR 0010, corrected 2026-12-08).
 			state:   store.FindingFixPublished,
 			reasons: []string{"apt candidate unknown: 1 package list could not be read (truncated)"},
+			cause:   CauseListsUnreadable,
 		},
 		"not in any list": {
 			state:   store.FindingFixPublished,
 			reasons: []string{"not in the configured package sources: libssl3"},
+			cause:   CauseNotInSources,
 		},
 		"candidate not comparable": {
 			change: func(in *DebianInput) {
@@ -188,6 +194,7 @@ func TestFixState(t *testing.T) {
 			},
 			state:   store.FindingFixPublished,
 			reasons: []string{"candidate version not comparable: libssl3 3.0.23-1~deb12u1 (installed 3.0.22-1~deb12u2 from source version 3.0.22+1)"},
+			cause:   CauseNotComparable,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -200,7 +207,13 @@ func TestFixState(t *testing.T) {
 			if o.Kind != Vulnerable || o.Finding.State != c.state || !slices.Equal(o.Finding.Reasons, c.reasons) {
 				t.Errorf("got %s %s %q\nwant %s %q", o.Kind, o.Finding.State, o.Finding.Reasons, c.state, c.reasons)
 			}
+			if n := len(c.reasons); n > 0 && FixCause(c.reasons[n-1]) != c.cause {
+				t.Errorf("cause of %q: %q, want %q", c.reasons[n-1], FixCause(c.reasons[n-1]), c.cause)
+			}
 		})
+	}
+	if got := FixCause("something new"); got != CauseOther {
+		t.Errorf("unknown reason: %q", got)
 	}
 }
 

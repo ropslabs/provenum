@@ -16,18 +16,50 @@ import (
 const listReasons = 3
 
 func newActionsCmd() *cobra.Command {
-	var asJSON, closed, all bool
+	var asJSON, closed, all, summary, watchlist bool
 	var f client.ActionFilter
 	cmd := &cobra.Command{
 		Use:   "actions",
 		Short: "Show what to do: the action queue, most urgent first",
 		Long: "Lists the open actions, most urgent first: what to do, on which hosts, how urgent\n" +
 			"(P0 to P3) and why. `provenum actions show ID` shows an action's hosts, and\n" +
-			"`--raw` the evidence it is based on. See docs/actions.md.",
+			"`--raw` the evidence it is based on.\n\n" +
+			"--summary says in one sentence where the fleet stands, and lists what no action\n" +
+			"covers: known exploited vulnerabilities without a fix (with what CISA says to do),\n" +
+			"published fixes that are not installable, coverage gaps, OS support ending soon and\n" +
+			"stale feeds. --watchlist lists the advisories without a fix. See docs/actions.md.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if closed && all {
 				return fmt.Errorf("--closed and --all: use one")
+			}
+			if summary || watchlist {
+				filtered := closed || all || len(f.Priorities) > 0 || len(f.Kinds) > 0 || f.Host != ""
+				if (summary && watchlist) || filtered {
+					return fmt.Errorf("--summary and --watchlist take no other option but --json")
+				}
+				c, err := loadClient(cmd)
+				if err != nil {
+					return err
+				}
+				if summary {
+					s, err := c.Summary(cmd.Context())
+					if err != nil {
+						return err
+					}
+					if asJSON {
+						return writeJSONTo(cmd.OutOrStdout(), s)
+					}
+					return printSummary(cmd.OutOrStdout(), s)
+				}
+				wl, err := c.Watchlist(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return writeJSONTo(cmd.OutOrStdout(), wl)
+				}
+				return printWatchlist(cmd.OutOrStdout(), wl)
 			}
 			switch {
 			case closed:
@@ -52,6 +84,8 @@ func newActionsCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	cmd.Flags().BoolVar(&closed, "closed", false, "list closed actions instead")
 	cmd.Flags().BoolVar(&all, "all", false, "list open and closed actions")
+	cmd.Flags().BoolVar(&summary, "summary", false, "show the summary: where the fleet stands, and what no action covers")
+	cmd.Flags().BoolVar(&watchlist, "watchlist", false, "list the advisories without a fix")
 	cmd.Flags().StringSliceVar(&f.Priorities, "priority", nil, "only these priorities, e.g. P0,P1")
 	cmd.Flags().StringSliceVar(&f.Kinds, "kind", nil, "only these kinds, e.g. package-upgrade")
 	cmd.Flags().StringVar(&f.Host, "host", "", "only actions on this host")
@@ -67,14 +101,14 @@ func printActions(out io.Writer, as []api.ActionInfo, status string) error {
 		case store.ActionClosed, "all":
 			fmt.Fprintln(out, "No actions.")
 		default:
-			fmt.Fprintln(out, "No open actions: nothing to do. Coverage gaps and data freshness: provenum hosts list, provenum feeds")
+			fmt.Fprintln(out, "No open actions: nothing to do. What no action covers (coverage gaps, data freshness): provenum actions --summary")
 		}
 		return nil
 	}
 	counts := [4]int{}
 	for _, a := range as {
 		fmt.Fprintf(out, "%s  %s\n", priority(a.Priority), printable(a.Title))
-		meta := []string{a.ID, kindLabel(a.Kind, a.Variant), hostList(a.Hosts, 5)}
+		meta := []string{a.ID, kindLabel(a.Kind, a.Variant), hostList(a.Hosts)}
 		if a.Status == store.ActionClosed && a.ClosedAt != nil {
 			meta = append(meta, "closed "+a.ClosedAt.UTC().Format("2006-01-02 15:04")+" UTC")
 		}
@@ -106,8 +140,12 @@ func kindLabel(kind, variant string) string {
 	return kind
 }
 
-// hostList names up to limit hosts and counts the rest.
-func hostList(hosts []string, limit int) string {
+// hostListLimit is how many hosts a line names before it counts the rest.
+const hostListLimit = 5
+
+// hostList names up to hostListLimit hosts and counts the rest.
+func hostList(hosts []string) string {
+	limit := hostListLimit
 	if len(hosts) == 0 {
 		return "no hosts"
 	}
@@ -268,6 +306,12 @@ func printEvidence(out io.Writer, ev []api.FindingEvidence, sources []string) {
 				k += ", due " + e.KEV.DueDate
 			}
 			data = append(data, k)
+			if e.KEV.RequiredAction != "" {
+				data = append(data, "CISA: "+e.KEV.RequiredAction)
+			}
+			if e.KEV.Notes != "" {
+				data = append(data, "CISA notes: "+e.KEV.Notes)
+			}
 		}
 		if e.EPSS != nil {
 			s := fmt.Sprintf("EPSS %.2f (percentile %.2f", e.EPSS.Score, e.EPSS.Percentile)

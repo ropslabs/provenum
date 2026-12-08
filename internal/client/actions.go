@@ -51,3 +51,17 @@ func (c *Client) Action(ctx context.Context, id string, evidence bool) (api.Acti
 	err := c.Do(ctx, http.MethodGet, path, nil, &r)
 	return r, err
 }
+
+// Summary returns the summary (level 0).
+func (c *Client) Summary(ctx context.Context) (api.SummaryResponse, error) {
+	var r api.SummaryResponse
+	err := c.Do(ctx, http.MethodGet, "/api/v1/summary", nil, &r)
+	return r, err
+}
+
+// Watchlist returns the advisories without a fix in the distribution.
+func (c *Client) Watchlist(ctx context.Context) (api.WatchlistResponse, error) {
+	var r api.WatchlistResponse
+	err := c.Do(ctx, http.MethodGet, "/api/v1/watchlist", nil, &r)
+	return r, err
+}
