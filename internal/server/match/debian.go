@@ -55,8 +55,8 @@ func (a *Apt) candidate(name, arch string) string {
 }
 
 // Unreadable says why apt's candidates may be incomplete: lists apt
-// upgrades to by default that the collector could not read (e.g. lz4
-// compressed, as Docker's Debian images keep them); "" if all were read.
+// upgrades to by default that the collector could not read (a compression
+// it does not support, such as zstd, or a damaged file); "" if all were read.
 // Unreadable is not absent (principle 8): such a list may hold the fix.
 func (a *Apt) Unreadable() string {
 	n := 0

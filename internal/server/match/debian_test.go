@@ -306,7 +306,7 @@ func TestAptIssues(t *testing.T) {
 		"both": {in(lists[:1], []model.AptSource{main}, 9*24*time.Hour), []store.AptIssue{notConfigured,
 			{Variant: store.AptRefresh, Reason: "apt lists 9 days old", Short: "apt lists 9 days old"}}},
 		"security list unreadable: it exists": {in([]model.AptList{lists[0], {ID: "security", Codename: "bookworm-security",
-			ModifiedAt: t0, Error: "unsupported compression lz4"}}, nil, time.Hour), nil},
+			ModifiedAt: t0, Error: "unsupported compression zst"}}, nil, time.Hour), nil},
 		"aptsources failed: unknown, no cause": {DebianInput{Release: "bookworm", AptUnknown: AptUnknown}, nil},
 		"no release yet":                       {DebianInput{Apt: NewApt(lists[:1], nil)}, nil},
 	} {
@@ -324,8 +324,8 @@ var refreshNoSecurityList = store.AptIssue{Variant: store.AptRefresh,
 
 func TestUnreadable(t *testing.T) {
 	ok := model.AptList{ID: "main", Codename: "bookworm"}
-	lz4 := model.AptList{ID: "security", Codename: "bookworm-security", Error: "unsupported compression lz4"}
-	lz4b := model.AptList{ID: "updates", Codename: "bookworm-updates", Error: "unsupported compression lz4"}
+	zst := model.AptList{ID: "security", Codename: "bookworm-security", Error: "unsupported compression zst"}
+	zstB := model.AptList{ID: "updates", Codename: "bookworm-updates", Error: "unsupported compression zst"}
 	backports := model.AptList{ID: "backports", Codename: "bookworm-backports", NotAutomatic: true, Error: "truncated"}
 	for _, c := range []struct {
 		lists []model.AptList
@@ -333,8 +333,8 @@ func TestUnreadable(t *testing.T) {
 	}{
 		{[]model.AptList{ok}, ""},
 		{[]model.AptList{ok, backports}, ""}, // apt does not upgrade to it by default
-		{[]model.AptList{ok, lz4}, "1 package list could not be read (unsupported compression lz4)"},
-		{[]model.AptList{lz4, lz4b, ok}, "2 package lists could not be read (unsupported compression lz4)"},
+		{[]model.AptList{ok, zst}, "1 package list could not be read (unsupported compression zst)"},
+		{[]model.AptList{zst, zstB, ok}, "2 package lists could not be read (unsupported compression zst)"},
 	} {
 		if got := NewApt(c.lists, nil).Unreadable(); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.lists, got, c.want)
