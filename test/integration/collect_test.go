@@ -38,10 +38,13 @@ func TestCollectInDistroContainers(t *testing.T) {
 	bin := buildBinary(t)
 	images := []struct {
 		image, id, versionID string
+		// aptUpdate runs apt-get update first (network); Docker's Debian
+		// images then keep their lists lz4-compressed (Acquire::GzipIndexes).
+		aptUpdate bool
 	}{
-		{"debian:11", "debian", "11"}, // no merged /usr
-		{"debian:12", "debian", "12"},
-		{"ubuntu:24.04", "ubuntu", "24.04"},
+		{"debian:11", "debian", "11", false}, // no merged /usr
+		{"debian:12", "debian", "12", true},
+		{"ubuntu:24.04", "ubuntu", "24.04", false},
 	}
 	for _, im := range images {
 		t.Run(im.image, func(t *testing.T) {
@@ -52,6 +55,9 @@ func TestCollectInDistroContainers(t *testing.T) {
 			// The container runs as root against its own filesystem; it is
 			// removed afterwards (--rm). dpkg-query gives the reference count.
 			script := "/provenum-collect > /out/snapshot.json 2> /out/stderr; dpkg-query -W | wc -l > /out/count"
+			if im.aptUpdate {
+				script = "apt-get update -qq > /dev/null && ls /var/lib/apt/lists | grep -c '[.]lz4$' > /out/lz4 && " + script
+			}
 			cmd := exec.CommandContext(ctx, "docker", "run", "--rm",
 				"-v", bin+":/provenum-collect:ro", "-v", out+":/out", im.image, "sh", "-c", script)
 			if b, err := cmd.CombinedOutput(); err != nil {
@@ -149,6 +155,22 @@ func TestCollectInDistroContainers(t *testing.T) {
 			}
 			if b, err := json.Marshal(s.AptSources); err != nil || strings.Contains(string(b), "://") {
 				t.Errorf("apt_sources with a URI: %s %v", b, err)
+			}
+			if !im.aptUpdate {
+				return
+			}
+			// After apt-get update: lz4 lists, all read, versions found.
+			lz4Raw, _ := os.ReadFile(filepath.Join(out, "lz4"))
+			if n, err := strconv.Atoi(strings.TrimSpace(string(lz4Raw))); err != nil || n == 0 {
+				t.Errorf("the image should keep its lists lz4-compressed: %q %v", lz4Raw, err)
+			}
+			if len(s.AptLists) == 0 || len(s.Available) == 0 {
+				t.Errorf("apt lists: %d, available: %d", len(s.AptLists), len(s.Available))
+			}
+			for _, l := range s.AptLists {
+				if l.Error != "" {
+					t.Errorf("apt list %s: %s", l.ID, l.Error)
+				}
 			}
 		})
 	}

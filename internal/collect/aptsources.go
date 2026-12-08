@@ -17,6 +17,7 @@ import (
 	debversion "github.com/knqyf263/go-deb-version"
 
 	"github.com/ropslabs/provenum/internal/collect/deb822"
+	"github.com/ropslabs/provenum/internal/collect/lz4"
 	"github.com/ropslabs/provenum/internal/collect/rootfs"
 	"github.com/ropslabs/provenum/internal/model"
 )
@@ -38,7 +39,8 @@ import (
 const aptListsPath = "/var/lib/apt/lists"
 
 // compression suffixes apt may use (Acquire::GzipIndexes / CompressionTypes).
-// Only uncompressed and gzip lists are readable; the others are reported.
+// Uncompressed, gzip and lz4 lists are readable (lz4: Docker's Debian images
+// keep their lists with Acquire::GzipIndexes); the others are reported.
 var listCompressions = []string{".gz", ".lz4", ".xz", ".zst", ".bz2", ".lzma"}
 
 // ReadAptLists reads apt's lists and returns list metadata and, for every
@@ -180,6 +182,8 @@ func readPackagesList(fsys fs.FS, name, compression, id string, limit int64, wan
 		}
 		defer func() { _ = gz.Close() }()
 		r = gz
+	case ".lz4":
+		r = lz4.NewReader(f)
 	default:
 		return fmt.Errorf("unsupported compression %s", strings.TrimPrefix(compression, "."))
 	}
