@@ -1,0 +1,156 @@
+// Package actiontest seeds a store with a small fleet whose snapshots go
+// through ingest, the matcher and the action service like real ones, for
+// tests of the API and the CLI.
+package actiontest
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/actions"
+	"github.com/ropslabs/provenum/internal/server/ingest"
+	"github.com/ropslabs/provenum/internal/server/match"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// Advisories of the fleet.
+const (
+	OpenSSLCVE  = "CVE-2099-0042" // openssl, EPSS 0.42
+	PolkitCVE   = "CVE-2021-4034" // policykit-1, in CISA KEV
+	EPSSDate    = "2026-12-07"
+	OpenSSLFix  = "3.0.23-1~deb12u1"
+	OpenSSLOld  = "3.0.22-1~deb12u2"
+	PolkitFix   = "122-3+deb12u1"
+	PolkitOld   = "122-3"
+	PolkitSetID = "/usr/bin/pkexec"
+)
+
+// Fleet is what Seed created: host IDs by name.
+type Fleet struct {
+	Hosts map[string]string
+}
+
+// Seed creates three bookworm hosts and their actions:
+//   - web-01: nginx uses libssl3, pkexec is setuid; the security repository
+//     offers both fixes (package-upgrade policykit-1 P0, openssl P1);
+//   - web-02: like web-01 but nothing runs (openssl P2 there);
+//   - db-01: no security repository, so neither fix is installable
+//     (apt-sources add-security P0).
+func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	clock := func() time.Time { return now }
+	fl := Fleet{Hosts: map[string]string{}}
+	if err := feed(ctx, st, now, match.TrackerFeed, func(gen int64) error {
+		return st.InsertDebianAdvisories(ctx, gen, []store.DebianAdvisory{
+			{Release: "bookworm", Source: "openssl", Advisory: OpenSSLCVE, Status: "resolved", FixedVersion: OpenSSLFix, Urgency: "medium"},
+			{Release: "bookworm", Source: "policykit-1", Advisory: PolkitCVE, Status: "resolved", FixedVersion: PolkitFix, Urgency: "high"},
+		})
+	}, ""); err != nil {
+		return fl, err
+	}
+	if err := feed(ctx, st, now, "kev", func(gen int64) error {
+		return st.InsertKEV(ctx, gen, []store.KEVEntry{{CVE: PolkitCVE, DateAdded: "2022-06-27", Name: "Polkit Out-of-Bounds Read and Write"}})
+	}, ""); err != nil {
+		return fl, err
+	}
+	if err := feed(ctx, st, now, "epss", func(gen int64) error {
+		return st.InsertEPSS(ctx, gen, []store.EPSSScore{{CVE: OpenSSLCVE, EPSS: 0.42, Percentile: 0.97}, {CVE: PolkitCVE, EPSS: 0.85, Percentile: 0.99}})
+	}, EPSSDate+"T00:00:00Z"); err != nil {
+		return fl, err
+	}
+
+	in := ingest.New(st, log, ingest.Options{Now: clock})
+	m, err := match.New(st, log, match.Options{Now: clock})
+	if err != nil {
+		return fl, fmt.Errorf("matcher: %w", err)
+	}
+	for _, h := range []struct {
+		name     string
+		nginx    bool
+		security bool
+	}{{"web-01", true, true}, {"web-02", false, true}, {"db-01", false, false}} {
+		id := "id-" + h.name
+		fl.Hosts[h.name] = id
+		host := store.Host{ID: id, Name: h.name, Address: h.name + ".example.test", Port: 22, User: "provenum",
+			Mode: store.ModeSSHInstalled, KeyStatus: store.KeyPending, CreatedAt: now, UpdatedAt: now}
+		if err := st.CreateHost(ctx, host, store.AuditEntry{Actor: "test", Action: "host.create", At: now}); err != nil {
+			return fl, fmt.Errorf("host %s: %w", h.name, err)
+		}
+		raw, err := json.Marshal(snapshot(h.name, now, h.nginx, h.security))
+		if err != nil {
+			return fl, fmt.Errorf("snapshot: %w", err)
+		}
+		if _, err := in.Ingest(ctx, id, raw, now); err != nil {
+			return fl, fmt.Errorf("ingest %s: %w", h.name, err)
+		}
+		run := store.ScanRun{HostID: id, Trigger: "manual", StartedAt: now, FinishedAt: now, Status: "ok"}
+		if err := st.RecordScan(ctx, run, &store.Snapshot{HostID: id, CollectedAt: now, ReceivedAt: now, JSON: raw}); err != nil {
+			return fl, fmt.Errorf("record %s: %w", h.name, err)
+		}
+		if _, err := m.Host(ctx, id); err != nil {
+			return fl, fmt.Errorf("match %s: %w", h.name, err)
+		}
+	}
+	svc := actions.New(st, log, actions.Options{Now: clock})
+	if _, err := svc.Recompute(ctx); err != nil {
+		return fl, fmt.Errorf("actions: %w", err)
+	}
+	return fl, nil
+}
+
+func feed(ctx context.Context, st *store.SQLite, now time.Time, name string, insert func(gen int64) error, dataDate string) error {
+	gen, err := st.BeginFeedImport(ctx, name)
+	if err != nil {
+		return fmt.Errorf("feed %s: %w", name, err)
+	}
+	if err := insert(gen); err != nil {
+		return fmt.Errorf("feed %s: %w", name, err)
+	}
+	fs := store.FeedState{Name: name, Gen: gen, LastAttempt: now, LastSuccess: now, LastChange: now, Records: 2, DataDate: dataDate}
+	if name == match.TrackerFeed {
+		fs.Releases = []string{"bookworm"}
+	}
+	if err := st.CommitFeedImport(ctx, fs, nil); err != nil {
+		return fmt.Errorf("feed %s: %w", name, err)
+	}
+	return nil
+}
+
+func snapshot(name string, at time.Time, nginx, security bool) model.Snapshot {
+	ok := func(n string) model.CollectorRun { return model.CollectorRun{Name: n, Status: model.StatusOK} }
+	pkg := func(name, src, version string) model.Package {
+		return model.Package{Name: name, Arch: "amd64", Version: version, SourceName: src, SourceVersion: version,
+			Status: "installed", Want: "install"}
+	}
+	s := model.Snapshot{Schema: model.SnapshotSchemaVersion, CollectedAt: at,
+		Agent:      model.Agent{Name: "provenum-collect", Version: "test", Root: true},
+		Collectors: []model.CollectorRun{ok("osrelease"), ok("dpkg"), ok("aptsources"), ok("procmaps"), ok("privileged")},
+		Host: &model.Host{Hostname: name, OS: &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm",
+			PrettyName: "Debian GNU/Linux 12 (bookworm)"}},
+		Packages: []model.Package{pkg("libssl3", "openssl", OpenSSLOld), pkg("pkexec", "policykit-1", PolkitOld)},
+		AptLists: []model.AptList{{ID: "main", Codename: "bookworm", ModifiedAt: at.Add(-time.Hour)}},
+		Available: []model.AvailablePackage{
+			{Name: "libssl3", Arch: "amd64", Versions: []model.AvailableVersion{{Version: OpenSSLOld, Lists: []string{"main"}}}},
+			{Name: "pkexec", Arch: "amd64", Versions: []model.AvailableVersion{{Version: PolkitOld, Lists: []string{"main"}}}},
+		},
+		Processes:       []model.ProcessGroup{},
+		PrivilegedFiles: []model.PrivilegedFile{{Path: PolkitSetID, Package: "pkexec:amd64", Mode: "4755"}},
+	}
+	if security {
+		s.AptLists = append(s.AptLists, model.AptList{ID: "security", Codename: "bookworm-security", ModifiedAt: at.Add(-time.Hour)})
+		s.Available = []model.AvailablePackage{
+			{Name: "libssl3", Arch: "amd64", Versions: []model.AvailableVersion{{Version: OpenSSLFix, Lists: []string{"security"}}}},
+			{Name: "pkexec", Arch: "amd64", Versions: []model.AvailableVersion{{Version: PolkitFix, Lists: []string{"security"}}}},
+		}
+	}
+	if nginx {
+		s.Processes = []model.ProcessGroup{{Kind: model.WorkloadUnit, Unit: "nginx.service", Processes: 2, PackageIndex: "ok",
+			InUse: []model.InUsePackage{{Package: "libssl3:amd64", Files: []string{"/usr/lib/x86_64-linux-gnu/libssl.so.3"}}}}}
+	}
+	return s
+}

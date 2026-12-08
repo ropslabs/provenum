@@ -1,0 +1,457 @@
+package api
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/server/actions"
+	"github.com/ropslabs/provenum/internal/server/feeds"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// ActionInfo is an action at level 1 of the progressive disclosure
+// (ARCHITECTURE §6): what to do, how urgent, and why.
+type ActionInfo struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Variant  string `json:"variant,omitempty"` // apt-sources: refresh, add-security, enable-esm
+	Title    string `json:"title"`
+	Priority int    `json:"priority"` // 0 (P0, most urgent) to 3 (P3)
+	// Reasons say what the priority is based on, always (ADR 0010).
+	Reasons []string `json:"reasons"`
+	// Impact names what the action causes: restarts, reboots.
+	Impact []string `json:"impact,omitempty"`
+	// Closes of Advisories: "closes 2 of 3 CVEs" (vulnerability actions).
+	Closes     int `json:"closes,omitempty"`
+	Advisories int `json:"advisories,omitempty"`
+	// InUse is how many targets use what it fixes.
+	InUse int `json:"in_use"`
+	// Hosts are the names of its targets, most urgent first.
+	Hosts     []string   `json:"hosts"`
+	Status    string     `json:"status"` // open, closed
+	OpenedAt  time.Time  `json:"opened_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	ClosedAt  *time.Time `json:"closed_at,omitempty"`
+}
+
+// ActionsResponse is the action queue.
+type ActionsResponse struct {
+	Actions []ActionInfo `json:"actions"`
+}
+
+// ActionTargetInfo is one host of an action (level 2): its priority there,
+// what the action does on it, and what runs there.
+type ActionTargetInfo struct {
+	Host     string   `json:"host"`
+	HostID   string   `json:"host_id"`
+	Archived bool     `json:"archived,omitempty"`
+	Priority int      `json:"priority"`
+	Detail   []string `json:"detail,omitempty"`
+	Findings []int64  `json:"findings,omitempty"`
+	// Use sums up its findings' use: yes, privileged, unknown or no; ""
+	// for a target without findings. UsedBy are the services (or "other
+	// processes") using the packages the action concerns; Privileged
+	// their setuid, setgid or capability programs; UseUnknown why use is
+	// not known.
+	Use        string   `json:"use,omitempty"`
+	UsedBy     []string `json:"used_by,omitempty"`
+	Privileged []string `json:"privileged,omitempty"`
+	UseUnknown []string `json:"use_unknown,omitempty"`
+}
+
+// ActionDetail is an action with its targets (level 2) and, on request,
+// the evidence of each finding (level 3).
+type ActionDetail struct {
+	ActionInfo
+	Targets  []ActionTargetInfo `json:"targets"`
+	Evidence []FindingEvidence  `json:"evidence,omitempty"`
+	// Sources credit the data the evidence comes from (docs/feeds.md).
+	Sources []string `json:"sources,omitempty"`
+}
+
+// FindingEvidence is one finding with everything it is based on (level 3).
+type FindingEvidence struct {
+	ID          int64                 `json:"id"`
+	Host        string                `json:"host"`
+	Ecosystem   string                `json:"ecosystem"`
+	Source      string                `json:"source"`
+	Advisory    string                `json:"advisory"`
+	State       string                `json:"state"`
+	Unconfirmed string                `json:"unconfirmed,omitempty"`
+	Installed   string                `json:"installed"`
+	Fixed       string                `json:"fixed_version,omitempty"`
+	Binaries    []store.FindingBinary `json:"binaries,omitempty"`
+	// Reasons: why it is fix_published, or what it waits for.
+	Reasons []string    `json:"reasons,omitempty"`
+	Restart []string    `json:"restart,omitempty"`
+	Reboot  bool        `json:"reboot,omitempty"`
+	Usage   store.Usage `json:"usage"`
+	// Priority is the finding's own, Basis why (the same rules as the
+	// action's).
+	Priority      int       `json:"priority"`
+	Basis         []string  `json:"basis"`
+	KEV           *KEVInfo  `json:"kev,omitempty"`
+	EPSS          *EPSSInfo `json:"epss,omitempty"`
+	Urgency       string    `json:"urgency,omitempty"`
+	TrackerStatus string    `json:"tracker_status,omitempty"`
+	NoDSA         string    `json:"no_dsa,omitempty"`
+	NoDSAReason   string    `json:"no_dsa_reason,omitempty"`
+	Links         []string  `json:"links"`
+	OpenedAt      time.Time `json:"opened_at"`
+	// Events are the finding's state changes, oldest first (the journal).
+	Events []FindingEventInfo `json:"events"`
+}
+
+// KEVInfo is a finding's entry in CISA's Known Exploited Vulnerabilities.
+type KEVInfo struct {
+	DateAdded  string `json:"date_added"`
+	DueDate    string `json:"due_date,omitempty"`
+	Ransomware bool   `json:"ransomware,omitempty"`
+	Name       string `json:"name,omitempty"`
+}
+
+// EPSSInfo is a finding's EPSS score (FIRST) and its date.
+type EPSSInfo struct {
+	Score      float64 `json:"score"`
+	Percentile float64 `json:"percentile"`
+	Date       string  `json:"date,omitempty"`
+}
+
+// FindingEventInfo is one state change of a finding.
+type FindingEventInfo struct {
+	At      time.Time `json:"at"`
+	From    string    `json:"from,omitempty"`
+	To      string    `json:"to"`
+	Reasons []string  `json:"reasons,omitempty"`
+}
+
+func actionInfo(a store.Action, names map[string]string) ActionInfo {
+	ai := ActionInfo{ID: a.ID, Kind: a.Kind, Variant: a.Variant, Title: a.Title, Priority: a.Priority,
+		Reasons: nonNil(a.Reasons), Impact: a.Impact, Closes: a.Closes, Advisories: a.Advisories, InUse: a.InUse,
+		Hosts: []string{}, Status: a.Status, OpenedAt: a.OpenedAt, UpdatedAt: a.UpdatedAt, ClosedAt: optTime(a.ClosedAt)}
+	for _, t := range a.Targets {
+		ai.Hosts = append(ai.Hosts, hostName(names, t.HostID))
+	}
+	return ai
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func hostName(names map[string]string, id string) string {
+	if n, ok := names[id]; ok {
+		return n
+	}
+	return id
+}
+
+// actionQuery is the action queue's filter.
+type actionQuery struct {
+	status     string // open, closed, all
+	priorities map[int]bool
+	kinds      map[string]bool
+	hostID     string
+}
+
+func parseActionQuery(q url.Values, hostID func(string) (string, error)) (actionQuery, error) {
+	aq := actionQuery{status: q.Get("status")}
+	switch aq.status {
+	case "":
+		aq.status = store.ActionOpen
+	case store.ActionOpen, store.ActionClosed, "all":
+	default:
+		return aq, fmt.Errorf("status %q: want open, closed or all", aq.status)
+	}
+	for _, p := range splitList(q["priority"]) {
+		n, err := strconv.Atoi(strings.TrimPrefix(strings.ToUpper(p), "P"))
+		if err != nil || n < 0 || n > 3 {
+			return aq, fmt.Errorf("priority %q: want P0 to P3", p)
+		}
+		if aq.priorities == nil {
+			aq.priorities = map[int]bool{}
+		}
+		aq.priorities[n] = true
+	}
+	kinds := []string{store.ActionPackageUpgrade, store.ActionServiceRestart, store.ActionHostReboot, store.ActionOSMigration,
+		store.ActionAptSources}
+	for _, k := range splitList(q["kind"]) {
+		if !slices.Contains(kinds, k) {
+			return aq, fmt.Errorf("kind %q: want one of %s", k, strings.Join(kinds, ", "))
+		}
+		if aq.kinds == nil {
+			aq.kinds = map[string]bool{}
+		}
+		aq.kinds[k] = true
+	}
+	if name := q.Get("host"); name != "" {
+		id, err := hostID(name)
+		if err != nil {
+			return aq, err
+		}
+		aq.hostID = id
+	}
+	return aq, nil
+}
+
+// splitList accepts repeated and comma-separated values.
+func splitList(vs []string) []string {
+	var out []string
+	for _, v := range vs {
+		for p := range strings.SplitSeq(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func (aq actionQuery) match(a store.Action) bool {
+	if aq.status != "all" && a.Status != aq.status {
+		return false
+	}
+	if aq.priorities != nil && !aq.priorities[a.Priority] {
+		return false
+	}
+	if aq.kinds != nil && !aq.kinds[a.Kind] {
+		return false
+	}
+	if aq.hostID != "" && !slices.ContainsFunc(a.Targets, func(t store.ActionTarget) bool { return t.HostID == aq.hostID }) {
+		return false
+	}
+	return true
+}
+
+// hostNames maps every host's ID to its name, archived hosts included.
+func (s *Server) hostNames(r *http.Request) (map[string]string, map[string]bool, error) {
+	hosts, err := s.store.ListHosts(r.Context())
+	if err != nil {
+		return nil, nil, err
+	}
+	names, archived := make(map[string]string, len(hosts)), map[string]bool{}
+	for _, h := range hosts {
+		names[h.ID] = h.Name
+		if !h.ArchivedAt.IsZero() {
+			archived[h.ID] = true
+		}
+	}
+	return names, archived, nil
+}
+
+var errUnknownHost = errors.New("no such host")
+
+func (s *Server) listActions(w http.ResponseWriter, r *http.Request) {
+	names, _, err := s.hostNames(r)
+	if err != nil {
+		s.internalError(w, "list hosts failed", err)
+		return
+	}
+	aq, err := parseActionQuery(r.URL.Query(), func(name string) (string, error) {
+		for id, n := range names {
+			if n == name {
+				return id, nil
+			}
+		}
+		return "", fmt.Errorf("%w %q", errUnknownHost, name)
+	})
+	if errors.Is(err, errUnknownHost) {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	all, err := s.store.Actions(r.Context(), aq.status != store.ActionOpen)
+	if err != nil {
+		s.internalError(w, "list actions failed", err)
+		return
+	}
+	resp := ActionsResponse{Actions: []ActionInfo{}}
+	for _, a := range all {
+		if aq.match(a) {
+			resp.Actions = append(resp.Actions, actionInfo(a, names))
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) getAction(w http.ResponseWriter, r *http.Request) {
+	evidence, err := boolParam(r, "evidence")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	a, err := s.store.ActionByID(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "no such action")
+		return
+	}
+	if err != nil {
+		s.internalError(w, "get action failed", err)
+		return
+	}
+	names, archived, err := s.hostNames(r)
+	if err != nil {
+		s.internalError(w, "list hosts failed", err)
+		return
+	}
+	var ids []int64
+	for _, t := range a.Targets {
+		ids = append(ids, t.Findings...)
+	}
+	findings, err := s.store.FindingsByIDs(r.Context(), ids)
+	if err != nil {
+		s.internalError(w, "get findings failed", err)
+		return
+	}
+	byID := make(map[int64]store.Finding, len(findings))
+	for _, f := range findings {
+		byID[f.ID] = f
+	}
+	d := ActionDetail{ActionInfo: actionInfo(a, names), Targets: []ActionTargetInfo{}}
+	for _, t := range a.Targets {
+		ti := ActionTargetInfo{Host: hostName(names, t.HostID), HostID: t.HostID, Archived: archived[t.HostID],
+			Priority: t.Priority, Detail: t.Detail, Findings: t.Findings}
+		var usages []store.Usage
+		for _, id := range t.Findings {
+			if f, ok := byID[id]; ok {
+				usages = append(usages, f.Usage)
+				ti.UsedBy = appendNew(ti.UsedBy, f.Usage.By...)
+				ti.Privileged = appendNew(ti.Privileged, f.Usage.Files...)
+				ti.UseUnknown = appendNew(ti.UseUnknown, f.Usage.Unknown...)
+			}
+		}
+		ti.Use = useOf(usages)
+		d.Targets = append(d.Targets, ti)
+	}
+	if evidence {
+		if d.Evidence, err = s.evidence(r, findings, names); err != nil {
+			s.internalError(w, "get evidence failed", err)
+			return
+		}
+		d.Sources = evidenceSources(d.Evidence)
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[string]string) ([]FindingEvidence, error) {
+	data, err := actions.LoadData(r.Context(), s.store, findings)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]FindingEvidence, 0, len(findings))
+	for _, f := range findings {
+		p, basis := actions.Explain(f, data)
+		fe := FindingEvidence{ID: f.ID, Host: hostName(names, f.HostID), Ecosystem: f.Ecosystem, Source: f.Source,
+			Advisory: f.Advisory, State: f.State, Unconfirmed: f.Unconfirmed, Installed: f.Installed, Fixed: f.FixedVersion,
+			Binaries: f.Binaries, Reasons: f.Reasons, Restart: f.Restart, Reboot: f.Reboot, Usage: f.Usage,
+			Priority: p, Basis: basis, Urgency: f.Urgency, TrackerStatus: f.TrackerStatus, NoDSA: f.NoDSA,
+			NoDSAReason: f.NoDSAReason, Links: advisoryLinks(f), OpenedAt: f.OpenedAt, Events: []FindingEventInfo{}}
+		if k, ok := data.KEV[f.Advisory]; ok {
+			fe.KEV = &KEVInfo{DateAdded: k.DateAdded, DueDate: k.DueDate, Ransomware: k.Ransomware, Name: k.Name}
+		}
+		if e, ok := data.EPSS[f.Advisory]; ok {
+			fe.EPSS = &EPSSInfo{Score: e.EPSS, Percentile: e.Percentile, Date: data.EPSSDate}
+		}
+		events, err := s.store.FindingEvents(r.Context(), f.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range events {
+			fe.Events = append(fe.Events, FindingEventInfo{At: e.At, From: e.From, To: e.To, Reasons: e.Reasons})
+		}
+		out = append(out, fe)
+	}
+	slices.SortStableFunc(out, func(a, b FindingEvidence) int {
+		return cmp.Or(cmp.Compare(a.Priority, b.Priority), strings.Compare(a.Advisory, b.Advisory), strings.Compare(a.Host, b.Host))
+	})
+	return out, nil
+}
+
+// useOf sums up the use of a target's findings: in use beats privileged
+// beats unknown beats not in use.
+func useOf(us []store.Usage) string {
+	if len(us) == 0 {
+		return ""
+	}
+	use := store.UsageNo
+	for _, u := range us {
+		switch {
+		case u.InUse == store.UsageYes:
+			return store.UsageYes
+		case u.Privileged == store.UsageYes:
+			use = "privileged"
+		case use == store.UsageNo && (u.InUse != store.UsageNo || u.Privileged != store.UsageNo):
+			use = store.UsageUnknown
+		}
+	}
+	return use
+}
+
+// evidenceSources credit the feeds the evidence is based on.
+func evidenceSources(ev []FindingEvidence) []string {
+	used := map[string]bool{}
+	for _, e := range ev {
+		if strings.HasPrefix(e.Ecosystem, "Debian:") {
+			used["debian-tracker"] = true
+		}
+		if e.KEV != nil {
+			used["kev"] = true
+		}
+		if e.EPSS != nil {
+			used["epss"] = true
+		}
+	}
+	var out []string
+	for _, src := range feeds.Defaults() {
+		if used[src.Name] {
+			out = append(out, src.Attribution)
+		}
+	}
+	return out
+}
+
+// advisoryLinks point to the advisory's source data.
+func advisoryLinks(f store.Finding) []string {
+	links := []string{}
+	if strings.HasPrefix(f.Ecosystem, "Debian:") {
+		links = append(links, "https://security-tracker.debian.org/tracker/"+url.PathEscape(f.Advisory))
+	}
+	if strings.HasPrefix(f.Advisory, "CVE-") {
+		links = append(links, "https://www.cve.org/CVERecord?id="+url.QueryEscape(f.Advisory))
+	}
+	return links
+}
+
+func appendNew(list []string, items ...string) []string {
+	for _, it := range items {
+		if !slices.Contains(list, it) {
+			list = append(list, it)
+		}
+	}
+	return list
+}
+
+func boolParam(r *http.Request, name string) (bool, error) {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return false, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%s %q: want true or false", name, v)
+	}
+	return b, nil
+}

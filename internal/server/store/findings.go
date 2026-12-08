@@ -387,6 +387,18 @@ func (s *SQLite) FindingsByHost(ctx context.Context, hostID string) ([]Finding, 
 	return queryFindings(ctx, s.r, "WHERE asset_id = ?", hostID)
 }
 
+// FindingsByIDs implements Store.
+func (s *SQLite) FindingsByIDs(ctx context.Context, ids []int64) ([]Finding, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return nil, fmt.Errorf("findings: %w", err)
+	}
+	return queryFindings(ctx, s.r, "WHERE id IN (SELECT value FROM json_each(?))", string(list))
+}
+
 // FindingEvents implements Store.
 func (s *SQLite) FindingEvents(ctx context.Context, findingID int64) ([]FindingEvent, error) {
 	rows, err := s.r.QueryContext(ctx, "SELECT finding_id, at, from_state, to_state, reasons FROM finding_events WHERE finding_id = ? ORDER BY at, id", findingID)

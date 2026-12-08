@@ -232,7 +232,8 @@ reachable in the package. Rules (confirmed 2026-12-06):
 - "no severity from Debian (urgency not yet assigned); priority from EPSS 0.02"
 - "used by nginx.service, other processes"
 - "not in use by a running process (P1 → P2)"
-- "in CISA KEV since 2022-06-27" with "not in use by a running process (KEV: stays P0)"
+- "in CISA KEV since 2022-06-27" with "privileged program /usr/bin/pkexec (setuid, setgid or
+  capabilities), not running (KEV: stays P0)", or "not in use by a running process (KEV: stays P0)"
 
 ### Kernel
 
