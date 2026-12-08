@@ -61,7 +61,9 @@ process still maps deleted files of the source's packages (from `procmaps`, whic
   mapped to packages), the finding closes as `remediated` with the second reason "restart state
   unknown (procmaps failed)".
 - A fix that is already installed when Provenum first sees the host opens no finding, even while
-  old code still runs. Processes in containers do not count for host findings.
+  old code still runs. This is a known gap: a service not restarted since an upgrade before
+  Provenum was set up is not reported yet (planned: process start times and `/var/log/dpkg.log`,
+  see ADR 0010). Processes in containers do not count for host findings.
 
 A finding is **unconfirmed** when Provenum cannot decide reliably, for example when Debian has not
 determined yet whether the release is affected. Unconfirmed findings will create no actions.
