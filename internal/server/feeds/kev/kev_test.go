@@ -34,7 +34,12 @@ func TestParseFixture(t *testing.T) {
 		t.Fatalf("result %+v, %d entries", res, len(got))
 	}
 	want := store.KEVEntry{CVE: "CVE-2024-1086", DateAdded: "2024-05-30", DueDate: "2024-06-20", Ransomware: true,
-		Vendor: "Linux", Product: "Kernel", Name: "Linux Kernel Use-After-Free Vulnerability"}
+		Vendor: "Linux", Product: "Kernel", Name: "Linux Kernel Use-After-Free Vulnerability",
+		ShortDescription: "Linux kernel contains a use-after-free vulnerability in the netfilter: nf_tables component that allows an attacker to achieve local privilege escalation.",
+		RequiredAction:   "Apply mitigations per vendor instructions or discontinue use of the product if mitigations are unavailable.",
+		Notes: "This vulnerability affects a common open-source component, third-party library, or a protocol used by different products. " +
+			"Please check with specific vendors for information on patching status. For more information, please see: " +
+			"https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=f342de4e2f33e0e39165d8639387aa6c19dff660;   https://nvd.nist.gov/vuln/detail/CVE-2024-1086"}
 	if got[0] != want {
 		t.Errorf("first entry\n got %+v\nwant %+v", got[0], want)
 	}
@@ -76,6 +81,37 @@ func TestParse(t *testing.T) {
 			}
 			if res.Records != tc.records || res.Dropped != tc.dropped {
 				t.Errorf("records %d dropped %d, want %d %d", res.Records, res.Dropped, tc.records, tc.dropped)
+			}
+		})
+	}
+}
+
+// CISA's texts are kept when acceptable and left out otherwise; they never
+// cost the entry (it would lose its P0).
+func TestParseTexts(t *testing.T) {
+	entry := func(notes string) string {
+		return `{"vulnerabilities":[{"cveID":"CVE-2024-0001","dateAdded":"2024-01-02",` +
+			`"shortDescription":"  What it is.  ","requiredAction":"Apply updates per vendor instructions.","notes":` + notes + `}]}`
+	}
+	for _, tc := range []struct {
+		name, notes, want string
+	}{
+		{"kept", `"See https://example.test/advisory."`, "See https://example.test/advisory."},
+		{"empty", `""`, ""},
+		{"too long: left out", `"` + strings.Repeat("x", maxTextLen+1) + `"`, ""},
+		{"control character: left out", `"a\u001b[31mb"`, ""},
+		{"newline: left out", `"line one\nline two"`, ""}, // JSON escape: a real newline in the text
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, res, err := parse(t, entry(tc.notes))
+			if err != nil || res.Records != 1 || res.Dropped != 0 || len(got) != 1 {
+				t.Fatalf("%+v %v", res, err)
+			}
+			if got[0].Notes != tc.want {
+				t.Errorf("notes %q, want %q", got[0].Notes, tc.want)
+			}
+			if got[0].ShortDescription != "What it is." || got[0].RequiredAction != "Apply updates per vendor instructions." {
+				t.Errorf("texts %+v", got[0])
 			}
 		})
 	}
