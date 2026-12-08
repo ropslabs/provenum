@@ -99,6 +99,8 @@ fuzz: ## Fuzz the parsers of untrusted input, FUZZTIME each (default 30s); seeds
 	go test ./internal/collect/deb822 -run '^$$' -fuzz '^FuzzParseRawMatchesParse$$' -fuzztime $(FUZZTIME)
 	go test ./internal/collect -run '^$$' -fuzz '^FuzzParseDpkgStatus$$' -fuzztime $(FUZZTIME)
 	go test ./internal/collect -run '^$$' -fuzz '^FuzzParseOSRelease$$' -fuzztime $(FUZZTIME)
+	go test ./internal/collect/lz4 -run '^$$' -fuzz '^FuzzRoundTrip$$' -fuzztime $(FUZZTIME)
+	go test ./internal/collect/lz4 -run '^$$' -fuzz '^FuzzDecodeMatchesReference$$' -fuzztime $(FUZZTIME)
 	go test ./internal/server/feeds/kev -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
 	go test ./internal/server/feeds/debian -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
 	go test ./internal/server/feeds/eol -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)

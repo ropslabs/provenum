@@ -7,6 +7,7 @@ toolchain go1.27.4
 require (
 	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/knqyf263/go-deb-version v0.0.0-20241115132648-6f4aee6ccd23
+	github.com/pierrec/lz4/v4 v4.1.35
 	github.com/spf13/cobra v1.10.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.59.0
