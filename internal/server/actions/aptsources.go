@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -68,7 +69,7 @@ func aptSources(in Input, hostID string, rs []rated) []store.Action {
 		host, fixes := hostLabel(in, hostID), fixesLabel(advisories)
 		switch is.Variant {
 		case store.AptRefresh:
-			a.Title = fmt.Sprintf("Refresh the package lists on %s (apt update): %s, %s not installable", host, is.Reason, fixes)
+			a.Title = fmt.Sprintf("Refresh the package lists on %s (apt update): %s, %s not installable", host, cmp.Or(is.Short, is.Reason), fixes)
 		case store.AptAddSecurity:
 			a.Title = fmt.Sprintf("Add the security repository %s on %s: %s not installable", is.Suite, host, fixes)
 		default:

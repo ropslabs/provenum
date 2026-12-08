@@ -41,7 +41,12 @@ Ubuntu and containers follow (see `ROADMAP.md`).
 
 Reasons for `fix_published`:
 - `package lists unknown (aptsources failed)`
-- `security repository not configured (no package list for bookworm-security)`
+- `apt candidate unknown: N package lists could not be read (unsupported compression lz4)` (a list
+  apt uses exists but could not be read, as in Docker's Debian images; also a coverage gap)
+- `security repository not configured (no source for bookworm-security)`
+- `bookworm-security is configured, but apt has no package list for it (apt update has not run since it was added)`
+- `no package lists for bookworm (apt update has not run, or the lists were removed)`
+- `no package list for bookworm-security (the security repository is not configured, or apt update has not run since it was added)` (the configured sources are unknown)
 - `apt lists N days old` (older than `apt_lists_max_age`, default 48 hours, at collection time)
 - `not in the configured package sources: …`
 - `the configured package sources offer … at most (…), older than the fix`

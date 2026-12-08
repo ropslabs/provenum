@@ -24,4 +24,8 @@ What was copied and how it was trimmed (to keep the repository small):
 - `var/lib/apt/lists/*_Packages`: only paragraphs for installed packages plus the first three
   other paragraphs of each file.
 
-Format references: deb-control(5), deb-status(5), dpkg-query(1) (manpages.debian.org, trixie).
+- `etc/apt/sources.list.d/debian.sources`, `etc/apt/sources.list.d/ubuntu.sources` and Ubuntu's
+  `etc/apt/sources.list` (only comments since 24.04): unmodified, copied 2026-12-08 from the stock
+  `debian:12` and `ubuntu:24.04` images (the `make demo` targets).
+
+Format references: sources.list(5), deb-control(5), deb-status(5), dpkg-query(1) (manpages.debian.org, trixie).
