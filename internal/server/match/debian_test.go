@@ -172,9 +172,10 @@ func TestFixState(t *testing.T) {
 				lists[2].Error = "truncated"
 				in.Apt = NewApt(lists, offered("security"))
 			},
-			state: store.FindingFixPublished,
-			reasons: []string{"no package list for bookworm-security (the security repository is not configured, or apt update has not run since it was added)",
-				"the configured package sources offer openssl 3.0.22-1~deb12u2 at most (libssl3), older than the fix"},
+			// Unreadable is not absent: the list may hold the fix, and the
+			// repository is configured (ADR 0010, corrected 2026-12-08).
+			state:   store.FindingFixPublished,
+			reasons: []string{"apt candidate unknown: 1 package list could not be read (truncated)"},
 		},
 		"not in any list": {
 			state:   store.FindingFixPublished,
@@ -291,6 +292,8 @@ func TestAptIssues(t *testing.T) {
 			Reason: "apt lists 2 days old", Short: "apt lists 2 days old"}}},
 		"both": {in(lists[:1], []model.AptSource{main}, 9*24*time.Hour), []store.AptIssue{notConfigured,
 			{Variant: store.AptRefresh, Reason: "apt lists 9 days old", Short: "apt lists 9 days old"}}},
+		"security list unreadable: it exists": {in([]model.AptList{lists[0], {ID: "security", Codename: "bookworm-security",
+			ModifiedAt: t0, Error: "unsupported compression lz4"}}, nil, time.Hour), nil},
 		"aptsources failed: unknown, no cause": {DebianInput{Release: "bookworm", AptUnknown: AptUnknown}, nil},
 		"no release yet":                       {DebianInput{Apt: NewApt(lists[:1], nil)}, nil},
 	} {
@@ -305,3 +308,23 @@ func TestAptIssues(t *testing.T) {
 var refreshNoSecurityList = store.AptIssue{Variant: store.AptRefresh,
 	Reason: "bookworm-security is configured, but apt has no package list for it (apt update has not run since it was added)",
 	Short:  "no package list for bookworm-security"}
+
+func TestUnreadable(t *testing.T) {
+	ok := model.AptList{ID: "main", Codename: "bookworm"}
+	lz4 := model.AptList{ID: "security", Codename: "bookworm-security", Error: "unsupported compression lz4"}
+	lz4b := model.AptList{ID: "updates", Codename: "bookworm-updates", Error: "unsupported compression lz4"}
+	backports := model.AptList{ID: "backports", Codename: "bookworm-backports", NotAutomatic: true, Error: "truncated"}
+	for _, c := range []struct {
+		lists []model.AptList
+		want  string
+	}{
+		{[]model.AptList{ok}, ""},
+		{[]model.AptList{ok, backports}, ""}, // apt does not upgrade to it by default
+		{[]model.AptList{ok, lz4}, "1 package list could not be read (unsupported compression lz4)"},
+		{[]model.AptList{lz4, lz4b, ok}, "2 package lists could not be read (unsupported compression lz4)"},
+	} {
+		if got := NewApt(c.lists, nil).Unreadable(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.lists, got, c.want)
+		}
+	}
+}

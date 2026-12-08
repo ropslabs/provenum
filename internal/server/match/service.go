@@ -427,6 +427,8 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 	}
 	if in.Apt == nil {
 		ch.State.Gaps = append(ch.State.Gaps, in.AptUnknown+": fixes are not checked against the host's package sources")
+	} else if u := in.Apt.Unreadable(); u != "" {
+		ch.State.Gaps = append(ch.State.Gaps, u+": a fix apt does not offer from the other lists stays fix_published, with the candidate unknown")
 	}
 	ch.State.Gaps = append(ch.State.Gaps, KernelGaps(in)...)
 	return ch, nil

@@ -51,7 +51,8 @@ both causes a host gets both actions, with the same findings. Once the sources a
 scan closes the action and opens the `package-upgrade`.
 
 A cause without a `fix_published` finding makes no action: nothing is missing. A `fix_published`
-finding without one of these causes (aptsources failed, a pinned package, a lagging mirror) makes no
+finding without one of these causes (aptsources failed, a list that could not be read, a pinned
+package, a lagging mirror) makes no
 action; its reason is on the finding and in the `package-upgrade` of its package ("not closed: …").
 
 ## Priority

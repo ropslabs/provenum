@@ -54,6 +54,31 @@ func (a *Apt) candidate(name, arch string) string {
 	return best.s
 }
 
+// Unreadable says why apt's candidates may be incomplete: lists apt
+// upgrades to by default that the collector could not read (e.g. lz4
+// compressed, as Docker's Debian images keep them); "" if all were read.
+// Unreadable is not absent (principle 8): such a list may hold the fix.
+func (a *Apt) Unreadable() string {
+	n := 0
+	var errs []string
+	for _, l := range a.Lists {
+		if l.Error == "" || (l.NotAutomatic && !l.ButAutomaticUpgrades) {
+			continue
+		}
+		n++
+		if !slices.Contains(errs, l.Error) {
+			errs = append(errs, l.Error)
+		}
+	}
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "1 package list could not be read (" + names(errs) + ")"
+	}
+	return fmt.Sprintf("%d package lists could not be read (%s)", n, names(errs))
+}
+
 // DebianInput is everything a Debian match of one asset scope needs.
 type DebianInput struct {
 	Release    string // codename, e.g. bookworm
@@ -261,6 +286,9 @@ func fixState(in DebianInput, src string, bins []store.FindingBinary, fixed Vers
 		return store.FindingFixAvailable, nil
 	}
 	reasons := slices.Clone(global)
+	if u := in.Apt.Unreadable(); u != "" {
+		return store.FindingFixPublished, append(reasons, "apt candidate unknown: "+u)
+	}
 	if len(missing) > 0 {
 		reasons = append(reasons, "not in the configured package sources: "+names(missing))
 	}
@@ -309,9 +337,8 @@ func aptIssues(in DebianInput) []store.AptIssue {
 	hasLists, hasSecurity := false, false
 	var newest time.Time
 	for _, l := range in.Apt.Lists {
-		if l.Error != "" {
-			continue
-		}
+		// A list that could not be read still exists (and has its age):
+		// it is not a missing repository.
 		if l.Codename == security || l.Suite == security {
 			hasSecurity = true
 		}
