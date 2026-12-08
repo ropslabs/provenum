@@ -47,6 +47,9 @@ Reasons for `fix_published`:
 - `the configured package sources offer … at most (…), older than the fix`
 - `candidate version not comparable: …`
 
+A missing security repository and stale apt lists also make an `apt-sources` action for the host
+([actions.md](actions.md#package-sources-apt-sources)).
+
 The apt candidate is the highest version in a list apt upgrades to by default. Lists marked
 `NotAutomatic` (backports) count only with `ButAutomaticUpgrades`. Pins are not evaluated.
 

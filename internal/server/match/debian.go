@@ -287,11 +287,21 @@ func names(list []string) string {
 // aptReasons are the host-wide reasons why a fix may not be installable:
 // no security repository, stale lists (ADR 0010).
 func aptReasons(in DebianInput) []string {
-	if in.Apt == nil {
+	var reasons []string
+	for _, is := range aptIssues(in) {
+		reasons = append(reasons, is.Reason)
+	}
+	return reasons
+}
+
+// aptIssues are the host-wide causes in the package sources, each the
+// variant of an apt-sources action (ADR 0010, decided 2026-12-08).
+func aptIssues(in DebianInput) []store.AptIssue {
+	if in.Apt == nil || in.Release == "" {
 		return nil
 	}
 	security := in.Release + "-security"
-	var reasons []string
+	var issues []store.AptIssue
 	hasSecurity := false
 	var newest time.Time
 	for _, l := range in.Apt.Lists {
@@ -308,11 +318,12 @@ func aptReasons(in DebianInput) []string {
 		}
 	}
 	if !hasSecurity {
-		reasons = append(reasons, "security repository not configured (no package list for "+security+")")
+		issues = append(issues, store.AptIssue{Variant: store.AptAddSecurity, Suite: security,
+			Reason: "security repository not configured (no package list for " + security + ")"})
 	}
 	if !newest.IsZero() && in.MaxListAge > 0 && in.CollectedAt.Sub(newest) > in.MaxListAge {
 		days := int(math.Floor(in.CollectedAt.Sub(newest).Hours() / 24))
-		reasons = append(reasons, fmt.Sprintf("apt lists %d days old", days))
+		issues = append(issues, store.AptIssue{Variant: store.AptRefresh, Reason: fmt.Sprintf("apt lists %d days old", days)})
 	}
-	return reasons
+	return issues
 }

@@ -18,6 +18,16 @@ const (
 	ActionServiceRestart = "service-restart"
 	ActionHostReboot     = "host-reboot"
 	ActionOSMigration    = "os-migration"
+	// ActionAptSources: the host's package sources keep a published fix
+	// from being installable; Variant names the cause.
+	ActionAptSources = "apt-sources"
+)
+
+// Variants of apt-sources (ADR 0010, decided 2026-12-08).
+const (
+	AptRefresh     = "refresh"      // apt lists older than apt_lists_max_age
+	AptAddSecurity = "add-security" // no security repository
+	AptEnableESM   = "enable-esm"   // fix only via Ubuntu Pro (M3b)
 )
 
 // Action states.
@@ -32,6 +42,7 @@ type Action struct {
 	ID       string // derived from Key
 	Key      string // grouping key, never the set of hosts
 	Kind     string
+	Variant  string // apt-sources: the cause (AptRefresh, ...); "" otherwise
 	Title    string
 	Priority int      // 0 (P0) to 3 (P3)
 	Reasons  []string // why this priority, always with its basis
@@ -69,7 +80,7 @@ type ActionChanges struct {
 	Opened, Changed, Closed int
 }
 
-const actionCols = "id, key, kind, title, priority, reasons, impact, closes, advisories, in_use, targets, status, opened_at, updated_at, closed_at"
+const actionCols = "id, key, kind, variant, title, priority, reasons, impact, closes, advisories, in_use, targets, status, opened_at, updated_at, closed_at"
 
 // ApplyActions implements Store.
 func (s *SQLite) ApplyActions(ctx context.Context, want []Action, now time.Time) (ActionChanges, error) {
@@ -162,12 +173,12 @@ func writeAction(ctx context.Context, tx *sql.Tx, a Action) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
-		ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, title = excluded.title, priority = excluded.priority,
+	_, err = tx.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+		ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, variant = excluded.variant, title = excluded.title, priority = excluded.priority,
 		reasons = excluded.reasons, impact = excluded.impact, closes = excluded.closes, advisories = excluded.advisories,
 		in_use = excluded.in_use, targets = excluded.targets, status = excluded.status, opened_at = excluded.opened_at,
 		updated_at = excluded.updated_at, closed_at = NULL`,
-		a.ID, a.Key, a.Kind, a.Title, a.Priority, reasons, impact, a.Closes, a.Advisories, a.InUse, targets, a.Status,
+		a.ID, a.Key, a.Kind, a.Variant, a.Title, a.Priority, reasons, impact, a.Closes, a.Advisories, a.InUse, targets, a.Status,
 		a.OpenedAt.Unix(), a.UpdatedAt.Unix())
 	if err != nil {
 		return fmt.Errorf("write action %s: %w", a.Key, err)
@@ -210,7 +221,7 @@ func queryActions(ctx context.Context, q querier, where string, args ...any) ([]
 		var reasons, impact, targets string
 		var opened, updated int64
 		var closed sql.NullInt64
-		if err := rows.Scan(&a.ID, &a.Key, &a.Kind, &a.Title, &a.Priority, &reasons, &impact, &a.Closes, &a.Advisories,
+		if err := rows.Scan(&a.ID, &a.Key, &a.Kind, &a.Variant, &a.Title, &a.Priority, &reasons, &impact, &a.Closes, &a.Advisories,
 			&a.InUse, &targets, &a.Status, &opened, &updated, &closed); err != nil {
 			return nil, fmt.Errorf("actions: %w", err)
 		}

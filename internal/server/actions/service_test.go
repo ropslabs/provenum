@@ -25,6 +25,8 @@ type e2e struct {
 	m   *match.Service
 	a   *Service
 	now time.Time
+	// noSecurity: the next scan has no bookworm-security list.
+	noSecurity bool
 }
 
 func newE2E(t *testing.T) *e2e {
@@ -75,6 +77,9 @@ func (e *e2e) scan(hostID, version string, processes []model.ProcessGroup) {
 			{Version: "3.0.23-1~deb12u1", Lists: []string{"security"}}}}},
 		Processes:       processes,
 		PrivilegedFiles: []model.PrivilegedFile{},
+	}
+	if e.noSecurity {
+		snap.AptLists, snap.Available = snap.AptLists[:1], nil
 	}
 	raw, err := json.Marshal(snap)
 	if err != nil {
@@ -210,5 +215,51 @@ func TestServiceEndToEnd(t *testing.T) {
 	closed, err := e.st.ActionByID(ctx, id)
 	if err != nil || closed.Status != store.ActionClosed {
 		t.Errorf("%+v %v", closed, err)
+	}
+}
+
+// A host without the security repository: an apt-sources action that
+// closes when the repository is added, and the upgrade it unblocks.
+func TestServiceAptSources(t *testing.T) {
+	e := newE2E(t)
+	ctx := t.Context()
+	e.feed(match.TrackerFeed, func(gen int64) error {
+		return e.st.InsertDebianAdvisories(ctx, gen, []store.DebianAdvisory{{Release: "bookworm", Source: "openssl",
+			Advisory: "CVE-2099-0042", Status: "resolved", FixedVersion: "3.0.23-1~deb12u1", Urgency: "high"}})
+	}, 1, "")
+	web := e.host("web-01")
+	nginx := []model.ProcessGroup{{Kind: model.WorkloadUnit, Unit: "nginx.service", Processes: 2, PackageIndex: "ok",
+		InUse: []model.InUsePackage{{Package: "libssl3:amd64", Files: []string{"/usr/lib/x86_64-linux-gnu/libssl.so.3"}}}}}
+	e.noSecurity = true
+	e.scan(web, "3.0.22-1~deb12u2", nginx)
+	if ch := e.recompute(); ch.Opened != 1 {
+		t.Fatalf("opened: %+v", ch)
+	}
+	key := "apt-sources:add-security:" + web
+	a, ok := e.actions()[key]
+	if !ok || a.Kind != store.ActionAptSources || a.Variant != store.AptAddSecurity || a.Priority != P1 ||
+		a.Title != "Add the security repository bookworm-security on web-01: 1 published fix not installable" {
+		t.Fatalf("apt-sources: %+v", a)
+	}
+	if a.Reasons[0] != "security repository not configured (no package list for bookworm-security)" {
+		t.Errorf("reasons %q", a.Reasons)
+	}
+	stored, err := e.st.ActionByID(ctx, a.ID)
+	if err != nil || stored.Variant != store.AptAddSecurity {
+		t.Errorf("stored %+v %v", stored, err)
+	}
+
+	// Repository added: the apt-sources action closes, the upgrade opens.
+	e.noSecurity = false
+	e.scan(web, "3.0.22-1~deb12u2", nginx)
+	if ch := e.recompute(); ch.Opened != 1 || ch.Closed != 1 {
+		t.Fatalf("after adding the repository: %+v", ch)
+	}
+	as := e.actions()
+	if _, ok := as[key]; ok {
+		t.Errorf("apt-sources still open")
+	}
+	if u := as["package-upgrade:Debian:bookworm:openssl"]; u.Priority != P1 {
+		t.Errorf("upgrade %+v", u)
 	}
 }

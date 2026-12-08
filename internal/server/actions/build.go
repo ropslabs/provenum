@@ -57,6 +57,7 @@ func Build(in Input) []store.Action {
 		if a, ok := reboot(in, id, byHost[id]); ok {
 			out = append(out, a)
 		}
+		out = append(out, aptSources(in, id, byHost[id])...)
 	}
 	out = append(out, migrations(in, hostIDs)...)
 	slices.SortFunc(out, func(a, b store.Action) int {
