@@ -13,7 +13,8 @@ func TestApplyActions(t *testing.T) {
 	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	up := Action{Key: "package-upgrade:Debian:bookworm:openssl", Kind: ActionPackageUpgrade, Title: "Upgrade openssl on web-01",
 		Priority: 1, Reasons: []string{"CVE-2099-0042: EPSS 0.42 (2026-12-07)"}, Closes: 1, Advisories: 2, InUse: 1,
-		Targets: []ActionTarget{{HostID: "id-web-01", Priority: 1, Findings: []int64{10}, Detail: []string{"libssl3 1.0 → 1.1"}}}}
+		Targets: []ActionTarget{{HostID: "id-web-01", Priority: 1, Findings: []int64{10}, Detail: []string{"libssl3 1.0 → 1.1"},
+			Packages: []PackageUpgrade{{Name: "libssl3", Arch: "amd64", From: "1.0", To: "1.1"}}}}}
 	mig := Action{Key: "os-migration:debian:11", Kind: ActionOSMigration, Title: "Migrate old-01", Priority: 1,
 		Targets: []ActionTarget{{HostID: "id-old-01", Priority: 1}}}
 	restart := Action{Key: "service-restart:id-web-01", Kind: ActionServiceRestart, Title: "Restart cron.service on web-01",
@@ -33,7 +34,8 @@ func TestApplyActions(t *testing.T) {
 	}
 	a := got[0]
 	if a.ID != ActionID(up.Key) || a.Status != ActionOpen || !a.OpenedAt.Equal(t0) || a.Closes != 1 || a.Advisories != 2 ||
-		!slices.Equal(a.Targets[0].Detail, up.Targets[0].Detail) || !slices.Equal(a.Reasons, up.Reasons) {
+		!slices.Equal(a.Targets[0].Detail, up.Targets[0].Detail) || !slices.Equal(a.Targets[0].Packages, up.Targets[0].Packages) ||
+		!slices.Equal(a.Reasons, up.Reasons) {
 		t.Errorf("stored %+v", a)
 	}
 

@@ -127,7 +127,8 @@ func TestBuild(t *testing.T) {
 		t.Errorf("reasons\n%q\nwant\n%q", up.Reasons, wantReasons)
 	}
 	if up.Targets[0].HostID != "id-web-01" || up.Targets[0].Priority != P1 || up.Targets[1].Priority != P2 ||
-		!slices.Equal(up.Targets[0].Detail, []string{"openssl-bin 1.0 → 1.1"}) || !slices.Equal(up.Targets[0].Findings, []int64{10}) {
+		!slices.Equal(up.Targets[0].Detail, []string{"openssl-bin 1.0 → 1.1"}) || !slices.Equal(up.Targets[0].Findings, []int64{10}) ||
+		!slices.Equal(up.Targets[0].Packages, []store.PackageUpgrade{{Name: "openssl-bin", Arch: "amd64", From: "1.0", To: "1.1"}}) {
 		t.Errorf("targets %+v", up.Targets)
 	}
 	if !slices.Equal(up.Impact, []string{"restart after the upgrade: nginx.service"}) {
@@ -190,6 +191,38 @@ func TestKeyWithoutHosts(t *testing.T) {
 	after := byKey(Build(in))["package-upgrade:Debian:bookworm:openssl"]
 	if store.ActionID(before.Key) != store.ActionID(after.Key) || len(after.Targets) != 3 || after.InUse != 2 {
 		t.Errorf("before %+v\nafter %+v", before, after)
+	}
+}
+
+// The source → binary mapping (ARCHITECTURE §3): a package-upgrade names
+// the installed binary packages of the source with their candidate, once
+// across advisories, every architecture; for the kernel the meta package,
+// not the running image, whose candidate is what is installed.
+func TestBuildPackages(t *testing.T) {
+	bin := func(name, arch, version, cand string) store.FindingBinary {
+		return store.FindingBinary{Name: name, Arch: arch, Version: version, SourceVersion: version, Candidate: cand}
+	}
+	a := finding(1, "h", "openssl", "CVE-2099-0001", store.FindingFixAvailable, inUse)
+	a.Binaries = []store.FindingBinary{bin("libssl3", "amd64", "3.0.22-1", "3.0.23-1"), bin("libssl3", "i386", "3.0.22-1", "3.0.23-1"),
+		bin("openssl", "amd64", "3.0.22-1", "3.0.23-1")}
+	b := finding(2, "h", "openssl", "CVE-2099-0002", store.FindingFixAvailable, inUse)
+	b.Binaries = []store.FindingBinary{bin("libssl3", "amd64", "3.0.22-1", "3.0.23-1")}
+	k := finding(3, "h", "linux", "CVE-2099-0003", store.FindingFixAvailable, store.Usage{InUse: store.UsageYes, By: []string{store.UsageRunningKernel}})
+	k.Binaries = []store.FindingBinary{bin("linux-image-6.1.0-57-amd64", "amd64", "6.1.192-3", "6.1.192-3"),
+		bin("linux-image-amd64", "amd64", "6.1.192-3", "6.1.199-1")}
+	in := Input{Now: now, Hosts: map[string]store.Host{"h": {ID: "h", Name: "h1"}}, Data: testData(), Findings: []store.Finding{a, b, k}}
+	as := byKey(Build(in))
+
+	ssl := as["package-upgrade:Debian:bookworm:openssl"].Targets[0]
+	wantSSL := []store.PackageUpgrade{{Name: "libssl3", Arch: "amd64", From: "3.0.22-1", To: "3.0.23-1"},
+		{Name: "libssl3", Arch: "i386", From: "3.0.22-1", To: "3.0.23-1"}, {Name: "openssl", Arch: "amd64", From: "3.0.22-1", To: "3.0.23-1"}}
+	if !slices.Equal(ssl.Packages, wantSSL) || !slices.Equal(ssl.Detail, []string{"libssl3 3.0.22-1 → 3.0.23-1", "openssl 3.0.22-1 → 3.0.23-1"}) {
+		t.Errorf("openssl %+v", ssl)
+	}
+	lx := as["package-upgrade:Debian:bookworm:linux"]
+	if !slices.Equal(lx.Targets[0].Packages, []store.PackageUpgrade{{Name: "linux-image-amd64", Arch: "amd64", From: "6.1.192-3", To: "6.1.199-1"}}) ||
+		!slices.Equal(lx.Impact, []string{"reboot needed after the upgrade"}) {
+		t.Errorf("linux %+v", lx)
 	}
 }
 
