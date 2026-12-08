@@ -23,7 +23,14 @@ list that apt upgrades to by default: lists with `NotAutomatic` count only with
 
 Otherwise the finding is `fix_published`, with one or more reasons:
 - "fix only via Ubuntu Pro": the fix exists only in a `Ubuntu:Pro:*` ecosystem.
-- "security repository not configured": no list of the release's security suite.
+- "security repository not configured (no source for bookworm-security)": no configured source
+  of the release's security suite (`apt_sources`, collector `aptsources`).
+- "bookworm-security is configured, but apt has no package list for it (apt update has not run
+  since it was added)", or "no package lists for bookworm (apt update has not run, or the lists
+  were removed)" (container images remove them after installing).
+- "no package list for bookworm-security (the security repository is not configured, or apt update
+  has not run since it was added)": the configured sources are unknown (an older collector, or a
+  sources file it could not read), so Provenum does not claim either.
 - "apt lists N days old": the newest list of the release is older than the configured limit,
   2 days by default.
 - "package lists unknown (aptsources failed)": unknown is not absent (principle 8).
@@ -205,14 +212,22 @@ Use (decided 2026-12-07):
 `apt-sources` (decided 2026-12-08). A `fix_published` finding has no `package-upgrade`: apt cannot
 install the fix. When the cause lies in the host's package sources, the host gets an `apt-sources`
 action, one per host and cause (the variant), so the gap shows in the action queue:
-- `refresh`: the apt lists are older than `apt_lists_max_age` — "Refresh the package lists
-  (apt update)";
-- `add-security`: no list of the release's security suite — "Add the security repository";
+- `refresh`: the apt lists are older than `apt_lists_max_age`, the host has no lists of its
+  release at all, or the security suite is configured but has no list — "Refresh the package
+  lists (apt update)";
+- `add-security`: the security suite is not configured (or, with the sources unknown, has no
+  list) — "Add the security repository";
 - `enable-esm`: the fix exists only via Ubuntu Pro — with Ubuntu (M3b).
 
 Its priority is the highest of the host's open `fix_published` findings (KEV: P0); without such a
 finding a cause makes no action, since nothing is missing. The matcher cannot tell which cause
-blocks which fix, so each finding counts for every cause of its host. A `fix_published` finding
+blocks which fix, so each finding counts for every cause of its host.
+
+Corrected 2026-12-08, after a run against live data: a missing list is not a missing repository.
+The first version said "security repository not configured" whenever apt had no list for the
+security suite; the demo containers have it configured, but their images remove all lists. The
+collector now reports the configured sources (suites only, never URIs), and the matcher decides
+between `refresh` and `add-security` from them; without them the reason names both possibilities. A `fix_published` finding
 without a host-wide cause (aptsources failed, a pin, a mirror that lags behind) makes no action;
 its reason stays on the finding and in the `package-upgrade` of its source ("not closed: …").
 

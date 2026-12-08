@@ -64,6 +64,8 @@ type DebianInput struct {
 	AptUnknown string
 	// AptLists are the host's apt lists, set with Apt (for ELTS sources).
 	AptLists []model.AptList
+	// AptSources are the configured source entries; nil: unknown.
+	AptSources []model.AptSource
 	// CollectedAt is when the apt data was collected; lists older than
 	// MaxListAge at that time count as stale.
 	CollectedAt time.Time
@@ -294,15 +296,17 @@ func aptReasons(in DebianInput) []string {
 	return reasons
 }
 
-// aptIssues are the host-wide causes in the package sources, each the
-// variant of an apt-sources action (ADR 0010, decided 2026-12-08).
+// aptIssues are the host-wide causes in the package sources, at most one
+// per variant of an apt-sources action (ADR 0010, decided 2026-12-08).
+// A missing list is not a missing repository: the configured sources
+// (collector aptsources, 2026-12-08) decide between "apt update" and "add
+// the repository"; without them the reason says both are possible.
 func aptIssues(in DebianInput) []store.AptIssue {
 	if in.Apt == nil || in.Release == "" {
 		return nil
 	}
 	security := in.Release + "-security"
-	var issues []store.AptIssue
-	hasSecurity := false
+	hasLists, hasSecurity := false, false
 	var newest time.Time
 	for _, l := range in.Apt.Lists {
 		if l.Error != "" {
@@ -312,18 +316,62 @@ func aptIssues(in DebianInput) []store.AptIssue {
 			hasSecurity = true
 		}
 		if l.Codename == in.Release || strings.HasPrefix(l.Codename, in.Release+"-") {
+			hasLists = true
 			if l.ModifiedAt.After(newest) {
 				newest = l.ModifiedAt
 			}
 		}
 	}
-	if !hasSecurity {
+	configured := sourceConfigured(in.AptSources, security) // yes, no or unknown
+	var refresh, refreshShort []string
+	var issues []store.AptIssue
+	switch {
+	case !hasLists:
+		refresh = append(refresh, "no package lists for "+in.Release+" (apt update has not run, or the lists were removed)")
+		refreshShort = append(refreshShort, "no package lists")
+	case !hasSecurity && configured == store.UsageYes:
+		refresh = append(refresh, security+" is configured, but apt has no package list for it (apt update has not run since it was added)")
+		refreshShort = append(refreshShort, "no package list for "+security)
+	}
+	switch {
+	case hasSecurity || configured == store.UsageYes:
+	case configured == store.UsageNo:
 		issues = append(issues, store.AptIssue{Variant: store.AptAddSecurity, Suite: security,
-			Reason: "security repository not configured (no package list for " + security + ")"})
+			Reason: "security repository not configured (no source for " + security + ")"})
+	case hasLists: // sources unknown: an older collector, or a file it could not read
+		issues = append(issues, store.AptIssue{Variant: store.AptAddSecurity, Suite: security,
+			Reason: "no package list for " + security + " (the security repository is not configured, or apt update has not run since it was added)"})
 	}
 	if !newest.IsZero() && in.MaxListAge > 0 && in.CollectedAt.Sub(newest) > in.MaxListAge {
 		days := int(math.Floor(in.CollectedAt.Sub(newest).Hours() / 24))
-		issues = append(issues, store.AptIssue{Variant: store.AptRefresh, Reason: fmt.Sprintf("apt lists %d days old", days)})
+		refresh = append(refresh, fmt.Sprintf("apt lists %d days old", days))
+		refreshShort = append(refreshShort, fmt.Sprintf("apt lists %d days old", days))
+	}
+	if len(refresh) > 0 {
+		issues = append(issues, store.AptIssue{Variant: store.AptRefresh, Reason: strings.Join(refresh, "; "),
+			Short: strings.Join(refreshShort, ", ")})
 	}
 	return issues
+}
+
+// sourceConfigured says whether a deb source for suite is configured: yes,
+// no, or unknown (sources not collected, or a file could not be read).
+func sourceConfigured(sources []model.AptSource, suite string) string {
+	if sources == nil {
+		return store.UsageUnknown
+	}
+	unknown := false
+	for _, s := range sources {
+		if s.Error != "" {
+			unknown = true
+			continue
+		}
+		if slices.Contains(s.Types, "deb") && slices.Contains(s.Suites, suite) {
+			return store.UsageYes
+		}
+	}
+	if unknown {
+		return store.UsageUnknown
+	}
+	return store.UsageNo
 }

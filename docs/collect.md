@@ -78,7 +78,7 @@ before trusting a section ("unknown is not absent").
 | `osrelease` | `/etc/os-release`, `/usr/lib/os-release` | `host.os` | no |
 | `dpkg` | `/var/lib/dpkg/status` (or distroless `status.d/`) | `packages[]` | no |
 | `dpkgfiles` | `/var/lib/dpkg/info/*.list` | — (path → package index used by others) | no |
-| `aptsources` | `/var/lib/apt/lists/*` | `apt_lists[]`, `available[]` | no |
+| `aptsources` | `/var/lib/apt/lists/*`, `/etc/apt/sources.list`, `/etc/apt/sources.list.d/*.{list,sources}` | `apt_lists[]`, `available[]`, `apt_sources[]` | no |
 | `kernel` | `/proc/sys/kernel/{osrelease,version}`, owners of `/boot/vmlinuz-*`, `/run/reboot-required` | `host.kernel` | no |
 | `systemd` | systemd over the system D-Bus | `units[]` | no |
 | `containers.docker` / `containers.podman` | Engine API on the unix socket | `containers[]` | socket access |
@@ -88,6 +88,12 @@ before trusting a section ("unknown is not absent").
 
 Notes:
 
+- `apt_sources[]` lists the source entries apt is configured with, in both formats (one-line
+  `.list` and deb822 `.sources`; entries with `Enabled: no` left out): file, types (`deb`,
+  `deb-src`), suites and components. **URIs and options are never reported**: they can carry
+  credentials or tokens. A file that cannot be read or parsed is listed with `error`; its entries
+  are then unknown. The server uses them to tell "apt update has not run" from "the security
+  repository is not configured" ([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
 - `privileged_files[]` lists the host's package files that start with raised privileges: the
   setuid or setgid bit (`sudo`, `pkexec`, `passwd`) or file capabilities (`ping` with
   `cap_net_raw`), with their owning package, octal mode (`4755`) and capabilities by name

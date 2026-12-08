@@ -148,7 +148,7 @@ func TestFixState(t *testing.T) {
 				in.CollectedAt = t0.Add(3*24*time.Hour + 2*time.Hour)
 			},
 			state: store.FindingFixPublished,
-			reasons: []string{"security repository not configured (no package list for bookworm-security)",
+			reasons: []string{"no package list for bookworm-security (the security repository is not configured, or apt update has not run since it was added)",
 				"apt lists 3 days old", "the configured package sources offer openssl 3.0.22-1~deb12u2 at most (libssl3), older than the fix"},
 		},
 		"only in a NotAutomatic list": {
@@ -173,7 +173,7 @@ func TestFixState(t *testing.T) {
 				in.Apt = NewApt(lists, offered("security"))
 			},
 			state: store.FindingFixPublished,
-			reasons: []string{"security repository not configured (no package list for bookworm-security)",
+			reasons: []string{"no package list for bookworm-security (the security repository is not configured, or apt update has not run since it was added)",
 				"the configured package sources offer openssl 3.0.22-1~deb12u2 at most (libssl3), older than the fix"},
 		},
 		"not in any list": {
@@ -246,33 +246,62 @@ func TestOutcomes(t *testing.T) {
 }
 
 // The host-wide causes in the package sources, each the variant of an
-// apt-sources action (ADR 0010, decided 2026-12-08).
+// apt-sources action (ADR 0010, decided 2026-12-08). A missing list is not
+// a missing repository: the configured sources decide.
 func TestAptIssues(t *testing.T) {
 	lists := []model.AptList{
 		{ID: "main", Codename: "bookworm", ModifiedAt: t0},
 		{ID: "security", Codename: "bookworm-security", ModifiedAt: t0},
 	}
-	in := func(lists []model.AptList, age time.Duration) DebianInput {
-		return DebianInput{Release: "bookworm", Apt: NewApt(lists, nil), CollectedAt: t0.Add(age), MaxListAge: 48 * time.Hour}
+	main := model.AptSource{File: "/etc/apt/sources.list.d/debian.sources", Types: []string{"deb"}, Suites: []string{"bookworm", "bookworm-updates"}}
+	sec := model.AptSource{File: "/etc/apt/sources.list.d/debian.sources", Types: []string{"deb"}, Suites: []string{"bookworm-security"}}
+	srcOnly := model.AptSource{File: "/etc/apt/sources.list", Types: []string{"deb-src"}, Suites: []string{"bookworm-security"}}
+	broken := model.AptSource{File: "/etc/apt/sources.list.d/x.sources", Error: "parse: line 1"}
+	in := func(lists []model.AptList, sources []model.AptSource, age time.Duration) DebianInput {
+		return DebianInput{Release: "bookworm", Apt: NewApt(lists, nil), AptSources: sources, CollectedAt: t0.Add(age), MaxListAge: 48 * time.Hour}
 	}
-	security := store.AptIssue{Variant: store.AptAddSecurity, Suite: "bookworm-security",
-		Reason: "security repository not configured (no package list for bookworm-security)"}
+	notConfigured := store.AptIssue{Variant: store.AptAddSecurity, Suite: "bookworm-security",
+		Reason: "security repository not configured (no source for bookworm-security)"}
+	maybe := store.AptIssue{Variant: store.AptAddSecurity, Suite: "bookworm-security",
+		Reason: "no package list for bookworm-security (the security repository is not configured, or apt update has not run since it was added)"}
 	for name, c := range map[string]struct {
 		in   DebianInput
 		want []store.AptIssue
 	}{
-		"fine":                   {in(lists, time.Hour), nil},
-		"no security repository": {in(lists[:1], time.Hour), []store.AptIssue{security}},
-		"stale lists":            {in(lists, 50*time.Hour), []store.AptIssue{{Variant: store.AptRefresh, Reason: "apt lists 2 days old"}}},
-		"both": {in(lists[:1], 9*24*time.Hour), []store.AptIssue{security,
-			{Variant: store.AptRefresh, Reason: "apt lists 9 days old"}}},
+		"fine":                                     {in(lists, []model.AptSource{main, sec}, time.Hour), nil},
+		"fine, sources unknown":                    {in(lists, nil, time.Hour), nil},
+		"security not configured":                  {in(lists[:1], []model.AptSource{main}, time.Hour), []store.AptIssue{notConfigured}},
+		"only deb-src for security":                {in(lists[:1], []model.AptSource{main, srcOnly}, time.Hour), []store.AptIssue{notConfigured}},
+		"no sources at all, but lists":             {in(lists[:1], []model.AptSource{}, time.Hour), []store.AptIssue{notConfigured}},
+		"sources unknown (older collector)":        {in(lists[:1], nil, time.Hour), []store.AptIssue{maybe}},
+		"a sources file failed: not asserted":      {in(lists[:1], []model.AptSource{main, broken}, time.Hour), []store.AptIssue{maybe}},
+		"a sources file failed, security is there": {in(lists[:1], []model.AptSource{broken, main, sec}, time.Hour), []store.AptIssue{refreshNoSecurityList}},
+		"configured, no list: apt update":          {in(lists[:1], []model.AptSource{main, sec}, time.Hour), []store.AptIssue{refreshNoSecurityList}},
+		"configured, no list, stale": {in(lists[:1], []model.AptSource{main, sec}, 9*24*time.Hour), []store.AptIssue{{Variant: store.AptRefresh,
+			Reason: refreshNoSecurityList.Reason + "; apt lists 9 days old", Short: "no package list for bookworm-security, apt lists 9 days old"}}},
+		// The demo images remove /var/lib/apt/lists after installing: the
+		// sources are fine, apt update is the fix.
+		"no lists at all": {in(nil, []model.AptSource{main, sec}, time.Hour), []store.AptIssue{{Variant: store.AptRefresh,
+			Reason: "no package lists for bookworm (apt update has not run, or the lists were removed)", Short: "no package lists"}}},
+		"no lists at all, sources unknown": {in(nil, nil, time.Hour), []store.AptIssue{{Variant: store.AptRefresh,
+			Reason: "no package lists for bookworm (apt update has not run, or the lists were removed)", Short: "no package lists"}}},
+		"no lists, security not configured": {in(nil, []model.AptSource{main}, time.Hour), []store.AptIssue{notConfigured, {Variant: store.AptRefresh,
+			Reason: "no package lists for bookworm (apt update has not run, or the lists were removed)", Short: "no package lists"}}},
+		"stale lists": {in(lists, []model.AptSource{main, sec}, 50*time.Hour), []store.AptIssue{{Variant: store.AptRefresh,
+			Reason: "apt lists 2 days old", Short: "apt lists 2 days old"}}},
+		"both": {in(lists[:1], []model.AptSource{main}, 9*24*time.Hour), []store.AptIssue{notConfigured,
+			{Variant: store.AptRefresh, Reason: "apt lists 9 days old", Short: "apt lists 9 days old"}}},
 		"aptsources failed: unknown, no cause": {DebianInput{Release: "bookworm", AptUnknown: AptUnknown}, nil},
 		"no release yet":                       {DebianInput{Apt: NewApt(lists[:1], nil)}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := aptIssues(c.in); !slices.Equal(got, c.want) {
-				t.Errorf("got %+v\nwant %+v", got, c.want)
+				t.Errorf("got  %+v\nwant %+v", got, c.want)
 			}
 		})
 	}
 }
+
+var refreshNoSecurityList = store.AptIssue{Variant: store.AptRefresh,
+	Reason: "bookworm-security is configured, but apt has no package list for it (apt update has not run since it was added)",
+	Short:  "no package list for bookworm-security"}

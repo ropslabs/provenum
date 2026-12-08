@@ -25,8 +25,9 @@ type e2e struct {
 	m   *match.Service
 	a   *Service
 	now time.Time
-	// noSecurity: the next scan has no bookworm-security list.
-	noSecurity bool
+	// noSecurity: the next scan has no bookworm-security list and source;
+	// noLists: no lists at all, the sources unchanged.
+	noSecurity, noLists bool
 }
 
 func newE2E(t *testing.T) *e2e {
@@ -78,8 +79,15 @@ func (e *e2e) scan(hostID, version string, processes []model.ProcessGroup) {
 		Processes:       processes,
 		PrivilegedFiles: []model.PrivilegedFile{},
 	}
+	snap.AptSources = []model.AptSource{
+		{File: "/etc/apt/sources.list.d/debian.sources", Types: []string{"deb"}, Suites: []string{"bookworm", "bookworm-updates"}},
+		{File: "/etc/apt/sources.list.d/debian.sources", Types: []string{"deb"}, Suites: []string{"bookworm-security"}},
+	}
 	if e.noSecurity {
-		snap.AptLists, snap.Available = snap.AptLists[:1], nil
+		snap.AptLists, snap.Available, snap.AptSources = snap.AptLists[:1], nil, snap.AptSources[:1]
+	}
+	if e.noLists {
+		snap.AptLists, snap.Available = nil, nil
 	}
 	raw, err := json.Marshal(snap)
 	if err != nil {
@@ -241,7 +249,7 @@ func TestServiceAptSources(t *testing.T) {
 		a.Title != "Add the security repository bookworm-security on web-01: 1 published fix not installable" {
 		t.Fatalf("apt-sources: %+v", a)
 	}
-	if a.Reasons[0] != "security repository not configured (no package list for bookworm-security)" {
+	if a.Reasons[0] != "security repository not configured (no source for bookworm-security)" {
 		t.Errorf("reasons %q", a.Reasons)
 	}
 	stored, err := e.st.ActionByID(ctx, a.ID)
@@ -261,5 +269,29 @@ func TestServiceAptSources(t *testing.T) {
 	}
 	if u := as["package-upgrade:Debian:bookworm:openssl"]; u.Priority != P1 {
 		t.Errorf("upgrade %+v", u)
+	}
+}
+
+// Lists removed after installing (as in container images), the sources
+// fine: apt update is the fix, not adding the repository.
+func TestServiceAptSourcesNoLists(t *testing.T) {
+	e := newE2E(t)
+	ctx := t.Context()
+	e.feed(match.TrackerFeed, func(gen int64) error {
+		return e.st.InsertDebianAdvisories(ctx, gen, []store.DebianAdvisory{{Release: "bookworm", Source: "openssl",
+			Advisory: "CVE-2099-0042", Status: "resolved", FixedVersion: "3.0.23-1~deb12u1", Urgency: "medium"}})
+	}, 1, "")
+	web := e.host("web-01")
+	e.noLists = true
+	e.scan(web, "3.0.22-1~deb12u2", nil)
+	e.recompute()
+	as := e.actions()
+	if len(as) != 1 {
+		t.Fatalf("actions %+v", as)
+	}
+	a, ok := as["apt-sources:refresh:"+web]
+	if !ok || a.Title != "Refresh the package lists on web-01 (apt update): no package lists, 1 published fix not installable" ||
+		a.Reasons[0] != "no package lists for bookworm (apt update has not run, or the lists were removed)" {
+		t.Errorf("refresh %+v", a)
 	}
 }

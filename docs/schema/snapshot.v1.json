@@ -87,6 +87,42 @@
       ],
       "type": "object"
     },
+    "AptSource": {
+      "additionalProperties": false,
+      "properties": {
+        "components": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "error": {
+          "description": "Set when the file could not be read or parsed; its entries are missing.",
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "suites": {
+          "description": "e.g. bookworm-security.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "types": {
+          "description": "deb, deb-src.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "type": "object"
+    },
     "AvailablePackage": {
       "additionalProperties": false,
       "properties": {
@@ -694,6 +730,13 @@
       "description": "Package lists apt has downloaded (collector aptsources).",
       "items": {
         "$ref": "#/$defs/AptList"
+      },
+      "type": "array"
+    },
+    "apt_sources": {
+      "description": "Source entries apt is configured with: types, suites and components only (collector aptsources).",
+      "items": {
+        "$ref": "#/$defs/AptSource"
       },
       "type": "array"
     },

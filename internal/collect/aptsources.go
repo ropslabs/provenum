@@ -372,14 +372,15 @@ func (c AptSourcesCollector) Collect(ctx context.Context, run *Run) (Result, err
 	if err != nil {
 		return nil, err
 	}
-	return &aptResult{lists: lists, available: avail}, nil
+	return &aptResult{lists: lists, available: avail, sources: ReadAptSources(c.Root)}, nil
 }
 
 type aptResult struct {
 	lists     []model.AptList
 	available []model.AvailablePackage
+	sources   []model.AptSource
 }
 
 func (r *aptResult) Apply(s *model.Snapshot) {
-	s.AptLists, s.Available = r.lists, r.available
+	s.AptLists, s.Available, s.AptSources = r.lists, r.available, r.sources
 }

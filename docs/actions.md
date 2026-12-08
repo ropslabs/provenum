@@ -35,8 +35,13 @@ cause, named by its `variant`:
 
 | Variant | Cause | Title |
 |---|---|---|
-| `refresh` | the apt lists are older than `apt_lists_max_age` (default 48 hours, [server.md](server.md)) | "Refresh the package lists on web-01 (apt update): apt lists 9 days old, 3 published fixes not installable" |
-| `add-security` | no package list of the release's security suite | "Add the security repository bookworm-security on web-01: 3 published fixes not installable" |
+| `refresh` | the apt lists are older than `apt_lists_max_age` (default 48 hours, [server.md](server.md)); the host has no lists of its release at all; or the security suite is configured but has no list | "Refresh the package lists on web-01 (apt update): apt lists 9 days old, 3 published fixes not installable" |
+| `add-security` | the security suite is not configured (`/etc/apt/sources.list*`) | "Add the security repository bookworm-security on web-01: 3 published fixes not installable" |
+
+A missing list is not a missing repository: Provenum reads the configured sources (suites only,
+never URIs) to tell them apart. When it cannot (an older `provenum-collect`, an unreadable sources
+file), a missing security list makes `add-security` with the reason "the security repository is
+not configured, or apt update has not run since it was added".
 | `enable-esm` | the fix exists only via Ubuntu Pro | with Ubuntu support (M3b) |
 
 Its priority is the highest of the host's open `fix_published` findings: a KEV fix that apt cannot
