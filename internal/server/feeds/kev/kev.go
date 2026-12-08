@@ -3,7 +3,9 @@
 // Source: https://www.cisa.gov/known-exploited-vulnerabilities-catalog, JSON
 // feed https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
 // (format checked on 2026-12-06: catalogVersion 2026.12.04, 1,814 entries;
-// licence CC0 1.0, see github.com/cisagov/kev-data). The top-level object
+// again on 2026-12-08: catalogVersion 2026.12.07, 1,815 entries, longest
+// shortDescription 821, requiredAction 520, notes 1,099 bytes; licence
+// CC0 1.0, see github.com/cisagov/kev-data). The top-level object
 // has title, catalogVersion, dateReleased, count and vulnerabilities; each
 // vulnerability has cveID, vendorProject, product, vulnerabilityName,
 // dateAdded, shortDescription, requiredAction, dueDate,
@@ -13,7 +15,9 @@
 //
 // The feed is untrusted input (ADR 0011): the caller bounds its size, and
 // the parser bounds the number of entries and the length of every kept
-// field. Invalid entries are dropped and counted.
+// field. Invalid entries are dropped and counted; an invalid text
+// (shortDescription, requiredAction, notes) is left out instead, so that a
+// long note never costs the entry, and with it the P0.
 package kev
 
 import (
@@ -35,6 +39,8 @@ const URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vuln
 const (
 	MaxEntries  = 100_000
 	maxFieldLen = 1024
+	// maxTextLen bounds CISA's texts; the longest today is 1,099 bytes.
+	maxTextLen = 4096
 )
 
 var (
@@ -50,6 +56,10 @@ type entry struct {
 	DateAdded  string `json:"dateAdded"`
 	DueDate    string `json:"dueDate"`
 	Ransomware string `json:"knownRansomwareCampaignUse"`
+
+	ShortDescription string `json:"shortDescription"`
+	RequiredAction   string `json:"requiredAction"`
+	Notes            string `json:"notes"`
 }
 
 // Result counts what Parse read.
@@ -167,7 +177,7 @@ func convert(e entry) (store.KEVEntry, bool) {
 		return store.KEVEntry{}, false
 	}
 	for _, f := range []string{e.Vendor, e.Product, e.Name} {
-		if len(f) > maxFieldLen || !utf8.ValidString(f) || strings.ContainsFunc(f, isControl) {
+		if !validText(f, maxFieldLen) {
 			return store.KEVEntry{}, false
 		}
 	}
@@ -175,7 +185,21 @@ func convert(e entry) (store.KEVEntry, bool) {
 		CVE: e.CVE, DateAdded: e.DateAdded, DueDate: e.DueDate,
 		Ransomware: e.Ransomware == "Known",
 		Vendor:     e.Vendor, Product: e.Product, Name: e.Name,
+		ShortDescription: text(e.ShortDescription), RequiredAction: text(e.RequiredAction), Notes: text(e.Notes),
 	}, true
+}
+
+func validText(s string, maxLen int) bool {
+	return len(s) <= maxLen && utf8.ValidString(s) && !strings.ContainsFunc(s, isControl)
+}
+
+// text is one of CISA's texts, trimmed, or "" if it is not acceptable.
+func text(s string) string {
+	s = strings.TrimSpace(s)
+	if !validText(s, maxTextLen) {
+		return ""
+	}
+	return s
 }
 
 func isControl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) }

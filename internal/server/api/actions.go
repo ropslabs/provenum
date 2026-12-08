@@ -115,6 +115,16 @@ type KEVInfo struct {
 	DueDate    string `json:"due_date,omitempty"`
 	Ransomware bool   `json:"ransomware,omitempty"`
 	Name       string `json:"name,omitempty"`
+	// CISA's texts: what it is, what to do, notes (often vendor links).
+	Description    string `json:"description,omitempty"`
+	RequiredAction string `json:"required_action,omitempty"`
+	Notes          string `json:"notes,omitempty"`
+}
+
+// kevInfo is a KEV entry as the API shows it.
+func kevInfo(k store.KEVEntry) *KEVInfo {
+	return &KEVInfo{DateAdded: k.DateAdded, DueDate: k.DueDate, Ransomware: k.Ransomware, Name: k.Name,
+		Description: k.ShortDescription, RequiredAction: k.RequiredAction, Notes: k.Notes}
 }
 
 // EPSSInfo is a finding's EPSS score (FIRST) and its date.
@@ -360,7 +370,7 @@ func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[s
 			Priority: p, Basis: basis, Urgency: f.Urgency, TrackerStatus: f.TrackerStatus, NoDSA: f.NoDSA,
 			NoDSAReason: f.NoDSAReason, Links: advisoryLinks(f), OpenedAt: f.OpenedAt, Events: []FindingEventInfo{}}
 		if k, ok := data.KEV[f.Advisory]; ok {
-			fe.KEV = &KEVInfo{DateAdded: k.DateAdded, DueDate: k.DueDate, Ransomware: k.Ransomware, Name: k.Name}
+			fe.KEV = kevInfo(k)
 		}
 		if e, ok := data.EPSS[f.Advisory]; ok {
 			fe.EPSS = &EPSSInfo{Score: e.EPSS, Percentile: e.Percentile, Date: data.EPSSDate}

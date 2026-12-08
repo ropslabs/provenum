@@ -1,0 +1,118 @@
+package actions
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// testCause stands in for match.FixCause: the reason up to its colon.
+func testCause(r string) string {
+	c, _, _ := strings.Cut(r, ":")
+	return c
+}
+
+func TestSummarise(t *testing.T) {
+	hosts := map[string]store.Host{}
+	for _, n := range []string{"web-01", "web-02", "db-01"} {
+		hosts["id-"+n] = store.Host{ID: "id-" + n, Name: n}
+	}
+	published := func(id int64, host, src, adv, reason string) store.Finding {
+		f := finding(id, host, src, adv, store.FindingFixPublished, notInUse)
+		f.Reasons = []string{reason}
+		return f
+	}
+	kernelUse := store.Usage{InUse: store.UsageYes, By: []string{store.UsageRunningKernel}}
+	kernel := func(id int64, host, adv, urgency, installed string) store.Finding {
+		f := finding(id, host, "linux", adv, store.FindingAffected, kernelUse)
+		f.Urgency, f.Installed, f.FixedVersion = urgency, installed, ""
+		return f
+	}
+	unimportant := finding(13, "id-web-01", "openssl", "CVE-2099-0003", store.FindingAffected, inUse)
+	unimportant.Urgency = "unimportant"
+	unconfirmed := finding(40, "id-db-01", "openssl", "CVE-2099-0004", store.FindingAffected, inUse)
+	unconfirmed.Unconfirmed = "tracker status undetermined"
+	container := finding(41, "id-db-01", "openssl", "CVE-2099-0005", store.FindingAffected, inUse)
+	container.Scope = 7
+
+	in := Input{
+		Now: now, Hosts: hosts, Data: testData(),
+		Findings: []store.Finding{
+			// KEV without a fix in Debian, on two hosts.
+			finding(10, "id-web-01", "openssl", "CVE-2099-0666", store.FindingAffected, inUse),
+			finding(11, "id-web-02", "openssl", "CVE-2099-0666", store.FindingAffected, notInUse),
+			unimportant,
+			// KEV whose fix is published: web-02 has an apt-sources action
+			// (not listed), db-01 has no host-wide cause (listed, counted).
+			published(20, "id-web-02", "policykit-1", "CVE-2021-4034", "security repository not configured (no source for bookworm-security)"),
+			published(21, "id-db-01", "policykit-1", "CVE-2021-4034", "package lists unknown (aptsources failed)"),
+			published(22, "id-db-01", "curl", "CVE-2099-0001", "package lists unknown (aptsources failed)"),
+			published(23, "id-web-01", "libxml2", "CVE-2099-0002", "not in the configured package sources: libxml2"),
+			// Unfixed kernel CVEs: one line per host and kernel.
+			kernel(30, "id-web-01", "CVE-2099-1001", "medium", "6.1.158-1"),
+			kernel(31, "id-web-01", "CVE-2099-1002", "unimportant", "6.1.158-1"),
+			kernel(32, "id-web-01", "CVE-2099-1003", "low", "6.1.158-1"),
+			kernel(33, "id-db-01", "CVE-2099-1001", "medium", "6.1.153-1"),
+			unconfirmed, container,
+			finding(50, "id-gone-01", "openssl", "CVE-2099-0666", store.FindingAffected, inUse), // archived
+			finding(51, "id-web-01", "zlib", "CVE-2099-0009", store.FindingFixAvailable, inUse), // an action
+		},
+		States: map[string]store.MatchState{
+			"id-web-02": {HostID: "id-web-02", Pending: store.HostPending{AptSources: []store.AptIssue{
+				{Variant: store.AptAddSecurity, Suite: "bookworm-security", Reason: "security repository not configured (no source for bookworm-security)"}}}},
+		},
+	}
+	o := Summarise(in, testCause)
+
+	wantKEV := []KEVOpen{
+		{Entry: testData().KEV["CVE-2099-0666"], Hosts: []string{"web-01", "web-02"}, Sources: []string{"openssl (Debian bookworm)"},
+			Why: []string{"no fix in Debian yet (Debian urgency: medium)"}},
+		{Entry: testData().KEV["CVE-2021-4034"], Hosts: []string{"db-01"}, Sources: []string{"policykit-1 (Debian bookworm)"},
+			Why: []string{"fix not installable: package lists unknown (aptsources failed)"}},
+	}
+	if !reflect.DeepEqual(o.KEV, wantKEV) {
+		t.Errorf("KEV\n got %+v\nwant %+v", o.KEV, wantKEV)
+	}
+
+	wantNI := NotInstallable{Findings: 3, Hosts: 2, Causes: []CauseCount{
+		{Cause: "package lists unknown (aptsources failed)", Findings: 2, Hosts: 1},
+		{Cause: "not in the configured package sources", Findings: 1, Hosts: 1},
+	}}
+	if !reflect.DeepEqual(o.NotInstallable, wantNI) {
+		t.Errorf("not installable\n got %+v\nwant %+v", o.NotInstallable, wantNI)
+	}
+
+	wantWatch := []WatchItem{
+		{Ecosystem: bookworm, Source: "openssl", Hosts: []string{"web-01", "web-02"},
+			Advisories: []string{"CVE-2099-0003", "CVE-2099-0666"}, KEV: 1, Unimportant: 1},
+		{Ecosystem: bookworm, Source: "linux", Kernel: true, Host: "web-01", Installed: "6.1.158-1", Hosts: []string{"web-01"},
+			Advisories: []string{"CVE-2099-1001", "CVE-2099-1002", "CVE-2099-1003"}, Unimportant: 1},
+		{Ecosystem: bookworm, Source: "linux", Kernel: true, Host: "db-01", Installed: "6.1.153-1", Hosts: []string{"db-01"},
+			Advisories: []string{"CVE-2099-1001"}},
+	}
+	if !reflect.DeepEqual(o.Watchlist, wantWatch) {
+		t.Errorf("watchlist\n got %+v\nwant %+v", o.Watchlist, wantWatch)
+	}
+}
+
+func TestSummariseEmpty(t *testing.T) {
+	o := Summarise(Input{Now: now}, testCause)
+	if o.KEV != nil || o.Watchlist != nil || o.NotInstallable.Findings != 0 || o.NotInstallable.Causes != nil {
+		t.Errorf("%+v", o)
+	}
+}
+
+func TestUrgencyNote(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                 "",
+		"not yet assigned": "",
+		"high":             " (Debian urgency: high)",
+		"unimportant":      " (Debian urgency: unimportant, Debian rates it minor or not reachable in the package)",
+	} {
+		if got := urgencyNote(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}

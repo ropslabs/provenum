@@ -1,0 +1,170 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/ropslabs/provenum/internal/server/api"
+)
+
+// Lines the summary shows before it counts the rest.
+const (
+	summaryGapHosts   = 10
+	summaryGapsByHost = 3
+	watchAdvisories   = 5
+)
+
+func printSummary(out io.Writer, s api.SummaryResponse) error {
+	fmt.Fprintf(out, "%s\n\n", printable(s.Sentence))
+
+	if s.Actions.Open > 0 {
+		var ps []string
+		for i, n := range []int{s.Actions.P0, s.Actions.P1, s.Actions.P2, s.Actions.P3} {
+			if n > 0 {
+				ps = append(ps, fmt.Sprintf("%d %s", n, priority(i)))
+			}
+		}
+		fmt.Fprintf(out, "Actions: %s on %d %s. Queue: provenum actions\n", strings.Join(ps, ", "), s.Actions.Hosts,
+			plural(s.Actions.Hosts, "host", "hosts"))
+	} else {
+		fmt.Fprintln(out, "Actions: none open.")
+	}
+
+	if len(s.KEV) > 0 {
+		fmt.Fprintf(out, "\nKnown exploited (CISA KEV), no fix to install:\n")
+		for _, k := range s.KEV {
+			fmt.Fprintf(out, "  %s  %s\n", printable(k.CVE), printable(k.KEV.Name))
+			fmt.Fprintf(out, "      on %s · %s · %s\n", hostList(k.Hosts), printable(strings.Join(k.Sources, ", ")),
+				printable(strings.Join(k.Why, "; ")))
+			kev := "in CISA KEV since " + k.KEV.DateAdded
+			if k.KEV.Ransomware {
+				kev += ", known ransomware use"
+			}
+			if k.KEV.DueDate != "" {
+				kev += ", due " + k.KEV.DueDate
+			}
+			fmt.Fprintf(out, "      %s\n", printable(kev))
+			if k.KEV.RequiredAction != "" {
+				fmt.Fprintf(out, "      CISA: %s\n", printable(k.KEV.RequiredAction))
+			}
+			if k.KEV.Notes != "" {
+				fmt.Fprintf(out, "      notes: %s\n", printable(k.KEV.Notes))
+			}
+		}
+	}
+
+	if ni := s.NotInstallable; ni.Findings > 0 {
+		var cs []string
+		for _, c := range ni.Causes {
+			cs = append(cs, fmt.Sprintf("%s (%d)", c.Cause, c.Findings))
+		}
+		fmt.Fprintf(out, "\nNot installable: %d published %s on %d %s: %s\n", ni.Findings, plural(ni.Findings, "fix", "fixes"),
+			ni.Hosts, plural(ni.Hosts, "host", "hosts"), printable(strings.Join(cs, ", ")))
+	}
+
+	if len(s.Gaps) > 0 {
+		fmt.Fprintf(out, "\nCoverage gaps on %d %s:\n", len(s.Gaps), plural(len(s.Gaps), "host", "hosts"))
+		for i, h := range s.Gaps {
+			if i == summaryGapHosts {
+				fmt.Fprintf(out, "  (%d more hosts: provenum hosts list)\n", len(s.Gaps)-i)
+				break
+			}
+			gaps := h.Gaps
+			if len(gaps) > summaryGapsByHost {
+				gaps = gaps[:summaryGapsByHost]
+			}
+			for j, g := range gaps {
+				if j == 0 {
+					fmt.Fprintf(out, "  %s: %s\n", printable(h.Host), printable(g))
+				} else {
+					fmt.Fprintf(out, "      %s\n", printable(g))
+				}
+			}
+			if n := len(h.Gaps) - len(gaps); n > 0 {
+				fmt.Fprintf(out, "      (%d more: provenum hosts show %s)\n", n, printable(h.Host))
+			}
+		}
+	}
+
+	if len(s.SupportEnding) > 0 {
+		fmt.Fprintln(out)
+		for _, e := range s.SupportEnding {
+			fmt.Fprintf(out, "Support ending: %s on %s, ends %s\n", printable(e.OS), hostList(e.Hosts), printable(e.Ends))
+		}
+	}
+
+	if s.Feeds != nil {
+		var bad []string
+		for _, f := range s.Feeds {
+			if f.State == "ok" && f.LastError == "" {
+				continue
+			}
+			line := f.Title + ": " + f.State
+			if f.LastSuccess != nil {
+				line += ", last success " + f.LastSuccess.UTC().Format("2006-01-02 15:04") + " UTC"
+			}
+			if f.LastError != "" {
+				line += ", last attempt failed: " + f.LastError
+			}
+			bad = append(bad, line)
+		}
+		fmt.Fprintln(out)
+		if len(bad) == 0 {
+			fmt.Fprintln(out, "Feeds: all current.")
+		} else {
+			fmt.Fprintln(out, "Feeds:")
+			for _, b := range bad {
+				fmt.Fprintf(out, "  %s\n", printable(b))
+			}
+			fmt.Fprintln(out, "  Details: provenum feeds")
+		}
+	}
+
+	if w := s.Watchlist; w.Advisories > 0 {
+		line := fmt.Sprintf("\nWatchlist: %d %s without a fix on %d %s", w.Advisories, plural(w.Advisories, "advisory", "advisories"),
+			w.Hosts, plural(w.Hosts, "host", "hosts"))
+		if w.KEV > 0 {
+			line += fmt.Sprintf(", %d in CISA KEV", w.KEV)
+		}
+		fmt.Fprintln(out, line+". List: provenum actions --watchlist")
+	}
+	return nil
+}
+
+func printWatchlist(out io.Writer, w api.WatchlistResponse) error {
+	if len(w.Items) == 0 {
+		fmt.Fprintln(out, "No advisories without a fix.")
+		return nil
+	}
+	for _, it := range w.Items {
+		eco := strings.ReplaceAll(it.Ecosystem, ":", " ")
+		var head string
+		if it.Kernel {
+			head = fmt.Sprintf("%s on %s (running kernel, source version %s, %s)", it.Source, it.Host, it.Installed, eco)
+		} else {
+			head = fmt.Sprintf("%s (%s) on %s", it.Source, eco, hostList(it.Hosts))
+		}
+		counts := []string{fmt.Sprintf("%d %s without a fix", len(it.Advisories), plural(len(it.Advisories), "advisory", "advisories"))}
+		if it.KEV > 0 {
+			counts = append(counts, fmt.Sprintf("%d in CISA KEV", it.KEV))
+		}
+		if it.Unimportant > 0 {
+			counts = append(counts, fmt.Sprintf("%d unimportant", it.Unimportant))
+		}
+		fmt.Fprintf(out, "%s: %s\n", printable(head), strings.Join(counts, ", "))
+		if it.Kernel {
+			continue // hundreds: counted only (ADR 0010); --json lists them
+		}
+		advs := it.Advisories
+		more := ""
+		if len(advs) > watchAdvisories {
+			more = fmt.Sprintf(" and %d more", len(advs)-watchAdvisories)
+			advs = advs[:watchAdvisories]
+		}
+		fmt.Fprintf(out, "    %s%s\n", printable(strings.Join(advs, ", ")), more)
+	}
+	fmt.Fprintln(out, "\nNo fix in the distribution yet: no action until there is one. KEV entries among them are on the summary.")
+	fmt.Fprintln(out, "Unimportant: Debian rates the issue as minor or not reachable in the package (never an action without a fix).")
+	return nil
+}

@@ -79,6 +79,12 @@ type KEVEntry struct {
 	Vendor     string
 	Product    string
 	Name       string
+	// CISA's texts, "" when the catalog has none (or one Provenum did not
+	// accept): what the vulnerability is, what to do about it, and notes
+	// (often vendor advisory links).
+	ShortDescription string
+	RequiredAction   string
+	Notes            string
 }
 
 // DebianAdvisory is the Debian Security Tracker's status of one advisory
@@ -431,14 +437,15 @@ func (s *SQLite) InsertKEV(ctx context.Context, gen int64, entries []KEVEntry) e
 		batch := entries[:n]
 		entries = entries[n:]
 		err := s.tx(ctx, func(tx *sql.Tx) error {
-			stmt, err := tx.PrepareContext(ctx, `INSERT INTO feed_kev (gen, cve, date_added, due_date, ransomware, vendor, product, name)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+			stmt, err := tx.PrepareContext(ctx, `INSERT INTO feed_kev (gen, cve, date_added, due_date, ransomware, vendor, product, name,
+				short_description, required_action, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 			if err != nil {
 				return fmt.Errorf("prepare: %w", err)
 			}
 			defer func() { _ = stmt.Close() }()
 			for _, e := range batch {
-				if _, err := stmt.ExecContext(ctx, gen, e.CVE, e.DateAdded, e.DueDate, e.Ransomware, e.Vendor, e.Product, e.Name); err != nil {
+				if _, err := stmt.ExecContext(ctx, gen, e.CVE, e.DateAdded, e.DueDate, e.Ransomware, e.Vendor, e.Product, e.Name,
+					e.ShortDescription, e.RequiredAction, e.Notes); err != nil {
 					return fmt.Errorf("%s: %w", e.CVE, err)
 				}
 			}
@@ -523,14 +530,16 @@ func (s *SQLite) KEV(ctx context.Context, cves []string) (map[string]KEVEntry, e
 			args = append(args, c)
 		}
 		//nolint:gosec // G202: only placeholders are concatenated
-		rows, err := s.r.QueryContext(ctx, `SELECT cve, date_added, due_date, ransomware, vendor, product, name FROM feed_kev
+		rows, err := s.r.QueryContext(ctx, `SELECT cve, date_added, due_date, ransomware, vendor, product, name,
+			short_description, required_action, notes FROM feed_kev
 			WHERE gen = (SELECT gen FROM feed_state WHERE name = 'kev') AND cve IN (?`+strings.Repeat(", ?", len(batch)-1)+`)`, args...)
 		if err != nil {
 			return nil, fmt.Errorf("read KEV: %w", err)
 		}
 		for rows.Next() {
 			var e KEVEntry
-			if err := rows.Scan(&e.CVE, &e.DateAdded, &e.DueDate, &e.Ransomware, &e.Vendor, &e.Product, &e.Name); err != nil {
+			if err := rows.Scan(&e.CVE, &e.DateAdded, &e.DueDate, &e.Ransomware, &e.Vendor, &e.Product, &e.Name,
+				&e.ShortDescription, &e.RequiredAction, &e.Notes); err != nil {
 				_ = rows.Close()
 				return nil, fmt.Errorf("read KEV: %w", err)
 			}

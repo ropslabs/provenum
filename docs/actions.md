@@ -9,14 +9,17 @@ when a host is archived or restored.
 
 ## Showing actions
 
-The CLI follows the levels of ARCHITECTURE §6: the queue, then an action's hosts, then the evidence.
+The CLI follows the levels of ARCHITECTURE §6: the summary, the queue, then an action's hosts,
+then the evidence.
 
 ```sh
+provenum actions --summary                # where the fleet stands, and what no action covers
 provenum actions                          # open actions, most urgent first, with the first reasons
 provenum actions --priority P0,P1         # filters: --kind package-upgrade, --host web-01
 provenum actions --closed                 # closed actions (--all: open and closed)
 provenum actions show a65d2f998b36        # every reason, every host: priority there, what changes, what uses it
 provenum actions show a65d2f998b36 --raw  # plus the evidence of every finding
+provenum actions --watchlist              # advisories without a fix
 ```
 
 Every command takes `--json`. Example:
@@ -33,14 +36,92 @@ P1  Upgrade openssl on 2 hosts (Debian bookworm): closes CVE-2099-0042
 → 3.0.23-1~deb12u1`) and what uses the packages ("used by nginx.service", "privileged program …
 (not running)", "not in use by a running process", or why use is unknown). `--raw` adds, per
 finding: the advisory, installed, fixed and candidate versions, the finding's own priority and its
-basis, KEV and EPSS data with their dates, the tracker's status, the finding's history and links to
-the advisory, and credits the data sources.
+basis, KEV and EPSS data with their dates (for KEV also CISA's required action and notes), the
+tracker's status, the finding's history and links to the advisory, and credits the data sources.
 
 API (scope `read`):
 - `GET /api/v1/actions`: the queue; query `status` (`open`, the default; `closed`; `all`),
   `priority` (`P0`…`P3`, repeated or comma-separated), `kind`, `host` (a host name).
 - `GET /api/v1/actions/{id}`: one action with its targets; `?evidence=true` adds the findings'
   evidence and the data sources.
+- `GET /api/v1/summary`: the summary (below).
+- `GET /api/v1/watchlist`: the watchlist (below), every advisory listed.
+
+## Summary
+
+`provenum actions --summary` (level 0) says in one sentence where the fleet stands, then lists
+what the queue does not show. Example:
+
+```
+4 hosts: 3 open actions (2 P0, 1 P1) on 3 hosts; 2 known exploited vulnerabilities without a fix to install; 2 published fixes not installable; 4 hosts with coverage gaps; feed data current.
+
+Actions: 2 P0, 1 P1 on 3 hosts. Queue: provenum actions
+
+Known exploited (CISA KEV), no fix to install:
+  CVE-2099-0666  libxml2 Use-After-Free Vulnerability
+      on app-01, db-01, web-01, web-02 · libxml2 (Debian bookworm) · no fix in Debian yet (Debian urgency: high)
+      in CISA KEV since 2099-01-15, known ransomware use, due 2099-02-05
+      CISA: Apply mitigations per vendor instructions or discontinue use of the product if mitigations are unavailable.
+      notes: https://security-tracker.debian.org/tracker/CVE-2099-0666
+  CVE-2021-4034  Polkit Out-of-Bounds Read and Write
+      on app-01 · policykit-1 (Debian bookworm) · fix not installable: package lists unknown (aptsources failed)
+
+Not installable: 2 published fixes on 1 host: package lists unknown (aptsources failed) (2)
+
+Coverage gaps on 1 host:
+  app-01: collector aptsources failed: open /var/lib/apt/lists: permission denied
+      package lists unknown (aptsources failed): fixes are not checked against the host's package sources
+
+Feeds: all current.
+
+Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum actions --watchlist
+```
+
+- **Actions**: the open actions by priority, and how many hosts they concern.
+- **Known exploited, no fix to install**: findings whose advisory is in CISA KEV and that no action
+  fixes: Debian has no fix yet, or the fix is published but not installable for a reason no
+  `apt-sources` action covers. "No fix" is not "no urgency" (ARCHITECTURE §5.3): each comes with
+  what CISA says to do (`requiredAction`) and its notes, often the vendor's advisory, and with
+  Debian's urgency. CISA and Debian may disagree: Debian rates some KEV entries `unimportant`
+  (minor, or not reachable in Debian's package); both are shown, the decision is yours.
+- **Not installable**: published fixes that are not installable on hosts without a host-wide cause
+  (a host with one has an `apt-sources` action), counted by cause:
+  - `package lists unknown (aptsources failed)`;
+  - `package lists not readable` (a list apt uses could not be read);
+  - `not in the configured package sources`;
+  - `only an older version in the package sources` (a mirror behind, or a suite that is not
+    configured). Provenum does not evaluate apt pinning, so a pin is not a cause of its own;
+  - `candidate version not comparable`.
+
+  The finding's own reason has the details (`provenum actions show ID --raw` on the
+  `package-upgrade` of its source, "not closed: …").
+- **Coverage gaps**, per host: no snapshot yet, a failed last scan, no snapshot for longer than
+  `asset_stale_after`, failed or stale collectors (with the error), and what the match could not
+  cover (no advisory data for the release, lists not readable, the kernel, unknown OS support…).
+  Unknown is not absent (principle 8): a host with gaps may have more to do than it shows.
+- **Support ending**: OS releases whose security support ends within 90 days, with their hosts.
+  Ended support is an `os-migration` action.
+- **Feeds**: whether every feed is current; stale, failing or never imported feeds are named.
+- **Watchlist**: how many advisories have no fix.
+
+Unconfirmed findings are not part of these counts.
+
+## Watchlist
+
+`provenum actions --watchlist` lists the advisories Debian has no fix for yet, most relevant
+first: those in CISA KEV, then the most advisories that are not `unimportant`. One line per source
+package with its hosts and advisories; for the running kernel one line per host and kernel, counted
+only, since a kernel has hundreds (ADR 0010):
+
+```
+libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02: 2 advisories without a fix, 1 in CISA KEV, 1 unimportant
+    CVE-2099-0666, CVE-2099-0777
+linux on web-01 (running kernel, source version 6.1.158-1, Debian bookworm): 312 advisories without a fix, 1 in CISA KEV, 40 unimportant
+```
+
+A watchlist entry becomes a `package-upgrade` when Debian publishes a fix. `unimportant` advisories
+(Debian: minor, or not reachable in the package) appear only here while they have no fix. `--json`
+lists every advisory, also the kernel's.
 
 ## Kinds
 

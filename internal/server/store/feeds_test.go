@@ -326,3 +326,38 @@ func TestReleaseInUse(t *testing.T) {
 		t.Error("archived host counted")
 	}
 }
+
+// KEV entries keep CISA's texts; migration 0019 makes the next sync import
+// the catalog again, even unchanged, so that existing data gets them.
+func TestKEVTexts(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	gen, _ := s.BeginFeedImport(ctx, "kev")
+	e := KEVEntry{CVE: "CVE-2024-0001", DateAdded: "2024-01-02", ShortDescription: "What it is.",
+		RequiredAction: "Apply updates per vendor instructions.", Notes: "https://example.test/advisory"}
+	if err := s.InsertKEV(ctx, gen, []KEVEntry{e}); err != nil {
+		t.Fatal(err)
+	}
+	st := FeedState{Name: "kev", Gen: gen, Records: 1, ETag: `"abc"`, SourceModified: t0, SHA256: "aa"}
+	if err := s.CommitFeedImport(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.KEV(ctx, []string{e.CVE}); err != nil || got[e.CVE] != e {
+		t.Fatalf("%+v %v", got, err)
+	}
+	body, err := migrations.ReadFile("migrations/0019_kev_text.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := string(body[strings.Index(string(body), "UPDATE feed_state"):])
+	if _, err := s.w.ExecContext(ctx, update); err != nil {
+		t.Fatal(err)
+	}
+	states, _ := s.FeedStates(ctx)
+	if k := states["kev"]; k.Gen != gen || k.ETag != "" || !k.SourceModified.IsZero() || k.SHA256 != "" || k.Records != 1 {
+		t.Fatalf("after 0019: %+v", k)
+	}
+	if got, _ := s.KEV(ctx, []string{e.CVE}); len(got) != 1 {
+		t.Fatal("the entries stay current until the next import")
+	}
+}

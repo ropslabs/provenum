@@ -1,0 +1,135 @@
+package api
+
+import (
+	"net/http"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/server/actions"
+	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
+	"github.com/ropslabs/provenum/internal/server/feeds"
+	"github.com/ropslabs/provenum/internal/server/match"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+func TestSummary(t *testing.T) {
+	f := setup(t)
+	var empty SummaryResponse
+	if code := f.get(t, "/api/v1/summary", &empty); code != http.StatusOK ||
+		empty.Sentence != "0 hosts: no open actions; feed data current." || empty.KEV == nil || empty.Gaps == nil {
+		t.Fatalf("empty: %d %+v", code, empty)
+	}
+	f.seed(t)
+
+	var s SummaryResponse
+	if code := f.get(t, "/api/v1/summary", &s); code != http.StatusOK {
+		t.Fatalf("summary: %d", code)
+	}
+	want := "4 hosts: 3 open actions (2 P0, 1 P1) on 3 hosts; 2 known exploited vulnerabilities without a fix to install; " +
+		"2 published fixes not installable; 4 hosts with coverage gaps; feed data current."
+	if s.Sentence != want {
+		t.Errorf("sentence\n got %q\nwant %q", s.Sentence, want)
+	}
+	if s.Hosts != 4 || s.Actions != (SummaryActions{Open: 3, P0: 2, P1: 1, Hosts: 3}) {
+		t.Errorf("counts %d %+v", s.Hosts, s.Actions)
+	}
+
+	// libxml2: no fix in Debian, on every host, with CISA's texts; polkit:
+	// published, but app-01's package lists are unknown and no action
+	// covers it (db-01's is covered by its apt-sources action).
+	if len(s.KEV) != 2 {
+		t.Fatalf("KEV %+v", s.KEV)
+	}
+	lx := s.KEV[0]
+	if lx.CVE != actiontest.LibxmlKEV || !slices.Equal(lx.Hosts, []string{"app-01", "db-01", "web-01", "web-02"}) ||
+		!slices.Equal(lx.Sources, []string{"libxml2 (Debian bookworm)"}) || !slices.Equal(lx.Why, []string{"no fix in Debian yet (Debian urgency: high)"}) ||
+		lx.KEV.RequiredAction != actiontest.KEVAction || lx.KEV.Notes != actiontest.KEVNotes || !lx.KEV.Ransomware || lx.KEV.DueDate != "2099-02-05" {
+		t.Errorf("libxml2 %+v", lx)
+	}
+	if pk := s.KEV[1]; pk.CVE != actiontest.PolkitCVE || !slices.Equal(pk.Hosts, []string{"app-01"}) ||
+		!slices.Equal(pk.Why, []string{"fix not installable: " + match.AptUnknown}) {
+		t.Errorf("polkit %+v", pk)
+	}
+
+	wantNI := NotInstallableInfo{Findings: 2, Hosts: 1, Causes: []CauseInfo{{Cause: match.CauseListsUnknown, Findings: 2, Hosts: 1}}}
+	if !reflect.DeepEqual(s.NotInstallable, wantNI) {
+		t.Errorf("not installable %+v", s.NotInstallable)
+	}
+
+	// aptsources failed is a coverage gap of the host, not only a count.
+	if len(s.Gaps) != 4 || s.Gaps[0].Host != "app-01" ||
+		!slices.Contains(s.Gaps[0].Gaps, "collector aptsources failed: open /var/lib/apt/lists: permission denied") ||
+		!slices.Contains(s.Gaps[0].Gaps, match.AptUnknown+": fixes are not checked against the host's package sources") {
+		t.Errorf("gaps %+v", s.Gaps)
+	}
+	if len(s.Feeds) != 1 || s.Feeds[0].State != feeds.StateOK || s.Feeds[0].LastError != "" {
+		t.Errorf("feeds %+v", s.Feeds)
+	}
+	if s.Watchlist != (WatchlistCounts{Lines: 1, Advisories: 2, Hosts: 4, KEV: 1}) {
+		t.Errorf("watchlist %+v", s.Watchlist)
+	}
+
+	// Archiving app-01 takes its findings and gaps off the summary.
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/app-01/archive", f.admin, nil); code != http.StatusOK {
+		t.Fatalf("archive: %d", code)
+	}
+	if code := f.get(t, "/api/v1/summary", &s); code != http.StatusOK || s.Hosts != 3 || s.NotInstallable.Findings != 0 ||
+		len(s.KEV) != 1 || len(s.Gaps) != 3 {
+		t.Errorf("after archive: %d %+v", code, s)
+	}
+}
+
+func TestWatchlist(t *testing.T) {
+	f := setup(t)
+	var w WatchlistResponse
+	if code := f.get(t, "/api/v1/watchlist", &w); code != http.StatusOK || w.Items == nil || len(w.Items) != 0 {
+		t.Fatalf("empty: %d %+v", code, w)
+	}
+	f.seed(t)
+	if code := f.get(t, "/api/v1/watchlist", &w); code != http.StatusOK {
+		t.Fatalf("watchlist: %d", code)
+	}
+	want := []WatchItemInfo{{Ecosystem: "Debian:bookworm", Source: "libxml2", Hosts: []string{"app-01", "db-01", "web-01", "web-02"},
+		Advisories: []string{actiontest.LibxmlKEV, actiontest.LibxmlMinor}, KEV: 1, Unimportant: 1}}
+	if !reflect.DeepEqual(w.Items, want) {
+		t.Errorf("got %+v\nwant %+v", w.Items, want)
+	}
+}
+
+func TestSupportEnding(t *testing.T) {
+	in := actions.Input{
+		Hosts: map[string]store.Host{"a": {Name: "web-01"}, "b": {Name: "web-02"}, "c": {Name: "old-01"}},
+		States: map[string]store.MatchState{
+			"a": {OSSupport: store.OSSupport{Status: store.SupportEnding, Product: "debian", Cycle: "12", Ends: "2026-06-10", Reason: "LTS ends"}},
+			"b": {OSSupport: store.OSSupport{Status: store.SupportEnding, Product: "debian", Cycle: "12", Ends: "2026-06-10", Reason: "LTS ends"}},
+			"c": {OSSupport: store.OSSupport{Status: store.SupportEnded, Product: "debian", Cycle: "11", Ends: "2026-08-31"}}, // an action
+			"x": {OSSupport: store.OSSupport{Status: store.SupportEnding, Product: "debian", Cycle: "12"}},                    // archived
+		},
+	}
+	want := []SupportEndingInfo{{OS: "Debian 12", Ends: "2026-06-10", Hosts: []string{"web-01", "web-02"}, Reason: "LTS ends"}}
+	if got := supportEnding(in); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestSummarySentence(t *testing.T) {
+	ok := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		s    SummaryResponse
+		want string
+	}{
+		{SummaryResponse{Hosts: 1}, "1 host: no open actions."},
+		{SummaryResponse{Hosts: 2, Actions: SummaryActions{Open: 1, P2: 1, Hosts: 1},
+			SupportEnding: []SupportEndingInfo{{OS: "Debian 12", Ends: "2026-06-10", Hosts: []string{"a"}}},
+			Feeds: []FeedFreshness{{Title: "CISA KEV", State: feeds.StateOK, LastSuccess: &ok}, {Title: "EPSS", State: feeds.StateStale},
+				{Title: "endoflife.date", State: feeds.StateOK, LastError: "HTTP 502"}, {Title: "Debian Security Tracker", State: feeds.StateNoData}}},
+			"2 hosts: 1 open action (1 P2) on 1 host; support for Debian 12 ends 2026-06-10 (1 host); " +
+				"feed data: EPSS stale, endoflife.date failing, Debian Security Tracker not imported yet."},
+	} {
+		if got := summarySentence(tc.s); got != tc.want {
+			t.Errorf("got  %q\nwant %q", got, tc.want)
+		}
+	}
+}

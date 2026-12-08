@@ -1,0 +1,394 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/server/actions"
+	"github.com/ropslabs/provenum/internal/server/feeds"
+	"github.com/ropslabs/provenum/internal/server/match"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// SummaryResponse is level 0 (ARCHITECTURE §6): one sentence and the
+// counts behind it, and what no action covers: known exploited
+// vulnerabilities without a fix, published fixes that are not installable,
+// coverage gaps, OS support ending soon, feed freshness.
+type SummaryResponse struct {
+	GeneratedAt time.Time      `json:"generated_at"`
+	Sentence    string         `json:"sentence"`
+	Hosts       int            `json:"hosts"` // active hosts
+	Actions     SummaryActions `json:"actions"`
+	// KEV are known exploited vulnerabilities no action fixes: "no fix" is
+	// not "no urgency" (ARCHITECTURE §5.3).
+	KEV            []KEVWithoutFix     `json:"kev_without_fix"`
+	NotInstallable NotInstallableInfo  `json:"not_installable"`
+	Gaps           []HostGaps          `json:"coverage_gaps"`
+	SupportEnding  []SupportEndingInfo `json:"os_support_ending"`
+	// Feeds is every feed's freshness; nil when the server does not sync
+	// feeds.
+	Feeds     []FeedFreshness `json:"feeds"`
+	Watchlist WatchlistCounts `json:"watchlist"`
+}
+
+// SummaryActions counts the open actions.
+type SummaryActions struct {
+	Open  int `json:"open"`
+	P0    int `json:"p0"`
+	P1    int `json:"p1"`
+	P2    int `json:"p2"`
+	P3    int `json:"p3"`
+	Hosts int `json:"hosts"` // active hosts with an open action
+}
+
+// KEVWithoutFix is a known exploited vulnerability no action fixes, with
+// CISA's texts (what to do about it).
+type KEVWithoutFix struct {
+	CVE     string   `json:"cve"`
+	KEV     KEVInfo  `json:"kev"`
+	Hosts   []string `json:"hosts"`
+	Sources []string `json:"sources"`
+	Why     []string `json:"why"`
+}
+
+// NotInstallableInfo counts published fixes that are not installable on
+// hosts where no apt-sources action covers them, by cause.
+type NotInstallableInfo struct {
+	Findings int         `json:"findings"`
+	Hosts    int         `json:"hosts"`
+	Causes   []CauseInfo `json:"causes"`
+}
+
+// CauseInfo is one cause of NotInstallableInfo.
+type CauseInfo struct {
+	Cause    string `json:"cause"`
+	Findings int    `json:"findings"`
+	Hosts    int    `json:"hosts"`
+}
+
+// HostGaps is what is not known about a host (principle 8).
+type HostGaps struct {
+	Host string   `json:"host"`
+	Gaps []string `json:"gaps"`
+}
+
+// SupportEndingInfo is an OS release whose security support ends within
+// 90 days, with its hosts.
+type SupportEndingInfo struct {
+	OS     string   `json:"os"` // e.g. "Debian 12"
+	Ends   string   `json:"ends"`
+	Hosts  []string `json:"hosts"`
+	Reason string   `json:"reason"`
+}
+
+// FeedFreshness is a feed's state as the summary shows it.
+type FeedFreshness struct {
+	Name        string     `json:"name"`
+	Title       string     `json:"title"`
+	State       string     `json:"state"` // ok, stale, no data
+	LastSuccess *time.Time `json:"last_success,omitempty"`
+	// LastError is set while the latest attempt failed.
+	LastError string `json:"last_error,omitempty"`
+}
+
+// WatchlistCounts counts the watchlist: advisories without a fix.
+type WatchlistCounts struct {
+	Lines      int `json:"lines"`
+	Advisories int `json:"advisories"` // distinct advisories
+	Hosts      int `json:"hosts"`
+	KEV        int `json:"kev"` // distinct advisories in CISA KEV
+}
+
+// WatchlistResponse lists the advisories without a fix in the
+// distribution: one line per source package, and for the running kernel
+// one line per host and kernel (ADR 0010).
+type WatchlistResponse struct {
+	Items []WatchItemInfo `json:"items"`
+}
+
+// WatchItemInfo is one line of the watchlist.
+type WatchItemInfo struct {
+	Ecosystem string `json:"ecosystem"`
+	Source    string `json:"source"`
+	Kernel    bool   `json:"kernel,omitempty"`
+	// Host and Installed: kernel lines only.
+	Host       string   `json:"host,omitempty"`
+	Installed  string   `json:"installed,omitempty"`
+	Hosts      []string `json:"hosts"`
+	Advisories []string `json:"advisories"`
+	KEV        int      `json:"kev,omitempty"`
+	// Unimportant: Debian urgency unimportant, never an action without a
+	// fix (ADR 0010).
+	Unimportant int `json:"unimportant,omitempty"`
+}
+
+func (s *Server) overview(r *http.Request) (actions.Input, actions.Overview, error) {
+	in, err := actions.LoadInput(r.Context(), s.store, s.now())
+	if err != nil {
+		return in, actions.Overview{}, err
+	}
+	return in, actions.Summarise(in, match.FixCause), nil
+}
+
+func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
+	in, o, err := s.overview(r)
+	if err != nil {
+		s.internalError(w, "summary failed", err)
+		return
+	}
+	resp := SummaryResponse{GeneratedAt: in.Now, Hosts: len(in.Hosts), KEV: []KEVWithoutFix{},
+		Gaps: []HostGaps{}, SupportEnding: []SupportEndingInfo{},
+		NotInstallable: NotInstallableInfo{Findings: o.NotInstallable.Findings, Hosts: o.NotInstallable.Hosts, Causes: []CauseInfo{}}}
+
+	open, err := s.store.Actions(r.Context(), false)
+	if err != nil {
+		s.internalError(w, "list actions failed", err)
+		return
+	}
+	actionHosts := map[string]bool{}
+	for _, a := range open {
+		if a.Status != store.ActionOpen {
+			continue
+		}
+		active := false
+		for _, t := range a.Targets {
+			if _, ok := in.Hosts[t.HostID]; ok {
+				actionHosts[t.HostID], active = true, true
+			}
+		}
+		if !active {
+			continue
+		}
+		resp.Actions.Open++
+		switch a.Priority {
+		case actions.P0:
+			resp.Actions.P0++
+		case actions.P1:
+			resp.Actions.P1++
+		case actions.P2:
+			resp.Actions.P2++
+		default:
+			resp.Actions.P3++
+		}
+	}
+	resp.Actions.Hosts = len(actionHosts)
+
+	for _, k := range o.KEV {
+		resp.KEV = append(resp.KEV, KEVWithoutFix{CVE: k.Entry.CVE, KEV: *kevInfo(k.Entry), Hosts: k.Hosts, Sources: k.Sources, Why: k.Why})
+	}
+	for _, c := range o.NotInstallable.Causes {
+		resp.NotInstallable.Causes = append(resp.NotInstallable.Causes, CauseInfo(c))
+	}
+	if resp.Gaps, err = s.hostGaps(r, in); err != nil {
+		s.internalError(w, "coverage failed", err)
+		return
+	}
+	resp.SupportEnding = supportEnding(in)
+	if s.feeds != nil {
+		sts, err := s.feeds.Status(r.Context())
+		if err != nil {
+			s.internalError(w, "feed status failed", err)
+			return
+		}
+		resp.Feeds = feedFreshness(sts)
+	}
+	resp.Watchlist = watchlistCounts(in, o)
+	resp.Sentence = summarySentence(resp)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) getWatchlist(w http.ResponseWriter, r *http.Request) {
+	_, o, err := s.overview(r)
+	if err != nil {
+		s.internalError(w, "watchlist failed", err)
+		return
+	}
+	resp := WatchlistResponse{Items: make([]WatchItemInfo, 0, len(o.Watchlist))}
+	for _, wi := range o.Watchlist {
+		resp.Items = append(resp.Items, WatchItemInfo(wi))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// hostGaps lists per active host what is not known: no snapshot yet, a
+// failed scan, a stale asset, failed or stale collectors, and what the
+// match could not cover.
+func (s *Server) hostGaps(r *http.Request, in actions.Input) ([]HostGaps, error) {
+	last, err := s.store.LastScans(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	coverage, err := s.store.ListCoverage(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	out := []HostGaps{}
+	for id, h := range in.Hosts {
+		var gaps []string
+		if run, ok := last[id]; ok && run.Status == "failed" {
+			gaps = append(gaps, withError("last scan failed at "+utc(run.FinishedAt), run.Error))
+		}
+		a, hasAsset := in.Assets[id]
+		switch {
+		case !hasAsset:
+			gaps = append(gaps, "no snapshot received yet")
+		case in.Now.Sub(a.LastSeen) > s.assetStaleAfter:
+			gaps = append(gaps, "no snapshot since "+utc(a.LastSeen)+" (stale)")
+		}
+		for _, c := range coverage[id] {
+			switch ci := s.coverageInfo(c); ci.Status {
+			case "failed":
+				gaps = append(gaps, withError("collector "+c.Collector+" failed", c.Error))
+			case "stale":
+				since := "never succeeded"
+				if !c.LastSuccess.IsZero() {
+					since = "data from " + utc(c.LastSuccess)
+				}
+				gaps = append(gaps, withError(fmt.Sprintf("collector %s failed %d times in a row (%s)", c.Collector, c.Failures, since), c.Error))
+			}
+		}
+		gaps = append(gaps, in.States[id].Gaps...)
+		if len(gaps) > 0 {
+			out = append(out, HostGaps{Host: h.Name, Gaps: gaps})
+		}
+	}
+	slices.SortFunc(out, func(a, b HostGaps) int { return strings.Compare(a.Host, b.Host) })
+	return out, nil
+}
+
+func withError(what, err string) string {
+	if err == "" {
+		return what
+	}
+	return what + ": " + err
+}
+
+func utc(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") + " UTC" }
+
+// supportEnding groups the hosts whose OS release's support ends soon;
+// ended support is an os-migration action.
+func supportEnding(in actions.Input) []SupportEndingInfo {
+	byOS := map[string]*SupportEndingInfo{}
+	for id, st := range in.States {
+		h, ok := in.Hosts[id]
+		if !ok || st.OSSupport.Status != store.SupportEnding {
+			continue
+		}
+		name := st.OSSupport.Product + " " + st.OSSupport.Cycle
+		if st.OSSupport.Product != "" {
+			name = strings.ToUpper(name[:1]) + name[1:] // debian 12 → Debian 12
+		}
+		e := byOS[name]
+		if e == nil {
+			e = &SupportEndingInfo{OS: name, Ends: st.OSSupport.Ends, Reason: st.OSSupport.Reason}
+			byOS[name] = e
+		}
+		e.Hosts = append(e.Hosts, h.Name)
+	}
+	out := []SupportEndingInfo{}
+	for _, e := range byOS {
+		slices.Sort(e.Hosts)
+		out = append(out, *e)
+	}
+	slices.SortFunc(out, func(a, b SupportEndingInfo) int { return strings.Compare(a.Ends+a.OS, b.Ends+b.OS) })
+	return out
+}
+
+func feedFreshness(sts []feeds.Status) []FeedFreshness {
+	out := make([]FeedFreshness, 0, len(sts))
+	for _, st := range sts {
+		f := FeedFreshness{Name: st.Source.Name, Title: st.Source.Title, State: st.State, LastSuccess: optTime(st.LastSuccess)}
+		if st.Failing() {
+			f.LastError = st.LastError
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func watchlistCounts(in actions.Input, o actions.Overview) WatchlistCounts {
+	c := WatchlistCounts{Lines: len(o.Watchlist)}
+	advs, hosts := map[string]bool{}, map[string]bool{}
+	for _, w := range o.Watchlist {
+		for _, a := range w.Advisories {
+			if !advs[a] {
+				advs[a] = true
+				if _, ok := in.Data.KEV[a]; ok {
+					c.KEV++
+				}
+			}
+		}
+		for _, h := range w.Hosts {
+			hosts[h] = true
+		}
+	}
+	c.Advisories, c.Hosts = len(advs), len(hosts)
+	return c
+}
+
+// summarySentence says in one sentence what the summary shows, e.g.
+// "3 hosts: 2 open actions (1 P0, 1 P1) on 2 hosts; 1 known exploited
+// vulnerability without a fix to install; feed data current."
+func summarySentence(s SummaryResponse) string {
+	var parts []string
+	head := fmt.Sprintf("%d %s: ", s.Hosts, plural(s.Hosts, "host", "hosts"))
+	if s.Actions.Open == 0 {
+		head += "no open actions"
+	} else {
+		var ps []string
+		for i, n := range []int{s.Actions.P0, s.Actions.P1, s.Actions.P2, s.Actions.P3} {
+			if n > 0 {
+				ps = append(ps, fmt.Sprintf("%d P%d", n, i))
+			}
+		}
+		head += fmt.Sprintf("%d open %s (%s) on %d %s", s.Actions.Open, plural(s.Actions.Open, "action", "actions"),
+			strings.Join(ps, ", "), s.Actions.Hosts, plural(s.Actions.Hosts, "host", "hosts"))
+	}
+	parts = append(parts, head)
+	if n := len(s.KEV); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d known exploited %s without a fix to install", n, plural(n, "vulnerability", "vulnerabilities")))
+	}
+	if n := s.NotInstallable.Findings; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d published %s not installable", n, plural(n, "fix", "fixes")))
+	}
+	if n := len(s.Gaps); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s with coverage gaps", n, plural(n, "host", "hosts")))
+	}
+	for _, e := range s.SupportEnding {
+		parts = append(parts, fmt.Sprintf("support for %s ends %s (%d %s)", e.OS, e.Ends, len(e.Hosts), plural(len(e.Hosts), "host", "hosts")))
+	}
+	if s.Feeds != nil {
+		var bad []string
+		for _, f := range s.Feeds {
+			if f.State != feeds.StateOK || f.LastError != "" {
+				bad = append(bad, f.Title+" "+feedProblem(f))
+			}
+		}
+		if len(bad) == 0 {
+			parts = append(parts, "feed data current")
+		} else {
+			parts = append(parts, "feed data: "+strings.Join(bad, ", "))
+		}
+	}
+	return strings.Join(parts, "; ") + "."
+}
+
+func feedProblem(f FeedFreshness) string {
+	switch f.State {
+	case feeds.StateNoData:
+		return "not imported yet"
+	case feeds.StateStale:
+		return "stale"
+	}
+	return "failing"
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}

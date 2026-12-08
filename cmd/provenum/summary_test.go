@@ -1,0 +1,91 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
+	"github.com/ropslabs/provenum/internal/server/api"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+func TestActionsSummaryCmd(t *testing.T) {
+	var st *store.SQLite
+	startAPIFull(t, tableKeys{}, nil, func(s *store.SQLite, _ *api.Options) { st = s })
+	out, err := cli(t, "", "actions", "--summary")
+	if err != nil || out != "0 hosts: no open actions.\n\nActions: none open.\n" {
+		t.Fatalf("empty: %v\n%q", err, out)
+	}
+	if _, err := actiontest.Seed(t.Context(), st, time.Now().UTC().Truncate(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	out, err = cli(t, "", "actions", "--summary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"4 hosts: 3 open actions (2 P0, 1 P1) on 3 hosts; 2 known exploited vulnerabilities without a fix to install; " +
+			"2 published fixes not installable; 4 hosts with coverage gaps.\n",
+		"Actions: 2 P0, 1 P1 on 3 hosts. Queue: provenum actions\n",
+		"Known exploited (CISA KEV), no fix to install:\n" +
+			"  CVE-2099-0666  libxml2 Use-After-Free Vulnerability\n" +
+			"      on app-01, db-01, web-01, web-02 · libxml2 (Debian bookworm) · no fix in Debian yet (Debian urgency: high)\n" +
+			"      in CISA KEV since 2099-01-15, known ransomware use, due 2099-02-05\n" +
+			"      CISA: " + actiontest.KEVAction + "\n" +
+			"      notes: " + actiontest.KEVNotes + "\n",
+		"  CVE-2021-4034  Polkit Out-of-Bounds Read and Write\n" +
+			"      on app-01 · policykit-1 (Debian bookworm) · fix not installable: package lists unknown (aptsources failed)\n",
+		"Not installable: 2 published fixes on 1 host: package lists unknown (aptsources failed) (2)\n",
+		"Coverage gaps on 4 hosts:\n  app-01: collector aptsources failed: open /var/lib/apt/lists: permission denied\n" +
+			"      package lists unknown (aptsources failed): fixes are not checked against the host's package sources\n",
+		"Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum actions --watchlist\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	out, err = cli(t, "", "actions", "--summary", "--json")
+	var s api.SummaryResponse
+	if err != nil || json.Unmarshal([]byte(out), &s) != nil || len(s.KEV) != 2 {
+		t.Errorf("json: %v %s", err, out)
+	}
+
+	out, err = cli(t, "", "actions", "--watchlist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02: 2 advisories without a fix, 1 in CISA KEV, 1 unimportant\n" +
+		"    CVE-2099-0666, CVE-2099-0777\n"; !strings.HasPrefix(out, want) {
+		t.Errorf("watchlist:\n%s", out)
+	}
+	for _, args := range [][]string{{"--summary", "--watchlist"}, {"--summary", "--host", "web-01"}, {"--watchlist", "--all"}} {
+		if _, err := cli(t, "", append([]string{"actions"}, args...)...); err == nil || !strings.Contains(err.Error(), "take no other option") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestPrintWatchlistKernel(t *testing.T) {
+	var b strings.Builder
+	advs := make([]string, 312)
+	for i := range advs {
+		advs[i] = "CVE-2099-" + strings.Repeat("1", 4)
+	}
+	w := api.WatchlistResponse{Items: []api.WatchItemInfo{
+		{Ecosystem: "Debian:bookworm", Source: "linux", Kernel: true, Host: "web-01", Installed: "6.1.158-1", Hosts: []string{"web-01"},
+			Advisories: advs, KEV: 1, Unimportant: 40},
+		{Ecosystem: "Debian:bookworm", Source: "tiff", Hosts: []string{"web-01"},
+			Advisories: []string{"CVE-2099-0001", "CVE-2099-0002", "CVE-2099-0003", "CVE-2099-0004", "CVE-2099-0005", "CVE-2099-0006", "CVE-2099-0007"}},
+	}}
+	if err := printWatchlist(&b, w); err != nil {
+		t.Fatal(err)
+	}
+	want := "linux on web-01 (running kernel, source version 6.1.158-1, Debian bookworm): 312 advisories without a fix, 1 in CISA KEV, 40 unimportant\n" +
+		"tiff (Debian bookworm) on web-01: 7 advisories without a fix\n" +
+		"    CVE-2099-0001, CVE-2099-0002, CVE-2099-0003, CVE-2099-0004, CVE-2099-0005 and 2 more\n"
+	if !strings.HasPrefix(b.String(), want) {
+		t.Errorf("got\n%s", b.String())
+	}
+}

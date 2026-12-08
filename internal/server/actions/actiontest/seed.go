@@ -28,6 +28,14 @@ const (
 	PolkitFix   = "122-3+deb12u1"
 	PolkitOld   = "122-3"
 	PolkitSetID = "/usr/bin/pkexec"
+	// libxml2 has no fix in Debian: LibxmlKEV is in CISA KEV (on the
+	// summary), LibxmlMinor is unimportant (watchlist only).
+	LibxmlKEV   = "CVE-2099-0666"
+	LibxmlMinor = "CVE-2099-0777"
+	LibxmlOld   = "2.9.14+dfsg-1.3~deb12u1"
+	// CISA's texts of the KEV entries.
+	KEVAction = "Apply mitigations per vendor instructions or discontinue use of the product if mitigations are unavailable."
+	KEVNotes  = "https://security-tracker.debian.org/tracker/CVE-2099-0666"
 )
 
 // Fleet is what Seed created: host IDs by name.
@@ -35,12 +43,18 @@ type Fleet struct {
 	Hosts map[string]string
 }
 
-// Seed creates three bookworm hosts and their actions:
+// Seed creates four bookworm hosts and their actions:
 //   - web-01: nginx uses libssl3, pkexec is setuid; the security repository
 //     offers both fixes (package-upgrade policykit-1 P0, openssl P1);
 //   - web-02: like web-01 but nothing runs (openssl P2 there);
 //   - db-01: no security repository configured, so neither fix is installable
-//     (apt-sources add-security P0).
+//     (apt-sources add-security P0);
+//   - app-01: collector aptsources failed: both fixes are published but not
+//     installable, and no action covers them (summary: not installable,
+//     the polkit CVE as known exploited without a fix, a coverage gap).
+//
+// Every host has libxml2, with two advisories Debian has no fix for: one in
+// KEV (on the summary), one unimportant (watchlist).
 func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clock := func() time.Time { return now }
@@ -49,12 +63,17 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 		return st.InsertDebianAdvisories(ctx, gen, []store.DebianAdvisory{
 			{Release: "bookworm", Source: "openssl", Advisory: OpenSSLCVE, Status: "resolved", FixedVersion: OpenSSLFix, Urgency: "medium"},
 			{Release: "bookworm", Source: "policykit-1", Advisory: PolkitCVE, Status: "resolved", FixedVersion: PolkitFix, Urgency: "high"},
+			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlKEV, Status: "open", Urgency: "high"},
+			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlMinor, Status: "open", Urgency: "unimportant"},
 		})
 	}, ""); err != nil {
 		return fl, err
 	}
 	if err := feed(ctx, st, now, "kev", func(gen int64) error {
-		return st.InsertKEV(ctx, gen, []store.KEVEntry{{CVE: PolkitCVE, DateAdded: "2022-06-27", Name: "Polkit Out-of-Bounds Read and Write"}})
+		return st.InsertKEV(ctx, gen, []store.KEVEntry{
+			{CVE: PolkitCVE, DateAdded: "2022-06-27", Name: "Polkit Out-of-Bounds Read and Write", RequiredAction: "Apply updates per vendor instructions."},
+			{CVE: LibxmlKEV, DateAdded: "2099-01-15", DueDate: "2099-02-05", Ransomware: true, Name: "libxml2 Use-After-Free Vulnerability",
+				RequiredAction: KEVAction, Notes: KEVNotes}})
 	}, ""); err != nil {
 		return fl, err
 	}
@@ -70,10 +89,11 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 		return fl, fmt.Errorf("matcher: %w", err)
 	}
 	for _, h := range []struct {
-		name     string
-		nginx    bool
-		security bool
-	}{{"web-01", true, true}, {"web-02", false, true}, {"db-01", false, false}} {
+		name      string
+		nginx     bool
+		security  bool
+		aptFailed bool
+	}{{"web-01", true, true, false}, {"web-02", false, true, false}, {"db-01", false, false, false}, {"app-01", false, true, true}} {
 		id := "id-" + h.name
 		fl.Hosts[h.name] = id
 		host := store.Host{ID: id, Name: h.name, Address: h.name + ".example.test", Port: 22, User: "provenum",
@@ -81,7 +101,7 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 		if err := st.CreateHost(ctx, host, store.AuditEntry{Actor: "test", Action: "host.create", At: now}); err != nil {
 			return fl, fmt.Errorf("host %s: %w", h.name, err)
 		}
-		raw, err := json.Marshal(snapshot(h.name, now, h.nginx, h.security))
+		raw, err := json.Marshal(snapshot(h.name, now, h.nginx, h.security, h.aptFailed))
 		if err != nil {
 			return fl, fmt.Errorf("snapshot: %w", err)
 		}
@@ -121,7 +141,7 @@ func feed(ctx context.Context, st *store.SQLite, now time.Time, name string, ins
 	return nil
 }
 
-func snapshot(name string, at time.Time, nginx, security bool) model.Snapshot {
+func snapshot(name string, at time.Time, nginx, security, aptFailed bool) model.Snapshot {
 	ok := func(n string) model.CollectorRun { return model.CollectorRun{Name: n, Status: model.StatusOK} }
 	pkg := func(name, src, version string) model.Package {
 		return model.Package{Name: name, Arch: "amd64", Version: version, SourceName: src, SourceVersion: version,
@@ -132,7 +152,7 @@ func snapshot(name string, at time.Time, nginx, security bool) model.Snapshot {
 		Collectors: []model.CollectorRun{ok("osrelease"), ok("dpkg"), ok("aptsources"), ok("procmaps"), ok("privileged")},
 		Host: &model.Host{Hostname: name, OS: &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm",
 			PrettyName: "Debian GNU/Linux 12 (bookworm)"}},
-		Packages: []model.Package{pkg("libssl3", "openssl", OpenSSLOld), pkg("pkexec", "policykit-1", PolkitOld)},
+		Packages: []model.Package{pkg("libssl3", "openssl", OpenSSLOld), pkg("pkexec", "policykit-1", PolkitOld), pkg("libxml2", "libxml2", LibxmlOld)},
 		AptLists: []model.AptList{{ID: "main", Codename: "bookworm", ModifiedAt: at.Add(-time.Hour)}},
 		AptSources: []model.AptSource{{File: "/etc/apt/sources.list.d/debian.sources", Types: []string{"deb"},
 			Suites: []string{"bookworm", "bookworm-updates"}, Components: []string{"main"}}},
@@ -151,6 +171,10 @@ func snapshot(name string, at time.Time, nginx, security bool) model.Snapshot {
 			{Name: "libssl3", Arch: "amd64", Versions: []model.AvailableVersion{{Version: OpenSSLFix, Lists: []string{"security"}}}},
 			{Name: "pkexec", Arch: "amd64", Versions: []model.AvailableVersion{{Version: PolkitFix, Lists: []string{"security"}}}},
 		}
+	}
+	if aptFailed {
+		s.Collectors[2] = model.CollectorRun{Name: "aptsources", Status: model.StatusFailed, Error: "open /var/lib/apt/lists: permission denied"}
+		s.AptLists, s.AptSources, s.Available = nil, nil, nil
 	}
 	if nginx {
 		s.Processes = []model.ProcessGroup{{Kind: model.WorkloadUnit, Unit: "nginx.service", Processes: 2, PackageIndex: "ok",

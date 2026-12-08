@@ -111,8 +111,24 @@ func (s *Service) Recompute(ctx context.Context) (store.ActionChanges, error) {
 }
 
 func (s *Service) input(ctx context.Context) (Input, error) {
-	in := Input{Now: s.o.Now().UTC().Truncate(time.Second), Hosts: map[string]store.Host{}}
-	hosts, err := s.st.ListHosts(ctx)
+	in, err := LoadInput(ctx, s.st, s.o.Now())
+	if err != nil {
+		return in, err
+	}
+	feeds, err := s.st.FeedStates(ctx)
+	if err != nil {
+		return in, fmt.Errorf("feed states: %w", err)
+	}
+	in.Notes = feedNotes(feeds, s.o.StaleAfter, in.Now)
+	return in, nil
+}
+
+// LoadInput reads what the actions, the summary and the watchlist are
+// computed from: the active hosts, their assets, match states and open
+// findings, and the exploitation data. Notes are left empty.
+func LoadInput(ctx context.Context, st store.Store, now time.Time) (Input, error) {
+	in := Input{Now: now.UTC().Truncate(time.Second), Hosts: map[string]store.Host{}}
+	hosts, err := st.ListHosts(ctx)
 	if err != nil {
 		return in, fmt.Errorf("hosts: %w", err)
 	}
@@ -121,23 +137,18 @@ func (s *Service) input(ctx context.Context) (Input, error) {
 			in.Hosts[h.ID] = h
 		}
 	}
-	if in.Assets, err = s.st.ListAssets(ctx); err != nil {
+	if in.Assets, err = st.ListAssets(ctx); err != nil {
 		return in, fmt.Errorf("assets: %w", err)
 	}
-	if in.States, err = s.st.MatchStates(ctx); err != nil {
+	if in.States, err = st.MatchStates(ctx); err != nil {
 		return in, fmt.Errorf("match states: %w", err)
 	}
-	if in.Findings, err = s.st.OpenFindings(ctx); err != nil {
+	if in.Findings, err = st.OpenFindings(ctx); err != nil {
 		return in, fmt.Errorf("findings: %w", err)
 	}
-	if in.Data, err = LoadData(ctx, s.st, in.Findings); err != nil {
+	if in.Data, err = LoadData(ctx, st, in.Findings); err != nil {
 		return in, err
 	}
-	feeds, err := s.st.FeedStates(ctx)
-	if err != nil {
-		return in, fmt.Errorf("feed states: %w", err)
-	}
-	in.Notes = feedNotes(feeds, s.o.StaleAfter, in.Now)
 	return in, nil
 }
 
