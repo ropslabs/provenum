@@ -278,8 +278,10 @@ somewhere; Debian's urgency says whether its package is the affected configurati
   `reasons[]` names both assessments: "in CISA KEV since …" and "Debian urgency: unimportant,
   likely not the affected configuration (KEV: P1 instead of P0)". Restarts, reboots and
   `apt-sources` take that priority as usual.
-- In KEV, `unimportant`, fix published but not installable: it stays on the summary's KEV list
-  (a fix exists; what blocks it is the host's problem), with Debian's urgency in its "why".
+- In KEV, `unimportant`, fix published but not installable: likewise **P1**, not on the summary's
+  KEV list — Debian's assessment does not depend on whether the fix is installable. With a
+  host-wide cause it is part of that host's `apt-sources` action (P1, `reasons[]` naming both
+  assessments); without one it is counted under "not installable" like any other finding.
 - Unchanged: use never lowers a KEV finding (decided 2026-12-07). That rule concerns the use on the
   host, not the distribution's assessment; a KEV finding Debian rates `unimportant` stays P1 when
   not in use ("not in use by a running process (KEV: stays P1)").

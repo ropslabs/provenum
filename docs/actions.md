@@ -86,9 +86,10 @@ Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum 
   fixes: Debian has no fix yet, or the fix is published but not installable for a reason no
   `apt-sources` action covers. "No fix" is not "no urgency" (ARCHITECTURE §5.3): each comes with
   what CISA says to do (`requiredAction`) and its notes, often the vendor's advisory, and with
-  Debian's urgency. A KEV entry that Debian rates `unimportant` and has no fix for is not listed
-  here but under **Unconfirmed** (below): CISA lists the vulnerability, Debian's urgency says
-  whether its package is the affected configuration.
+  Debian's urgency. A KEV entry that Debian rates `unimportant` is not listed here: CISA lists the
+  vulnerability, Debian's urgency says whether its package is the affected configuration. Without
+  a fix it is under **Unconfirmed** (below); with a published fix that is not installable it is a
+  P1 `apt-sources` action or counted under **Not installable**.
 - **Not installable**: published fixes that are not installable on hosts without a host-wide cause
   (a host with one has an `apt-sources` action), counted by cause:
   - `package lists unknown (aptsources failed)`;
@@ -239,7 +240,8 @@ Causes (ADR 0010):
   Debian urgency `unimportant` and no fix in Debian. Debian assigns `unimportant` when its package
   is not the affected configuration; CVE-2026-123158 in OpenSSH, for example, concerns only builds
   with musl and without PAM. The tracker link shows Debian's note. With a fix, such a finding is
-  part of a P1 `package-upgrade` (not P0), whose reasons name both assessments;
+  part of a P1 `package-upgrade` (not P0), or of a P1 `apt-sources` action when apt cannot install
+  the fix; the reasons name both assessments;
 - `Debian has not determined yet whether the package is affected` (tracker status `undetermined`);
 - `unknown tracker status`;
 - `the fixed version is not a valid Debian version` / `the installed version is not a valid Debian

@@ -260,6 +260,8 @@ func TestAptSources(t *testing.T) {
 		f.Reasons = []string{security.Reason, refresh.Reason}
 		return f
 	}
+	kevMinor := published(8, "openssh", "CVE-2099-0666", notInUse)
+	kevMinor.Urgency = "unimportant"
 	unconfirmed := published(4, "curl", "CVE-2021-4034", inUse)
 	unconfirmed.Unconfirmed = "Debian has not determined yet whether curl in bookworm is affected"
 
@@ -273,6 +275,9 @@ func TestAptSources(t *testing.T) {
 			published(1, "policykit-1", "CVE-2021-4034", privileged),
 			published(2, "openssl", "CVE-2099-0002", notInUse),
 		}, map[string]int{"apt-sources:add-security:id-web-01": P0, "apt-sources:refresh:id-web-01": P0}},
+		{"KEV, Debian unimportant: P1, also when the fix is not installable", []store.AptIssue{security}, []store.Finding{
+			kevMinor, published(9, "openssl", "CVE-2099-0002", inUse),
+		}, map[string]int{"apt-sources:add-security:id-web-01": P1}},
 		{"not in use: lowered by one level", []store.AptIssue{refresh}, []store.Finding{
 			published(3, "openssl", "CVE-2099-0042", notInUse),
 		}, map[string]int{"apt-sources:refresh:id-web-01": P2}},
@@ -330,6 +335,20 @@ func TestAptSources(t *testing.T) {
 	}
 	if !slices.Equal(sec.Reasons, wantReasons) {
 		t.Errorf("reasons\n%q\nwant\n%q", sec.Reasons, wantReasons)
+	}
+
+	// KEV that Debian rates unimportant: P1, both assessments named.
+	minorIn := in
+	minorIn.Findings = []store.Finding{kevMinor, published(3, "openssl", "CVE-2099-0002", notInUse)}
+	minor := byKey(Build(minorIn))["apt-sources:add-security:id-web-01"]
+	wantMinor := []string{
+		security.Reason,
+		"CVE-2099-0666: in CISA KEV since 2026-03-01, known ransomware use; " + KEVUnimportantBasis,
+		"CVE-2099-0666: not in use by a running process (KEV: stays P1)",
+		"no EPSS data yet: priority without it",
+	}
+	if minor.Priority != P1 || !slices.Equal(minor.Reasons, wantMinor) {
+		t.Errorf("KEV unimportant: P%d\n%q\nwant\n%q", minor.Priority, minor.Reasons, wantMinor)
 	}
 	if tg := sec.Targets[0]; tg.Priority != P0 || !slices.Equal(tg.Findings, []int64{1, 2, 3}) || !slices.Equal(tg.Detail, []string{
 		security.Reason, "fixes waiting: openssl (CVE-2099-0002, CVE-2099-0042), policykit-1 (CVE-2021-4034)",

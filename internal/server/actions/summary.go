@@ -171,9 +171,6 @@ func Summarise(in Input, causes Causes) Overview {
 			if len(f.Reasons) > 0 {
 				why += ": " + f.Reasons[0]
 			}
-			if unimportant(f.Urgency) {
-				why += urgencyNote("unimportant")
-			}
 			c := cause("")
 			if len(f.Reasons) > 0 {
 				c = cause(f.Reasons[0])
@@ -189,7 +186,10 @@ func Summarise(in Input, causes Causes) Overview {
 			o.NotInstallable.Findings++
 		}
 		k, inKEV := in.Data.KEV[f.Advisory]
-		if inKEV && why != "" {
+		// Debian rates it unimportant: not an alarm, with a fix or without
+		// one (ADR 0010, decided 2026-12-08); a published fix is a P1
+		// apt-sources action or counted as not installable.
+		if inKEV && why != "" && !unimportant(f.Urgency) {
 			e := kev[f.Advisory]
 			if e == nil {
 				e = &KEVOpen{Entry: k}
@@ -365,14 +365,13 @@ func unconfirmed(in Input, cause func(string) string) Unconfirmed {
 	return u
 }
 
-// urgencyNote says how Debian rates an advisory without a fix: CISA and
-// Debian may disagree, and the operator needs both (explainable priority).
+// urgencyNote says how Debian rates a KEV advisory without a fix: the
+// operator needs both assessments (explainable priority). unimportant ones
+// are not on the KEV list (KEVUnimportant).
 func urgencyNote(urgency string) string {
 	switch urgency {
 	case "", "not yet assigned":
 		return ""
-	case "unimportant":
-		return " (Debian urgency: unimportant, Debian rates it minor or not reachable in the package)"
 	}
 	return " (Debian urgency: " + urgency + ")"
 }

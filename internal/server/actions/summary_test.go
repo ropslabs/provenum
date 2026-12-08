@@ -42,7 +42,8 @@ func TestSummarise(t *testing.T) {
 	archivedUnconfirmed := finding(52, "id-gone-01", "openssl", "CVE-2099-0004", store.FindingAffected, inUse)
 	archivedUnconfirmed.Unconfirmed = "tracker status undetermined"
 	// In KEV, but Debian rates it unimportant (CVE-2026-123158 in OpenSSH):
-	// without a fix unconfirmed, with a published fix still on the KEV list.
+	// without a fix unconfirmed; with a published fix that is not
+	// installable counted as such, but not on the KEV list either.
 	kevMinor := finding(60, "id-web-02", "openssh", "CVE-2099-0667", store.FindingAffected, inUse)
 	kevMinor.Urgency = "unimportant"
 	kevMinorFixed := finding(61, "id-db-01", "openssh", "CVE-2099-0667", store.FindingFixPublished, inUse)
@@ -84,9 +85,6 @@ func TestSummarise(t *testing.T) {
 			Why: []string{"no fix in Debian yet (Debian urgency: medium)"}},
 		{Entry: data.KEV["CVE-2021-4034"], Hosts: []string{"db-01"}, Sources: []string{"policykit-1 (Debian bookworm)"},
 			Why: []string{"fix not installable: package lists unknown (aptsources failed)"}},
-		{Entry: data.KEV["CVE-2099-0667"], Hosts: []string{"db-01"}, Sources: []string{"openssh (Debian bookworm)"},
-			Why: []string{"fix not installable: package lists unknown (aptsources failed) (Debian urgency: unimportant, " +
-				"Debian rates it minor or not reachable in the package)"}},
 	}
 	if !reflect.DeepEqual(o.KEV, wantKEV) {
 		t.Errorf("KEV\n got %+v\nwant %+v", o.KEV, wantKEV)
@@ -181,7 +179,6 @@ func TestUrgencyNote(t *testing.T) {
 		"":                 "",
 		"not yet assigned": "",
 		"high":             " (Debian urgency: high)",
-		"unimportant":      " (Debian urgency: unimportant, Debian rates it minor or not reachable in the package)",
 	} {
 		if got := urgencyNote(in); got != want {
 			t.Errorf("%q: %q", in, got)
