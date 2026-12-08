@@ -1,0 +1,87 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
+	"github.com/ropslabs/provenum/internal/server/api"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+func TestActionsCmd(t *testing.T) {
+	var st *store.SQLite
+	startAPIFull(t, tableKeys{}, nil, func(s *store.SQLite, _ *api.Options) { st = s })
+	out, err := cli(t, "", "actions")
+	if err != nil || !strings.Contains(out, "No open actions") {
+		t.Fatalf("empty: %v\n%s", err, out)
+	}
+	if _, err := actiontest.Seed(t.Context(), st, time.Now().UTC().Truncate(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	out, err = cli(t, "", "actions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"P0  Upgrade policykit-1 on 2 hosts (Debian bookworm): closes CVE-2021-4034\n",
+		"package-upgrade · web-01, web-02\n    why: CVE-2021-4034: in CISA KEV since 2022-06-27 (2 of 2 hosts)\n",
+		"P0  Add the security repository bookworm-security on db-01: 2 published fixes not installable\n",
+		"apt-sources (add-security) · db-01\n",
+		"P1  Upgrade openssl on 2 hosts (Debian bookworm): closes CVE-2099-0042\n",
+		"    impact: restart after the upgrade: nginx.service\n",
+		"3 open actions: 2 P0, 1 P1. Details: provenum actions show ID\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	out, err = cli(t, "", "actions", "--priority", "P1", "--host", "web-02")
+	if err != nil || strings.Count(out, "\nP") != 0 || !strings.HasPrefix(out, "P1  Upgrade openssl") {
+		t.Errorf("filtered: %v\n%s", err, out)
+	}
+	id := strings.Fields(strings.Split(out, "\n")[1])[0]
+
+	out, err = cli(t, "", "actions", "show", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"2 hosts:\n  P1  web-01  used by nginx.service\n        libssl3 " + actiontest.OpenSSLOld + " → " + actiontest.OpenSSLFix + "\n",
+		"  P2  web-02  not in use by a running process\n",
+		"Evidence: provenum actions show " + id + " --raw\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("show: missing %q", want)
+		}
+	}
+
+	out, err = cli(t, "", "actions", "show", id, "--raw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Evidence (2 findings):\n",
+		"  P1  CVE-2099-0042 · openssl on web-01 · fix_available\n",
+		"      Debian:bookworm: installed " + actiontest.OpenSSLOld + ", fixed in " + actiontest.OpenSSLFix + "\n",
+		"      libssl3:amd64 " + actiontest.OpenSSLOld + ", apt candidate " + actiontest.OpenSSLFix + "\n",
+		"      priority: EPSS 0.42 (2026-12-07)\n                Debian urgency: medium\n                used by nginx.service\n",
+		"      data: EPSS 0.42 (percentile 0.97, 2026-12-07)\n",
+		"      links: https://security-tracker.debian.org/tracker/CVE-2099-0042\n",
+		"not in use by a running process (P1 → P2)",
+		"Data sources:\n  Debian Security Tracker",
+		"FIRST Exploit Prediction Scoring System (EPSS), www.first.org/epss",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("raw: missing %q", want)
+		}
+	}
+
+	if _, err := cli(t, "", "actions", "show", "a0000000000"); err == nil || !strings.Contains(err.Error(), "no such action") {
+		t.Errorf("unknown: %v", err)
+	}
+	if _, err := cli(t, "", "actions", "--priority", "P9"); err == nil || !strings.Contains(err.Error(), "P0 to P3") {
+		t.Errorf("bad priority: %v", err)
+	}
+}

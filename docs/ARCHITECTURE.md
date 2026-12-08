@@ -51,7 +51,7 @@ no YAML, no server code (enforced by a test).
 | `provenum scan [host…]` | Trigger an immediate SSH collection |
 | `provenum mcp` | MCP server (stdio) for AI agents; talks to the server API with an `ai` token |
 | `provenum watch` | Terminal client: live event stream, approve/reject operations |
-| `provenum actions` | CLI view of the action queue (same data as UI level 1) |
+| `provenum actions` | CLI view of the action queue (same data as UI level 1); `show ID` level 2, `--raw` level 3 ([actions.md](actions.md#showing-actions)) |
 
 ```
  Linux host (×N)                         provenum server                       clients

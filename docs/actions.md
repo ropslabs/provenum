@@ -5,7 +5,42 @@ on web-03", "reboot db-01", "migrate 9 hosts off Debian 11". Findings ([findings
 are the evidence underneath. Each action has a priority from P0 to P3 and the reasons for it.
 
 Actions are recomputed after every match of a host, after every import of CISA KEV or EPSS, and
-when a host is archived or restored. Showing them (`provenum actions`) follows with the CLI.
+when a host is archived or restored.
+
+## Showing actions
+
+The CLI follows the levels of ARCHITECTURE §6: the queue, then an action's hosts, then the evidence.
+
+```sh
+provenum actions                          # open actions, most urgent first, with the first reasons
+provenum actions --priority P0,P1         # filters: --kind package-upgrade, --host web-01
+provenum actions --closed                 # closed actions (--all: open and closed)
+provenum actions show a65d2f998b36        # every reason, every host: priority there, what changes, what uses it
+provenum actions show a65d2f998b36 --raw  # plus the evidence of every finding
+```
+
+Every command takes `--json`. Example:
+
+```
+P1  Upgrade openssl on 2 hosts (Debian bookworm): closes CVE-2099-0042
+    a65d2f998b36 · package-upgrade · web-01, web-02
+    why: CVE-2099-0042: EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)
+         CVE-2099-0042: used by nginx.service
+    impact: restart after the upgrade: nginx.service
+```
+
+`show` lists each host with its own priority, what the action changes there (`libssl3 3.0.22-1~deb12u2
+→ 3.0.23-1~deb12u1`) and what uses the packages ("used by nginx.service", "privileged program …
+(not running)", "not in use by a running process", or why use is unknown). `--raw` adds, per
+finding: the advisory, installed, fixed and candidate versions, the finding's own priority and its
+basis, KEV and EPSS data with their dates, the tracker's status, the finding's history and links to
+the advisory, and credits the data sources.
+
+API (scope `read`):
+- `GET /api/v1/actions`: the queue; query `status` (`open`, the default; `closed`; `all`),
+  `priority` (`P0`…`P3`, repeated or comma-separated), `kind`, `host` (a host name).
+- `GET /api/v1/actions/{id}`: one action with its targets; `?evidence=true` adds the findings'
+  evidence and the data sources.
 
 ## Kinds
 

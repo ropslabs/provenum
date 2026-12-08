@@ -130,29 +130,44 @@ func (s *Service) input(ctx context.Context) (Input, error) {
 	if in.Findings, err = s.st.OpenFindings(ctx); err != nil {
 		return in, fmt.Errorf("findings: %w", err)
 	}
-	var cves []string
-	seen := map[string]bool{}
-	for _, f := range in.Findings {
-		if strings.HasPrefix(f.Advisory, "CVE-") && !seen[f.Advisory] {
-			seen[f.Advisory] = true
-			cves = append(cves, f.Advisory)
-		}
-	}
-	if in.Data.KEV, err = s.st.KEV(ctx, cves); err != nil {
-		return in, fmt.Errorf("KEV: %w", err)
-	}
-	if in.Data.EPSS, err = s.st.EPSS(ctx, cves); err != nil {
-		return in, fmt.Errorf("EPSS: %w", err)
+	if in.Data, err = LoadData(ctx, s.st, in.Findings); err != nil {
+		return in, err
 	}
 	feeds, err := s.st.FeedStates(ctx)
 	if err != nil {
 		return in, fmt.Errorf("feed states: %w", err)
 	}
-	if e := feeds[epssFeed]; len(e.DataDate) >= len(time.DateOnly) {
-		in.Data.EPSSDate = e.DataDate[:len(time.DateOnly)]
-	}
 	in.Notes = feedNotes(feeds, s.o.StaleAfter, in.Now)
 	return in, nil
+}
+
+// LoadData reads the KEV entries and EPSS scores of the findings'
+// advisories.
+func LoadData(ctx context.Context, st store.Store, findings []store.Finding) (Data, error) {
+	var d Data
+	var cves []string
+	seen := map[string]bool{}
+	for _, f := range findings {
+		if strings.HasPrefix(f.Advisory, "CVE-") && !seen[f.Advisory] {
+			seen[f.Advisory] = true
+			cves = append(cves, f.Advisory)
+		}
+	}
+	var err error
+	if d.KEV, err = st.KEV(ctx, cves); err != nil {
+		return d, fmt.Errorf("KEV: %w", err)
+	}
+	if d.EPSS, err = st.EPSS(ctx, cves); err != nil {
+		return d, fmt.Errorf("EPSS: %w", err)
+	}
+	feeds, err := st.FeedStates(ctx)
+	if err != nil {
+		return d, fmt.Errorf("feed states: %w", err)
+	}
+	if e := feeds[epssFeed]; len(e.DataDate) >= len(time.DateOnly) {
+		d.EPSSDate = e.DataDate[:len(time.DateOnly)]
+	}
+	return d, nil
 }
 
 // feedNotes say what priorities cannot be based on: KEV or EPSS data

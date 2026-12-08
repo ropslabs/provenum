@@ -304,6 +304,9 @@ type Store interface {
 	MatchHost(ctx context.Context, hostID string, fn func(MatchView) (*FindingChanges, error)) error
 	// FindingsByHost returns all findings of a host, open and closed.
 	FindingsByHost(ctx context.Context, hostID string) ([]Finding, error)
+	// FindingsByIDs returns the findings with the given IDs, open or
+	// closed; IDs that do not exist are left out.
+	FindingsByIDs(ctx context.Context, ids []int64) ([]Finding, error)
 	// FindingEvents returns a finding's state changes, oldest first.
 	FindingEvents(ctx context.Context, findingID int64) ([]FindingEvent, error)
 	// MatchStateByHost returns what the host's latest match was based on

@@ -47,6 +47,8 @@ func TestRate(t *testing.T) {
 		{"KEV in use", "CVE-2021-4034", "high", inUse, P0, []string{"in CISA KEV since 2022-06-27"}, "", true},
 		{"KEV not in use", "CVE-2021-4034", "high", notInUse, P0, []string{"in CISA KEV since 2022-06-27"},
 			"not in use by a running process (KEV: stays P0)", true},
+		{"KEV privileged, not running", "CVE-2021-4034", "high", privileged, P0, []string{"in CISA KEV since 2022-06-27"},
+			"privileged program /usr/bin/sudo (setuid, setgid or capabilities), not running (KEV: stays P0)", true},
 		{"KEV unimportant", "CVE-2099-0666", "unimportant", notInUse, P0,
 			[]string{"in CISA KEV since 2026-03-01, known ransomware use"}, "not in use by a running process (KEV: stays P0)", true},
 		{"EPSS high, in use", "CVE-2099-0042", "medium", inUse, P1,

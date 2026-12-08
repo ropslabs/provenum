@@ -56,7 +56,10 @@ func rate(f store.Finding, d Data) rated {
 			why += ", known ransomware use"
 		}
 		r.basis = append(r.basis, why)
-		if f.Usage.InUse == store.UsageNo {
+		switch {
+		case f.Usage.InUse == store.UsageNo && f.Usage.Privileged == store.UsageYes:
+			r.use = "privileged program " + list(f.Usage.Files) + " (setuid, setgid or capabilities), not running (KEV: stays P0)"
+		case f.Usage.InUse == store.UsageNo:
 			r.use = "not in use by a running process (KEV: stays P0)"
 		}
 		return r
@@ -91,6 +94,17 @@ func rate(f store.Finding, d Data) rated {
 		r.p++
 	}
 	return r
+}
+
+// Explain gives a finding's own priority and its reasons, with the same
+// rules as the actions (evidence, level 3).
+func Explain(f store.Finding, d Data) (int, []string) {
+	r := rate(f, d)
+	reasons := append([]string(nil), r.basis...)
+	if r.use != "" {
+		reasons = append(reasons, r.use)
+	}
+	return r.p, reasons
 }
 
 func epssReason(score float64, date string) string {

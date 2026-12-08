@@ -301,7 +301,7 @@ func TestAptSources(t *testing.T) {
 	wantReasons := []string{
 		security.Reason,
 		"CVE-2021-4034: in CISA KEV since 2022-06-27",
-		"CVE-2021-4034: not in use by a running process (KEV: stays P0)",
+		"CVE-2021-4034: privileged program /usr/bin/sudo (setuid, setgid or capabilities), not running (KEV: stays P0)",
 		"no EPSS data yet: priority without it",
 	}
 	if !slices.Equal(sec.Reasons, wantReasons) {
