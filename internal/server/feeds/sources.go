@@ -10,6 +10,7 @@ import (
 	"github.com/ropslabs/provenum/internal/server/feeds/eol"
 	"github.com/ropslabs/provenum/internal/server/feeds/epss"
 	"github.com/ropslabs/provenum/internal/server/feeds/kev"
+	"github.com/ropslabs/provenum/internal/server/feeds/securitysupport"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -59,7 +60,35 @@ func Defaults() []Source {
 			MaxDownload: 16 * mib, MaxSize: 64 * mib, Gzipped: true,
 			Import: importEPSS,
 		},
+		{
+			// 50 KB tar.gz (repository archive, strong ETag), 4 release
+			// files, 214 lines on 2026-12-08.
+			Name: SecuritySupportFeed, Title: "Debian security support limitations", URL: securitysupport.URL,
+			Attribution: "debian-security-support, Debian Security Team, salsa.debian.org (GPL-2.0-only)",
+			Interval:    24 * time.Hour, StaleAfter: 7 * 24 * time.Hour, Timeout: 2 * time.Minute,
+			MaxDownload: 4 * mib, MaxSize: 16 * mib, Gzipped: true,
+			Import: importSecuritySupport,
+		},
 	}
+}
+
+// SecuritySupportFeed is the name of the debian-security-support feed.
+const SecuritySupportFeed = "debian-security-support"
+
+func importSecuritySupport(ctx context.Context, in ImportInput) (Imported, error) {
+	r, err := in.Open()
+	if err != nil {
+		return Imported{}, err
+	}
+	b := newBatcher(ctx, 500, func(es []store.SecuritySupport) error { return in.Store.InsertSecuritySupport(ctx, in.Gen, es) })
+	res, err := securitysupport.Parse(r, b.add)
+	if err == nil {
+		err = b.flush()
+	}
+	if err != nil {
+		return Imported{}, err
+	}
+	return Imported{Records: res.Records, Dropped: res.Dropped}, nil
 }
 
 // batcher collects records and writes them in batches.

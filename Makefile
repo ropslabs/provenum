@@ -104,6 +104,7 @@ fuzz: ## Fuzz the parsers of untrusted input, FUZZTIME each (default 30s); seeds
 	go test ./internal/server/feeds/kev -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
 	go test ./internal/server/feeds/debian -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
 	go test ./internal/server/feeds/eol -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
+	go test ./internal/server/feeds/securitysupport -run '^$$' -fuzz '^FuzzParseList$$' -fuzztime $(FUZZTIME)
 	go test ./internal/server/feeds/epss -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
 	go test ./internal/server/feeds/bundle -run '^$$' -fuzz '^FuzzRead$$' -fuzztime $(FUZZTIME)
 
