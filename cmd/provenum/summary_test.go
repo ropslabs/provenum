@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
 	"github.com/ropslabs/provenum/internal/server/api"
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -27,9 +28,9 @@ func TestActionsSummaryCmd(t *testing.T) {
 	}
 	for _, want := range []string{
 		"4 hosts: 3 open actions (2 P0, 1 P1) on 3 hosts; 2 known exploited vulnerabilities without a fix to install; " +
-			"2 published fixes not installable; 4 findings unconfirmed, to review; 4 hosts with coverage gaps.\n",
-		"Unconfirmed: 4 findings on 4 hosts, no actions: Debian has not determined yet whether the package is affected (4). " +
-			"Review: provenum actions --unconfirmed\n",
+			"2 published fixes not installable; 8 findings unconfirmed (1 in CISA KEV), to review; 4 hosts with coverage gaps.\n",
+		"Unconfirmed: 8 findings on 4 hosts, 1 in CISA KEV, no actions: Debian has not determined yet whether the package is affected (4), " +
+			"KEV listed, Debian rates unimportant (likely not the affected configuration) (4). Review: provenum actions --unconfirmed\n",
 		"Actions: 2 P0, 1 P1 on 3 hosts. Queue: provenum actions\n",
 		"Known exploited (CISA KEV), no fix to install:\n" +
 			"  CVE-2099-0666  libxml2 Use-After-Free Vulnerability\n" +
@@ -62,9 +63,15 @@ func TestActionsSummaryCmd(t *testing.T) {
 		"    CVE-2099-0666, CVE-2099-0777\n"; !strings.HasPrefix(out, want) {
 		t.Errorf("watchlist:\n%s", out)
 	}
+	// In KEV, Debian rates it unimportant, no fix: for review with the
+	// tracker link, not on the KEV list above (decided 2026-12-08).
 	out, err = cli(t, "", "actions", "--unconfirmed")
-	if want := "libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02: 1 advisory, Debian has not determined yet whether the package is affected\n" +
-		"    Debian has not determined yet whether libxml2 in bookworm is affected\n    CVE-2099-0888\n"; err != nil || !strings.HasPrefix(out, want) {
+	if want := "libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02: 1 advisory, 1 in CISA KEV, " + actions.KEVUnimportant + "\n" +
+		"    tracker: https://security-tracker.debian.org/tracker/" + actiontest.LibxmlKEVMinor + "\n" +
+		"    " + actiontest.LibxmlKEVMinor + "\n" +
+		"libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02: 1 advisory, Debian has not determined yet whether the package is affected\n" +
+		"    Debian has not determined yet whether libxml2 in bookworm is affected\n    CVE-2099-0888\n"; err != nil || !strings.HasPrefix(out, want) ||
+		!strings.Contains(out, "\n"+actions.KEVUnimportant+": CISA lists the vulnerability") {
 		t.Errorf("unconfirmed: %v\n%s", err, out)
 	}
 	for _, args := range [][]string{{"--summary", "--watchlist"}, {"--summary", "--host", "web-01"}, {"--watchlist", "--all"},

@@ -49,8 +49,16 @@ func TestRate(t *testing.T) {
 			"not in use by a running process (KEV: stays P0)", true},
 		{"KEV privileged, not running", "CVE-2021-4034", "high", privileged, P0, []string{"in CISA KEV since 2022-06-27"},
 			"privileged program /usr/bin/sudo (setuid, setgid or capabilities), not running (KEV: stays P0)", true},
-		{"KEV unimportant", "CVE-2099-0666", "unimportant", notInUse, P0,
-			[]string{"in CISA KEV since 2026-03-01, known ransomware use"}, "not in use by a running process (KEV: stays P0)", true},
+		// KEV that Debian rates unimportant: P1 with both assessments, and
+		// use still does not lower it (decided 2026-12-08).
+		{"KEV unimportant", "CVE-2099-0666", "unimportant", notInUse, P1,
+			[]string{"in CISA KEV since 2026-03-01, known ransomware use", KEVUnimportantBasis},
+			"not in use by a running process (KEV: stays P1)", true},
+		{"KEV unimportant*, privileged", "CVE-2021-4034", "unimportant*", privileged, P1,
+			[]string{"in CISA KEV since 2022-06-27", KEVUnimportantBasis},
+			"privileged program /usr/bin/sudo (setuid, setgid or capabilities), not running (KEV: stays P1)", true},
+		{"KEV unimportant, in use", "CVE-2021-4034", "unimportant", inUse, P1,
+			[]string{"in CISA KEV since 2022-06-27", KEVUnimportantBasis}, "", true},
 		{"EPSS high, in use", "CVE-2099-0042", "medium", inUse, P1,
 			[]string{"EPSS 0.42 (2026-12-07)", "Debian urgency: medium"}, "used by nginx.service", true},
 		{"urgency high, in use", "CVE-2099-0002", "high", inUse, P1,

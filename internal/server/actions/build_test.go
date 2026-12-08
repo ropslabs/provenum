@@ -193,6 +193,30 @@ func TestKeyWithoutHosts(t *testing.T) {
 	}
 }
 
+// A fix for a KEV vulnerability Debian rates unimportant stays an upgrade,
+// at P1 instead of P0, and says both assessments (decided 2026-12-08);
+// a restart of the fix installed elsewhere follows it.
+func TestBuildKEVUnimportant(t *testing.T) {
+	f := finding(1, "h", "openssh", "CVE-2099-0666", store.FindingFixAvailable, notInUse)
+	f.Urgency = "unimportant"
+	installed := finding(2, "h2", "openssh", "CVE-2099-0666", store.FindingFixAvailable, inUse)
+	installed.Urgency, installed.Restart = "unimportant", []string{"ssh.service"}
+	in := Input{Now: now, Hosts: map[string]store.Host{"h": {ID: "h", Name: "h1"}, "h2": {ID: "h2", Name: "h2"}},
+		Data: testData(), Findings: []store.Finding{f, installed}}
+	as := byKey(Build(in))
+	up := as["package-upgrade:Debian:bookworm:openssh"]
+	want := []string{
+		"CVE-2099-0666: in CISA KEV since 2026-03-01, known ransomware use; " + KEVUnimportantBasis,
+		"CVE-2099-0666: not in use by a running process (KEV: stays P1)",
+	}
+	if up.Priority != P1 || !slices.Equal(up.Reasons, want) {
+		t.Errorf("upgrade P%d %q\nwant %q", up.Priority, up.Reasons, want)
+	}
+	if rs := as["service-restart:h2"]; rs.Priority != P1 {
+		t.Errorf("restart %+v", rs)
+	}
+}
+
 // When the candidate fixes all, the title says so; with notes about
 // missing exploitation data, the reasons say what the priority lacks.
 func TestBuildClosesAllWithNotes(t *testing.T) {

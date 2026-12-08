@@ -28,7 +28,7 @@ func TestSummary(t *testing.T) {
 		t.Fatalf("summary: %d", code)
 	}
 	want := "4 hosts: 3 open actions (2 P0, 1 P1) on 3 hosts; 2 known exploited vulnerabilities without a fix to install; " +
-		"2 published fixes not installable; 4 findings unconfirmed, to review; 4 hosts with coverage gaps; feed data current."
+		"2 published fixes not installable; 8 findings unconfirmed (1 in CISA KEV), to review; 4 hosts with coverage gaps; feed data current."
 	if s.Sentence != want {
 		t.Errorf("sentence\n got %q\nwant %q", s.Sentence, want)
 	}
@@ -70,7 +70,10 @@ func TestSummary(t *testing.T) {
 	if s.Watchlist != (WatchlistCounts{Lines: 1, Advisories: 2, Hosts: 4, KEV: 1}) {
 		t.Errorf("watchlist %+v", s.Watchlist)
 	}
-	wantU := UnconfirmedCounts{Findings: 4, Hosts: 4, Causes: []CauseInfo{{Cause: match.UnconfirmedUndetermined, Findings: 4, Hosts: 4}}}
+	// LibxmlKEVMinor (in KEV, Debian: unimportant, no fix) is unconfirmed,
+	// not on the KEV list, nor on the watchlist (decided 2026-12-08).
+	wantU := UnconfirmedCounts{Findings: 8, Hosts: 4, KEV: 1, Causes: []CauseInfo{
+		{Cause: match.UnconfirmedUndetermined, Findings: 4, Hosts: 4}, {Cause: actions.KEVUnimportant, Findings: 4, Hosts: 4}}}
 	if !reflect.DeepEqual(s.Unconfirmed, wantU) {
 		t.Errorf("unconfirmed %+v", s.Unconfirmed)
 	}
@@ -112,9 +115,14 @@ func TestUnconfirmed(t *testing.T) {
 	if code := f.get(t, "/api/v1/unconfirmed", &u); code != http.StatusOK {
 		t.Fatalf("unconfirmed: %d", code)
 	}
-	want := []UnconfirmedItemInfo{{Ecosystem: "Debian:bookworm", Source: "libxml2", Cause: match.UnconfirmedUndetermined,
-		Hosts: []string{"app-01", "db-01", "web-01", "web-02"}, Advisories: []string{actiontest.LibxmlUndetermined},
-		Reasons: []string{"Debian has not determined yet whether libxml2 in bookworm is affected"}}}
+	hosts := []string{"app-01", "db-01", "web-01", "web-02"}
+	want := []UnconfirmedItemInfo{
+		{Ecosystem: "Debian:bookworm", Source: "libxml2", Cause: actions.KEVUnimportant, Hosts: hosts,
+			Advisories: []string{actiontest.LibxmlKEVMinor}, KEV: 1, Reasons: []string{actions.KEVUnimportant},
+			Links: []string{"https://security-tracker.debian.org/tracker/" + actiontest.LibxmlKEVMinor}},
+		{Ecosystem: "Debian:bookworm", Source: "libxml2", Cause: match.UnconfirmedUndetermined, Hosts: hosts,
+			Advisories: []string{actiontest.LibxmlUndetermined},
+			Reasons:    []string{"Debian has not determined yet whether libxml2 in bookworm is affected"}}}
 	if !reflect.DeepEqual(u.Items, want) {
 		t.Errorf("got %+v\nwant %+v", u.Items, want)
 	}

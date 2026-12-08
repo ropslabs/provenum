@@ -37,8 +37,14 @@ type rated struct {
 	inUse bool
 }
 
+// KEVUnimportantBasis is the reason of a finding in CISA KEV that Debian
+// rates unimportant: P1 instead of P0 (ADR 0010, decided 2026-12-08).
+const KEVUnimportantBasis = "Debian urgency: unimportant, likely not the affected configuration (KEV: P1 instead of P0)"
+
 // rate decides a finding's priority (ADR 0010, decided 2026-12-07):
-//   - in CISA KEV: P0, always, whatever its use;
+//   - in CISA KEV: P0, whatever its use; P1 when Debian rates it
+//     unimportant (decided 2026-12-08: KEV lists a vulnerability, Debian's
+//     urgency says whether its package is the affected configuration);
 //   - Debian urgency unimportant: P3 (watchlist only without a fix);
 //   - EPSS ≥ 0.1 or Debian urgency high: P1;
 //   - otherwise P2;
@@ -49,6 +55,7 @@ type rated struct {
 //     start the program after the scan (decided 2026-12-08).
 func rate(f store.Finding, d Data) rated {
 	r := rated{f: f, p: P2}
+	urgency := strings.TrimRight(f.Urgency, "*")
 	if k, ok := d.KEV[f.Advisory]; ok {
 		r.p, r.inUse = P0, true
 		why := "in CISA KEV since " + k.DateAdded
@@ -56,15 +63,20 @@ func rate(f store.Finding, d Data) rated {
 			why += ", known ransomware use"
 		}
 		r.basis = append(r.basis, why)
+		if urgency == "unimportant" {
+			r.p = P1
+			r.basis = append(r.basis, KEVUnimportantBasis)
+		}
+		// Use never lowers a KEV finding (decided 2026-12-07).
+		stays := fmt.Sprintf(" (KEV: stays P%d)", r.p)
 		switch {
 		case f.Usage.InUse == store.UsageNo && f.Usage.Privileged == store.UsageYes:
-			r.use = "privileged program " + list(f.Usage.Files) + " (setuid, setgid or capabilities), not running (KEV: stays P0)"
+			r.use = "privileged program " + list(f.Usage.Files) + " (setuid, setgid or capabilities), not running" + stays
 		case f.Usage.InUse == store.UsageNo:
-			r.use = "not in use by a running process (KEV: stays P0)"
+			r.use = "not in use by a running process" + stays
 		}
 		return r
 	}
-	urgency := strings.TrimRight(f.Urgency, "*")
 	e, hasEPSS := d.EPSS[f.Advisory]
 	if urgency == "unimportant" {
 		r.p = P3
