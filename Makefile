@@ -107,6 +107,10 @@ fuzz: ## Fuzz the parsers of untrusted input, FUZZTIME each (default 30s); seeds
 	go test ./internal/server/feeds/epss -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
 	go test ./internal/server/feeds/bundle -run '^$$' -fuzz '^FuzzRead$$' -fuzztime $(FUZZTIME)
 
+.PHONY: live-feeds
+live-feeds: ## Sync every feed from its real source into a throwaway database (network; nothing stored)
+	go test -tags livefeeds -run '^TestLiveFeeds$$' -v -timeout 30m ./internal/server/feeds
+
 .PHONY: lint
 lint: $(GOLANGCI_LINT) ## Run golangci-lint
 	$(GOLANGCI_LINT) run

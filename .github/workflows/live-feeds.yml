@@ -1,0 +1,31 @@
+name: Live feeds
+
+# Every feed parser against the live sources (ROADMAP M3a): a daily sync of
+# every default feed, with the server's limits and checks, into a throwaway
+# database. Nothing is stored or uploaded; a failure means a source changed
+# its format, moved, or is down. GitHub notifies about failed scheduled runs.
+
+on:
+  schedule:
+    - cron: "23 5 * * *" # daily, after EPSS's daily publication
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-feeds
+  cancel-in-progress: false
+
+jobs:
+  live-feeds:
+    name: Sync every feed from its source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Sync every feed
+        run: make live-feeds
