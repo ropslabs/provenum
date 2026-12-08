@@ -53,7 +53,9 @@ which is dropped). Anything else is "candidate version not comparable".
 `unconfirmed` is a flag next to the state, with a reason; it is not a state of its own. Unconfirmed
 findings:
 - create no actions;
-- are counted on the summary ("N findings unconfirmed — review");
+- are counted on the summary ("4 findings unconfirmed, to review", with the causes and how many
+  are in CISA KEV) and listed for review by `provenum actions --unconfirmed`, grouped by source
+  package and cause (decided 2026-12-08); they are not part of any other count;
 - show their reason at level 3.
 
 Cases:

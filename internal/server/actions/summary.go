@@ -10,8 +10,8 @@ import (
 
 // Overview is what the summary (level 0) and the watchlist show of the
 // open findings besides the actions (ARCHITECTURE §6, ADR 0010). Findings
-// of archived hosts are not in Input; unconfirmed findings are left out
-// (they are counted on their own).
+// of archived hosts are not in Input; unconfirmed findings are only in
+// Unconfirmed.
 type Overview struct {
 	// KEV are the known exploited vulnerabilities no action fixes: no fix
 	// in the distribution, or a published fix that is not installable for
@@ -23,6 +23,40 @@ type Overview struct {
 	NotInstallable NotInstallable
 	// Watchlist: advisories without a fix in the distribution.
 	Watchlist []WatchItem
+	// Unconfirmed: findings Provenum cannot decide reliably; they create
+	// no actions and are counted on the summary for review (ADR 0010).
+	Unconfirmed Unconfirmed
+}
+
+// Unconfirmed counts the unconfirmed findings and groups them for review.
+type Unconfirmed struct {
+	Findings int
+	Hosts    int
+	KEV      int          // distinct advisories in CISA KEV
+	Causes   []CauseCount // most findings first
+	Items    []UnconfirmedItem
+}
+
+// UnconfirmedItem is one group of unconfirmed findings: one source package
+// and cause, or for the running kernel one host, kernel and cause.
+type UnconfirmedItem struct {
+	Ecosystem  string
+	Source     string
+	Cause      string
+	Kernel     bool
+	Host       string   // kernel items only
+	Hosts      []string // names, sorted
+	Advisories []string // sorted
+	KEV        int      // of them in CISA KEV
+	// Reasons are the findings' own reasons, distinct and sorted.
+	Reasons []string
+}
+
+// Causes sort the reasons of findings into causes (match.FixCause,
+// match.UnconfirmedCause).
+type Causes struct {
+	Fix         func(reason string) string
+	Unconfirmed func(reason string) string
 }
 
 // KEVOpen is one known exploited vulnerability without an action.
@@ -67,16 +101,17 @@ type WatchItem struct {
 	Unimportant int
 }
 
-// Summarise computes the overview. cause sorts the reason of a published
-// fix that is not installable into a cause (match.FixCause).
-func Summarise(in Input, cause func(reason string) string) Overview {
+// Summarise computes the overview.
+func Summarise(in Input, causes Causes) Overview {
 	var o Overview
+	o.Unconfirmed = unconfirmed(in, causes.Unconfirmed)
+	cause := causes.Fix
 	kev := map[string]*KEVOpen{}
 	type causeAcc struct {
 		findings int
 		hosts    map[string]bool
 	}
-	causes := map[string]*causeAcc{}
+	byCause := map[string]*causeAcc{}
 	niHosts := map[string]bool{}
 	watch := map[string]*WatchItem{}
 	advSeen := map[string]map[string]bool{} // watch key -> advisories
@@ -103,10 +138,10 @@ func Summarise(in Input, cause func(reason string) string) Overview {
 			if len(f.Reasons) > 0 {
 				c = cause(f.Reasons[0])
 			}
-			acc := causes[c]
+			acc := byCause[c]
 			if acc == nil {
 				acc = &causeAcc{hosts: map[string]bool{}}
-				causes[c] = acc
+				byCause[c] = acc
 			}
 			acc.findings++
 			acc.hosts[f.HostID] = true
@@ -170,7 +205,7 @@ func Summarise(in Input, cause func(reason string) string) Overview {
 	})
 
 	o.NotInstallable.Hosts = len(niHosts)
-	for c, acc := range causes {
+	for c, acc := range byCause {
 		o.NotInstallable.Causes = append(o.NotInstallable.Causes, CauseCount{Cause: c, Findings: acc.findings, Hosts: len(acc.hosts)})
 	}
 	slices.SortFunc(o.NotInstallable.Causes, func(a, b CauseCount) int {
@@ -190,6 +225,94 @@ func Summarise(in Input, cause func(reason string) string) Overview {
 			strings.Compare(a.Source, b.Source), strings.Compare(a.Ecosystem, b.Ecosystem), strings.Compare(a.Host, b.Host))
 	})
 	return o
+}
+
+// unconfirmed groups the open unconfirmed findings of active hosts.
+func unconfirmed(in Input, cause func(string) string) Unconfirmed {
+	var u Unconfirmed
+	type acc struct {
+		item        *UnconfirmedItem
+		advs, hosts map[string]bool
+		reasons     map[string]bool
+	}
+	groups := map[string]*acc{}
+	hosts, kev := map[string]bool{}, map[string]bool{}
+	type causeAcc struct {
+		findings int
+		hosts    map[string]bool
+	}
+	byCause := map[string]*causeAcc{}
+	for _, f := range in.Findings {
+		if f.Unconfirmed == "" || !store.FindingOpen(f.State) || f.Scope != 0 {
+			continue
+		}
+		if _, ok := in.Hosts[f.HostID]; !ok {
+			continue
+		}
+		u.Findings++
+		hosts[f.HostID] = true
+		_, inKEV := in.Data.KEV[f.Advisory]
+		if inKEV {
+			kev[f.Advisory] = true
+		}
+		c := cause(f.Unconfirmed)
+		ca := byCause[c]
+		if ca == nil {
+			ca = &causeAcc{hosts: map[string]bool{}}
+			byCause[c] = ca
+		}
+		ca.findings++
+		ca.hosts[f.HostID] = true
+
+		key := f.Ecosystem + "\x00" + f.Source + "\x00" + c
+		kernel := slices.Contains(f.Usage.By, store.UsageRunningKernel)
+		if kernel {
+			key += "\x00" + f.HostID
+		}
+		g := groups[key]
+		if g == nil {
+			g = &acc{item: &UnconfirmedItem{Ecosystem: f.Ecosystem, Source: f.Source, Cause: c, Kernel: kernel},
+				advs: map[string]bool{}, hosts: map[string]bool{}, reasons: map[string]bool{}}
+			if kernel {
+				g.item.Host = hostLabel(in, f.HostID)
+			}
+			groups[key] = g
+		}
+		if !g.hosts[f.HostID] {
+			g.hosts[f.HostID] = true
+			g.item.Hosts = append(g.item.Hosts, hostLabel(in, f.HostID))
+		}
+		if !g.advs[f.Advisory] {
+			g.advs[f.Advisory] = true
+			g.item.Advisories = append(g.item.Advisories, f.Advisory)
+			if inKEV {
+				g.item.KEV++
+			}
+		}
+		if !g.reasons[f.Unconfirmed] {
+			g.reasons[f.Unconfirmed] = true
+			g.item.Reasons = append(g.item.Reasons, f.Unconfirmed)
+		}
+	}
+	u.Hosts, u.KEV = len(hosts), len(kev)
+	for c, ca := range byCause {
+		u.Causes = append(u.Causes, CauseCount{Cause: c, Findings: ca.findings, Hosts: len(ca.hosts)})
+	}
+	slices.SortFunc(u.Causes, func(a, b CauseCount) int {
+		return cmp.Or(cmp.Compare(b.Findings, a.Findings), strings.Compare(a.Cause, b.Cause))
+	})
+	for _, g := range groups {
+		slices.Sort(g.item.Hosts)
+		slices.Sort(g.item.Advisories)
+		slices.Sort(g.item.Reasons)
+		u.Items = append(u.Items, *g.item)
+	}
+	slices.SortFunc(u.Items, func(a, b UnconfirmedItem) int {
+		return cmp.Or(cmp.Compare(b.KEV, a.KEV), cmp.Compare(len(b.Advisories), len(a.Advisories)),
+			strings.Compare(a.Source, b.Source), strings.Compare(a.Ecosystem, b.Ecosystem),
+			strings.Compare(a.Cause, b.Cause), strings.Compare(a.Host, b.Host))
+	})
+	return u
 }
 
 // urgencyNote says how Debian rates an advisory without a fix: CISA and

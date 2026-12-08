@@ -20,6 +20,7 @@ provenum actions --closed                 # closed actions (--all: open and clos
 provenum actions show a65d2f998b36        # every reason, every host: priority there, what changes, what uses it
 provenum actions show a65d2f998b36 --raw  # plus the evidence of every finding
 provenum actions --watchlist              # advisories without a fix
+provenum actions --unconfirmed            # findings Provenum cannot decide reliably, to review
 ```
 
 Every command takes `--json`. Example:
@@ -46,6 +47,7 @@ API (scope `read`):
   evidence and the data sources.
 - `GET /api/v1/summary`: the summary (below).
 - `GET /api/v1/watchlist`: the watchlist (below), every advisory listed.
+- `GET /api/v1/unconfirmed`: the unconfirmed findings (below), every advisory listed.
 
 ## Summary
 
@@ -53,7 +55,7 @@ API (scope `read`):
 what the queue does not show. Example:
 
 ```
-4 hosts: 3 open actions (2 P0, 1 P1) on 3 hosts; 2 known exploited vulnerabilities without a fix to install; 2 published fixes not installable; 4 hosts with coverage gaps; feed data current.
+4 hosts: 3 open actions (2 P0, 1 P1) on 3 hosts; 2 known exploited vulnerabilities without a fix to install; 2 published fixes not installable; 4 findings unconfirmed, to review; 1 host with coverage gaps; feed data current.
 
 Actions: 2 P0, 1 P1 on 3 hosts. Queue: provenum actions
 
@@ -67,6 +69,8 @@ Known exploited (CISA KEV), no fix to install:
       on app-01 · policykit-1 (Debian bookworm) · fix not installable: package lists unknown (aptsources failed)
 
 Not installable: 2 published fixes on 1 host: package lists unknown (aptsources failed) (2)
+
+Unconfirmed: 4 findings on 4 hosts, no actions: Debian has not determined yet whether the package is affected (4). Review: provenum actions --unconfirmed
 
 Coverage gaps on 1 host:
   app-01: collector aptsources failed: open /var/lib/apt/lists: permission denied
@@ -95,6 +99,8 @@ Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum 
 
   The finding's own reason has the details (`provenum actions show ID --raw` on the
   `package-upgrade` of its source, "not closed: …").
+- **Unconfirmed**: findings Provenum cannot decide reliably (ADR 0010), counted by cause, with how
+  many are in CISA KEV. They create no actions; `--unconfirmed` lists them for review.
 - **Coverage gaps**, per host: no snapshot yet, a failed last scan, no snapshot for longer than
   `asset_stale_after`, failed or stale collectors (with the error), and what the match could not
   cover (no advisory data for the release, lists not readable, the kernel, unknown OS support…).
@@ -104,7 +110,7 @@ Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum 
 - **Feeds**: whether every feed is current; stale, failing or never imported feeds are named.
 - **Watchlist**: how many advisories have no fix.
 
-Unconfirmed findings are not part of these counts.
+Unconfirmed findings are counted only in their own line, not in the others.
 
 ## Watchlist
 
@@ -209,3 +215,27 @@ Every action lists the basis of its priority, per advisory, and what it lacks:
 EPSS scores are shown with their date. EPSS is provided by FIRST
 ([www.first.org/epss](https://www.first.org/epss/)); see [feeds.md](feeds.md#credits) for all
 sources.
+
+## Unconfirmed findings
+
+`provenum actions --unconfirmed` lists the findings Provenum cannot decide reliably, grouped by
+source package and cause (the running kernel: per host), CISA KEV first, with the findings' own
+reasons and their advisories:
+
+```
+libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02: 1 advisory, Debian has not determined yet whether the package is affected
+    Debian has not determined yet whether libxml2 in bookworm is affected
+    CVE-2099-0888
+```
+
+Causes (ADR 0010):
+- `Debian has not determined yet whether the package is affected` (tracker status `undetermined`);
+- `unknown tracker status`;
+- `the fixed version is not a valid Debian version` / `the installed version is not a valid Debian
+  version`;
+- `the running kernel is not from a Debian package` (compared with the newest installed image).
+
+They create no actions: a false positive costs more trust than a missing finding (principle 2).
+They are decided by the next match after the data allows it, for example when Debian determines
+the status. Review them against the Debian Security Tracker (`provenum actions --unconfirmed
+--json` has every advisory).

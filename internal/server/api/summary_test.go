@@ -28,7 +28,7 @@ func TestSummary(t *testing.T) {
 		t.Fatalf("summary: %d", code)
 	}
 	want := "4 hosts: 3 open actions (2 P0, 1 P1) on 3 hosts; 2 known exploited vulnerabilities without a fix to install; " +
-		"2 published fixes not installable; 4 hosts with coverage gaps; feed data current."
+		"2 published fixes not installable; 4 findings unconfirmed, to review; 4 hosts with coverage gaps; feed data current."
 	if s.Sentence != want {
 		t.Errorf("sentence\n got %q\nwant %q", s.Sentence, want)
 	}
@@ -70,6 +70,10 @@ func TestSummary(t *testing.T) {
 	if s.Watchlist != (WatchlistCounts{Lines: 1, Advisories: 2, Hosts: 4, KEV: 1}) {
 		t.Errorf("watchlist %+v", s.Watchlist)
 	}
+	wantU := UnconfirmedCounts{Findings: 4, Hosts: 4, Causes: []CauseInfo{{Cause: match.UnconfirmedUndetermined, Findings: 4, Hosts: 4}}}
+	if !reflect.DeepEqual(s.Unconfirmed, wantU) {
+		t.Errorf("unconfirmed %+v", s.Unconfirmed)
+	}
 
 	// Archiving app-01 takes its findings and gaps off the summary.
 	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/app-01/archive", f.admin, nil); code != http.StatusOK {
@@ -95,6 +99,24 @@ func TestWatchlist(t *testing.T) {
 		Advisories: []string{actiontest.LibxmlKEV, actiontest.LibxmlMinor}, KEV: 1, Unimportant: 1}}
 	if !reflect.DeepEqual(w.Items, want) {
 		t.Errorf("got %+v\nwant %+v", w.Items, want)
+	}
+}
+
+func TestUnconfirmed(t *testing.T) {
+	f := setup(t)
+	var u UnconfirmedResponse
+	if code := f.get(t, "/api/v1/unconfirmed", &u); code != http.StatusOK || u.Items == nil || len(u.Items) != 0 {
+		t.Fatalf("empty: %d %+v", code, u)
+	}
+	f.seed(t)
+	if code := f.get(t, "/api/v1/unconfirmed", &u); code != http.StatusOK {
+		t.Fatalf("unconfirmed: %d", code)
+	}
+	want := []UnconfirmedItemInfo{{Ecosystem: "Debian:bookworm", Source: "libxml2", Cause: match.UnconfirmedUndetermined,
+		Hosts: []string{"app-01", "db-01", "web-01", "web-02"}, Advisories: []string{actiontest.LibxmlUndetermined},
+		Reasons: []string{"Debian has not determined yet whether libxml2 in bookworm is affected"}}}
+	if !reflect.DeepEqual(u.Items, want) {
+		t.Errorf("got %+v\nwant %+v", u.Items, want)
 	}
 }
 

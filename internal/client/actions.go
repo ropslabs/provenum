@@ -65,3 +65,10 @@ func (c *Client) Watchlist(ctx context.Context) (api.WatchlistResponse, error) {
 	err := c.Do(ctx, http.MethodGet, "/api/v1/watchlist", nil, &r)
 	return r, err
 }
+
+// Unconfirmed returns the unconfirmed findings for review.
+func (c *Client) Unconfirmed(ctx context.Context) (api.UnconfirmedResponse, error) {
+	var r api.UnconfirmedResponse
+	err := c.Do(ctx, http.MethodGet, "/api/v1/unconfirmed", nil, &r)
+	return r, err
+}

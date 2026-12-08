@@ -341,3 +341,34 @@ func TestUnreadable(t *testing.T) {
 		}
 	}
 }
+
+// UnconfirmedCause sorts the reasons the matcher writes; the kernel's is
+// checked by TestKernelOutcomes' expected text.
+func TestUnconfirmedCause(t *testing.T) {
+	in := baseInput()
+	for status, want := range map[string]string{
+		"undetermined": UnconfirmedUndetermined,
+		"disputed?":    UnconfirmedTrackerStatus,
+	} {
+		f, _, _ := trackerFinding(in, adv("openssl", "CVE-2099-0001", status, ""))
+		if got := UnconfirmedCause(f.Unconfirmed); got != want {
+			t.Errorf("%s: %q → %q, want %q", status, f.Unconfirmed, got, want)
+		}
+	}
+	f, _, _ := trackerFinding(in, adv("openssl", "CVE-2099-0001", "resolved", "not a version!"))
+	if got := UnconfirmedCause(f.Unconfirmed); got != UnconfirmedFixedVersion {
+		t.Errorf("fixed version: %q → %q", f.Unconfirmed, got)
+	}
+	bins := []store.Component{deb("libssl3", "amd64", "3.0.22-1~deb12u2", "openssl", "3.0.22:invalid")}
+	o := evaluate(in, adv("openssl", "CVE-2099-0001", "resolved", "3.0.23-1~deb12u1"), bins, nil)
+	if got := UnconfirmedCause(o.Finding.Unconfirmed); got != UnconfirmedInstalled {
+		t.Errorf("installed version: %q → %q", o.Finding.Unconfirmed, got)
+	}
+	kernel := "the running kernel 6.15.0-custom is not from a Debian package; compared with the newest installed image linux-image-6.1.0-57-amd64 6.1.192-3"
+	if got := UnconfirmedCause(kernel); got != UnconfirmedRunningKernel {
+		t.Errorf("kernel: %q", got)
+	}
+	if got := UnconfirmedCause("something new"); got != CauseOther {
+		t.Errorf("other: %q", got)
+	}
+}

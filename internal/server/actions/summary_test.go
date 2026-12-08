@@ -36,6 +36,11 @@ func TestSummarise(t *testing.T) {
 	unconfirmed.Unconfirmed = "tracker status undetermined"
 	container := finding(41, "id-db-01", "openssl", "CVE-2099-0005", store.FindingAffected, inUse)
 	container.Scope = 7
+	container.Unconfirmed = "tracker status undetermined"
+	unconfirmedKernel := kernel(34, "id-web-01", "CVE-2021-4034", "high", "6.1.158-1")
+	unconfirmedKernel.Unconfirmed = "the running kernel 6.15.0-custom: compared with linux-image-6.1.0-57-amd64"
+	archivedUnconfirmed := finding(52, "id-gone-01", "openssl", "CVE-2099-0004", store.FindingAffected, inUse)
+	archivedUnconfirmed.Unconfirmed = "tracker status undetermined"
 
 	in := Input{
 		Now: now, Hosts: hosts, Data: testData(),
@@ -55,7 +60,7 @@ func TestSummarise(t *testing.T) {
 			kernel(31, "id-web-01", "CVE-2099-1002", "unimportant", "6.1.158-1"),
 			kernel(32, "id-web-01", "CVE-2099-1003", "low", "6.1.158-1"),
 			kernel(33, "id-db-01", "CVE-2099-1001", "medium", "6.1.153-1"),
-			unconfirmed, container,
+			unconfirmed, container, unconfirmedKernel, archivedUnconfirmed,
 			finding(50, "id-gone-01", "openssl", "CVE-2099-0666", store.FindingAffected, inUse), // archived
 			finding(51, "id-web-01", "zlib", "CVE-2099-0009", store.FindingFixAvailable, inUse), // an action
 		},
@@ -64,7 +69,7 @@ func TestSummarise(t *testing.T) {
 				{Variant: store.AptAddSecurity, Suite: "bookworm-security", Reason: "security repository not configured (no source for bookworm-security)"}}}},
 		},
 	}
-	o := Summarise(in, testCause)
+	o := Summarise(in, Causes{Fix: testCause, Unconfirmed: testCause})
 
 	wantKEV := []KEVOpen{
 		{Entry: testData().KEV["CVE-2099-0666"], Hosts: []string{"web-01", "web-02"}, Sources: []string{"openssl (Debian bookworm)"},
@@ -95,11 +100,27 @@ func TestSummarise(t *testing.T) {
 	if !reflect.DeepEqual(o.Watchlist, wantWatch) {
 		t.Errorf("watchlist\n got %+v\nwant %+v", o.Watchlist, wantWatch)
 	}
+
+	// Unconfirmed: counted and grouped for review, KEV first; never in
+	// the KEV list, the counts or the watchlist above.
+	wantU := Unconfirmed{Findings: 2, Hosts: 2, KEV: 1,
+		Causes: []CauseCount{{Cause: "the running kernel 6.15.0-custom", Findings: 1, Hosts: 1},
+			{Cause: "tracker status undetermined", Findings: 1, Hosts: 1}},
+		Items: []UnconfirmedItem{
+			{Ecosystem: bookworm, Source: "linux", Cause: "the running kernel 6.15.0-custom", Kernel: true, Host: "web-01",
+				Hosts: []string{"web-01"}, Advisories: []string{"CVE-2021-4034"}, KEV: 1, Reasons: []string{unconfirmedKernel.Unconfirmed}},
+			{Ecosystem: bookworm, Source: "openssl", Cause: "tracker status undetermined", Hosts: []string{"db-01"},
+				Advisories: []string{"CVE-2099-0004"}, Reasons: []string{"tracker status undetermined"}},
+		}}
+	if !reflect.DeepEqual(o.Unconfirmed, wantU) {
+		t.Errorf("unconfirmed\n got %+v\nwant %+v", o.Unconfirmed, wantU)
+	}
 }
 
 func TestSummariseEmpty(t *testing.T) {
-	o := Summarise(Input{Now: now}, testCause)
-	if o.KEV != nil || o.Watchlist != nil || o.NotInstallable.Findings != 0 || o.NotInstallable.Causes != nil {
+	o := Summarise(Input{Now: now}, Causes{Fix: testCause, Unconfirmed: testCause})
+	if o.KEV != nil || o.Watchlist != nil || o.NotInstallable.Findings != 0 || o.NotInstallable.Causes != nil ||
+		o.Unconfirmed.Findings != 0 || o.Unconfirmed.Items != nil {
 		t.Errorf("%+v", o)
 	}
 }

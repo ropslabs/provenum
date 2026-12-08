@@ -32,7 +32,10 @@ const (
 	// summary), LibxmlMinor is unimportant (watchlist only).
 	LibxmlKEV   = "CVE-2099-0666"
 	LibxmlMinor = "CVE-2099-0777"
-	LibxmlOld   = "2.9.14+dfsg-1.3~deb12u1"
+	// LibxmlUndetermined: Debian has not determined whether libxml2 is
+	// affected, so the findings are unconfirmed.
+	LibxmlUndetermined = "CVE-2099-0888"
+	LibxmlOld          = "2.9.14+dfsg-1.3~deb12u1"
 	// CISA's texts of the KEV entries.
 	KEVAction = "Apply mitigations per vendor instructions or discontinue use of the product if mitigations are unavailable."
 	KEVNotes  = "https://security-tracker.debian.org/tracker/CVE-2099-0666"
@@ -54,7 +57,8 @@ type Fleet struct {
 //     the polkit CVE as known exploited without a fix, a coverage gap).
 //
 // Every host has libxml2, with two advisories Debian has no fix for: one in
-// KEV (on the summary), one unimportant (watchlist).
+// KEV (on the summary), one unimportant (watchlist); and one Debian has not
+// determined yet (unconfirmed).
 func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clock := func() time.Time { return now }
@@ -65,6 +69,7 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 			{Release: "bookworm", Source: "policykit-1", Advisory: PolkitCVE, Status: "resolved", FixedVersion: PolkitFix, Urgency: "high"},
 			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlKEV, Status: "open", Urgency: "high"},
 			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlMinor, Status: "open", Urgency: "unimportant"},
+			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlUndetermined, Status: "undetermined"},
 		})
 	}, ""); err != nil {
 		return fl, err
