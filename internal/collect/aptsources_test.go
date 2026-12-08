@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -130,30 +131,47 @@ func gz(t *testing.T, s string) []byte {
 }
 
 func TestReadAptListsCompressionAndEdgeCases(t *testing.T) {
-	pkgs := []model.Package{{Name: "curl", Arch: "amd64", Status: "installed"}, {Name: "tzdata", Arch: "all", Status: "installed"}}
+	pkgs := []model.Package{{Name: "curl", Arch: "amd64", Status: "installed"}, {Name: "tzdata", Arch: "all", Status: "installed"},
+		{Name: "openssh-client", Arch: "amd64", Status: "installed"}}
 	release := "Origin: Example\nSuite: stable\nCodename: x\nDate: Wed, 02 Dec 2026 05:48:37 +0000\n"
+	// Written by apt itself with Acquire::GzipIndexes (testdata/lz4/README.md).
+	aptLZ4, err := os.ReadFile("../../testdata/lz4/apt-bookworm-updates-Packages.lz4")
+	if err != nil {
+		t.Fatal(err)
+	}
 	fsys := fstest.MapFS{
-		"var/lib/apt/lists/ex.org_dists_x_Release":                         {Data: []byte(release)},
-		"var/lib/apt/lists/ex.org_dists_x_main_binary-amd64_Packages.gz":   {Data: gz(t, "Package: curl\nVersion: 8.0-1\nArchitecture: amd64\n\nPackage: tzdata\nVersion: 2026a-1\nArchitecture: all\n")},
-		"var/lib/apt/lists/ex.org_dists_x_extra_binary-amd64_Packages.lz4": {Data: []byte("lz4 data")},
-		"var/lib/apt/lists/ex.org_dists_x_broken_binary-amd64_Packages.gz": {Data: []byte("not gzip")},
-		"var/lib/apt/lists/orphan.example_flat_Packages":                   {Data: []byte("Package: curl\nVersion: 7.0-1\nArchitecture: amd64\n")},
-		"var/lib/apt/lists/partial/ignored_Packages":                       {Data: []byte("x")},
-		"var/lib/apt/lists/lock":                                           {Data: []byte("")},
+		"var/lib/apt/lists/ex.org_dists_x_Release":                           {Data: []byte(release)},
+		"var/lib/apt/lists/ex.org_dists_x_main_binary-amd64_Packages.gz":     {Data: gz(t, "Package: curl\nVersion: 8.0-1\nArchitecture: amd64\n\nPackage: tzdata\nVersion: 2026a-1\nArchitecture: all\n")},
+		"var/lib/apt/lists/ex.org_dists_x_updates_binary-amd64_Packages.lz4": {Data: aptLZ4},
+		"var/lib/apt/lists/ex.org_dists_x_extra_binary-amd64_Packages.zst":   {Data: []byte("zstd data")},
+		"var/lib/apt/lists/ex.org_dists_x_broken_binary-amd64_Packages.gz":   {Data: []byte("not gzip")},
+		"var/lib/apt/lists/ex.org_dists_x_bad_binary-amd64_Packages.lz4":     {Data: []byte("not lz4")},
+		"var/lib/apt/lists/orphan.example_flat_Packages":                     {Data: []byte("Package: curl\nVersion: 7.0-1\nArchitecture: amd64\n")},
+		"var/lib/apt/lists/partial/ignored_Packages":                         {Data: []byte("x")},
+		"var/lib/apt/lists/lock":                                             {Data: []byte("")},
 	}
 	var warns []string
 	lists, avail, err := ReadAptLists(context.Background(), fsys, pkgs, func(f string, _ ...any) { warns = append(warns, f) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lists) != 4 {
+	if len(lists) != 6 {
 		t.Fatalf("lists: %+v", lists)
 	}
-	if l := findList(lists, "ex.org_dists_x_extra_binary-amd64"); l == nil || !strings.Contains(l.Error, "lz4") {
-		t.Errorf("lz4 list must be reported unreadable: %+v", l)
+	if l := findList(lists, "ex.org_dists_x_extra_binary-amd64"); l == nil || l.Error != "unsupported compression zst" {
+		t.Errorf("zst list must be reported unreadable: %+v", l)
 	}
 	if l := findList(lists, "ex.org_dists_x_broken_binary-amd64"); l == nil || l.Error == "" {
 		t.Errorf("broken gzip must be reported: %+v", l)
+	}
+	if l := findList(lists, "ex.org_dists_x_bad_binary-amd64"); l == nil || !strings.Contains(l.Error, "not an LZ4 frame") {
+		t.Errorf("broken lz4 must be reported: %+v", l)
+	}
+	if l := findList(lists, "ex.org_dists_x_updates_binary-amd64"); l == nil || l.Error != "" {
+		t.Errorf("lz4 list written by apt: %+v", l)
+	}
+	if o := findAvail(avail, "openssh-client", "amd64"); o == nil || len(o.Versions) != 1 || o.Versions[0].Version != "1:9.2p1-2+deb12u7" {
+		t.Errorf("openssh-client from the lz4 list: %+v", o)
 	}
 	if l := findList(lists, "ex.org_dists_x_main_binary-amd64"); l == nil || l.Origin != "Example" || l.ReleaseDate == nil || l.Error != "" {
 		t.Errorf("gz list: %+v", l)
@@ -164,7 +182,7 @@ func TestReadAptListsCompressionAndEdgeCases(t *testing.T) {
 	if tz := findAvail(avail, "tzdata", "all"); tz == nil {
 		t.Error("arch all package missing")
 	}
-	if len(warns) != 3 { // lz4, broken gz, orphan without Release
+	if len(warns) != 4 { // zst, broken gz, broken lz4, orphan without Release
 		t.Errorf("warnings: %v", warns)
 	}
 

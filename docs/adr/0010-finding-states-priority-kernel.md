@@ -34,11 +34,11 @@ Otherwise the finding is `fix_published`, with one or more reasons:
 - "apt lists N days old": the newest list of the release is older than the configured limit,
   2 days by default.
 - "package lists unknown (aptsources failed)": unknown is not absent (principle 8).
-- "apt candidate unknown: 3 package lists could not be read (unsupported compression lz4)": a list
-  apt upgrades to by default exists but could not be read (Docker's Debian images keep them
-  lz4-compressed); it may hold the fix, so Provenum does not claim the sources lack it. Also a
-  coverage gap of the host; such a list still counts as present for `apt-sources` (added
-  2026-12-08).
+- "apt candidate unknown: 3 package lists could not be read (unsupported compression zst)": a list
+  apt upgrades to by default exists but could not be read (a compression the collector does not
+  support, or a damaged file); it may hold the fix, so Provenum does not claim the sources lack
+  it. Also a coverage gap of the host; such a list still counts as present for `apt-sources`
+  (added 2026-12-08). lz4, which Docker's Debian images use, is read since 2026-12-08.
 - "candidate version not comparable": the binary package's version scheme does not match its
   source's, and the source version cannot be derived.
 
@@ -234,7 +234,8 @@ security suite; the demo containers have it configured, but their images remove 
 collector now reports the configured sources (suites only, never URIs), and the matcher decides
 between `refresh` and `add-security` from them; without them the reason names both possibilities.
 The same run showed that a list the collector cannot read (lz4) was treated as missing; it now
-counts as present, and the candidate as unknown. A `fix_published` finding
+counts as present, and the candidate as unknown; the collector has since learnt to read lz4
+(its own decoder, standard library only), so this remains for zstd, xz and damaged lists. A `fix_published` finding
 without a host-wide cause (aptsources failed, a pin, a mirror that lags behind) makes no action;
 its reason stays on the finding and in the `package-upgrade` of its source ("not closed: …").
 
