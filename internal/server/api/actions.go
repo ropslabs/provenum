@@ -436,8 +436,8 @@ func evidenceSources(ev []FindingEvidence) []string {
 // advisoryLinks point to the advisory's source data.
 func advisoryLinks(f store.Finding) []string {
 	links := []string{}
-	if strings.HasPrefix(f.Ecosystem, "Debian:") {
-		links = append(links, "https://security-tracker.debian.org/tracker/"+url.PathEscape(f.Advisory))
+	if l := actions.TrackerLink(f.Ecosystem, f.Advisory); l != "" {
+		links = append(links, l)
 	}
 	if strings.HasPrefix(f.Advisory, "CVE-") {
 		links = append(links, "https://www.cve.org/CVERecord?id="+url.QueryEscape(f.Advisory))

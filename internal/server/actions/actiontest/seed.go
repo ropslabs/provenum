@@ -35,7 +35,11 @@ const (
 	// LibxmlUndetermined: Debian has not determined whether libxml2 is
 	// affected, so the findings are unconfirmed.
 	LibxmlUndetermined = "CVE-2099-0888"
-	LibxmlOld          = "2.9.14+dfsg-1.3~deb12u1"
+	// LibxmlKEVMinor is in CISA KEV, but Debian rates it unimportant and
+	// has no fix (like CVE-2026-123158 in OpenSSH): unconfirmed, not a
+	// known exploited vulnerability without a fix (ADR 0010).
+	LibxmlKEVMinor = "CVE-2099-0555"
+	LibxmlOld      = "2.9.14+dfsg-1.3~deb12u1"
 	// CISA's texts of the KEV entries.
 	KEVAction = "Apply mitigations per vendor instructions or discontinue use of the product if mitigations are unavailable."
 	KEVNotes  = "https://security-tracker.debian.org/tracker/CVE-2099-0666"
@@ -57,8 +61,9 @@ type Fleet struct {
 //     the polkit CVE as known exploited without a fix, a coverage gap).
 //
 // Every host has libxml2, with two advisories Debian has no fix for: one in
-// KEV (on the summary), one unimportant (watchlist); and one Debian has not
-// determined yet (unconfirmed).
+// KEV (on the summary), one unimportant (watchlist); one Debian has not
+// determined yet, and one in KEV that Debian rates unimportant (both
+// unconfirmed).
 func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clock := func() time.Time { return now }
@@ -70,6 +75,7 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlKEV, Status: "open", Urgency: "high"},
 			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlMinor, Status: "open", Urgency: "unimportant"},
 			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlUndetermined, Status: "undetermined"},
+			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlKEVMinor, Status: "open", Urgency: "unimportant"},
 		})
 	}, ""); err != nil {
 		return fl, err
@@ -78,7 +84,8 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 		return st.InsertKEV(ctx, gen, []store.KEVEntry{
 			{CVE: PolkitCVE, DateAdded: "2022-06-27", Name: "Polkit Out-of-Bounds Read and Write", RequiredAction: "Apply updates per vendor instructions."},
 			{CVE: LibxmlKEV, DateAdded: "2099-01-15", DueDate: "2099-02-05", Ransomware: true, Name: "libxml2 Use-After-Free Vulnerability",
-				RequiredAction: KEVAction, Notes: KEVNotes}})
+				RequiredAction: KEVAction, Notes: KEVNotes},
+			{CVE: LibxmlKEVMinor, DateAdded: "2099-01-20", Name: "libxml2 Out-of-Bounds Read", RequiredAction: KEVAction}})
 	}, ""); err != nil {
 		return fl, err
 	}

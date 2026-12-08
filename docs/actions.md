@@ -86,8 +86,10 @@ Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum 
   fixes: Debian has no fix yet, or the fix is published but not installable for a reason no
   `apt-sources` action covers. "No fix" is not "no urgency" (ARCHITECTURE §5.3): each comes with
   what CISA says to do (`requiredAction`) and its notes, often the vendor's advisory, and with
-  Debian's urgency. CISA and Debian may disagree: Debian rates some KEV entries `unimportant`
-  (minor, or not reachable in Debian's package); both are shown, the decision is yours.
+  Debian's urgency. A KEV entry that Debian rates `unimportant` is not listed here: CISA lists the
+  vulnerability, Debian's urgency says whether its package is the affected configuration. Without
+  a fix it is under **Unconfirmed** (below); with a published fix that is not installable it is a
+  P1 `apt-sources` action or counted under **Not installable**.
 - **Not installable**: published fixes that are not installable on hosts without a host-wide cause
   (a host with one has an `apt-sources` action), counted by cause:
   - `package lists unknown (aptsources failed)`;
@@ -182,7 +184,7 @@ action; its reason is on the finding and in the `package-upgrade` of its package
 | Priority | When |
 |---|---|
 | P0 | A vulnerability in CISA KEV, whether its package is in use or not (also when apt cannot install its fix yet: `apt-sources`) |
-| P1 | EPSS ≥ 0.1 or Debian urgency `high`; OS release support has ended |
+| P1 | EPSS ≥ 0.1 or Debian urgency `high`; OS release support has ended; in CISA KEV, but Debian urgency `unimportant` |
 | P2 | Other fixable vulnerabilities; OS release support ends within 90 days |
 | P3 | Debian urgency `unimportant` (unless in KEV); P2 findings not in use (below); restarts and reboots no finding waits for |
 
@@ -205,6 +207,8 @@ Within one priority, actions whose packages are in use on more hosts come first.
 
 Every action lists the basis of its priority, per advisory, and what it lacks:
 - `CVE-2021-4034: in CISA KEV since 2022-06-27`
+- `CVE-2099-0555: in CISA KEV since 2099-01-20; Debian urgency: unimportant, likely not the affected
+  configuration (KEV: P1 instead of P0)`
 - `CVE-2099-0042: EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)`
 - `CVE-2099-0042: used by nginx.service, other processes`
 - `CVE-2099-0042: not in use by a running process (P1 → P2)`
@@ -223,12 +227,21 @@ source package and cause (the running kernel: per host), CISA KEV first, with th
 reasons and their advisories:
 
 ```
+libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02: 1 advisory, 1 in CISA KEV, KEV listed, Debian rates unimportant (likely not the affected configuration)
+    tracker: https://security-tracker.debian.org/tracker/CVE-2099-0555
+    CVE-2099-0555
 libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02: 1 advisory, Debian has not determined yet whether the package is affected
     Debian has not determined yet whether libxml2 in bookworm is affected
     CVE-2099-0888
 ```
 
 Causes (ADR 0010):
+- `KEV listed, Debian rates unimportant (likely not the affected configuration)`: in CISA KEV,
+  Debian urgency `unimportant` and no fix in Debian. Debian assigns `unimportant` when its package
+  is not the affected configuration; CVE-2026-123158 in OpenSSH, for example, concerns only builds
+  with musl and without PAM. The tracker link shows Debian's note. With a fix, such a finding is
+  part of a P1 `package-upgrade` (not P0), or of a P1 `apt-sources` action when apt cannot install
+  the fix; the reasons name both assessments;
 - `Debian has not determined yet whether the package is affected` (tracker status `undetermined`);
 - `unknown tracker status`;
 - `the fixed version is not a valid Debian version` / `the installed version is not a valid Debian
