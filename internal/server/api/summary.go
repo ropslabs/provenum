@@ -62,6 +62,9 @@ type UnconfirmedItemInfo struct {
 	Advisories []string `json:"advisories"`
 	KEV        int      `json:"kev,omitempty"`
 	Reasons    []string `json:"reasons"`
+	// Links: the tracker pages of advisories to look up (in CISA KEV,
+	// Debian rates them unimportant).
+	Links []string `json:"links,omitempty"`
 }
 
 // SummaryActions counts the open actions.

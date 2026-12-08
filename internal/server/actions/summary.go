@@ -2,6 +2,7 @@ package actions
 
 import (
 	"cmp"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -50,6 +51,42 @@ type UnconfirmedItem struct {
 	KEV        int      // of them in CISA KEV
 	// Reasons are the findings' own reasons, distinct and sorted.
 	Reasons []string
+	// Links point to the distribution's tracker for advisories a reviewer
+	// has to look up (KEVUnimportant), sorted.
+	Links []string
+}
+
+// KEVUnimportant is why a finding in CISA KEV that Debian rates
+// unimportant and has no fix for is unconfirmed instead of a known
+// exploited vulnerability without a fix (ADR 0010, decided 2026-12-08):
+// Debian assigns unimportant when its package is not the affected
+// configuration (CVE-2026-123158 in OpenSSH: musl without PAM).
+const KEVUnimportant = "KEV listed, Debian rates unimportant (likely not the affected configuration)"
+
+// unconfirmedReason is why a finding is unconfirmed: the matcher's
+// reason, or KEVUnimportant; "" if it is not.
+func unconfirmedReason(f store.Finding, d Data) string {
+	if f.Unconfirmed != "" {
+		return f.Unconfirmed
+	}
+	if _, inKEV := d.KEV[f.Advisory]; inKEV && f.State == store.FindingAffected && unimportant(f.Urgency) {
+		return KEVUnimportant
+	}
+	return ""
+}
+
+// unimportant: Debian urgency unimportant ("*": the urgency is not final).
+func unimportant(urgency string) bool {
+	return strings.TrimRight(urgency, "*") == "unimportant"
+}
+
+// TrackerLink is the advisory's page in its distribution's security
+// tracker, "" if Provenum knows none.
+func TrackerLink(ecosystem, advisory string) string {
+	if strings.HasPrefix(ecosystem, "Debian:") {
+		return "https://security-tracker.debian.org/tracker/" + url.PathEscape(advisory)
+	}
+	return ""
 }
 
 // Causes sort the reasons of findings into causes (match.FixCause,
@@ -117,7 +154,7 @@ func Summarise(in Input, causes Causes) Overview {
 	advSeen := map[string]map[string]bool{} // watch key -> advisories
 	hostSeen := map[string]map[string]bool{}
 	for _, f := range in.Findings {
-		if f.Unconfirmed != "" || !store.FindingOpen(f.State) || f.Scope != 0 {
+		if unconfirmedReason(f, in.Data) != "" || !store.FindingOpen(f.State) || f.Scope != 0 {
 			continue
 		}
 		if _, ok := in.Hosts[f.HostID]; !ok {
@@ -149,7 +186,10 @@ func Summarise(in Input, causes Causes) Overview {
 			o.NotInstallable.Findings++
 		}
 		k, inKEV := in.Data.KEV[f.Advisory]
-		if inKEV && why != "" {
+		// Debian rates it unimportant: not an alarm, with a fix or without
+		// one (ADR 0010, decided 2026-12-08); a published fix is a P1
+		// apt-sources action or counted as not installable.
+		if inKEV && why != "" && !unimportant(f.Urgency) {
 			e := kev[f.Advisory]
 			if e == nil {
 				e = &KEVOpen{Entry: k}
@@ -186,7 +226,7 @@ func Summarise(in Input, causes Causes) Overview {
 			if inKEV {
 				w.KEV++
 			}
-			if f.Urgency == "unimportant" {
+			if unimportant(f.Urgency) {
 				w.Unimportant++
 			}
 		}
@@ -234,6 +274,7 @@ func unconfirmed(in Input, cause func(string) string) Unconfirmed {
 		item        *UnconfirmedItem
 		advs, hosts map[string]bool
 		reasons     map[string]bool
+		links       map[string]bool
 	}
 	groups := map[string]*acc{}
 	hosts, kev := map[string]bool{}, map[string]bool{}
@@ -243,7 +284,8 @@ func unconfirmed(in Input, cause func(string) string) Unconfirmed {
 	}
 	byCause := map[string]*causeAcc{}
 	for _, f := range in.Findings {
-		if f.Unconfirmed == "" || !store.FindingOpen(f.State) || f.Scope != 0 {
+		reason := unconfirmedReason(f, in.Data)
+		if reason == "" || !store.FindingOpen(f.State) || f.Scope != 0 {
 			continue
 		}
 		if _, ok := in.Hosts[f.HostID]; !ok {
@@ -255,7 +297,10 @@ func unconfirmed(in Input, cause func(string) string) Unconfirmed {
 		if inKEV {
 			kev[f.Advisory] = true
 		}
-		c := cause(f.Unconfirmed)
+		c := KEVUnimportant
+		if reason != KEVUnimportant {
+			c = cause(reason)
+		}
 		ca := byCause[c]
 		if ca == nil {
 			ca = &causeAcc{hosts: map[string]bool{}}
@@ -272,7 +317,7 @@ func unconfirmed(in Input, cause func(string) string) Unconfirmed {
 		g := groups[key]
 		if g == nil {
 			g = &acc{item: &UnconfirmedItem{Ecosystem: f.Ecosystem, Source: f.Source, Cause: c, Kernel: kernel},
-				advs: map[string]bool{}, hosts: map[string]bool{}, reasons: map[string]bool{}}
+				advs: map[string]bool{}, hosts: map[string]bool{}, reasons: map[string]bool{}, links: map[string]bool{}}
 			if kernel {
 				g.item.Host = hostLabel(in, f.HostID)
 			}
@@ -289,9 +334,13 @@ func unconfirmed(in Input, cause func(string) string) Unconfirmed {
 				g.item.KEV++
 			}
 		}
-		if !g.reasons[f.Unconfirmed] {
-			g.reasons[f.Unconfirmed] = true
-			g.item.Reasons = append(g.item.Reasons, f.Unconfirmed)
+		if !g.reasons[reason] {
+			g.reasons[reason] = true
+			g.item.Reasons = append(g.item.Reasons, reason)
+		}
+		if l := TrackerLink(f.Ecosystem, f.Advisory); reason == KEVUnimportant && l != "" && !g.links[l] {
+			g.links[l] = true
+			g.item.Links = append(g.item.Links, l)
 		}
 	}
 	u.Hosts, u.KEV = len(hosts), len(kev)
@@ -305,6 +354,7 @@ func unconfirmed(in Input, cause func(string) string) Unconfirmed {
 		slices.Sort(g.item.Hosts)
 		slices.Sort(g.item.Advisories)
 		slices.Sort(g.item.Reasons)
+		slices.Sort(g.item.Links)
 		u.Items = append(u.Items, *g.item)
 	}
 	slices.SortFunc(u.Items, func(a, b UnconfirmedItem) int {
@@ -315,14 +365,13 @@ func unconfirmed(in Input, cause func(string) string) Unconfirmed {
 	return u
 }
 
-// urgencyNote says how Debian rates an advisory without a fix: CISA and
-// Debian may disagree, and the operator needs both (explainable priority).
+// urgencyNote says how Debian rates a KEV advisory without a fix: the
+// operator needs both assessments (explainable priority). unimportant ones
+// are not on the KEV list (KEVUnimportant).
 func urgencyNote(urgency string) string {
 	switch urgency {
 	case "", "not yet assigned":
 		return ""
-	case "unimportant":
-		return " (Debian urgency: unimportant, Debian rates it minor or not reachable in the package)"
 	}
 	return " (Debian urgency: " + urgency + ")"
 }

@@ -60,6 +60,10 @@ findings:
 
 Cases:
 - The tracker status is `undetermined`.
+- In CISA KEV, Debian urgency `unimportant` and no fix in Debian (decided 2026-12-08, see
+  "KEV and `unimportant`" below): "KEV listed, Debian rates unimportant (likely not the affected
+  configuration)", with the tracker link. This case is decided where KEV is joined (the actions
+  and the summary), not by the matcher, so it follows each KEV import.
 - The source package of a binary package cannot be determined.
 - A kernel finding on a host with an active livepatch (see below).
 
@@ -190,7 +194,8 @@ Tests in the matcher cover each case:
 There is no NVD/CVSS feed in M3:
 - **P0:** in CISA KEV, fix or not — **whatever its use** (changed 2026-12-07: procmaps sees only
   what runs at scan time; flaws in sudo, pkexec (PwnKit was in KEV), cron programs or setuid
-  programs are exploited exactly when they are started).
+  programs are exploited exactly when they are started). Debian urgency `unimportant` makes it P1
+  (decided 2026-12-08, below).
 - **P1:** EPSS ≥ 0.1, or Ubuntu priority `high`/`critical`, or Debian urgency `high`; or
   distribution support has ended (`os-migration`).
 - **P2:** other fixable vulnerabilities; support ends within 90 days.
@@ -251,13 +256,36 @@ that no action fixes (no fix in the distribution, or a published fix no `apt-sou
 covers) is listed on the summary with CISA's `requiredAction` and `notes`, which the KEV import
 keeps since then (migration 0019 makes the next sync import the catalog again).
 
-Debian urgency `unimportant` and Ubuntu priority `negligible` cap a finding at P3. KEV still
-lifts it to P0. Debian usually assigns `unimportant` when the vulnerable code is not shipped or not
-reachable in the package. Rules (confirmed 2026-12-06):
+Debian urgency `unimportant` and Ubuntu priority `negligible` cap a finding at P3. Debian usually
+assigns `unimportant` when the vulnerable code is not shipped or not reachable in the package.
+Rules (confirmed 2026-12-06):
 - Such a finding without an available fix goes to the watchlist only and creates no action, and
   EPSS does not lift it.
 - With an available fix it may still be part of a P3 `package-upgrade`.
 - `reasons[]` names the classification, for example "Debian urgency: unimportant (capped at P3)".
+
+KEV and `unimportant` (decided 2026-12-08; the first version said "KEV still lifts it to P0").
+Found against live data: CVE-2026-123158 in OpenSSH is in CISA KEV since 2026-11-09, and the
+Debian Security Tracker has it open in bookworm and trixie with urgency `unimportant`, without a
+fix. This is not a contradiction: the vulnerability concerns only builds with musl and without PAM
+(Alpine and the like), which Debian's package is not. KEV says a vulnerability is exploited
+somewhere; Debian's urgency says whether its package is the affected configuration. Rules:
+- In KEV, `unimportant`, no fix in Debian (`affected`): not listed as a known exploited
+  vulnerability without a fix, nor on the watchlist, but `unconfirmed` with the reason "KEV
+  listed, Debian rates unimportant (likely not the affected configuration)" and the tracker link;
+  it shows in `provenum actions --unconfirmed`, not as an alarm.
+- In KEV, `unimportant`, fix available: the `package-upgrade` stays, at **P1** instead of P0, and
+  `reasons[]` names both assessments: "in CISA KEV since …" and "Debian urgency: unimportant,
+  likely not the affected configuration (KEV: P1 instead of P0)". Restarts, reboots and
+  `apt-sources` take that priority as usual.
+- In KEV, `unimportant`, fix published but not installable: likewise **P1**, not on the summary's
+  KEV list — Debian's assessment does not depend on whether the fix is installable. With a
+  host-wide cause it is part of that host's `apt-sources` action (P1, `reasons[]` naming both
+  assessments); without one it is counted under "not installable" like any other finding.
+- Unchanged: use never lowers a KEV finding (decided 2026-12-07). That rule concerns the use on the
+  host, not the distribution's assessment; a KEV finding Debian rates `unimportant` stays P1 when
+  not in use ("not in use by a running process (KEV: stays P1)").
+- Ubuntu's `negligible` follows the same rules with M3b.
 
 `reasons[]` always shows what the priority is based on, also when data is missing. Examples:
 - "in CISA KEV since 2026-03-01"
@@ -269,6 +297,8 @@ reachable in the package. Rules (confirmed 2026-12-06):
 - "not in use by a running process (P1 → P2)"
 - "in CISA KEV since 2022-06-27" with "privileged program /usr/bin/pkexec (setuid, setgid or
   capabilities), not running (KEV: stays P0)", or "not in use by a running process (KEV: stays P0)"
+- "in CISA KEV since 2026-11-09" with "Debian urgency: unimportant, likely not the affected
+  configuration (KEV: P1 instead of P0)"
 
 ### Kernel
 

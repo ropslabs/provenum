@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
+	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/api"
 )
 
@@ -198,15 +200,31 @@ func printUnconfirmed(out io.Writer, u api.UnconfirmedResponse) error {
 			counts += fmt.Sprintf(", %d in CISA KEV", it.KEV)
 		}
 		fmt.Fprintf(out, "%s: %s, %s\n", printable(where), counts, printable(it.Cause))
-		reasons := it.Reasons
+		var reasons []string // the cause says those equal to it
+		for _, r := range it.Reasons {
+			if r != it.Cause {
+				reasons = append(reasons, r)
+			}
+		}
+		nReasons := len(reasons)
 		if len(reasons) > summaryGapsByHost {
 			reasons = reasons[:summaryGapsByHost]
 		}
 		for _, r := range reasons {
 			fmt.Fprintf(out, "    %s\n", printable(r))
 		}
-		if n := len(it.Reasons) - len(reasons); n > 0 {
+		if n := nReasons - len(reasons); n > 0 {
 			fmt.Fprintf(out, "    (%d more reasons: --json)\n", n)
+		}
+		links := it.Links
+		if len(links) > watchAdvisories {
+			links = links[:watchAdvisories]
+		}
+		for _, l := range links {
+			fmt.Fprintf(out, "    tracker: %s\n", printable(l))
+		}
+		if n := len(it.Links) - len(links); n > 0 {
+			fmt.Fprintf(out, "    (%d more tracker links: --json)\n", n)
 		}
 		if it.Kernel && len(it.Advisories) > watchAdvisories {
 			continue // hundreds: counted only; --json lists them
@@ -221,5 +239,9 @@ func printUnconfirmed(out io.Writer, u api.UnconfirmedResponse) error {
 	}
 	fmt.Fprintln(out, "\nUnconfirmed: Provenum cannot decide these reliably, so they create no actions (ADR 0010).")
 	fmt.Fprintln(out, "Check them against the Debian Security Tracker; they are decided when the data allows it.")
+	if slices.ContainsFunc(u.Items, func(it api.UnconfirmedItemInfo) bool { return it.Cause == actions.KEVUnimportant }) {
+		fmt.Fprintln(out, actions.KEVUnimportant+": CISA lists the vulnerability, Debian rates its package")
+		fmt.Fprintln(out, "as not the affected configuration; check the tracker's notes. A fix, when there is one, is a P1 upgrade.")
+	}
 	return nil
 }
