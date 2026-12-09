@@ -15,3 +15,10 @@
 #   "provenum-debian13"     = { image = "debian-13", server_type = "cpx22", docker = false }
 #   "provenum-ubuntu2404-a" = { image = "ubuntu-24.04", server_type = "cax11", docker = true, location = "fsn1" } # arm64
 # }
+
+# M3a acceptance (ACCEPTANCE.md, "M3a acceptance run"): the server and one Debian 12 host
+# whose packages are downgraded to, and whose apt sources stay pinned at, snapshot.debian.org
+# on a fixed date about six months back.
+# targets = {
+#   "provenum-snapshot12" = { image = "debian-12", server_type = "cpx22", docker = false, snapshot = "20260601" }
+# }

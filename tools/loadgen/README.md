@@ -23,6 +23,35 @@ bin/loadgen -server https://provenum.example.org -ca-file ca.pem -hosts 1000 -du
 bin/loadgen -hosts 1000 -once -cleanup            # one snapshot per host, as fast as possible, then remove them
 ```
 
+**Real Debian packages.** By default package names and versions are made up, so the matcher
+finds nothing. With `-packages-old` and `-packages-new` the hosts get real Debian 12 packages:
+
+- each host has the old versions installed (from snapshot.debian.org at a fixed date), and apt
+  offers the current ones;
+- every host has the `required`, `important` and `standard` packages, and the rest comes at
+  random from server sections (libraries, daemons, tools; no games, desktops, browsers or office
+  suites);
+- `-patched` (default 0.3) is the share of packages already at the current version;
+- drift upgrades packages to the current version;
+- the snapshots carry apt lists and sources like `provenum-collect`'s, so fixes are checked
+  against what apt offers.
+
+`scripts/loadgen-packages.sh [YYYYMMDD]` downloads the four indices into `bin/loadgen-data`
+(public archive metadata, about 100 MB unpacked; needs curl and xz):
+
+```sh
+scripts/loadgen-packages.sh 20260601
+bin/loadgen -hosts 1000 -once \
+  -packages-old bin/loadgen-data/old-main,bin/loadgen-data/old-security \
+  -packages-new bin/loadgen-data/new-main,bin/loadgen-data/new-security \
+  -measure 20 -server-pid "$(pgrep -x provenum)"
+```
+
+**Measuring the API.** `-measure N` waits, after the uploads, until the summary sentence has not
+changed for `-settle` (default 20 s), so that matcher and actions are done. Then it requests
+`/api/v1/summary` and `/api/v1/actions` N times each and prints p50, p95 and max. The token needs
+the `read` scope as well (the init admin token has it).
+
 Every `-report` interval (default 1 minute) it prints the number of uploads, the HTTP status codes
 and the upload latency (p50, p95, p99, max) for that interval. With `-server-pid` it also prints
 VmRSS and VmHWM of the server process. At the end it prints the same for the whole run.
