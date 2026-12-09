@@ -300,6 +300,27 @@ somewhere; Debian's urgency says whether its package is the affected configurati
 - "in CISA KEV since 2026-11-09" with "Debian urgency: unimportant, likely not the affected
   configuration (KEV: P1 instead of P0)"
 
+### Security support ended or limited (debian-security-support, decided 2026-12-09)
+
+Debian's Security Team lists source packages whose security support ends before the release's or
+is limited ([feeds.md](../feeds.md#debian-security-support)). The matcher records, per host, the
+installed source packages the list names, by the host's Debian major version (`VERSION_ID`):
+
+- **Ended** (the date is today or earlier, or not stated): a section of its own on the summary
+  (package, hosts, date, Debian's reason, the open advisories there), and the reason "Debian
+  security support for X ended on DATE: no further security fixes" on each finding's evidence.
+  Its advisories without a fix leave the watchlist: no fix will come, so waiting for one is not
+  the next step. A KEV advisory among them stays on the KEV list, with "no fix in Debian: its
+  security support for X ended" as the reason. Published fixes still lead to actions as usual.
+- **Ending** (a date in the future): a line on the summary when it is within 90 days, as for an OS
+  release; otherwise level 3 only.
+- **Limited**: level 3 only (the host's detail and the finding's evidence), no summary line.
+- No action kind of its own in M3a: removing or replacing the package is the operator's decision,
+  and the summary section names it. Whether a `package-replace` or similar kind follows is open.
+
+The list changes no finding's state: the findings stay open with their tracker status. A new
+list rematches every host, like the tracker and endoflife.date.
+
 ### Kernel
 
 - **Source package.** Kernel binary packages are mapped to the source package the advisories

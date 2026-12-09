@@ -27,15 +27,21 @@ code change. `feeds.sources.debian-tracker.releases` sets the list explicitly in
 ([Configuration](#configuration)). For bookworm and trixie: about 150,000 rows, a 16 MB download
 (gzip), imported in about six seconds.
 
+### debian-security-support
+
 `debian-security-support` is the Debian Security Team's list of source packages whose security
 support is limited (`limited`: for example only for trusted content) or ends before the release's
 (`non-supported`, with the last supported version and the date when stated), one file per
 release (`security-support.deb12`, …). Provenum fetches the repository archive, a 50 KB download
 with all releases (11 to 14, 161 entries on 2026-12-08), so a new release needs no code change. A
 package name may be a pattern (`golang.*`); the first matching line of a release decides, and
-`supported` lines are exceptions to patterns. Unlike Debian's `check-support-status`, a
-`non-supported` line without a date (seven in bookworm's list on 2026-12-08: `lxd`, `wolfssl`, …)
-counts as ended, with the date unknown.
+`supported` lines are exceptions to patterns. How matched hosts show it: [findings.md](findings.md#security-support-of-single-packages).
+
+**Deliberate deviation from Debian's `check-support-status`:** a `non-supported` line without a
+date (seven in bookworm's list on 2026-12-08: `lxd`, `wolfssl`, …) counts as ended, with the date
+shown as "not stated". Debian's script reports nothing for such a line, since its date comparison
+fails on it; the line's status is not in doubt, so Provenum shows the package like one whose date
+has passed (decided 2026-12-09).
 
 ### endoflife.date
 
@@ -71,7 +77,7 @@ comment line, are kept with the feed state (`provenum feeds --json`: `data_versi
 `data_date`). Priorities use it (EPSS ≥ 0.1 is P1, [ADR 0010](adr/0010-finding-states-priority-kernel.md))
 and name the score and its date in their reasons.
 
-`debian-security-support` follows in M3 ([ROADMAP](ROADMAP.md)). Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
+Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
 
 The server needs outbound HTTPS to these hosts. It honours `HTTPS_PROXY` and `NO_PROXY`.
 

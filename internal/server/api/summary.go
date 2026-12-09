@@ -28,6 +28,11 @@ type SummaryResponse struct {
 	NotInstallable NotInstallableInfo  `json:"not_installable"`
 	Gaps           []HostGaps          `json:"coverage_gaps"`
 	SupportEnding  []SupportEndingInfo `json:"os_support_ending"`
+	// SecuritySupportEnded: installed packages whose Debian security
+	// support ended (no further fixes); SecuritySupportEnding: it ends
+	// within 90 days (debian-security-support).
+	SecuritySupportEnded  []PackageSupportInfo `json:"security_support_ended"`
+	SecuritySupportEnding []PackageSupportInfo `json:"security_support_ending"`
 	// Feeds is every feed's freshness; nil when the server does not sync
 	// feeds.
 	Feeds     []FeedFreshness `json:"feeds"`
@@ -115,6 +120,29 @@ type SupportEndingInfo struct {
 	Ends   string   `json:"ends"`
 	Hosts  []string `json:"hosts"`
 	Reason string   `json:"reason"`
+}
+
+// PackageSupportInfo is a source package of a release whose Debian
+// security support ended or ends soon, with its hosts and its open
+// advisories there.
+type PackageSupportInfo struct {
+	Ecosystem   string   `json:"ecosystem"`
+	Source      string   `json:"source"`
+	Ends        string   `json:"ends,omitempty"` // absent: Debian's list does not say
+	LastVersion string   `json:"last_version,omitempty"`
+	Details     string   `json:"details,omitempty"`
+	Hosts       []string `json:"hosts"`
+	Advisories  []string `json:"advisories"`
+	KEV         int      `json:"kev,omitempty"`
+}
+
+func packageSupport(items []actions.SupportItem) []PackageSupportInfo {
+	out := make([]PackageSupportInfo, 0, len(items))
+	for _, it := range items {
+		out = append(out, PackageSupportInfo{Ecosystem: it.Ecosystem, Source: it.Source, Ends: it.Ends, LastVersion: it.LastVersion,
+			Details: it.Details, Hosts: it.Hosts, Advisories: nonNil(it.Advisories), KEV: it.KEV})
+	}
+	return out
 }
 
 // FeedFreshness is a feed's state as the summary shows it.
@@ -220,6 +248,7 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp.SupportEnding = supportEnding(in)
+	resp.SecuritySupportEnded, resp.SecuritySupportEnding = packageSupport(o.SupportEnded), packageSupport(o.SupportEnding)
 	if s.feeds != nil {
 		sts, err := s.feeds.Status(r.Context())
 		if err != nil {
@@ -416,6 +445,13 @@ func summarySentence(s SummaryResponse) string {
 	}
 	for _, e := range s.SupportEnding {
 		parts = append(parts, fmt.Sprintf("support for %s ends %s (%d %s)", e.OS, e.Ends, len(e.Hosts), plural(len(e.Hosts), "host", "hosts")))
+	}
+	if n := len(s.SecuritySupportEnded); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s without Debian security support", n, plural(n, "package", "packages")))
+	}
+	for _, e := range s.SecuritySupportEnding {
+		parts = append(parts, fmt.Sprintf("Debian security support for %s ends %s (%d %s)", e.Source, e.Ends, len(e.Hosts),
+			plural(len(e.Hosts), "host", "hosts")))
 	}
 	if s.Feeds != nil {
 		var bad []string

@@ -22,8 +22,14 @@ type Overview struct {
 	// on hosts without a host-wide cause (no apt-sources action covers
 	// them), by cause (decided 2026-12-08).
 	NotInstallable NotInstallable
-	// Watchlist: advisories without a fix in the distribution.
+	// Watchlist: advisories without a fix in the distribution, except
+	// those of packages whose security support ended (SupportEnded).
 	Watchlist []WatchItem
+	// SupportEnded: installed packages whose Debian security support
+	// ended: no further fixes, whatever the advisories (decided
+	// 2026-12-09). SupportEnding: support ends within SupportEndingWithin.
+	SupportEnded  []SupportItem
+	SupportEnding []SupportItem
 	// Unconfirmed: findings Provenum cannot decide reliably; they create
 	// no actions and are counted on the summary for review (ADR 0010).
 	Unconfirmed Unconfirmed
@@ -142,6 +148,7 @@ type WatchItem struct {
 func Summarise(in Input, causes Causes) Overview {
 	var o Overview
 	o.Unconfirmed = unconfirmed(in, causes.Unconfirmed)
+	o.SupportEnded, o.SupportEnding = supportItems(in)
 	cause := causes.Fix
 	kev := map[string]*KEVOpen{}
 	type causeAcc struct {
@@ -162,8 +169,11 @@ func Summarise(in Input, causes Causes) Overview {
 		}
 		host := hostLabel(in, f.HostID)
 		covered := len(in.States[f.HostID].Pending.AptSources) > 0 // an apt-sources action
+		ended := supportEnded(in, f)
 		var why string
 		switch {
+		case f.State == store.FindingAffected && ended:
+			why = "no fix in " + distribution(f.Ecosystem) + ": its security support for " + f.Source + " ended"
 		case f.State == store.FindingAffected:
 			why = "no fix in " + distribution(f.Ecosystem) + " yet" + urgencyNote(f.Urgency)
 		case f.State == store.FindingFixPublished && !covered:
@@ -199,7 +209,7 @@ func Summarise(in Input, causes Causes) Overview {
 			e.Sources = appendUnique(e.Sources, f.Source+" ("+ecosystemLabel(f.Ecosystem)+")")
 			e.Why = appendUnique(e.Why, why)
 		}
-		if f.State != store.FindingAffected {
+		if f.State != store.FindingAffected || ended {
 			continue
 		}
 		key := f.Ecosystem + "\x00" + f.Source

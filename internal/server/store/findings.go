@@ -146,6 +146,27 @@ type HostPending struct {
 	// AptSources are host-wide causes that keep published fixes from
 	// being installable: stale apt lists, no security repository.
 	AptSources []AptIssue `json:"apt_sources,omitempty"`
+	// SecuritySupport: installed source packages whose security support
+	// Debian limits or ends before the release's (debian-security-support).
+	SecuritySupport []SupportLimit `json:"security_support,omitempty"`
+}
+
+// Security support of an installed source package (SupportLimit.Status).
+const (
+	SupportLimitEnded   = "ended"   // no further security fixes
+	SupportLimitEnding  = "ending"  // ends on Ends, in the future
+	SupportLimitLimited = "limited" // no regular security support, e.g. trusted content only
+)
+
+// SupportLimit is one installed source package with limited or ended
+// security support, as debian-security-support lists it.
+type SupportLimit struct {
+	Source string `json:"source"`
+	Status string `json:"status"`
+	// Ends: ended or ending, YYYY-MM-DD; "" when the list does not say.
+	Ends        string `json:"ends,omitempty"`
+	LastVersion string `json:"last_version,omitempty"`
+	Details     string `json:"details,omitempty"`
 }
 
 // AptIssue is one cause in the host's package sources (ADR 0010).
@@ -197,6 +218,9 @@ type MatchView interface {
 	DebianAdvisories(release string, sources []string) ([]DebianAdvisory, error)
 	// EOLReleases returns the current endoflife.date cycles of a product.
 	EOLReleases(product string) ([]EOLRelease, error)
+	// SecuritySupport returns the current debian-security-support entries
+	// of a Debian release ("12"), in list order.
+	SecuritySupport(release string) ([]SecuritySupport, error)
 }
 
 // FindingChanges are what a match writes.
@@ -216,6 +240,10 @@ func (t txMatch) Findings(scope int64) ([]Finding, error) {
 }
 
 func (t txMatch) FeedState(feed string) (FeedState, error) { return feedState(t.ctx, t.tx, feed) }
+
+func (t txMatch) SecuritySupport(release string) ([]SecuritySupport, error) {
+	return securitySupport(t.ctx, t.tx, release)
+}
 
 func (t txMatch) EOLReleases(product string) ([]EOLRelease, error) {
 	return queryEOLReleases(t.ctx, t.tx, product)

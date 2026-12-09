@@ -351,6 +351,9 @@ func printEvidence(out io.Writer, ev []api.FindingEvidence, sources []string) {
 		if t := trackerText(e); t != "" {
 			data = append(data, t)
 		}
+		if e.SecuritySupport != "" {
+			data = append(data, e.SecuritySupport)
+		}
 		printLabelled(out, "      ", "data", data, 0, "")
 		printLabelled(out, "      ", "state", append(append([]string{}, e.Reasons...), restartText(e)...), 0, "")
 		var history []string
