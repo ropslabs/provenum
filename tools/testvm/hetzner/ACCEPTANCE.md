@@ -216,6 +216,10 @@ Debian 12 target whose apt sources point to snapshot.debian.org at a fixed date 
 back, matched against the Debian Security Tracker. The steps are added here as the M3a items land;
 the full run comes when M3a is complete. As above, nothing from the VMs is committed.
 
+VMs (ADR 0012, amended 2026-12-08): the **server** and **one Debian 12 snapshot host**. No
+containers: container findings and the restart gap moved to M3b, so the hand-checked sample
+covers host findings only.
+
 ## K. Kernel build (mandatory)
 
 The kernel findings compare the **build** of the running kernel (`uname -v`, snapshot field

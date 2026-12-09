@@ -166,7 +166,7 @@ latest snapshot):
 
 **Known gap (2026-12-07).** A host whose fix was installed before Provenum first scanned it, with
 the service not restarted since, is never warned: the old code still runs, but no finding was open.
-Planned for M3a after the actions (ROADMAP):
+Planned for M3b (moved from M3a on 2026-12-08, ADR 0012; required for v0.1):
 - Collect each process's start time (`/proc/<pid>/stat`, field `starttime`) and the upgrade
   history from `/var/log/dpkg.log` (read-only; "upgrade <package> <old> <new>" lines with their
   time).
