@@ -192,7 +192,11 @@ func evaluateKernel(in DebianInput, a store.DebianAdvisory, rk runningKernel, in
 	f.Binaries = []store.FindingBinary{fb}
 	f.State = store.FindingAffected
 	if fixed != nil {
-		f.State, f.Reasons, f.Reboot = kernelFixState(in, rk, installed[rk.source], *fixed, global)
+		var upgrade *store.FindingBinary
+		f.State, f.Reasons, f.Reboot, upgrade = kernelFixState(in, rk, installed[rk.source], *fixed, global)
+		if upgrade != nil && upgrade.Name != fb.Name {
+			f.Binaries = append(f.Binaries, *upgrade)
+		}
 	}
 	return Outcome{Kind: Vulnerable, Finding: f, Kernel: true}, true
 }
@@ -200,8 +204,10 @@ func evaluateKernel(in DebianInput, a store.DebianAdvisory, rk runningKernel, in
 // kernelFixState decides how a kernel fix reaches the running kernel
 // (ADR 0010): an installed image has it (reboot), apt offers it (upgrade,
 // then reboot), or not yet. reboot: the fix is installed and only a reboot
-// is missing.
-func kernelFixState(in DebianInput, rk runningKernel, comps []store.Component, fixed Version, global []string) (state string, reasons []string, reboot bool) {
+// is missing. upgrade: the installed package whose apt candidate brings
+// the fix, usually the meta package (linux-image-amd64), since a fix comes
+// as a new image package (a new ABI), not as an upgrade of the running one.
+func kernelFixState(in DebianInput, rk runningKernel, comps []store.Component, fixed Version, global []string) (state string, reasons []string, reboot bool, upgrade *store.FindingBinary) {
 	byName := make(map[string]store.Component, len(comps))
 	for _, c := range comps {
 		byName[c.Name] = c
@@ -211,37 +217,39 @@ func kernelFixState(in DebianInput, rk runningKernel, comps []store.Component, f
 			continue
 		}
 		if v, ok := parseVersion(img.Version); ok && !less(v, fixed.v) {
-			return store.FindingFixAvailable, []string{fmt.Sprintf("fixed kernel %s (%s) installed, not running: reboot needed", img.Release, img.Version)}, true
+			return store.FindingFixAvailable, []string{fmt.Sprintf("fixed kernel %s (%s) installed, not running: reboot needed", img.Release, img.Version)}, true, nil
 		}
 	}
 	if in.Apt == nil {
-		return store.FindingFixPublished, []string{in.AptUnknown}, false
+		return store.FindingFixPublished, []string{in.AptUnknown}, false, nil
 	}
 	// Image and meta packages (linux-image-amd64) have the linux version
 	// as their binary version; the meta package's candidate is the newest
 	// kernel apt would install.
 	var best *Version
-	var bestName string
+	var bestComp store.Component
 	for _, c := range comps {
 		if !isImage(c.Name) {
 			continue
 		}
 		cand := in.Apt.candidate(c.Name, c.Arch)
 		if v, ok := parseVersion(cand); ok && (best == nil || less(best.v, v)) {
-			best, bestName = &Version{s: cand, v: v}, c.Name
+			best, bestComp = &Version{s: cand, v: v}, c
 		}
 	}
+	bestName := bestComp.Name
 	if best != nil && !less(best.v, fixed.v) {
-		return store.FindingFixAvailable, []string{fmt.Sprintf("%s %s in the configured package sources; reboot needed after the upgrade", bestName, best.s)}, false
+		return store.FindingFixAvailable, []string{fmt.Sprintf("%s %s in the configured package sources; reboot needed after the upgrade", bestName, best.s)}, false,
+			&store.FindingBinary{Name: bestComp.Name, Arch: bestComp.Arch, Version: bestComp.Version, SourceVersion: bestComp.SourceVersion, Candidate: best.s}
 	}
 	reasons = slices.Clone(global)
 	if u := in.Apt.Unreadable(); u != "" {
-		return store.FindingFixPublished, append(reasons, "apt candidate unknown: "+u), false
+		return store.FindingFixPublished, append(reasons, "apt candidate unknown: "+u), false, nil
 	}
 	if best == nil {
 		reasons = append(reasons, "no kernel image of "+rk.source+" in the configured package sources (no meta package such as linux-image-amd64 installed?)")
 	} else {
 		reasons = append(reasons, fmt.Sprintf("the configured package sources offer %s %s at most (%s), older than the fix", rk.source, best.s, bestName))
 	}
-	return store.FindingFixPublished, reasons, false
+	return store.FindingFixPublished, reasons, false, nil
 }

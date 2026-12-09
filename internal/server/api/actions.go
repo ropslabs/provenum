@@ -54,7 +54,10 @@ type ActionTargetInfo struct {
 	Archived bool     `json:"archived,omitempty"`
 	Priority int      `json:"priority"`
 	Detail   []string `json:"detail,omitempty"`
-	Findings []int64  `json:"findings,omitempty"`
+	// Packages: what a package-upgrade installs there (binary package,
+	// architecture, installed version, apt candidate).
+	Packages []store.PackageUpgrade `json:"packages,omitempty"`
+	Findings []int64                `json:"findings,omitempty"`
 	// Use sums up its findings' use: yes, privileged, unknown or no; ""
 	// for a target without findings. UsedBy are the services (or "other
 	// processes") using the packages the action concerns; Privileged
@@ -333,7 +336,7 @@ func (s *Server) getAction(w http.ResponseWriter, r *http.Request) {
 	d := ActionDetail{ActionInfo: actionInfo(a, names), Targets: []ActionTargetInfo{}}
 	for _, t := range a.Targets {
 		ti := ActionTargetInfo{Host: hostName(names, t.HostID), HostID: t.HostID, Archived: archived[t.HostID],
-			Priority: t.Priority, Detail: t.Detail, Findings: t.Findings}
+			Priority: t.Priority, Detail: t.Detail, Packages: t.Packages, Findings: t.Findings}
 		var usages []store.Usage
 		for _, id := range t.Findings {
 			if f, ok := byID[id]; ok {

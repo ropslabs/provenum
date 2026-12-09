@@ -332,7 +332,8 @@ somewhere; Debian's urgency says whether its package is the affected configurati
   - A fixed image installed but not running: `fix_available` with the reason "fixed kernel …
     installed, not running: reboot needed" (later `host-reboot`). apt offers the fix through an
     image or meta package: `fix_available` with "…; reboot needed after the upgrade" (later
-    `package-upgrade`). Otherwise `fix_published`. Closed as `remediated` with "fixed version …
+    `package-upgrade`); the finding then also names that package with its candidate, which is what
+    the `package-upgrade` installs (2026-12-08), not the running image. Otherwise `fix_published`. Closed as `remediated` with "fixed version …
     or newer running".
   - The actions follow from the reason: "installed, not running" leads to `host-reboot`, never to
     `package-upgrade` (confirmed 2026-12-07).

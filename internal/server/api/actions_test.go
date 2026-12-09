@@ -115,7 +115,8 @@ func TestGetAction(t *testing.T) {
 	}
 	web := d.Targets[0]
 	if web.Host != "web-01" || web.Priority != 1 || web.Use != store.UsageYes || !slices.Equal(web.UsedBy, []string{"nginx.service"}) ||
-		!slices.Equal(web.Detail, []string{"libssl3 " + actiontest.OpenSSLOld + " → " + actiontest.OpenSSLFix}) {
+		!slices.Equal(web.Detail, []string{"libssl3 " + actiontest.OpenSSLOld + " → " + actiontest.OpenSSLFix}) ||
+		!slices.Equal(web.Packages, []store.PackageUpgrade{{Name: "libssl3", Arch: "amd64", From: actiontest.OpenSSLOld, To: actiontest.OpenSSLFix}}) {
 		t.Errorf("web-01 %+v", web)
 	}
 	if t2 := d.Targets[1]; t2.Host != "web-02" || t2.Priority != 2 || t2.Use != store.UsageNo || t2.UsedBy != nil {

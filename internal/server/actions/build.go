@@ -129,11 +129,15 @@ func upgrades(in Input, hostIDs []string, byHost map[string][]rated) []store.Act
 				t.Priority = min(t.Priority, r.p)
 				inUse = inUse || r.f.Usage.InUse == store.UsageYes || r.f.Usage.Privileged == store.UsageYes
 				for _, b := range f.Binaries {
-					if b.Candidate != "" {
-						d := fmt.Sprintf("%s %s → %s", b.Name, b.Version, b.Candidate)
-						if !slices.Contains(t.Detail, d) {
-							t.Detail = append(t.Detail, d)
-						}
+					// fix_available: every binary without the fix has a
+					// candidate with it; one whose candidate is what is
+					// installed (the running kernel image) is not upgraded.
+					if b.Candidate == "" || b.Candidate == b.Version {
+						continue
+					}
+					p := store.PackageUpgrade{Name: b.Name, Arch: b.Arch, From: b.Version, To: b.Candidate}
+					if !slices.Contains(t.Packages, p) {
+						t.Packages = append(t.Packages, p)
 					}
 				}
 				if slices.Contains(f.Usage.By, store.UsageRunningKernel) {
@@ -146,7 +150,15 @@ func upgrades(in Input, hostIDs []string, byHost map[string][]rated) []store.Act
 					}
 				}
 			}
-			slices.Sort(t.Detail)
+			slices.SortFunc(t.Packages, func(a, b store.PackageUpgrade) int {
+				return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Arch, b.Arch))
+			})
+			for _, p := range t.Packages {
+				d := fmt.Sprintf("%s %s → %s", p.Name, p.From, p.To)
+				if !slices.Contains(t.Detail, d) {
+					t.Detail = append(t.Detail, d) // one line for all architectures
+				}
+			}
 			if inUse {
 				a.InUse++
 			}
