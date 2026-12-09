@@ -50,6 +50,33 @@ fleet of 1,000 hosts every 15 minutes needs about 1.1 uploads per second.
 packages, 150 units and 20 containers with 300 packages each: unchanged snapshot 27 ms, first
 ingest 127 ms, every package changed 300 ms.
 
+## Server: matching, actions and summary with real Debian packages
+
+### Development machine, first run (not a reference)
+
+Laptop as above, 2026-12-09, server code of commit bea732b, all feeds imported live (Debian
+tracker 152,414 rows). Server and loadgen ran on the same machine:
+
+```sh
+loadgen -hosts 1000 -once -concurrency 16 -measure 20 \
+  -packages-old old-main,old-security -packages-new new-main,new-security   # 20260601 → 2026-12-09
+```
+
+The fleet had 989 packages per host on average. It still drew browsers at random (fixed since).
+
+| What | Result |
+|---|---|
+| Uploads | 1,000 in 8 min 22 s, all HTTP 200; p50 6.5 s, p99 25.9 s (the matcher and the actions service wrote at the same time) |
+| Matcher | about 1.7 s per host; 530 hosts matched after 18 minutes, when the run was stopped |
+| Findings | 1.1 million open for 530 hosts (718,804 `affected`, 373,286 `fix_available`, 3,712 `fix_published`); chromium alone 241,187 |
+| Server memory | RSS 2.5 GB, peak (VmHWM) 2.9 GB |
+| Summary | `GET /api/v1/summary` did not answer within 40 s (HTTP 500 after the client gave up) |
+| Database | 1.3 GB plus a 460 MB WAL |
+
+Not usable at this scale: summary and actions read every open finding into memory on each
+request and recompute, and every tracker import rematches every host. Planned changes:
+[ROADMAP](ROADMAP.md), M3a.
+
 ## Server: SSH scans (`TestSSHScale`)
 
 `PROVENUM_SSH_SCALE=30 go test -tags integration -run TestSSHScale ./test/integration`: 30 Debian 12

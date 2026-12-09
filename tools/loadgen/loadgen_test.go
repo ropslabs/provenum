@@ -110,13 +110,17 @@ func TestRunAgainstServer(t *testing.T) {
 
 	var out bytes.Buffer
 	o := options{server: srv.URL, token: secret, hosts: 12, prefix: "lg-", interval: time.Minute, once: true, concurrency: 4,
-		report: time.Hour, sim: simOptions{Seed: 3, Containers: 3, FailRate: 0.1, Drift: 0.1, Recreate: 0.1}}
+		report: time.Hour, sim: simOptions{Seed: 3, Containers: 3, FailRate: 0.1, Drift: 0.1, Recreate: 0.1},
+		measure: 2, settle: time.Millisecond}
 	if err := run(ctx, o, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "uploads=12 http200=12") {
-		t.Errorf("output:\n%s", out.String())
+	for _, want := range []string{"uploads=12 http200=12", "settled after ", "GET /api/v1/summary: p50=", "GET /api/v1/actions: p50="} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
 	}
+	o.measure = 0
 	assets, _ := st.ListAssets(ctx)
 	if len(assets) != 12 {
 		t.Errorf("%d assets ingested", len(assets))

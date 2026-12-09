@@ -1,0 +1,54 @@
+Package: base-files
+Version: 12.4+deb12u6
+Installed-Size: 341
+Maintainer: Example Maintainer <maintainer@example.org>
+Architecture: amd64
+Description: Debian base system miscellaneous files
+Section: admin
+Priority: required
+Filename: pool/main/b/base-files/base-files_12.4+deb12u6_amd64.deb
+
+Package: bsdutils
+Source: util-linux (2.38.1-5)
+Version: 1:2.38.1-5+b1
+Architecture: amd64
+Description: basic utilities from 4.4BSD-Lite
+Section: utils
+Priority: required
+Filename: pool/main/u/util-linux/bsdutils_2.38.1-5+b1_amd64.deb
+
+Package: libssl3
+Source: openssl
+Version: 3.0.11-1~deb12u2
+Architecture: amd64
+Multi-Arch: same
+Description: Secure Sockets Layer toolkit - shared libraries
+Section: libs
+Priority: optional
+Filename: pool/main/o/openssl/libssl3_3.0.11-1~deb12u2_amd64.deb
+
+Package: nginx
+Version: 1.22.1-9
+Architecture: amd64
+Description: small, powerful, scalable web/proxy server
+Section: httpd
+Priority: optional
+Filename: pool/main/n/nginx/nginx_1.22.1-9_amd64.deb
+
+Package: python3-yaml
+Source: pyyaml
+Version: 6.0-3+b2
+Architecture: amd64
+Description: YAML parser and emitter for Python3
+Section: contrib/python
+Priority: optional
+Filename: pool/main/p/pyyaml/python3-yaml_6.0-3+b2_amd64.deb
+
+Package: freeciv-client-gtk3
+Source: freeciv
+Version: 3.0.6-1
+Architecture: amd64
+Description: Civilization turn based strategy game
+Section: games
+Priority: optional
+Filename: pool/main/f/freeciv/freeciv-client-gtk3_3.0.6-1_amd64.deb
