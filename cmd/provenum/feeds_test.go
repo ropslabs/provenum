@@ -116,8 +116,8 @@ func TestFeedsExportImport(t *testing.T) {
 	}
 	file := filepath.Join(t.TempDir(), "bundle.tar")
 	out, err := cli(t, "", "feeds", "export", "-o", file)
-	if err != nil || !strings.Contains(out, "Wrote "+file) || !strings.Contains(out, "kev             4 records  data from 2026-12-04 18:49 UTC") ||
-		!strings.Contains(out, "debian-tracker  left out: the licence of the Debian tracker data is not clarified yet") {
+	if err != nil || !strings.Contains(out, "Wrote "+file) || !strings.Contains(out, "kev                      4 records  data from 2026-12-04 18:49 UTC") ||
+		!strings.Contains(out, "debian-tracker           left out: the licence of the Debian tracker data is not clarified yet") {
 		t.Fatalf("export: %v\n%s", err, out)
 	}
 	if _, err := cli(t, "", "feeds", "export", "-o", file); err == nil || !strings.Contains(err.Error(), "exists") {
@@ -137,7 +137,7 @@ func TestFeedsExportImport(t *testing.T) {
 		t.Fatalf("second import: %v\n%s", err, out)
 	}
 	out, err = cli(t, "", "feeds")
-	if err != nil || !strings.Contains(out, "Offline mode") || !strings.Contains(out, "kev             ok") ||
+	if err != nil || !strings.Contains(out, "Offline mode") || !strings.Contains(out, "kev                      ok") ||
 		!strings.Contains(out, "debian-tracker: not in offline bundles: the licence") {
 		t.Fatalf("feeds on the offline server: %v\n%s", err, out)
 	}

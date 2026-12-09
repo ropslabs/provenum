@@ -264,6 +264,12 @@ type Store interface {
 	// PruneFeed removes the rows of every generation but the current one.
 	PruneFeed(ctx context.Context, feed string) (int64, error)
 
+	// InsertSecuritySupport adds entries to generation gen of the
+	// debian-security-support feed.
+	InsertSecuritySupport(ctx context.Context, gen int64, entries []SecuritySupport) error
+	// SecuritySupport returns the current entries of one Debian release
+	// ("12"), in list order.
+	SecuritySupport(ctx context.Context, release string) ([]SecuritySupport, error)
 	// InsertKEV adds entries to generation gen of the KEV feed.
 	InsertKEV(ctx context.Context, gen int64, entries []KEVEntry) error
 	// KEV returns the current KEV entries of the given CVEs.

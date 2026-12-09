@@ -1,0 +1,21 @@
+# Synthetic list in the format of debian-security-support's
+# security-support.debNN (checked on 2026-12-08). Invented package names;
+# the real data is GPL-2.0-only (ADR 0009).
+
+# File format: Columns, separated by one or more space characters
+# 1. source package name
+# 2. non-supported if security support ends completely, limited if it doesn't
+#    benefit from the regular security support
+# 3. last version with support
+# 4. Date when support ended or will end, in the form YYYY-mm-dd (only when non-supported)
+# 5. Descriptive text or URL with more details (optional)
+
+examplelib                  limited  Only suitable for trusted content; see https://bugs.debian.org/1000001
+exampleweb                  non-supported   2.38.6-1	2025-04-04	No updates will be issued, see #1000002
+exampled                    non-supported   1:6.0.10-1  2099-04-30  Support ends with the next point release
+examplecrypt                non-supported   5.5.4-2+deb12u2  Crypto library difficult to support in the long term; see: https://bugs.debian.org/1000003
+golang-example-sqv          supported  fully supported, an exception to the pattern below
+golang.*                    limited  See the release notes on static linking
+plainnote                   limited
+broken                      unknown-status  ignored
+noversion                   non-supported   Inactive upstream, no version or date stated

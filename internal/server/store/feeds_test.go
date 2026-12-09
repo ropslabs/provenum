@@ -361,3 +361,30 @@ func TestKEVTexts(t *testing.T) {
 		t.Fatal("the entries stay current until the next import")
 	}
 }
+
+func TestSecuritySupport(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	if got, err := s.SecuritySupport(ctx, "12"); err != nil || got != nil {
+		t.Fatalf("before an import: %+v %v", got, err)
+	}
+	gen, _ := s.BeginFeedImport(ctx, "debian-security-support")
+	es := []SecuritySupport{
+		{Release: "12", Seq: 2, Pattern: "golang.*", Status: "limited", Details: "static linking"},
+		{Release: "12", Seq: 1, Pattern: "examplecrypt", Status: "non-supported", LastVersion: "5.5.4-2", Ends: "2025-01-01"},
+		{Release: "13", Seq: 1, Pattern: "exampleweb", Status: "non-supported", LastVersion: "2.40.1-1"},
+	}
+	if err := s.InsertSecuritySupport(ctx, gen, es); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CommitFeedImport(ctx, FeedState{Name: "debian-security-support", Gen: gen, Records: 3}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.SecuritySupport(ctx, "12")
+	if err != nil || !reflect.DeepEqual(got, []SecuritySupport{es[1], es[0]}) {
+		t.Fatalf("in list order: %+v %v", got, err)
+	}
+	if n, err := s.PruneFeed(ctx, "debian-security-support"); err != nil || n != 0 {
+		t.Errorf("prune: %d %v", n, err)
+	}
+}

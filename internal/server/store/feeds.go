@@ -70,6 +70,22 @@ func (st FeedState) Frozen(release string) (since time.Time, frozen bool) {
 	return rs.MissingSince, ok && !rs.MissingSince.IsZero()
 }
 
+// SecuritySupport is one line of Debian's list of source packages with
+// limited or ended security support in a release (debian-security-support).
+type SecuritySupport struct {
+	Release string // Debian major version, e.g. "12"
+	Seq     int64  // line order: the first matching line decides
+	// Pattern is a source package name or a regular expression that must
+	// match the whole name (golang.*).
+	Pattern string
+	Status  string // non-supported, limited or supported
+	// LastVersion and Ends: non-supported only; Ends is "" when the list
+	// does not state the date.
+	LastVersion string
+	Ends        string
+	Details     string
+}
+
 // KEVEntry is one entry of CISA's Known Exploited Vulnerabilities catalog.
 type KEVEntry struct {
 	CVE        string
@@ -125,10 +141,11 @@ var ErrFeedRejected = errors.New("import rejected")
 // feedTables lists the tables holding each feed's generations. Only these
 // names are ever put into SQL.
 var feedTables = map[string][]string{
-	"kev":            {"feed_kev"},
-	"debian-tracker": {"feed_debian"},
-	"endoflife":      {"feed_eol"},
-	"epss":           {"feed_epss"},
+	"kev":                     {"feed_kev"},
+	"debian-tracker":          {"feed_debian"},
+	"endoflife":               {"feed_eol"},
+	"epss":                    {"feed_epss"},
+	"debian-security-support": {"feed_security_support"},
 }
 
 func tablesOf(feed string) ([]string, error) {
@@ -456,6 +473,50 @@ func (s *SQLite) InsertKEV(ctx context.Context, gen int64, entries []KEVEntry) e
 		}
 	}
 	return nil
+}
+
+// InsertSecuritySupport implements Store.
+func (s *SQLite) InsertSecuritySupport(ctx context.Context, gen int64, entries []SecuritySupport) error {
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(ctx, `INSERT INTO feed_security_support (gen, release, seq, pattern, status, last_version, ends, details)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return fmt.Errorf("prepare: %w", err)
+		}
+		defer func() { _ = stmt.Close() }()
+		for _, e := range entries {
+			if _, err := stmt.ExecContext(ctx, gen, e.Release, e.Seq, e.Pattern, e.Status, e.LastVersion, e.Ends, e.Details); err != nil {
+				return fmt.Errorf("%s %s: %w", e.Release, e.Pattern, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("store security support entries: %w", err)
+	}
+	return nil
+}
+
+// SecuritySupport implements Store.
+func (s *SQLite) SecuritySupport(ctx context.Context, release string) ([]SecuritySupport, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT release, seq, pattern, status, last_version, ends, details FROM feed_security_support
+		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'debian-security-support') AND release = ? ORDER BY seq`, release)
+	if err != nil {
+		return nil, fmt.Errorf("read security support: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []SecuritySupport
+	for rows.Next() {
+		var e SecuritySupport
+		if err := rows.Scan(&e.Release, &e.Seq, &e.Pattern, &e.Status, &e.LastVersion, &e.Ends, &e.Details); err != nil {
+			return nil, fmt.Errorf("read security support: %w", err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read security support: %w", err)
+	}
+	return out, nil
 }
 
 // InsertEPSS implements Store.

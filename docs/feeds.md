@@ -13,6 +13,7 @@ freshness, which is shown, never findings.
 | Debian Security Tracker | `debian-tracker` | `https://security-tracker.debian.org/tracker/data/json` | 6 h | 48 h | none stated ([ADR 0009](adr/0009-advisory-sources.md)) |
 | endoflife.date | `endoflife` | `https://endoflife.date/api/v1/products/full` | 24 h | 72 h | MIT |
 | FIRST EPSS | `epss` | `https://epss.empiricalsecurity.com/epss_scores-current.csv.gz` | 6 h | 72 h | free, attribution requested |
+| Debian security support limitations | `debian-security-support` | `https://salsa.debian.org/debian/debian-security-support/-/archive/master/debian-security-support-master.tar.gz` | 24 h | 7 days | GPL-2.0-only |
 
 `debian-tracker` is Provenum's only source of Debian advisories: per release and source package,
 the status (`resolved`, `open`, `undetermined`), the fixed version, the urgency and the no-dsa
@@ -25,6 +26,16 @@ new stable version or ends a release's security support, the list follows the da
 code change. `feeds.sources.debian-tracker.releases` sets the list explicitly instead
 ([Configuration](#configuration)). For bookworm and trixie: about 150,000 rows, a 16 MB download
 (gzip), imported in about six seconds.
+
+`debian-security-support` is the Debian Security Team's list of source packages whose security
+support is limited (`limited`: for example only for trusted content) or ends before the release's
+(`non-supported`, with the last supported version and the date when stated), one file per
+release (`security-support.deb12`, …). Provenum fetches the repository archive, a 50 KB download
+with all releases (11 to 14, 161 entries on 2026-12-08), so a new release needs no code change. A
+package name may be a pattern (`golang.*`); the first matching line of a release decides, and
+`supported` lines are exceptions to patterns. Unlike Debian's `check-support-status`, a
+`non-supported` line without a date (seven in bookworm's list on 2026-12-08: `lxd`, `wolfssl`, …)
+counts as ended, with the date unknown.
 
 ### endoflife.date
 
@@ -76,6 +87,9 @@ Provenum credits the publisher of every feed wherever it shows their data: in
   licence statement; the project has asked the Debian Security Team (ADR 0009). Until then, every
   Provenum server downloads it itself, and the offline export leaves it out.
 
+- **debian-security-support**, Debian Security Team,
+  [salsa.debian.org/debian/debian-security-support](https://salsa.debian.org/debian/debian-security-support),
+  GPL-2.0-only. The repository's fixtures are synthetic (ADR 0009).
 - **endoflife.date**, endoflife.date contributors, [endoflife.date](https://endoflife.date), MIT.
 - **FIRST Exploit Prediction Scoring System (EPSS)**, EPSS Special Interest Group at FIRST,
   [www.first.org/epss](https://www.first.org/epss/). Free to use without registration;
