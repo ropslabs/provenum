@@ -15,14 +15,34 @@ first actions within minutes, without installing a service on production machine
 
 ## Status
 
-**Pre-alpha.** Nothing here is ready for production use yet. See [docs/ROADMAP.md](docs/ROADMAP.md)
-for what is being built and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how.
+> **Pre-alpha — not for production.** There is no release yet. Data formats, the API, the CLI and
+> the database schema change without notice or migration path, and the code has had no external
+> security review. Do not point it at hosts or networks you depend on.
 
-Initial platform scope: Debian 11–13, Ubuntu LTS (22.04, 24.04, 26.04), Docker and Podman, systemd.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for what is being built and
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how.
+
+What works today (milestone M3a, in progress):
+- inventory of hosts over SSH, by snapshot upload or from an Ansible inventory: packages, systemd
+  units, containers (Docker, Podman) and the libraries running processes use;
+- vulnerability matching for **Debian 12 and 13** hosts against the Debian Security Tracker,
+  prioritised with CISA KEV and FIRST EPSS, and the action queue in the CLI
+  (`provenum actions`).
+
+Not yet: Ubuntu advisory matching, matching of container images, the web UI, the optional agent
+and any remediation. Targeted for v0.1: Debian 11–13, Ubuntu LTS (22.04, 24.04, 26.04), Docker
+and Podman, systemd.
 
 ## Quickstart
 
-*Coming with the first release (v0.1).* Today you can inventory a single host:
+*Coming with the first release (v0.1).* Today you can try it locally, without touching any real
+host:
+
+```sh
+make demo             # a server and three SSH targets in Docker containers (docs/demo.md)
+```
+
+or inventory a single host:
 
 ```sh
 make build

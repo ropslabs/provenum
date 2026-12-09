@@ -81,6 +81,13 @@ Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
 
 The server needs outbound HTTPS to these hosts. It honours `HTTPS_PROXY` and `NO_PROXY`.
 
+## Checked against the live sources
+
+The workflow "Live feeds" runs `make live-feeds` daily: every default feed is synced from its real
+source, with the same limits and checks as a server, into a throwaway database. It fails when a
+feed is not `ok`, has far fewer records than when its parser was written, or drops more than 1 %
+of its records. Nothing is stored or uploaded.
+
 ## Credits
 
 Provenum credits the publisher of every feed wherever it shows their data: in

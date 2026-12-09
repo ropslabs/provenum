@@ -34,8 +34,12 @@ P1  Upgrade openssl on 2 hosts (Debian bookworm): closes CVE-2099-0042
 ```
 
 `show` lists each host with its own priority, what the action changes there (`libssl3 3.0.22-1~deb12u2
-→ 3.0.23-1~deb12u1`) and what uses the packages ("used by nginx.service", "privileged program …
-(not running)", "not in use by a running process", or why use is unknown). `--raw` adds, per
+→ 3.0.23-1~deb12u1`) and what uses the packages. A `package-upgrade` names the installed binary
+packages of the source that lack the fix, each with the version apt would install (its candidate);
+`--json` has them per host as `packages` (`name`, `arch`, `from`, `to`), every architecture. For
+the kernel that is the meta package (`linux-image-amd64 6.1.192-3 → 6.1.199-1`): a kernel fix comes
+as a new image package, not as an upgrade of the running one. What uses the packages is shown as "used by nginx.service",
+"privileged program … (not running)", "not in use by a running process", or why use is unknown. `--raw` adds, per
 finding: the advisory, installed, fixed and candidate versions, the finding's own priority and its
 basis, KEV and EPSS data with their dates (for KEV also CISA's required action and notes), the
 tracker's status, the finding's history and links to the advisory, and credits the data sources.

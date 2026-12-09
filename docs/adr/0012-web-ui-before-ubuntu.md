@@ -1,7 +1,8 @@
 # ADR 0012: the web UI (M4) comes before Ubuntu (M3b)
 
 - Status: accepted (changes the milestone order in `docs/ROADMAP.md`; amends the "M4" references
-  of ADR 0008, ADR 0009 and ADR 0011)
+  of ADR 0008, ADR 0009 and ADR 0011); amended 2026-12-08 (containers and the restart gap move to
+  M3b, below)
 - Date: 2026-12-07
 
 ## Context
@@ -48,3 +49,33 @@ server provides for any ecosystem.
   host.
 - Ubuntu hosts already scanned show "no advisory data for Ubuntu …" as a coverage gap in the UI
   until M3b, as they do in the CLI today.
+
+## Amendment (2026-12-08): containers and the restart gap move to M3b
+
+Context: to reach the web UI sooner, the user moved two M3a items that are not needed to check the
+Debian matcher on hosts.
+
+Decision:
+- Moved from M3a to M3b:
+  - container package matching for Debian-based images, and the container action kinds
+    `image-refresh` and `image-rebuild`;
+  - "restart needed" for upgrades before the first scan (process start times and
+    `/var/log/dpkg.log`, ADR 0010).
+- Both stay required for the v0.1 release, which still needs M3a, M4 and M3b complete.
+- The M3a acceptance keeps the rest: the snapshot-host recall run (including the kernel and the
+  `uname -v` check), no EOL action for distro-packaged software of a supported release, summary
+  and queue < 200 ms at loadgen scale, and the hand-checked sample of about 25 Debian findings,
+  now **host findings only**, without container findings. It needs two VMs: the server and the
+  Debian 12 snapshot host.
+- The M3b acceptance adds what moved: container findings of Debian- and Ubuntu-based images on a
+  test host with running containers, and a restart gap case (a service started before an upgrade
+  that happened before the first scan).
+
+Consequences:
+- M4 is built without container actions. The UI already treats action kinds as data from the API
+  (above), so they appear without rework; M3b checks them in the UI.
+- Until M3b, containers are inventoried (workloads, packages) but not matched; their hosts do not
+  show container findings, and the summary says nothing about them. `docs/` must not claim
+  otherwise.
+- Until M3b, a service that was started before an upgrade installed before the first scan is not
+  reported as needing a restart (the known gap of ADR 0010).

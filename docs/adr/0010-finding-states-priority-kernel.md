@@ -166,7 +166,7 @@ latest snapshot):
 
 **Known gap (2026-12-07).** A host whose fix was installed before Provenum first scanned it, with
 the service not restarted since, is never warned: the old code still runs, but no finding was open.
-Planned for M3a after the actions (ROADMAP):
+Planned for M3b (moved from M3a on 2026-12-08, ADR 0012; required for v0.1):
 - Collect each process's start time (`/proc/<pid>/stat`, field `starttime`) and the upgrade
   history from `/var/log/dpkg.log` (read-only; "upgrade <package> <old> <new>" lines with their
   time).
@@ -353,7 +353,8 @@ list rematches every host, like the tracker and endoflife.date.
   - A fixed image installed but not running: `fix_available` with the reason "fixed kernel …
     installed, not running: reboot needed" (later `host-reboot`). apt offers the fix through an
     image or meta package: `fix_available` with "…; reboot needed after the upgrade" (later
-    `package-upgrade`). Otherwise `fix_published`. Closed as `remediated` with "fixed version …
+    `package-upgrade`); the finding then also names that package with its candidate, which is what
+    the `package-upgrade` installs (2026-12-08), not the running image. Otherwise `fix_published`. Closed as `remediated` with "fixed version …
     or newer running".
   - The actions follow from the reason: "installed, not running" leads to `host-reboot`, never to
     `package-upgrade` (confirmed 2026-12-07).

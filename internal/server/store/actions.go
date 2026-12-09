@@ -67,6 +67,19 @@ type ActionTarget struct {
 	Priority int      `json:"priority"`
 	Findings []int64  `json:"findings,omitempty"`
 	Detail   []string `json:"detail,omitempty"` // plain English, e.g. "openssl 3.0.23-1~deb12u1 from bookworm-security"
+	// Packages: what a package-upgrade installs on the target, the
+	// installed binary packages of the source (ARCHITECTURE §3), sorted.
+	Packages []PackageUpgrade `json:"packages,omitempty"`
+}
+
+// PackageUpgrade is one installed binary package and the version apt
+// would upgrade it to (its candidate). For the kernel it is the meta
+// package (linux-image-amd64): a fix comes as a new image package.
+type PackageUpgrade struct {
+	Name string `json:"name"`
+	Arch string `json:"arch"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // ActionID derives an action's ID from its grouping key.
@@ -152,6 +165,9 @@ func sameAction(a, b Action) bool {
 			}
 			if len(a.Targets[i].Detail) == 0 {
 				a.Targets[i].Detail = nil
+			}
+			if len(a.Targets[i].Packages) == 0 {
+				a.Targets[i].Packages = nil
 			}
 		}
 	}

@@ -250,6 +250,28 @@ func TestKernelFindingDetails(t *testing.T) {
 	}
 }
 
+// When apt offers the fix, it comes as a new image through the meta
+// package: the finding names that package with its candidate, which is
+// what the package-upgrade installs; the running image is not upgraded.
+func TestKernelUpgradePackage(t *testing.T) {
+	k57 := image("linux-image-6.1.0-57-amd64", "6.1.192-3", "linux-signed-amd64")
+	meta := image("linux-image-amd64", "6.1.192-3", "linux-signed-amd64")
+	in := kernelInput("6.1.0-57-amd64", "6.1.192-3", k57.Name, []store.Component{k57, meta}, img(k57.Name, k57.Version, "6.1.0-57-amd64"))
+	in.Apt = NewApt(in.Apt.Lists, []model.AvailablePackage{
+		available("linux-image-amd64", "amd64", model.AvailableVersion{Version: "6.1.199-1", Lists: []string{"security"}}),
+		available(k57.Name, "amd64", model.AvailableVersion{Version: "6.1.192-3", Lists: []string{"main"}}),
+	})
+	in.Advisories = []store.DebianAdvisory{adv("linux", "CVE-2099-0001", "resolved", "6.1.199-1")}
+	o := Debian(in)["linux\x00CVE-2099-0001"]
+	want := []store.FindingBinary{
+		{Name: k57.Name, Arch: "amd64", Version: "6.1.192-3", SourceVersion: "6.1.192-3", Candidate: "6.1.192-3"},
+		{Name: "linux-image-amd64", Arch: "amd64", Version: "6.1.192-3", SourceVersion: "6.1.192+3", Candidate: "6.1.199-1"}, // linux-signed-amd64
+	}
+	if o.Finding.State != store.FindingFixAvailable || o.Finding.Reboot || !slices.Equal(o.Finding.Binaries, want) {
+		t.Errorf("got %s reboot %v\n%+v\nwant %+v", o.Finding.State, o.Finding.Reboot, o.Finding.Binaries, want)
+	}
+}
+
 // Without kernel data no kernel advisory is decided, and the gap says why.
 func TestKernelUnknown(t *testing.T) {
 	in := kernelInput("", "", "", nil)
