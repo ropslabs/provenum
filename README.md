@@ -20,7 +20,8 @@ first actions within minutes, without installing a service on production machine
 > security review. Do not point it at hosts or networks you depend on.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for what is being built and
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how. Security reports: [SECURITY.md](SECURITY.md);
+repository settings: [docs/repository.md](docs/repository.md).
 
 What works today (milestone M3a, in progress):
 - inventory of hosts over SSH, by snapshot upload or from an Ansible inventory: packages, systemd
