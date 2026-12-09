@@ -1,20 +1,57 @@
 name: CI
 
+# Kept lean (decided 2026-12-09): fuzzing and the server start/stop
+# repetitions run on main and nightly only, not on pull requests; a pull
+# request that changes only documentation (docs/**, *.md) skips the Go jobs;
+# a new push to a pull request cancels its running checks.
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "41 2 * * *" # nightly, on main
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || 'run' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Does the change touch more than documentation? Always "yes" outside
+  # pull requests. Skipped jobs count as passed for required checks.
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "code=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          other="$(git diff --name-only "$BASE"...HEAD | grep -v -E '^docs/|\.md$' || true)"
+          if [ -n "$other" ]; then
+            echo "code=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "Documentation only: the Go jobs are skipped."
+            echo "code=false" >>"$GITHUB_OUTPUT"
+          fi
+
   build-test:
     name: Build and test
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,7 +74,8 @@ jobs:
           ls -l bin/provenum bin/provenum-collect bin/collectors/
       - name: Test
         run: make test
-      - name: Server start/stop tests, five times (shutdown races)
+      - name: Server start/stop tests, five times (shutdown races; main and nightly only)
+        if: github.event_name != 'pull_request'
         run: make test-lifecycle
       - name: Packages (amd64, arm64)
         run: |
@@ -46,8 +84,10 @@ jobs:
 
   # A job of its own, so that every new parser adds to this job and not to
   # "Build and test". The seed corpora also run in make test.
+  # Main and nightly only (not on pull requests).
   fuzz:
     name: Fuzz (parsers of untrusted input, ADR 0011)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,6 +99,8 @@ jobs:
 
   integration:
     name: Integration (collectors, SSH modes, packages, Ansible role in containers)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,6 +112,8 @@ jobs:
 
   lint:
     name: Lint
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,6 +145,8 @@ jobs:
 
   vuln:
     name: govulncheck
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
