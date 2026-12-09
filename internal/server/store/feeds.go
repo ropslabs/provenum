@@ -499,7 +499,13 @@ func (s *SQLite) InsertSecuritySupport(ctx context.Context, gen int64, entries [
 
 // SecuritySupport implements Store.
 func (s *SQLite) SecuritySupport(ctx context.Context, release string) ([]SecuritySupport, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT release, seq, pattern, status, last_version, ends, details FROM feed_security_support
+	return securitySupport(ctx, s.r, release)
+}
+
+func securitySupport(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, release string) ([]SecuritySupport, error) {
+	rows, err := q.QueryContext(ctx, `SELECT release, seq, pattern, status, last_version, ends, details FROM feed_security_support
 		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'debian-security-support') AND release = ? ORDER BY seq`, release)
 	if err != nil {
 		return nil, fmt.Errorf("read security support: %w", err)

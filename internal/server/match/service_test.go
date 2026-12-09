@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/ingest"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -601,6 +602,12 @@ func TestRunFollowsChanges(t *testing.T) {
 	waitFor(t, func() bool {
 		list, err := e.st.FindingsByHost(t.Context(), hostID)
 		return err == nil && len(list) == 1
+	})
+	e.securitySupport(store.SecuritySupport{Release: "12", Seq: 1, Pattern: "openssl", Status: "limited"})
+	e.m.FeedChanged(feeds.SecuritySupportFeed)
+	waitFor(t, func() bool {
+		st, err := e.st.MatchStateByHost(t.Context(), hostID)
+		return err == nil && len(st.Pending.SecuritySupport) == 1
 	})
 	e.scan([]model.Package{})
 	e.m.HostChanged(hostID)

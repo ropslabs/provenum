@@ -130,3 +130,20 @@ on 2026-08-31 per endoflife.date".
 
 The status is kept with each host's match; the actions ([actions.md](actions.md)) turn
 `ended` (P1) and `ending` (P2) into an `os-migration` action.
+
+## Security support of single packages
+
+Within a supported release, Debian ends or limits the security support of some source packages
+early, listed in `debian-security-support` ([feeds.md](feeds.md#debian-security-support)). Each
+match records the host's installed source packages that the list of its Debian major version names
+(`provenum hosts show NAME`, `security_support`):
+
+| Status | When | Shown |
+|---|---|---|
+| `ended` | `non-supported`, the date today or earlier, or no date stated | summary section, reason on the evidence, off the watchlist |
+| `ending` | `non-supported` with a date in the future | a summary line within 90 days; host detail |
+| `limited` | `limited` (for example only for trusted content) | host detail and evidence only |
+
+The list changes no finding's state ([ADR 0010](adr/0010-finding-states-priority-kernel.md)). A
+host matched before the list was first imported shows no limits; the feed's state on the summary
+says whether it has been imported.

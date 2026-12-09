@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -41,6 +42,7 @@ type Service struct {
 	log    *slog.Logger
 	o      Options
 	eolMap feeds.EOLMap
+	rules  supportRules
 	mu     sync.Mutex
 	all    bool
 	hosts  map[string]bool
@@ -83,7 +85,7 @@ func (s *Service) HostChanged(hostID string) {
 // matcher reads. Only accepted imports call it: a rejected import leaves the
 // current data, and so the findings, as they are.
 func (s *Service) FeedChanged(feed string) {
-	if feed != TrackerFeed && feed != feeds.EOLFeed {
+	if feed != TrackerFeed && feed != feeds.EOLFeed && feed != feeds.SecuritySupportFeed {
 		return
 	}
 	s.mu.Lock()
@@ -314,9 +316,10 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 	if err != nil {
 		return nil, err
 	}
+	var limits []store.SupportLimit
 	defer func() {
 		ch.State.Pending = store.HostPending{Restarts: in.Restart.pending(), RestartUnknown: in.Restart.Unknown, Reboot: in.Reboot,
-			AptSources: aptIssues(in)}
+			AptSources: aptIssues(in), SecuritySupport: limits}
 		ch.State.OSSupport = sup
 		if g := supportGap(sup, s.eolMap.Products[sup.Product].ExtendedName); g != "" {
 			ch.State.Gaps = append(ch.State.Gaps, g)
@@ -382,6 +385,13 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 	sources := map[string]bool{}
 	for src := range installed {
 		sources[src] = true
+	}
+	if major := debianMajor(asset.OSVersionID); major != "" {
+		rules, err := s.rules.rules(v, major)
+		if err != nil {
+			return nil, err
+		}
+		limits = supportLimits(rules, slices.Sorted(maps.Keys(installed)), now)
 	}
 	for _, f := range existing {
 		if store.FindingOpen(f.State) && f.Ecosystem == Ecosystem(release) {

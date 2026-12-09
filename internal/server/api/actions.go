@@ -106,8 +106,12 @@ type FindingEvidence struct {
 	TrackerStatus string    `json:"tracker_status,omitempty"`
 	NoDSA         string    `json:"no_dsa,omitempty"`
 	NoDSAReason   string    `json:"no_dsa_reason,omitempty"`
-	Links         []string  `json:"links"`
-	OpenedAt      time.Time `json:"opened_at"`
+	// SecuritySupport: Debian limits or ends the security support of the
+	// source package (debian-security-support), e.g. "Debian security
+	// support for mupdf ended on 2026-03-01: no further security fixes".
+	SecuritySupport string    `json:"security_support,omitempty"`
+	Links           []string  `json:"links"`
+	OpenedAt        time.Time `json:"opened_at"`
 	// Events are the finding's state changes, oldest first (the journal).
 	Events []FindingEventInfo `json:"events"`
 }
@@ -364,8 +368,16 @@ func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[s
 	if err != nil {
 		return nil, err
 	}
+	states := map[string]store.MatchState{}
 	out := make([]FindingEvidence, 0, len(findings))
 	for _, f := range findings {
+		st, ok := states[f.HostID]
+		if !ok {
+			if st, err = s.store.MatchStateByHost(r.Context(), f.HostID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, err
+			}
+			states[f.HostID] = st
+		}
 		p, basis := actions.Explain(f, data)
 		fe := FindingEvidence{ID: f.ID, Host: hostName(names, f.HostID), Ecosystem: f.Ecosystem, Source: f.Source,
 			Advisory: f.Advisory, State: f.State, Unconfirmed: f.Unconfirmed, Installed: f.Installed, Fixed: f.FixedVersion,
@@ -377,6 +389,9 @@ func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[s
 		}
 		if e, ok := data.EPSS[f.Advisory]; ok {
 			fe.EPSS = &EPSSInfo{Score: e.EPSS, Percentile: e.Percentile, Date: data.EPSSDate}
+		}
+		if l, ok := actions.SupportOf(st, f.Source); ok {
+			fe.SecuritySupport = actions.SupportNote(l)
 		}
 		events, err := s.store.FindingEvents(r.Context(), f.ID)
 		if err != nil {

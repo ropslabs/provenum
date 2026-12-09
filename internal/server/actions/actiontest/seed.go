@@ -13,6 +13,7 @@ import (
 
 	"github.com/ropslabs/provenum/internal/model"
 	"github.com/ropslabs/provenum/internal/server/actions"
+	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/ingest"
 	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -193,4 +194,26 @@ func snapshot(name string, at time.Time, nginx, security, aptFailed bool) model.
 			InUse: []model.InUsePackage{{Package: "libssl3:amd64", Files: []string{"/usr/lib/x86_64-linux-gnu/libssl.so.3"}}}}}
 	}
 	return s
+}
+
+// SeedSecuritySupport imports rows as the debian-security-support list and
+// matches the fleet's hosts again; the actions are not recomputed (the
+// list changes none).
+func SeedSecuritySupport(ctx context.Context, st *store.SQLite, now time.Time, fl Fleet, rows ...store.SecuritySupport) error {
+	if err := feed(ctx, st, now, feeds.SecuritySupportFeed, func(gen int64) error {
+		return st.InsertSecuritySupport(ctx, gen, rows)
+	}, ""); err != nil {
+		return err
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	m, err := match.New(st, log, match.Options{Now: func() time.Time { return now }})
+	if err != nil {
+		return fmt.Errorf("matcher: %w", err)
+	}
+	for _, id := range fl.Hosts {
+		if _, err := m.Host(ctx, id); err != nil {
+			return fmt.Errorf("match %s: %w", id, err)
+		}
+	}
+	return nil
 }

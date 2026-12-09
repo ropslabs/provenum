@@ -111,8 +111,20 @@ Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum 
   `asset_stale_after`, failed or stale collectors (with the error), and what the match could not
   cover (no advisory data for the release, lists not readable, the kernel, unknown OS support…).
   Unknown is not absent (principle 8): a host with gaps may have more to do than it shows.
+- **Debian security support ended**: installed source packages whose security support Debian
+  ended before the release's (`debian-security-support`, ADR 0010), with their hosts, the date
+  (or "date not stated"), Debian's reason and how many open advisories they have there. No further
+  fixes will come for them; their advisories without a fix are not on the watchlist. Example:
+
+  ```
+  Debian security support ended, no further fixes (debian-security-support):
+    libxml2 (Debian bookworm) on web-01, web-02 · 2 open advisories, 1 in CISA KEV
+        date not stated · Unsuitable
+  ```
 - **Support ending**: OS releases whose security support ends within 90 days, with their hosts.
-  Ended support is an `os-migration` action.
+  Ended support is an `os-migration` action. Source packages whose Debian security support ends
+  within 90 days get a line of their own ("Security support ending: nodejs (Debian bookworm) on
+  app-01, ends 2027-01-31 (EOL upstream)").
 - **Feeds**: whether every feed is current; stale, failing or never imported feeds are named.
 - **Watchlist**: how many advisories have no fix.
 
@@ -131,7 +143,8 @@ libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02: 2 advisories without
 linux on web-01 (running kernel, source version 6.1.158-1, Debian bookworm): 312 advisories without a fix, 1 in CISA KEV, 40 unimportant
 ```
 
-A watchlist entry becomes a `package-upgrade` when Debian publishes a fix. `unimportant` advisories
+A watchlist entry becomes a `package-upgrade` when Debian publishes a fix. Packages whose Debian
+security support ended are not on the watchlist: they are listed on the summary instead. `unimportant` advisories
 (Debian: minor, or not reachable in the package) appear only here while they have no fix. `--json`
 lists every advisory, also the kernel's.
 

@@ -104,3 +104,30 @@ func TestPrintWatchlistKernel(t *testing.T) {
 		t.Errorf("got\n%s", b.String())
 	}
 }
+
+func TestPrintSecuritySupport(t *testing.T) {
+	var b strings.Builder
+	s := api.SummaryResponse{Sentence: "4 hosts: no open actions.",
+		SecuritySupportEnded: []api.PackageSupportInfo{
+			{Ecosystem: "Debian:bookworm", Source: "libxml2", Details: "Unsuitable", Hosts: []string{"web-01", "web-02"},
+				Advisories: []string{"CVE-2099-0666", "CVE-2099-0777"}, KEV: 1},
+			{Ecosystem: "Debian:bookworm", Source: "mupdf", Ends: "2026-03-01", Hosts: []string{"web-01"}, Advisories: []string{}},
+		},
+		SecuritySupportEnding: []api.PackageSupportInfo{
+			{Ecosystem: "Debian:bookworm", Source: "nodejs", Ends: "2027-01-31", Details: "EOL upstream", Hosts: []string{"app-01"}},
+		},
+	}
+	if err := printSummary(&b, s); err != nil {
+		t.Fatal(err)
+	}
+	want := "4 hosts: no open actions.\n\nActions: none open.\n\n" +
+		"Debian security support ended, no further fixes (debian-security-support):\n" +
+		"  libxml2 (Debian bookworm) on web-01, web-02 · 2 open advisories, 1 in CISA KEV\n" +
+		"      date not stated · Unsuitable\n" +
+		"  mupdf (Debian bookworm) on web-01 · no open advisories\n" +
+		"      ended 2026-03-01\n\n" +
+		"Security support ending: nodejs (Debian bookworm) on app-01, ends 2027-01-31 (EOL upstream)\n"
+	if b.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
+	}
+}

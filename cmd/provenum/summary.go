@@ -102,10 +102,41 @@ func printSummary(out io.Writer, s api.SummaryResponse) error {
 		}
 	}
 
-	if len(s.SupportEnding) > 0 {
+	if len(s.SecuritySupportEnded) > 0 {
+		fmt.Fprintf(out, "\nDebian security support ended, no further fixes (debian-security-support):\n")
+		for _, e := range s.SecuritySupportEnded {
+			advs := "no open advisories"
+			if n := len(e.Advisories); n > 0 {
+				advs = fmt.Sprintf("%d open %s", n, plural(n, "advisory", "advisories"))
+				if e.KEV > 0 {
+					advs += fmt.Sprintf(", %d in CISA KEV", e.KEV)
+				}
+			}
+			fmt.Fprintf(out, "  %s (%s) on %s · %s\n", printable(e.Source), printable(strings.ReplaceAll(e.Ecosystem, ":", " ")),
+				hostList(e.Hosts), advs)
+			ended := "ended " + e.Ends
+			if e.Ends == "" {
+				ended = "date not stated"
+			}
+			if e.Details != "" {
+				ended += " · " + e.Details
+			}
+			fmt.Fprintf(out, "      %s\n", printable(ended))
+		}
+	}
+
+	if len(s.SupportEnding) > 0 || len(s.SecuritySupportEnding) > 0 {
 		fmt.Fprintln(out)
 		for _, e := range s.SupportEnding {
 			fmt.Fprintf(out, "Support ending: %s on %s, ends %s\n", printable(e.OS), hostList(e.Hosts), printable(e.Ends))
+		}
+		for _, e := range s.SecuritySupportEnding {
+			line := fmt.Sprintf("Security support ending: %s (%s) on %s, ends %s", e.Source, strings.ReplaceAll(e.Ecosystem, ":", " "),
+				hostList(e.Hosts), e.Ends)
+			if e.Details != "" {
+				line += " (" + e.Details + ")"
+			}
+			fmt.Fprintln(out, printable(line))
 		}
 	}
 

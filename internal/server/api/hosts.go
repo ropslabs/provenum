@@ -50,8 +50,11 @@ type HostInfo struct {
 	Asset           *AssetInfo       `json:"asset,omitempty"`
 	CoverageSummary *CoverageSummary `json:"coverage_summary,omitempty"`
 	Coverage        []CoverageInfo   `json:"coverage,omitempty"` // single host only
-	CreatedAt       time.Time        `json:"created_at"`
-	UpdatedAt       time.Time        `json:"updated_at"`
+	// SecuritySupport: installed source packages whose Debian security
+	// support is limited, ends or ended (single host only; level 3).
+	SecuritySupport []store.SupportLimit `json:"security_support,omitempty"`
+	CreatedAt       time.Time            `json:"created_at"`
+	UpdatedAt       time.Time            `json:"updated_at"`
 	// ArchivedAt is set for an archived host: not collected, no uploads,
 	// inventory and journal kept until it is purged.
 	ArchivedAt *time.Time `json:"archived_at,omitempty"`
@@ -254,6 +257,12 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "host inventory failed", err)
 		return
 	}
+	st, err := s.store.MatchStateByHost(r.Context(), h.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.internalError(w, "match state failed", err)
+		return
+	}
+	hi.SecuritySupport = st.Pending.SecuritySupport
 	writeJSON(w, http.StatusOK, hi)
 }
 
