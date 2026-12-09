@@ -15,7 +15,7 @@ locals {
   ssh_public_key = trimspace(file(pathexpand(var.ssh_public_key_path)))
   # The server and the targets, with their fixed private addresses.
   machines = merge(
-    { (var.server.name) = merge(var.server, { docker = false, private_ip = cidrhost(var.subnet_cidr, 10), role = "server" }) },
+    { (var.server.name) = merge(var.server, { docker = false, snapshot = null, private_ip = cidrhost(var.subnet_cidr, 10), role = "server" }) },
     { for i, name in sort(keys(var.targets)) : name => merge(var.targets[name], {
       name       = name
       private_ip = cidrhost(var.subnet_cidr, 20 + i)
@@ -95,6 +95,7 @@ resource "hcloud_server" "machine" {
   user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
     ssh_public_key = local.ssh_public_key
     docker         = each.value.docker
+    snapshot       = coalesce(each.value.snapshot, "")
   })
 
   public_net {

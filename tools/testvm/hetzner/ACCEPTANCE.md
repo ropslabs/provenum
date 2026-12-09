@@ -220,6 +220,69 @@ VMs (ADR 0012, amended 2026-12-08): the **server** and **one Debian 12 snapshot 
 containers: container findings and the restart gap moved to M3b, so the hand-checked sample
 covers host findings only.
 
+## S. Snapshot host
+
+In `terraform.tfvars` (example in `terraform.tfvars.example`):
+
+```hcl
+targets = {
+  "provenum-snapshot12" = { image = "debian-12", server_type = "cpx22", docker = false, snapshot = "20260601" }
+}
+```
+
+cloud-init does the rest:
+- The image's apt sources are renamed to `*.disabled`. Only `snapshot.debian.org` at that date remains (bookworm, bookworm-updates and bookworm-security), pinned at 1001.
+- unattended-upgrades and the apt timers are switched off.
+- The image is downgraded to the snapshot (`/usr/local/sbin/provenum-snapshot-prepare`), and the packages of a typical server are installed from it.
+- Kernel images newer than the snapshot's are removed, and the VM reboots into the snapshot's kernel.
+
+The user runs `terraform apply`, as always.
+
+- [ ] cloud-init finished without errors (step 0). The last line of
+      `/var/log/provenum-snapshot-prepare.log` is `snapshot 20260601: prepared, kernel linux-image-…`.
+- [ ] `apt-cache policy` lists only `snapshot.debian.org` sources. `apt list --upgradable` (after
+      `sudo apt-get update`) is empty: nothing newer is reachable.
+- [ ] `uname -r` is the kernel named in the log, and `uname -v` names a date before the snapshot date.
+- [ ] `systemctl is-enabled unattended-upgrades apt-daily-upgrade.timer` says neither is enabled.
+
+## E. Expected findings (independent of Provenum)
+
+On the snapshot host, from Debian's advisory lists. `expected-findings.sh` uses dpkg and awk only,
+never Provenum's matcher:
+
+```sh
+curl -fsSLO https://salsa.debian.org/security-tracker-team/security-tracker/-/raw/master/data/DSA/list && mv list DSA.list
+curl -fsSLO https://salsa.debian.org/security-tracker-team/security-tracker/-/raw/master/data/DLA/list && mv list DLA.list
+sh expected-findings.sh DSA.list DLA.list > expected.tsv      # copied from tools/testvm/hetzner
+cut -f1 expected.tsv | sort -u | wc -l
+```
+
+- [ ] At least 20 source packages, `linux` among them. Offline estimate for 20260601: 24 without
+      the kernel and the dependencies.
+- [ ] **Backport case.** Pick one advisory where Debian fixed bookworm by a backport, and where
+      the installed version already contains the fix although its upstream version is below the
+      upstream fix. Example: a `+deb12uN` version listed as fixed in the tracker that is at or below
+      the installed version. Write down the source and the CVE; Provenum must not report it.
+- [ ] `expected.tsv` stays on the VM or the development machine: nothing from the VM is committed.
+
+## M. Matching
+
+Register the snapshot host (Ansible role, as in step 2), import it with its host key (step 3) and
+run `provenum scan`.
+
+- [ ] Every source package in `expected.tsv` has at least one open finding for one of the CVEs
+      listed with it (`provenum actions --json`, the watchlist, and `--unconfirmed` for what is
+      unconfirmed). Nothing is missing.
+- [ ] The backport case from step E has no finding.
+- [ ] No EOL action exists for packaged software whose release is supported (nginx, postgresql-15,
+      php8.2, …). Debian 12 itself may have an `os-migration` action, depending on the date.
+- [ ] **Hand-checked sample:** about 25 findings, checked against the Debian Security Tracker
+      (installed version, tracker status, fixed version), with 0 false positives caused by
+      backports. The user re-checks about 10 of them.
+- [ ] Summary and queue respond in under 200 ms at loadgen scale on the server VM. Measure with
+      `loadgen -hosts 1000 -once -packages-old … -packages-new … -measure 20` (packages from
+      `scripts/loadgen-packages.sh`), and record the result in `docs/benchmarks.md`.
+
 ## K. Kernel build (mandatory)
 
 The kernel findings compare the **build** of the running kernel (`uname -v`, snapshot field
