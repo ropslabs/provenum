@@ -45,6 +45,12 @@ type options struct {
 	serverPID   int
 	cleanup     bool
 	sim         simOptions
+	// Real Debian package lists (scripts/loadgen-packages.sh).
+	packagesOld, packagesNew string
+	// measure: requests of summary and queue after the run; settle: how
+	// long the summary must stay unchanged before.
+	measure int
+	settle  time.Duration
 }
 
 func main() {
@@ -65,6 +71,12 @@ func main() {
 	flag.Float64Var(&o.sim.FailRate, "fail-rate", 0.02, "chance that a collector fails in a run")
 	flag.Float64Var(&o.sim.Drift, "drift", 0.05, "chance per run that a host upgrades packages")
 	flag.Float64Var(&o.sim.Recreate, "recreate", 0.01, "chance per run that a container is recreated")
+	flag.StringVar(&o.packagesOld, "packages-old", "", "Debian Packages indices, comma-separated: the versions hosts have installed "+
+		"(scripts/loadgen-packages.sh); without it package names and versions are made up")
+	flag.StringVar(&o.packagesNew, "packages-new", "", "Debian Packages indices, comma-separated: the versions apt offers")
+	flag.Float64Var(&o.sim.Patched, "patched", 0.3, "with -packages-old: share of packages already at the offered version")
+	flag.IntVar(&o.measure, "measure", 0, "after the run, request the summary and the action queue this often each and print the latencies")
+	flag.DurationVar(&o.settle, "settle", 20*time.Second, "with -measure: how long the summary must stay unchanged before measuring")
 	flag.Parse()
 	o.token = os.Getenv("PROVENUM_TOKEN")
 
@@ -84,9 +96,20 @@ func run(ctx context.Context, o options, out io.Writer) error {
 	if o.hosts < 1 || o.concurrency < 1 || o.interval <= 0 {
 		return errors.New("-hosts, -concurrency and -interval must be positive")
 	}
+	if (o.packagesOld == "") != (o.packagesNew == "") {
+		return errors.New("-packages-old and -packages-new go together")
+	}
 	c, err := client.New(client.Config{Server: o.server, Token: o.token, CAFile: o.caFile})
 	if err != nil {
 		return err
+	}
+	if o.packagesOld != "" {
+		loadStart := time.Now()
+		if o.sim.Debian, err = loadDebianPool(strings.Split(o.packagesOld, ","), strings.Split(o.packagesNew, ",")); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Debian packages: %d core, %d to pick from (%s)\n", len(o.sim.Debian.core), len(o.sim.Debian.rest),
+			time.Since(loadStart).Round(time.Millisecond))
 	}
 	f := newFleet(o.sim)
 	hosts := make([]*simHost, o.hosts)
@@ -138,13 +161,15 @@ func run(ctx context.Context, o options, out io.Writer) error {
 					return
 				case <-time.After(time.Until(next)):
 				}
-				// Collected "now", but never before the previous snapshot of this host.
+				// Collected "now", once a slot is free: a snapshot that waits
+				// for one would arrive with an old collected_at.
+				sem <- struct{}{}
 				body, err := h.snapshot(time.Now().Truncate(time.Second))
 				if err != nil {
+					<-sem
 					up.stats.record(0, 0, err)
 					return
 				}
-				sem <- struct{}{}
 				up.send(runCtx, tokens[i], body)
 				<-sem
 				if o.once {
@@ -174,6 +199,10 @@ func run(ctx context.Context, o options, out io.Writer) error {
 		sampler.sample()
 	}
 	fmt.Fprintln(out, "total: "+up.stats.line(time.Since(start), sampler, false))
+	var measureErr error
+	if o.measure > 0 {
+		measureErr = measureAPI(ctx, up.http, o.server, o.token, o.measure, o.settle, out)
+	}
 	if o.cleanup {
 		for _, r := range reqs {
 			if _, err := c.ArchiveHost(context.WithoutCancel(ctx), r.Name); err != nil {
@@ -188,7 +217,7 @@ func run(ctx context.Context, o options, out io.Writer) error {
 	if up.stats.failed() > 0 && o.once {
 		return fmt.Errorf("%d uploads failed", up.stats.failed())
 	}
-	return nil
+	return measureErr
 }
 
 func describe(hosts []*simHost) string {
