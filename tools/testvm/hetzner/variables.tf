@@ -20,13 +20,20 @@ variable "server" {
 }
 
 variable "targets" {
-  description = "Inventoried hosts: name => image, server type (cax* = arm64), whether to install Docker, and optionally a location (default var.location)."
+  description = "Inventoried hosts: name => image, server type (cax* = arm64), whether to install Docker, optionally a location (default var.location), and for a Debian 12 snapshot host the snapshot.debian.org date (YYYYMMDD) its packages are pinned to (M3a acceptance)."
   type = map(object({
     image       = string
     server_type = string
     docker      = bool
     location    = optional(string)
+    snapshot    = optional(string)
   }))
+  validation {
+    condition = alltrue([for t in values(var.targets) : t.snapshot == null || (
+      can(regex("^20[0-9]{6}$", coalesce(t.snapshot, "x"))) && t.image == "debian-12" && !t.docker
+    )])
+    error_message = "snapshot: a date YYYYMMDD, only for image debian-12 and without Docker (the snapshot host has only Debian packages)."
+  }
   default = {
     "provenum-debian12"     = { image = "debian-12", server_type = "cpx22", docker = true }
     "provenum-debian13"     = { image = "debian-13", server_type = "cpx22", docker = false }
