@@ -132,7 +132,10 @@ On SIGINT or SIGTERM the server stops accepting connections and waits up to 15 s
 requests.
 
 **Web UI.** The server serves the web UI on every path outside `/api/` (`http://127.0.0.1:8080/`
-for a local server): the summary and the action queue so far (M4, in progress). Its files are
+for a local server): so far one overview page with the summary, the action queue and the
+selected action's hosts (M4, in progress); it shows counts, the CVEs stay in the CLI's `--raw`
+output and the API (ADR 0014). Its fonts are Inter and Space Grotesk (SIL Open Font License 1.1,
+texts under `/licenses/`). Its files are
 built by `make web` (Node.js 20.19 or later) and embedded in `provenum`; a binary built without
 them serves the API only and says so at start and on those paths. Log in with a user's name and
 password, such as `admin` and the `admin_password` from `provenum init`

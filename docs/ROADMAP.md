@@ -188,7 +188,7 @@ amendment). The first visible stage comes first; everything else follows it.
 
 - [x] React app per ADR 0003 in `web/`, embedded in `provenum`; the server still starts without it and says so *2026-12-10: Vite, React, TypeScript, Tailwind, TanStack Query and nothing else; `make web` builds only when its inputs changed and is skipped with a note without npm; CI builds it with Node 22 and runs `npm audit --omit=dev`; files outside `/api/` are public (they hold no data), with a strict CSP and hashed assets cached for a year*
 - [x] Login with a password and a session cookie (HttpOnly, SameSite=Strict), CSRF protection for the UI API, logout *2026-12-10: `POST`/`DELETE /api/v1/session`, 12 h sessions (migration 0022, only the SHA-256 stored), CSRF header `X-Provenum-Request`, sessions read only (scope `read`), at most 2 password checks at once (`docs/server.md`)*
-- [ ] Level 0 summary (incl. coverage gaps and feed freshness) + level 1 action queue, against the existing API *First version 2026-12-10 (one home screen: sentence, open actions by priority, what needs attention besides them as counts, feed freshness; the queue with each action's reasons, hosts and impact); layout and style follow the user's design*
+- [x] Level 0 summary (incl. coverage gaps and feed freshness) + level 1 action queue, against the existing API *2026-12-10: layout and style after the user's design: dark header with navigation, the headline "N urgent actions today, M hosts affected" (P0 actions and their hosts; without P0 what comes next) over the server's sentence, known exploited vulnerabilities without a fix above the counts, five counts (P0, P1, P2–P3, watchlist, unconfirmed), the action queue on the left with the selected action's level 2 below it, on the right what else needs attention, coverage gaps, the watchlist as counts and feed freshness with the data sources credited. Inter for text and Space Grotesk for headings, self-hosted (`@fontsource-variable`, OFL-1.1, licence texts served under `/licenses/`). Counts only at levels 0 and 1 (ADR 0014)*
 - [x] `make demo` serves the UI: open it in a browser, log in, see the demo hosts' summary and actions *2026-12-10: the demo names the URL and where the password is, without printing it; `npm run dev` for hot reload against the demo*
 
 **After step 1:**
@@ -196,11 +196,13 @@ amendment). The first visible stage comes first; everything else follows it.
 - [ ] Login details: login rate limit, session expiry and list, password change
 - [ ] Router for the level 2 and 3 pages (TanStack Router or React Router, ADR 0003), with links that can be shared
 - [ ] Frontend checks beyond `tsc`: lint (ESLint or Biome) and component tests, in `make check` and CI
-- [ ] Level 2 action detail: targets, what runs there, restart/downtime needed
+- [ ] Level 2 action detail: targets, what runs there, restart/downtime needed *First version 2026-12-10 below the queue: reasons, impact, per host OS, installed and fixed versions (or what the action does there) and what uses the packages. Missing: downtime per host (the design's "Downtime" column), which needs the server to say per target what restarts or reboots*
+- [ ] The pages Actions, Assets, Journal and Feeds: the navigation shows them, not yet clickable
+- [ ] "Plan this action" (with M6) and "Show evidence" (level 3): shown, not yet clickable; the panel names the CLI command instead
 - [ ] Level 3 evidence panels: advisories, exact versions, finding state history
-- [ ] Data sources credited in the UI wherever their data is shown, and on an about/feeds page: Debian Security Tracker, CISA KEV, FIRST EPSS, endoflife.date (as in `provenum feeds` and `docs/feeds.md`)
+- [ ] Data sources credited in the UI wherever their data is shown, and on an about/feeds page *2026-12-10: credited under feed freshness on the overview*: Debian Security Tracker, CISA KEV, FIRST EPSS, endoflife.date (as in `provenum feeds` and `docs/feeds.md`)
 - [ ] Asset detail page (host → units/containers → components, coverage per collector)
-- [ ] Dark mode, keyboard navigation, responsive
+- [ ] Dark mode (the first stage follows the light design only), keyboard navigation, responsive
 - [ ] Ecosystems, states, reasons and data source credits come from the API, not fixed Debian cases, so that M3b adds Ubuntu without rework (ADR 0012)
 
 **Acceptance:** met on Debian hosts. A new user answers "what do I do today and why?" from the home screen without clicking; install-to-first-action in < 15 minutes following the README on a fresh Debian 12 VM, **without installing anything on the scanned hosts** (SSH temporary mode).
@@ -250,6 +252,7 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance.
 - [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM
 - [x] Branch protection on `main` with the CI jobs as required checks, as soon as the repository is public (not available for this private repository on the current GitHub plan) *Public since 2026-12-09; ruleset active since 2026-12-09 with the six required checks, secret scanning with push protection on; settings in [repository.md](repository.md)*
 - [ ] Licence of the Debian Security Tracker data clarified (ADR 0009, ADR 0011): test data excerpts, passing the data on in the offline bundle, licence or attribution; docs, fixtures and the offline export follow the answer
+- [ ] Third-party licence notices shipped with the binaries and packages (Go modules, the web UI's npm runtime dependencies and fonts): so far only the two font licences are served by the UI under `/licenses/`
 - [ ] arm64 on real hardware (ADR 0008): an arm64 target in SSH installed mode (arm64 `.deb` via the role) and in temporary mode with `/tmp` noexec, steps 2–4 of `tools/testvm/hetzner/ACCEPTANCE.md`; the arm64 server package installed, initialised and started, with login and one scan
 
 **Acceptance:** arm64 packages are released only after the run on real arm64 hardware has passed (ADR 0008); otherwise v0.1 ships amd64 only.

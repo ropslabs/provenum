@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isUnauthenticated } from "./api";
-import { ActionQueue } from "./ActionQueue";
 import { Login } from "./Login";
-import { SummaryPanel } from "./Summary";
+import { Overview } from "./Overview";
 import type { WhoAmI } from "./types";
 
 export function App() {
@@ -23,21 +22,21 @@ export function App() {
   }
   return (
     <Shell user={who.data.user?.name}>
-      <Home />
+      <Overview />
     </Shell>
   );
 }
 
-// Home answers "what do I do today and why?" without a click: the summary
-// (level 0) and the action queue (level 1).
-function Home() {
-  return (
-    <div className="space-y-8">
-      <SummaryPanel />
-      <ActionQueue />
-    </div>
-  );
-}
+// The pages of the navigation. Only the overview exists so far; the others
+// are shown so the layout is the final one, and say when they come
+// (docs/ROADMAP.md, M4).
+const pages = [
+  { name: "Overview", ready: true },
+  { name: "Actions", ready: false },
+  { name: "Assets", ready: false },
+  { name: "Journal", ready: false },
+  { name: "Feeds", ready: false },
+];
 
 function Shell({ user, children }: { user?: string; children?: React.ReactNode }) {
   const queries = useQueryClient();
@@ -46,17 +45,40 @@ function Shell({ user, children }: { user?: string; children?: React.ReactNode }
     onSettled: () => queries.clear(),
   });
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
-          <span className="text-lg font-semibold tracking-tight">Provenum</span>
+    <div className="min-h-screen">
+      <header className="bg-bar text-white">
+        <div className="mx-auto flex h-16 max-w-7xl items-center gap-8 px-6">
+          <span className="flex items-center gap-2 font-display text-lg font-bold tracking-tight">
+            <Logo />
+            Provenum
+          </span>
           {user && (
-            <div className="flex items-center gap-3 text-sm text-slate-600 dark:text-slate-400">
-              <span>{user}</span>
+            <nav aria-label="Main" className="flex items-center gap-1 text-sm">
+              {pages.map((p) =>
+                p.ready ? (
+                  <a key={p.name} href="/" aria-current="page" className="rounded-md bg-white/10 px-3 py-2 font-medium">
+                    {p.name}
+                  </a>
+                ) : (
+                  <span
+                    key={p.name}
+                    aria-disabled="true"
+                    title={`The ${p.name} page is not built yet (ROADMAP, M4).`}
+                    className="cursor-not-allowed rounded-md px-3 py-2 text-white/45"
+                  >
+                    {p.name}
+                  </span>
+                ),
+              )}
+            </nav>
+          )}
+          {user && (
+            <div className="ml-auto flex items-center gap-4 text-sm">
+              <span className="text-white/90">{user}</span>
               <button
                 type="button"
                 onClick={() => logout.mutate()}
-                className="rounded-md border border-slate-300 px-2 py-1 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-sky-500 dark:border-slate-700 dark:hover:bg-slate-800"
+                className="rounded-md px-2 py-1 text-white/60 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-brand-mark"
               >
                 Log out
               </button>
@@ -64,15 +86,37 @@ function Shell({ user, children }: { user?: string; children?: React.ReactNode }
           )}
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+      <main className="mx-auto max-w-7xl px-6 py-8">{children}</main>
     </div>
+  );
+}
+
+export function Logo() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-6 w-6 text-brand-mark" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3Z" strokeLinejoin="round" />
+      <path d="m8.8 12.2 2.2 2.2 4.4-4.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 
 export function Problem({ message }: { message: string }) {
   return (
-    <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
+    <p role="alert" className="rounded-lg border border-p0/30 bg-p0-soft px-4 py-3 text-sm text-p0-ink">
       {message}
     </p>
+  );
+}
+
+// A white card with a heading, as in the design's right column.
+export function Card({ title, aside, children, className = "" }: { title: string; aside?: React.ReactNode; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={`rounded-xl border border-line bg-white ${className}`} aria-label={title}>
+      <div className="flex items-baseline justify-between gap-4 px-5 pt-5 pb-3">
+        <h2 className="text-base font-semibold">{title}</h2>
+        {aside && <span className="text-xs text-muted">{aside}</span>}
+      </div>
+      {children}
+    </section>
   );
 }

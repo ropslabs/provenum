@@ -76,3 +76,44 @@ export interface Action {
   opened_at: string;
   updated_at: string;
 }
+
+// One host an action concerns (level 2).
+export interface ActionTarget {
+  host: string;
+  host_id: string;
+  archived?: boolean;
+  priority: number;
+  detail?: string[];
+  packages?: { name: string; arch: string; from: string; to: string }[];
+  use?: string; // yes, privileged, unknown, no
+  used_by?: string[];
+  privileged?: string[];
+  use_unknown?: string[];
+}
+
+export interface ActionDetail extends Action {
+  targets: ActionTarget[];
+}
+
+export interface HostInfo {
+  name: string;
+  last_scan?: { status: string; finished_at?: string };
+  asset?: { os?: string; os_id?: string; os_version_id?: string };
+}
+
+export interface FeedInfo {
+  name: string;
+  title: string;
+  url: string;
+  attribution: string;
+  state: string; // ok, stale, no data
+  syncing?: boolean;
+  note?: string;
+  last_success?: string;
+  last_error?: string;
+}
+
+export interface Feeds {
+  offline: boolean;
+  feeds: FeedInfo[];
+}

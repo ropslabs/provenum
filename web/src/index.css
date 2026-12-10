@@ -1,1 +1,49 @@
 @import "tailwindcss";
+
+/* Design tokens after the design draft (docs/adr/0012): a dark header, a
+   warm off-white page, white cards, teal for the brand and the selection,
+   red to grey for P0 to P3. Inter for text, Space Grotesk for headings,
+   both self-hosted (the CSP allows fonts from 'self' only). */
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --color-page: #f6f6f3;
+  --color-ink: #1c1d1f;
+  --color-muted: #5f6368;
+  --color-line: #e4e4df;
+  --color-bar: #1c1d1f;
+
+  --color-brand: #0f5c4d;
+  --color-brand-strong: #0b4a3e;
+  --color-brand-soft: #ecf4f1;
+  --color-brand-mark: #3fb39b;
+
+  --color-p0: #d92d20;
+  --color-p0-ink: #9b2a14;
+  --color-p0-soft: #fde5e3;
+  --color-p1: #dc7a0b;
+  --color-p1-ink: #93460e;
+  --color-p1-soft: #fdf0c7;
+  --color-p2: #3b82f6;
+  --color-p2-ink: #1d4ed8;
+  --color-p2-soft: #dbe8fd;
+  --color-p3: #9ca3af;
+  --color-p3-ink: #4b5563;
+  --color-p3-soft: #e7e8eb;
+
+  --color-ok: #0f6b4f;
+  --color-warn: #9a5b00;
+  --color-bad: #a3330f;
+}
+
+@layer base {
+  body {
+    @apply bg-page font-sans text-ink antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display;
+  }
+}

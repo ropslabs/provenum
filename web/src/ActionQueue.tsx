@@ -1,52 +1,72 @@
-import { useQuery } from "@tanstack/react-query";
-import { api } from "./api";
-import { Problem } from "./App";
-import { names, plural, priorityClass, priorityLabel } from "./format";
+import type { UseQueryResult } from "@tanstack/react-query";
+import { Card, Problem } from "./App";
+import { plural, priorityLabel, priorityStyle } from "./format";
 import type { Action } from "./types";
 
-// Level 1: the open actions, most urgent first (the server's order), each
-// with why it has its priority and what it causes.
-export function ActionQueue() {
-  const q = useQuery({ queryKey: ["actions"], queryFn: () => api<{ actions: Action[] }>("/api/v1/actions") });
+// Level 1: the open actions, most urgent first (the server's order). A row
+// says what to do, the main reason and how many hosts; picking it shows
+// level 2 below the queue.
+export function ActionQueue({
+  query,
+  selected,
+  onSelect,
+}: {
+  query: UseQueryResult<{ actions: Action[] }>;
+  selected?: string;
+  onSelect: (id: string) => void;
+}) {
   return (
-    <section aria-labelledby="queue" className="space-y-3">
-      <h2 id="queue" className="text-lg font-semibold">
-        What to do
-      </h2>
-      {q.isPending && <p className="text-sm text-slate-500">Loading the actions…</p>}
-      {q.isError && <Problem message={`The actions could not be loaded: ${q.error.message}`} />}
-      {q.isSuccess && q.data.actions.length === 0 && <p className="text-sm text-slate-500">No open actions.</p>}
-      {q.isSuccess && q.data.actions.length > 0 && (
-        <ol className="divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
-          {q.data.actions.map((a) => (
-            <ActionRow key={a.id} a={a} />
+    <Card title="Action queue" aside="sorted by priority" className="overflow-hidden">
+      {query.isPending && <p className="px-5 pb-5 text-sm text-muted">Loading the actions…</p>}
+      {query.isError && (
+        <div className="px-5 pb-5">
+          <Problem message={`The actions could not be loaded: ${query.error.message}`} />
+        </div>
+      )}
+      {query.isSuccess && query.data.actions.length === 0 && <p className="px-5 pb-5 text-sm text-muted">No open actions.</p>}
+      {query.isSuccess && query.data.actions.length > 0 && (
+        <ol className="divide-y divide-line border-t border-line">
+          {query.data.actions.map((a) => (
+            <ActionRow key={a.id} a={a} selected={a.id === selected} onSelect={() => onSelect(a.id)} />
           ))}
         </ol>
       )}
-    </section>
+    </Card>
   );
 }
 
-function ActionRow({ a }: { a: Action }) {
-  const why = a.reasons.slice(0, 2);
-  const more = a.reasons.length - why.length;
+function ActionRow({ a, selected, onSelect }: { a: Action; selected: boolean; onSelect: () => void }) {
+  const p = priorityStyle(a.priority);
+  const kind = a.variant ? `${a.kind} (${a.variant})` : a.kind;
   return (
-    <li className="flex gap-3 px-4 py-3">
-      <span className={`mt-0.5 h-fit shrink-0 rounded px-2 py-0.5 text-xs font-semibold ${priorityClass(a.priority)}`}>{priorityLabel(a.priority)}</span>
-      <div className="min-w-0 space-y-1">
-        <p className="font-medium">{a.title}</p>
-        <ul className="text-sm text-slate-600 dark:text-slate-400">
-          {why.map((r) => (
-            <li key={r}>{r}</li>
-          ))}
-          {more > 0 && <li className="text-slate-500">and {plural(more, "more reason")}</li>}
-        </ul>
-        <p className="text-xs text-slate-500">
-          {plural(a.hosts.length, "host")}: {names(a.hosts)}
-          {a.in_use > 0 && ` · in use on ${plural(a.in_use, "host")}`}
-          {a.impact && a.impact.length > 0 && ` · ${a.impact.join("; ")}`}
-        </p>
-      </div>
+    <li>
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={selected}
+        className={`flex w-full items-start gap-4 border-l-4 px-5 py-4 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand ${
+          selected ? "border-l-brand bg-brand-soft" : `${p.edge} hover:bg-page`
+        }`}
+      >
+        <Pill priority={a.priority} />
+        <span className="min-w-0 flex-1 space-y-1">
+          <span className="block font-medium">{a.title}</span>
+          {a.reasons.length > 0 && <span className="block text-sm text-ink/80">{a.reasons[0]}</span>}
+          <span className="block font-mono text-xs text-muted">
+            {kind} · {plural(a.hosts.length, "host")}
+            {a.in_use > 0 && ` · in use on ${a.in_use}`}
+          </span>
+        </span>
+        <svg viewBox="0 0 20 20" className="mt-1 h-4 w-4 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <path d="m7.5 4.5 5.5 5.5-5.5 5.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
     </li>
+  );
+}
+
+export function Pill({ priority }: { priority: number }) {
+  return (
+    <span className={`shrink-0 rounded px-2 py-0.5 font-mono text-xs font-semibold ${priorityStyle(priority).pill}`}>{priorityLabel(priority)}</span>
   );
 }
