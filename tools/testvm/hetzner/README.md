@@ -92,8 +92,10 @@ lists the M2 acceptance run on these VMs.
   `-target='hcloud_server.machine["<name>"]'`. The `ssh` output then connects to the target's
   public address directly, which needs `ssh_allowed_cidrs`.
 - `terraform test` checks the configuration offline with a mock provider (no token, nothing is
-  created): the plan for a single target, for the server with a target, and for targets without a
-  snapshot.
+  created), also in CI: a single target, the server with a target, targets without a snapshot,
+  rejected values, and mixed machines with and without a snapshot, planned, applied and destroyed
+  (the test's teardown destroys with a destroy plan, like `terraform destroy`). `validate` alone
+  does not evaluate values, so it misses errors such as a function failing for one machine.
 - If `apply` fails with "server type not available", change `location` (nbg1, fsn1, hel1) for
   all VMs, or the `location` of that one VM. Arm64 (cax) types are not offered everywhere. All
   three locations are in the network zone eu-central, so VMs in different ones still share the

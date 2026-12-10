@@ -74,3 +74,68 @@ run "defaults_no_snapshot" {
     error_message = output.ansible_inventory
   }
 }
+
+# An empty or malformed snapshot date is rejected, not treated as "none".
+run "snapshot_validation" {
+  command = plan
+  variables {
+    targets = {
+      "provenum-snapshot12" = { image = "debian-12", server_type = "cpx22", docker = false, snapshot = "" }
+    }
+  }
+  expect_failures = [var.targets]
+}
+
+run "location_validation" {
+  command = plan
+  variables {
+    location = ""
+  }
+  expect_failures = [var.location]
+}
+
+# Mixed machines: the server and a normal target (no snapshot) next to the
+# snapshot host. Every VM without a snapshot must render its user_data
+# (a coalesce(snapshot, "") once failed there: coalesce skips "" too).
+# These runs come last: the test's teardown destroys this state with a
+# destroy plan, which evaluates the same configuration as terraform destroy.
+run "mixed_plan" {
+  command = plan
+  variables {
+    targets = {
+      "provenum-debian12"   = { image = "debian-12", server_type = "cpx22", docker = true }
+      "provenum-snapshot12" = { image = "debian-12", server_type = "cpx22", docker = false, snapshot = "20260601" }
+    }
+  }
+  assert {
+    condition     = toset(keys(hcloud_server.machine)) == toset(["provenum-server", "provenum-debian12", "provenum-snapshot12"])
+    error_message = "server and both targets"
+  }
+  assert {
+    condition     = strcontains(hcloud_server.machine["provenum-snapshot12"].user_data, "snapshot.debian.org/archive/debian/20260601T000000Z")
+    error_message = "snapshot host without snapshot sources"
+  }
+  assert {
+    condition = alltrue([for n in ["provenum-server", "provenum-debian12"] :
+    !strcontains(hcloud_server.machine[n].user_data, "snapshot")])
+    error_message = "snapshot content on a VM without snapshot"
+  }
+}
+
+run "mixed_apply" {
+  command = apply
+  variables {
+    targets = {
+      "provenum-debian12"   = { image = "debian-12", server_type = "cpx22", docker = true }
+      "provenum-snapshot12" = { image = "debian-12", server_type = "cpx22", docker = false, snapshot = "20260601" }
+    }
+  }
+  assert {
+    condition     = length(hcloud_server.machine) == 3 && length(output.ssh) == 3
+    error_message = "three VMs with SSH commands"
+  }
+  assert {
+    condition     = strcontains(output.ssh["provenum-snapshot12"], "ProxyCommand=") && strcontains(output.ssh["provenum-debian12"], "ProxyCommand=")
+    error_message = "targets go through the server"
+  }
+}
