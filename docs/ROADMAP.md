@@ -186,14 +186,17 @@ amendment). The first visible stage comes first; everything else follows it.
 
 **Step 1 (first visible stage):**
 
-- [ ] React app per ADR 0003 in `web/`, embedded in `provenum`; the server still starts without it and says so
-- [ ] Login with a password and a session cookie (HttpOnly, SameSite=Strict), CSRF protection for the UI API, logout
-- [ ] Level 0 summary (incl. coverage gaps and feed freshness) + level 1 action queue, against the existing API
-- [ ] `make demo` serves the UI: open it in a browser, log in, see the demo hosts' summary and actions
+- [x] React app per ADR 0003 in `web/`, embedded in `provenum`; the server still starts without it and says so *2026-12-10: Vite, React, TypeScript, Tailwind, TanStack Query and nothing else; `make web` builds only when its inputs changed and is skipped with a note without npm; CI builds it with Node 22 and runs `npm audit --omit=dev`; files outside `/api/` are public (they hold no data), with a strict CSP and hashed assets cached for a year*
+- [x] Login with a password and a session cookie (HttpOnly, SameSite=Strict), CSRF protection for the UI API, logout *2026-12-10: `POST`/`DELETE /api/v1/session`, 12 h sessions (migration 0022, only the SHA-256 stored), CSRF header `X-Provenum-Request`, sessions read only (scope `read`), at most 2 password checks at once (`docs/server.md`)*
+- [ ] Level 0 summary (incl. coverage gaps and feed freshness) + level 1 action queue, against the existing API *First version 2026-12-10 (one home screen: sentence, open actions by priority, what needs attention besides them as counts, feed freshness; the queue with each action's reasons, hosts and impact); layout and style follow the user's design*
+- [x] `make demo` serves the UI: open it in a browser, log in, see the demo hosts' summary and actions *2026-12-10: the demo names the URL and where the password is, without printing it; `npm run dev` for hot reload against the demo*
 
 **After step 1:**
 
 - [ ] Login details: login rate limit, session expiry and list, password change
+- [ ] Router for the level 2 and 3 pages (TanStack Router or React Router, ADR 0003), with links that can be shared
+- [ ] Frontend checks beyond `tsc`: lint (ESLint or Biome) and component tests, in `make check` and CI
+- [ ] Level 1 without single advisories needs the API changes of ADR 0014 (M3a item "Actions and counts first"): until then the queue shows titles and reasons as the API sends them
 - [ ] Level 2 action detail: targets, what runs there, restart/downtime needed
 - [ ] Level 3 evidence panels: advisories, exact versions, finding state history
 - [ ] Data sources credited in the UI wherever their data is shown, and on an about/feeds page: Debian Security Tracker, CISA KEV, FIRST EPSS, endoflife.date (as in `provenum feeds` and `docs/feeds.md`)

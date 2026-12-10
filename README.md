@@ -30,7 +30,9 @@ What works today (milestone M3a, in progress):
   prioritised with CISA KEV and FIRST EPSS, and the action queue in the CLI
   (`provenum actions`).
 
-Not yet: Ubuntu advisory matching, matching of container images, the web UI, the optional agent
+The web UI is in progress (M4): login, the summary and the action queue so far.
+
+Not yet: Ubuntu advisory matching, matching of container images, the optional agent
 and any remediation. Targeted for v0.1: Debian 11–13, Ubuntu LTS (22.04, 24.04, 26.04), Docker
 and Podman, systemd.
 

@@ -60,12 +60,22 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The web UI (ADR 0003): make build type-checks, builds and embeds it.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Check go.mod is tidy
         run: |
           go mod tidy
           git diff --exit-code go.mod go.sum
       - name: Build
         run: make build
+      - name: Web UI embedded; npm audit of its runtime dependencies
+        run: |
+          test -f web/dist/index.html
+          cd web && npm audit --omit=dev
       - name: Version and binary sizes
         run: |
           ./bin/provenum version

@@ -134,6 +134,17 @@ up() {
 
 	say "scanning"
 	cli scan || true
+	if grep -q '"web UI"' "$DEMO/server.log" 2>/dev/null; then
+		cat <<EOF
+
+The web UI: $SERVER/
+Log in as admin with the password on the admin_password line of
+demo-data/init-credentials.txt (not printed here).
+EOF
+	else
+		echo
+		echo "This build has no web UI (npm was not found); the CLI works as below."
+	fi
 	cat <<EOF
 
 The demo is running. Use the CLI with the demo's configuration:

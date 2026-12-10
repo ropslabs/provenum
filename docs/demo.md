@@ -1,13 +1,16 @@
 # Local demo
 
 `make demo` starts a Provenum server on your machine and three SSH targets in Docker containers,
-adds them as hosts and scans them. Use it to try the CLI without real servers.
+adds them as hosts and scans them. Use it to try the web UI and the CLI without real servers.
 
-Needs: Go and `make` (as for `make build`), Docker, `curl`. Nothing is installed on your system.
+Needs: Go and `make` (as for `make build`), Docker, `curl`, and Node.js 20.19 or later for the web
+UI (without it the demo runs without the UI). Nothing is installed on your system.
 Everything lives in `./demo-data` and in Docker objects named `provenum-demo-*`.
 
 ```sh
 make demo          # build, start the server and the targets, add and scan the hosts
+                   # web UI: http://127.0.0.1:8090/, user admin, password on the admin_password
+                   # line of demo-data/init-credentials.txt
 . demo-data/env    # use the demo's CLI configuration in this shell
 provenum hosts list
 make demo-down     # stop the server, remove the containers; keeps ./demo-data
@@ -16,7 +19,11 @@ make demo-clean    # remove everything: containers, images, host key volumes, ./
 
 `make demo` can be run again at any time: it starts what is not running, recreates the
 containers, and keeps the server's data and the hosts. Rebuilt collectors are picked up by the
-running server on the next scan.
+running server on the next scan; a rebuilt server (or web UI) only after `make demo-down` and
+`make demo`.
+
+For work on the web UI, `cd web && npm run dev` serves it with hot reload on
+`http://127.0.0.1:5173/` and sends `/api` to the demo server.
 
 ## What runs
 
