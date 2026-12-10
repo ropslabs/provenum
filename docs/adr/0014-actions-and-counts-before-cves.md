@@ -1,6 +1,6 @@
 # ADR 0014: levels 0 and 1 show actions and counts, single CVEs from level 3
 
-- Status: accepted (2026-12-10); the watchlist change (consequence 4) is proposed
+- Status: accepted (2026-12-10)
 - Date: 2026-12-10
 - Amends: ARCHITECTURE §5.3 (KEV without a fix on the summary) and §6 (levels)
 
@@ -34,19 +34,20 @@ again whenever matching or grouping changes substantially.
 ## Consequences
 
 Outputs today that name single advisories on levels 0 and 1. Changes 1 to 3 follow from the
-principle and are made in M3a; change 4 is proposed:
+principle; change 4 was decided with it. All four are made in M3a:
 
 1. **Summary: known exploited without a fix** (`kev_without_fix`, ARCHITECTURE §5.3) lists each
    CVE with its KEV name, CISA's required action and notes. Level 0 shows it as a count
    per source package with the hosts ("2 known exploited vulnerabilities without a fix in
    openssl, on 3 hosts"). The CVEs, CISA's required action and notes move to level 3, the
-   evidence of those watchlist entries. "No fix is not no urgency" stays: the line stays prominent and first.
+   evidence of those watchlist entries. "No fix is not no urgency" stays: the line stays
+   prominent and first.
 2. **Action title "closes CVE-…"** when an action closes exactly one CVE. It becomes "closes 1
    CVE", like every other count.
 3. **Summary JSON** lists advisories in `not_installable` and in the security support sections.
    They become counts.
 4. **Watchlist** (its own view, `--watchlist`) lists up to five advisories per package.
-   Proposed: counts per package by default; the IDs with `--raw`, like the evidence.
+   It shows counts per package by default, and the IDs with `--raw`, like the evidence.
 
 Level 2 (`provenum actions show`, `GET /api/v1/actions/{id}` without `evidence`) already names
 no single advisory. Until the changes are made, the outputs above are known deviations from the

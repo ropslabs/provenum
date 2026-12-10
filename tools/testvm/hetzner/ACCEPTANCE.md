@@ -240,6 +240,10 @@ The user runs `terraform apply`, as always.
 
 - [ ] cloud-init finished without errors (step 0). The last line of
       `/var/log/provenum-snapshot-prepare.log` is `snapshot 20260601: prepared, kernel linux-image-…`.
+      **Without that line the host counts as failed**, whatever its state looks like: it is
+      destroyed and created again, not repaired by hand. (`cloud-init status` after the reboot
+      covers only the boot after it; the prepare script ran in the boot before, and its final
+      line is the only record that it ran to the end.)
 - [ ] `apt-cache policy` lists only `snapshot.debian.org` sources. `apt list --upgradable` (after
       `sudo apt-get update`) is empty: nothing newer is reachable.
 - [ ] `uname -r` is the kernel named in the log, and `uname -v` names a date before the snapshot date.
