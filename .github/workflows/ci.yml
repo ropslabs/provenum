@@ -142,6 +142,11 @@ jobs:
         run: terraform init -backend=false -input=false
       - name: terraform validate
         run: terraform validate
+      # Plans, applies and destroys against a mock provider (tests/): catches
+      # errors that only show with values, such as a function failing for a
+      # machine without a snapshot, which validate does not evaluate.
+      - name: terraform test
+        run: terraform test
 
   vuln:
     name: govulncheck
