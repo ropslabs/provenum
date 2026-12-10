@@ -240,6 +240,10 @@ The user runs `terraform apply`, as always.
 
 - [ ] cloud-init finished without errors (step 0). The last line of
       `/var/log/provenum-snapshot-prepare.log` is `snapshot 20260601: prepared, kernel linux-image-…`.
+      **Without that line the host counts as failed**, whatever its state looks like: it is
+      destroyed and created again, not repaired by hand. (`cloud-init status` after the reboot
+      covers only the boot after it; the prepare script ran in the boot before, and its final
+      line is the only record that it ran to the end.)
 - [ ] `apt-cache policy` lists only `snapshot.debian.org` sources. `apt list --upgradable` (after
       `sudo apt-get update`) is empty: nothing newer is reachable.
 - [ ] `uname -r` is the kernel named in the log, and `uname -v` names a date before the snapshot date.
@@ -279,6 +283,19 @@ run `provenum scan`.
 - [ ] **Hand-checked sample:** about 25 findings, checked against the Debian Security Tracker
       (installed version, tracker status, fixed version), with 0 false positives caused by
       backports. The user re-checks about 10 of them.
+- [ ] **Findings → actions** (ADR 0014). After the scan, from the snapshot host's summary (open
+      findings by state, ADR 0013), the queue and the watchlist, record:
+      - open findings: total, and by state (`fix_available`, `fix_published`, `affected`,
+        `unconfirmed`);
+      - the open actions they lead to: total, by priority (P0 to P3) and by kind;
+      - the watchlist: advisories and source packages;
+      - the unconfirmed findings: count and causes.
+
+      Record it in `docs/benchmarks.md`, section "Snapshot host: findings → actions", as one line
+      such as "N open findings → M actions (P0 a, P1 b, P2 c, P3 d); watchlist: W advisories in S
+      packages; U unconfirmed", with the snapshot date and the feed dates. The README quotes it
+      from there. Levels 0 and 1 name no single advisory (ADR 0014): check `provenum actions
+      --summary`, `provenum actions` and their `--json`.
 - [ ] Summary and queue respond in under 200 ms at loadgen scale on the server VM. Measure with
       `loadgen -hosts 1000 -once -packages-old … -packages-new … -measure 20` (packages from
       `scripts/loadgen-packages.sh`), and record the result in `docs/benchmarks.md`.

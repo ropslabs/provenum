@@ -304,7 +304,9 @@ releases and data licences: [ADR 0009](adr/0009-advisory-sources.md). Operation:
   When Provenum cannot decide reliably, the finding is flagged `unconfirmed` with a reason and
   creates no action. The kernel is compared by its **running** version (ADR 0010). No fix in the distro → state `affected`, which goes to the **watchlist**, not the
   action queue — **except** when it is in KEV: then it is also shown prominently on the summary
-  (level 0) with mitigation hints, because "no fix" does not mean "no urgency".
+  (level 0), because "no fix" does not mean "no urgency". On level 0 it is a count per package
+  and its hosts; the CVEs and CISA's mitigation hints are evidence (level 3, §6,
+  [ADR 0014](adr/0014-actions-and-counts-before-cves.md)).
 - Containers: same matcher (from v0.1), using the container's own os-release and packages, but
   findings lead to container action kinds (`image-*`), never to `package-upgrade`.
 - **EOL vs. distribution support** — three different things, never conflated:
@@ -370,7 +372,15 @@ env=dev". Operational impact (restart/downtime needed) is shown next to priority
 
 ## 6. Interfaces and progressive disclosure
 
-All interfaces expose the same four levels:
+All interfaces expose the same four levels.
+
+**Actions and counts first (principle, [ADR 0014](adr/0014-actions-and-counts-before-cves.md)).**
+Levels 0 and 1 show only actions and counts: packages, hosts or their number, priorities and the
+reasons for them, but no single CVE or other advisory ID. Level 2 shows the targets of an action
+and what changes there. Single advisories appear from level 3 on. This holds for every interface
+and for the API responses of each level, since an AI agent reads the JSON. How far the actions
+condense the findings is measured ("N open findings → M actions", `docs/benchmarks.md`).
+
 
 | Level | Content | UI | CLI | MCP |
 |---|---|---|---|---|
