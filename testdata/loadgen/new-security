@@ -1,0 +1,9 @@
+Package: libssl3
+Source: openssl
+Version: 3.0.17-1~deb12u2
+Architecture: amd64
+Multi-Arch: same
+Description: Secure Sockets Layer toolkit - shared libraries
+Section: libs
+Priority: optional
+Filename: pool/updates/main/o/openssl/libssl3_3.0.17-1~deb12u2_amd64.deb

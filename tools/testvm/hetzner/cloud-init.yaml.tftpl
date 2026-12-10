@@ -37,6 +37,68 @@ write_files:
             dhcp4-overrides:
               use-dns: false
             dhcp6: false
+%{ if snapshot != "" ~}
+  # Snapshot host (M3a acceptance): apt reads only snapshot.debian.org at a
+  # fixed date, pinned above 1000 so that the image's newer packages are
+  # downgraded to it; nothing upgrades them afterwards.
+  - path: /etc/apt/sources.list.d/snapshot.sources
+    permissions: "0644"
+    content: |
+      Types: deb
+      URIs: https://snapshot.debian.org/archive/debian/${snapshot}T000000Z
+      Suites: bookworm bookworm-updates
+      Components: main
+      Check-Valid-Until: no
+
+      Types: deb
+      URIs: https://snapshot.debian.org/archive/debian-security/${snapshot}T000000Z
+      Suites: bookworm-security
+      Components: main
+      Check-Valid-Until: no
+  - path: /etc/apt/preferences.d/snapshot.pref
+    permissions: "0644"
+    content: |
+      Package: *
+      Pin: origin snapshot.debian.org
+      Pin-Priority: 1001
+  - path: /etc/apt/apt.conf.d/99provenum-snapshot
+    permissions: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "0";
+      APT::Periodic::Unattended-Upgrade "0";
+      Acquire::Retries "5";
+  - path: /usr/local/sbin/provenum-snapshot-prepare
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # Downgrade this VM to the snapshot and install the packages of a
+      # typical server from it. Throwaway test VM only.
+      set -eu
+      export DEBIAN_FRONTEND=noninteractive
+      # Only the snapshot sources; the image's are renamed, not deleted.
+      for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        if [ -f "$f" ] && [ "$f" != /etc/apt/sources.list.d/snapshot.sources ]; then mv "$f" "$f.disabled"; fi
+      done
+      systemctl disable --now apt-daily.timer apt-daily-upgrade.timer || true
+      if dpkg-query -W unattended-upgrades >/dev/null 2>&1; then apt-get purge -y unattended-upgrades; fi
+      apt-get update
+      apt-get -y --allow-downgrades -o Dpkg::Options::=--force-confold dist-upgrade
+      # tools/testvm/hetzner/expected-findings.sh lists what of this is vulnerable.
+      apt-get install -y --allow-downgrades -o Dpkg::Options::=--force-confold \
+        linux-image-amd64 nginx git python3 vim bind9-dnsutils libxml2-utils sqlite3 tcpdump unzip wget \
+        gnupg openssl curl sudo rsync imagemagick postgresql-15 redis-server php8.2-cli ruby3.1 \
+        exim4-daemon-light libssh2-1
+      # Kernel images other than the snapshot's (the image's newer one) are
+      # removed, so that the snapshot's kernel boots; removing the running
+      # kernel is intended here.
+      echo "linux-base linux-base/removing-running-kernel boolean false" | debconf-set-selections
+      keep="$(dpkg-query -W -f='$${Depends}' linux-image-amd64 | sed 's/[ ,].*//')"
+      for p in $(dpkg-query -W -f='$${Package}\n' 'linux-image-[0-9]*'); do
+        if [ "$p" != "$keep" ]; then apt-get purge -y "$p"; fi
+      done
+      update-grub
+      echo "snapshot ${snapshot}: prepared, kernel $keep"
+%{ endif ~}
 
 users:
   - default
@@ -65,4 +127,13 @@ runcmd:
 %{ if docker ~}
   - curl -fsSL https://get.docker.com | sh
   - usermod -aG docker dev
+%{ endif ~}
+%{ if snapshot != "" ~}
+  - /usr/local/sbin/provenum-snapshot-prepare > /var/log/provenum-snapshot-prepare.log 2>&1
+
+# Boot the snapshot's kernel.
+power_state:
+  mode: reboot
+  message: "provenum: rebooting into the snapshot kernel"
+  condition: true
 %{ endif ~}

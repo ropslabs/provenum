@@ -18,6 +18,11 @@ type simOptions struct {
 	FailRate   float64 // chance that a collector fails in a run
 	Drift      float64 // chance per run that a host upgrades some packages
 	Recreate   float64 // chance per run that a container is recreated (new ID)
+	// Debian: real package versions instead of made-up ones (nil: made up);
+	// Patched is the share of a host's packages already at the current
+	// version.
+	Debian  *debianPool
+	Patched float64
 }
 
 // imageProfile is a container image: containers of the same image share
@@ -96,6 +101,8 @@ type simHost struct {
 	machineID  string
 	kernel     string
 	pkgs       []model.Package
+	deb        *debHost                 // with simOptions.Debian
+	avail      []model.AvailablePackage // what apt offers (Debian only)
 	units      []model.Unit
 	containers []simContainer
 	nextID     int
@@ -105,7 +112,12 @@ func (f *fleet) host(i int, name string) *simHost {
 	rng := rand.New(rand.NewPCG(f.opt.Seed, uint64(i)+100)) //nolint:gosec // G404, G115: a seeded simulation; i is a small index
 	h := &simHost{f: f, name: name, rng: rng, machineID: fmt.Sprintf("%032x", rng.Uint64()),
 		kernel: "6.1.0-" + strconv.Itoa(25+rng.IntN(5)) + "-amd64"}
-	h.pkgs = f.packages(rng, 600+rng.IntN(800))
+	if n := 600 + rng.IntN(800); f.opt.Debian != nil {
+		h.deb = f.opt.Debian.pick(rng, n, f.opt.Patched)
+		h.pkgs, h.avail = f.opt.Debian.packages(h.deb)
+	} else {
+		h.pkgs = f.packages(rng, n)
+	}
 	for u := range 60 + rng.IntN(90) {
 		h.units = append(h.units, model.Unit{Name: fmt.Sprintf("svc%03d.service", u), Type: "service", LoadState: "loaded",
 			ActiveState: "active", SubState: "running", Package: h.pkgs[u%len(h.pkgs)].Ref()})
@@ -158,7 +170,10 @@ func baseName(image string) string {
 // drift changes the host the way time does: package upgrades, now and then
 // a recreated container.
 func (h *simHost) drift(at time.Time) {
-	if h.rng.Float64() < h.f.opt.Drift {
+	if h.deb != nil && h.rng.Float64() < h.f.opt.Drift {
+		h.deb.upgrade(h.rng, 1+h.rng.IntN(20))
+		h.pkgs, h.avail = h.f.opt.Debian.packages(h.deb)
+	} else if h.deb == nil && h.rng.Float64() < h.f.opt.Drift {
 		h.pkgs = append([]model.Package(nil), h.pkgs...)
 		for range 1 + h.rng.IntN(20) {
 			p := &h.pkgs[h.rng.IntN(len(h.pkgs))]
@@ -200,8 +215,21 @@ func (h *simHost) snapshot(at time.Time) ([]byte, error) {
 	if run("kernel", !fail(), "read /proc/sys/kernel/osrelease: simulated failure") {
 		s.Host.Kernel = &model.Kernel{Running: h.kernel, NewestInstalled: h.kernel, RunningIsNewest: &newest}
 	}
-	if run("dpkg", !fail(), "open /var/lib/dpkg/status: simulated failure") {
+	dpkgOK := run("dpkg", !fail(), "open /var/lib/dpkg/status: simulated failure")
+	if dpkgOK {
 		s.Packages = h.pkgs
+	}
+	if h.deb != nil {
+		switch {
+		case !dpkgOK:
+			s.Collectors = append(s.Collectors, model.CollectorRun{Name: "aptsources", Status: model.StatusSkipped, Error: "needs dpkg"})
+		case run("aptsources", !fail(), "open /var/lib/apt/lists: simulated failure"):
+			s.AptSources = []model.AptSource{{File: "/etc/apt/sources.list.d/debian.sources", Types: []string{"deb"},
+				Suites: []string{"bookworm", "bookworm-updates", "bookworm-security"}, Components: []string{"main"}}}
+			s.AptLists = []model.AptList{{ID: "main", Codename: "bookworm", ModifiedAt: at.Add(-time.Hour).UTC()},
+				{ID: "security", Codename: "bookworm-security", ModifiedAt: at.Add(-time.Hour).UTC()}}
+			s.Available = h.avail
+		}
 	}
 	if run("systemd", !fail(), "connect to D-Bus: simulated failure") {
 		s.Units = h.units
