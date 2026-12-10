@@ -35,14 +35,13 @@ export function SummaryPanel() {
 
 function Attention({ s }: { s: Summary }) {
   const items: { key: string; text: string; detail?: string; tone: "alert" | "warn" | "info" }[] = [];
-  if (s.kev_without_fix.length > 0) {
-    const sources = [...new Set(s.kev_without_fix.flatMap((k) => k.sources))];
-    const hosts = new Set(s.kev_without_fix.flatMap((k) => k.hosts));
+  const kev = s.kev_without_fix;
+  if (kev.advisories > 0) {
     items.push({
       key: "kev",
       tone: "alert",
-      text: `${plural(s.kev_without_fix.length, "known exploited vulnerability", "known exploited vulnerabilities")} without a fix to install, on ${plural(hosts.size, "host")}`,
-      detail: `in ${names(sources)}`,
+      text: `${plural(kev.advisories, "known exploited vulnerability", "known exploited vulnerabilities")} without a fix to install, on ${plural(kev.hosts, "host")}`,
+      detail: `in ${names(kev.packages.map((p) => p.package))}`,
     });
   }
   if (s.coverage_gaps.length > 0) {

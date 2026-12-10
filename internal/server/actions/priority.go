@@ -37,6 +37,9 @@ type rated struct {
 	use   string
 	// inUse: used, privileged or unknown: it is not lowered.
 	inUse bool
+	// weight orders reasons of the same priority, strongest first: KEV
+	// (with known ransomware use above), then the EPSS score.
+	weight float64
 }
 
 // KEVUnimportantBasis is the reason of a finding in CISA KEV that Debian
@@ -59,10 +62,11 @@ func rate(f store.Finding, d Data) rated {
 	r := rated{f: f, p: P2}
 	urgency := strings.TrimRight(f.Urgency, "*")
 	if k, ok := d.KEV[f.Advisory]; ok {
-		r.p, r.inUse = P0, true
+		r.p, r.inUse, r.weight = P0, true, 2
 		why := "in CISA KEV since " + k.DateAdded
 		if k.Ransomware {
 			why += ", known ransomware use"
+			r.weight = 3
 		}
 		r.basis = append(r.basis, why)
 		if urgency == "unimportant" {
@@ -86,6 +90,7 @@ func rate(f store.Finding, d Data) rated {
 		return r
 	}
 	if hasEPSS {
+		r.weight = e.EPSS
 		r.basis = append(r.basis, epssReason(e.EPSS, d.EPSSDate))
 		if e.EPSS >= EPSSThreshold {
 			r.p = P1

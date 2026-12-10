@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"slices"
@@ -25,9 +26,9 @@ type SummaryResponse struct {
 	Sentence   string         `json:"sentence"`
 	Hosts      int            `json:"hosts"` // active hosts
 	Actions    SummaryActions `json:"actions"`
-	// KEV are known exploited vulnerabilities no action fixes: "no fix" is
-	// not "no urgency" (ARCHITECTURE §5.3).
-	KEV            []KEVWithoutFix     `json:"kev_without_fix"`
+	// KEV counts the known exploited vulnerabilities no action fixes, per
+	// source package: "no fix" is not "no urgency" (ARCHITECTURE §5.3).
+	KEV            KEVWithoutFixInfo   `json:"kev_without_fix"`
 	NotInstallable NotInstallableInfo  `json:"not_installable"`
 	Gaps           []HostGaps          `json:"coverage_gaps"`
 	SupportEnding  []SupportEndingInfo `json:"os_support_ending"`
@@ -85,9 +86,76 @@ type SummaryActions struct {
 	Hosts int `json:"hosts"` // active hosts with an open action
 }
 
-// KEVWithoutFix is a known exploited vulnerability no action fixes, with
-// CISA's texts (what to do about it).
-type KEVWithoutFix struct {
+// KEVWithoutFixInfo counts the known exploited vulnerabilities no action
+// fixes, per source package. Level 0 names no single CVE (ADR 0014): the
+// CVEs with CISA's texts are evidence (GET /api/v1/watchlist?raw=true).
+type KEVWithoutFixInfo struct {
+	Advisories int `json:"advisories"` // distinct CVEs
+	Hosts      int `json:"hosts"`
+	Ransomware int `json:"ransomware,omitempty"` // of them with known ransomware use
+	// Packages: most hosts first.
+	Packages []KEVPackage `json:"packages"`
+}
+
+// KEVPackage is one source package with known exploited vulnerabilities no
+// action fixes.
+type KEVPackage struct {
+	Package    string   `json:"package"` // source package and release, e.g. "openssl (Debian bookworm)"
+	Advisories int      `json:"advisories"`
+	Ransomware int      `json:"ransomware,omitempty"`
+	Hosts      []string `json:"hosts"`
+	Why        []string `json:"why"` // why no action fixes them, e.g. "no fix in Debian yet"
+}
+
+// kevWithoutFix counts the KEV entries no action fixes per source package.
+func kevWithoutFix(ks []actions.KEVOpen) KEVWithoutFixInfo {
+	out := KEVWithoutFixInfo{Advisories: len(ks), Packages: []KEVPackage{}}
+	hosts := map[string]bool{}
+	byPkg := map[string]*KEVPackage{}
+	for _, k := range ks {
+		if k.Entry.Ransomware {
+			out.Ransomware++
+		}
+		for _, h := range k.Hosts {
+			hosts[h] = true
+		}
+		for _, src := range k.Sources {
+			p := byPkg[src]
+			if p == nil {
+				p = &KEVPackage{Package: src}
+				byPkg[src] = p
+			}
+			p.Advisories++
+			if k.Entry.Ransomware {
+				p.Ransomware++
+			}
+			for _, h := range k.Hosts {
+				if !slices.Contains(p.Hosts, h) {
+					p.Hosts = append(p.Hosts, h)
+				}
+			}
+			for _, w := range k.Why {
+				if !slices.Contains(p.Why, w) {
+					p.Why = append(p.Why, w)
+				}
+			}
+		}
+	}
+	out.Hosts = len(hosts)
+	for _, p := range byPkg {
+		slices.Sort(p.Hosts)
+		slices.Sort(p.Why)
+		out.Packages = append(out.Packages, *p)
+	}
+	slices.SortFunc(out.Packages, func(a, b KEVPackage) int {
+		return cmp.Or(cmp.Compare(len(b.Hosts), len(a.Hosts)), cmp.Compare(b.Advisories, a.Advisories), strings.Compare(a.Package, b.Package))
+	})
+	return out
+}
+
+// KEVEvidence is a known exploited vulnerability no action fixes, with
+// CISA's texts (what to do about it): level 3, in the raw watchlist.
+type KEVEvidence struct {
 	CVE     string   `json:"cve"`
 	KEV     KEVInfo  `json:"kev"`
 	Hosts   []string `json:"hosts"`
@@ -135,7 +203,7 @@ type PackageSupportInfo struct {
 	LastVersion string   `json:"last_version,omitempty"`
 	Details     string   `json:"details,omitempty"`
 	Hosts       []string `json:"hosts"`
-	Advisories  []string `json:"advisories"`
+	Advisories  int      `json:"advisories"` // open ones (ADR 0014: counts)
 	KEV         int      `json:"kev,omitempty"`
 }
 
@@ -143,7 +211,7 @@ func packageSupport(items []actions.SupportItem) []PackageSupportInfo {
 	out := make([]PackageSupportInfo, 0, len(items))
 	for _, it := range items {
 		out = append(out, PackageSupportInfo{Ecosystem: it.Ecosystem, Source: it.Source, Ends: it.Ends, LastVersion: it.LastVersion,
-			Details: it.Details, Hosts: it.Hosts, Advisories: nonNil(it.Advisories), KEV: it.KEV})
+			Details: it.Details, Hosts: it.Hosts, Advisories: len(it.Advisories), KEV: it.KEV})
 	}
 	return out
 }
@@ -168,9 +236,12 @@ type WatchlistCounts struct {
 
 // WatchlistResponse lists the advisories without a fix in the
 // distribution: one line per source package, and for the running kernel
-// one line per host and kernel (ADR 0010).
+// one line per host and kernel (ADR 0010). Counts by default; with
+// ?raw=true also the advisory IDs and the known exploited vulnerabilities
+// no action fixes, with CISA's texts (level 3, ADR 0014).
 type WatchlistResponse struct {
 	Items []WatchItemInfo `json:"items"`
+	KEV   []KEVEvidence   `json:"kev_without_fix,omitempty"`
 }
 
 // WatchItemInfo is one line of the watchlist.
@@ -182,8 +253,10 @@ type WatchItemInfo struct {
 	Host       string   `json:"host,omitempty"`
 	Installed  string   `json:"installed,omitempty"`
 	Hosts      []string `json:"hosts"`
-	Advisories []string `json:"advisories"`
-	KEV        int      `json:"kev,omitempty"`
+	Advisories int      `json:"advisories"`
+	// AdvisoryIDs: with ?raw=true only.
+	AdvisoryIDs []string `json:"advisory_ids,omitempty"`
+	KEV         int      `json:"kev,omitempty"`
 	// Unimportant: Debian urgency unimportant, never an action without a
 	// fix (ADR 0010).
 	Unimportant int `json:"unimportant,omitempty"`
@@ -224,7 +297,7 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o := stored.Overview
-	resp := SummaryResponse{GeneratedAt: in.Now, Hosts: len(in.Hosts), KEV: []KEVWithoutFix{},
+	resp := SummaryResponse{GeneratedAt: in.Now, Hosts: len(in.Hosts), KEV: kevWithoutFix(o.KEV),
 		Gaps: []HostGaps{}, SupportEnding: []SupportEndingInfo{},
 		NotInstallable: NotInstallableInfo{Findings: o.NotInstallable.Findings, Hosts: o.NotInstallable.Hosts, Causes: []CauseInfo{}}}
 	if !at.IsZero() {
@@ -233,9 +306,6 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 	c := stored.Actions
 	resp.Actions = SummaryActions{Open: c.Open, P0: c.ByPriority[0], P1: c.ByPriority[1], P2: c.ByPriority[2], P3: c.ByPriority[3], Hosts: c.Hosts}
 
-	for _, k := range o.KEV {
-		resp.KEV = append(resp.KEV, KEVWithoutFix{CVE: k.Entry.CVE, KEV: *kevInfo(k.Entry), Hosts: k.Hosts, Sources: k.Sources, Why: k.Why})
-	}
 	for _, c := range o.NotInstallable.Causes {
 		resp.NotInstallable.Causes = append(resp.NotInstallable.Causes, CauseInfo(c))
 	}
@@ -269,9 +339,21 @@ func (s *Server) getWatchlist(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "watchlist failed", err)
 		return
 	}
+	raw := r.URL.Query().Get("raw") == "true"
 	resp := WatchlistResponse{Items: make([]WatchItemInfo, 0, len(o.Watchlist))}
 	for _, wi := range o.Watchlist {
-		resp.Items = append(resp.Items, WatchItemInfo(wi))
+		it := WatchItemInfo{Ecosystem: wi.Ecosystem, Source: wi.Source, Kernel: wi.Kernel, Host: wi.Host, Installed: wi.Installed,
+			Hosts: wi.Hosts, Advisories: len(wi.Advisories), KEV: wi.KEV, Unimportant: wi.Unimportant}
+		if raw {
+			it.AdvisoryIDs = wi.Advisories
+		}
+		resp.Items = append(resp.Items, it)
+	}
+	if raw {
+		resp.KEV = []KEVEvidence{}
+		for _, k := range o.KEV {
+			resp.KEV = append(resp.KEV, KEVEvidence{CVE: k.Entry.CVE, KEV: *kevInfo(k.Entry), Hosts: k.Hosts, Sources: k.Sources, Why: k.Why})
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -405,7 +487,7 @@ func summarySentence(s SummaryResponse) string {
 			strings.Join(ps, ", "), s.Actions.Hosts, plural(s.Actions.Hosts, "host", "hosts"))
 	}
 	parts = append(parts, head)
-	if n := len(s.KEV); n > 0 {
+	if n := s.KEV.Advisories; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d known exploited %s without a fix to install", n, plural(n, "vulnerability", "vulnerabilities")))
 	}
 	if n := s.NotInstallable.Findings; n > 0 {

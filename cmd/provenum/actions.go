@@ -16,7 +16,7 @@ import (
 const listReasons = 3
 
 func newActionsCmd() *cobra.Command {
-	var asJSON, closed, all, summary, watchlist, unconfirmed bool
+	var asJSON, closed, all, summary, watchlist, unconfirmed, raw bool
 	var f client.ActionFilter
 	cmd := &cobra.Command{
 		Use:   "actions",
@@ -27,19 +27,23 @@ func newActionsCmd() *cobra.Command {
 			"--summary says in one sentence where the fleet stands, and lists what no action\n" +
 			"covers: known exploited vulnerabilities without a fix (with what CISA says to do),\n" +
 			"published fixes that are not installable, coverage gaps, OS support ending soon and\n" +
-			"stale feeds. --watchlist lists the advisories without a fix, --unconfirmed the findings\n" +
-			"Provenum cannot decide reliably (no actions; to review). See docs/actions.md.",
+			"stale feeds. --watchlist counts the advisories without a fix per package (--raw adds\n" +
+			"their IDs and what CISA says about known exploited ones), --unconfirmed lists the\n" +
+			"findings Provenum cannot decide reliably (no actions; to review). See docs/actions.md.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if closed && all {
 				return fmt.Errorf("--closed and --all: use one")
 			}
+			if raw && !watchlist {
+				return fmt.Errorf("--raw goes with --watchlist (for an action: provenum actions show ID --raw)")
+			}
 			if views := countTrue(summary, watchlist, unconfirmed); views > 0 {
 				filtered := closed || all || len(f.Priorities) > 0 || len(f.Kinds) > 0 || f.Host != ""
 				if views > 1 || filtered {
-					return fmt.Errorf("--summary, --watchlist and --unconfirmed: use one, with no other option but --json")
+					return fmt.Errorf("--summary, --watchlist and --unconfirmed: use one, with no other option but --json (and --raw for --watchlist)")
 				}
-				return showView(cmd, summary, watchlist, asJSON)
+				return showView(cmd, summary, watchlist, raw, asJSON)
 			}
 			switch {
 			case closed:
@@ -65,7 +69,8 @@ func newActionsCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&closed, "closed", false, "list closed actions instead")
 	cmd.Flags().BoolVar(&all, "all", false, "list open and closed actions")
 	cmd.Flags().BoolVar(&summary, "summary", false, "show the summary: where the fleet stands, and what no action covers")
-	cmd.Flags().BoolVar(&watchlist, "watchlist", false, "list the advisories without a fix")
+	cmd.Flags().BoolVar(&watchlist, "watchlist", false, "count the advisories without a fix per package")
+	cmd.Flags().BoolVar(&raw, "raw", false, "with --watchlist: add the advisory IDs and the known exploited ones with what CISA says")
 	cmd.Flags().BoolVar(&unconfirmed, "unconfirmed", false, "list the findings Provenum cannot decide reliably, for review")
 	cmd.Flags().StringSliceVar(&f.Priorities, "priority", nil, "only these priorities, e.g. P0,P1")
 	cmd.Flags().StringSliceVar(&f.Kinds, "kind", nil, "only these kinds, e.g. package-upgrade")
@@ -85,7 +90,7 @@ func countTrue(bs ...bool) int {
 }
 
 // showView prints the summary, the watchlist or the unconfirmed findings.
-func showView(cmd *cobra.Command, summary, watchlist, asJSON bool) error {
+func showView(cmd *cobra.Command, summary, watchlist, raw, asJSON bool) error {
 	c, err := loadClient(cmd)
 	if err != nil {
 		return err
@@ -102,14 +107,14 @@ func showView(cmd *cobra.Command, summary, watchlist, asJSON bool) error {
 		}
 		return printSummary(out, s)
 	case watchlist:
-		w, err := c.Watchlist(cmd.Context())
+		w, err := c.Watchlist(cmd.Context(), raw)
 		if err != nil {
 			return err
 		}
 		if asJSON {
 			return writeJSONTo(out, w)
 		}
-		return printWatchlist(out, w)
+		return printWatchlist(out, w, raw)
 	}
 	u, err := c.Unconfirmed(cmd.Context())
 	if err != nil {

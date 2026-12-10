@@ -1,9 +1,11 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,7 +20,7 @@ func TestSummary(t *testing.T) {
 	f := setup(t)
 	var empty SummaryResponse
 	if code := f.get(t, "/api/v1/summary", &empty); code != http.StatusOK ||
-		empty.Sentence != "0 hosts: no open actions; feed data current." || empty.KEV == nil || empty.Gaps == nil {
+		empty.Sentence != "0 hosts: no open actions; feed data current." || empty.KEV.Packages == nil || empty.Gaps == nil {
 		t.Fatalf("empty: %d %+v", code, empty)
 	}
 	f.seed(t)
@@ -36,21 +38,21 @@ func TestSummary(t *testing.T) {
 		t.Errorf("counts %d %+v", s.Hosts, s.Actions)
 	}
 
-	// libxml2: no fix in Debian, on every host, with CISA's texts; polkit:
-	// published, but app-01's package lists are unknown and no action
-	// covers it (db-01's is covered by its apt-sources action).
-	if len(s.KEV) != 2 {
-		t.Fatalf("KEV %+v", s.KEV)
+	// libxml2: no fix in Debian, on every host; polkit: published, but
+	// app-01's package lists are unknown and no action covers it (db-01's
+	// is covered by its apt-sources action). Counts per package: no CVE
+	// at level 0 (ADR 0014).
+	wantKEV := KEVWithoutFixInfo{Advisories: 2, Hosts: 4, Ransomware: 1, Packages: []KEVPackage{
+		{Package: "libxml2 (Debian bookworm)", Advisories: 1, Ransomware: 1, Hosts: []string{"app-01", "db-01", "web-01", "web-02"},
+			Why: []string{"no fix in Debian yet (Debian urgency: high)"}},
+		{Package: "policykit-1 (Debian bookworm)", Advisories: 1, Hosts: []string{"app-01"}, Why: []string{"fix not installable: " + match.AptUnknown}},
+	}}
+	if !reflect.DeepEqual(s.KEV, wantKEV) {
+		t.Errorf("KEV\n got %+v\nwant %+v", s.KEV, wantKEV)
 	}
-	lx := s.KEV[0]
-	if lx.CVE != actiontest.LibxmlKEV || !slices.Equal(lx.Hosts, []string{"app-01", "db-01", "web-01", "web-02"}) ||
-		!slices.Equal(lx.Sources, []string{"libxml2 (Debian bookworm)"}) || !slices.Equal(lx.Why, []string{"no fix in Debian yet (Debian urgency: high)"}) ||
-		lx.KEV.RequiredAction != actiontest.KEVAction || lx.KEV.Notes != actiontest.KEVNotes || !lx.KEV.Ransomware || lx.KEV.DueDate != "2099-02-05" {
-		t.Errorf("libxml2 %+v", lx)
-	}
-	if pk := s.KEV[1]; pk.CVE != actiontest.PolkitCVE || !slices.Equal(pk.Hosts, []string{"app-01"}) ||
-		!slices.Equal(pk.Why, []string{"fix not installable: " + match.AptUnknown}) {
-		t.Errorf("polkit %+v", pk)
+	raw, _ := json.Marshal(s)
+	if strings.Contains(string(raw), "CVE-") {
+		t.Errorf("an advisory ID in the summary: %s", raw)
 	}
 
 	wantNI := NotInstallableInfo{Findings: 2, Hosts: 1, Causes: []CauseInfo{{Cause: match.CauseListsUnknown, Findings: 2, Hosts: 1}}}
@@ -83,7 +85,7 @@ func TestSummary(t *testing.T) {
 		t.Fatalf("archive: %d", code)
 	}
 	if code := f.get(t, "/api/v1/summary", &s); code != http.StatusOK || s.Hosts != 3 || s.NotInstallable.Findings != 0 ||
-		len(s.KEV) != 1 || len(s.Gaps) != 3 {
+		s.KEV.Advisories != 1 || len(s.Gaps) != 3 {
 		t.Errorf("after archive: %d %+v", code, s)
 	}
 }
@@ -99,9 +101,29 @@ func TestWatchlist(t *testing.T) {
 		t.Fatalf("watchlist: %d", code)
 	}
 	want := []WatchItemInfo{{Ecosystem: "Debian:bookworm", Source: "libxml2", Hosts: []string{"app-01", "db-01", "web-01", "web-02"},
-		Advisories: []string{actiontest.LibxmlKEV, actiontest.LibxmlMinor}, KEV: 1, Unimportant: 1}}
-	if !reflect.DeepEqual(w.Items, want) {
-		t.Errorf("got %+v\nwant %+v", w.Items, want)
+		Advisories: 2, KEV: 1, Unimportant: 1}}
+	if !reflect.DeepEqual(w.Items, want) || w.KEV != nil {
+		t.Errorf("got %+v\nwant %+v", w, want)
+	}
+
+	// raw (level 3): the IDs, and the KEV entries no action fixes with
+	// CISA's texts.
+	if code := f.get(t, "/api/v1/watchlist?raw=true", &w); code != http.StatusOK {
+		t.Fatalf("raw: %d", code)
+	}
+	want[0].AdvisoryIDs = []string{actiontest.LibxmlKEV, actiontest.LibxmlMinor}
+	if !reflect.DeepEqual(w.Items, want) || len(w.KEV) != 2 {
+		t.Fatalf("raw: %+v", w)
+	}
+	lx := w.KEV[0]
+	if lx.CVE != actiontest.LibxmlKEV || !slices.Equal(lx.Hosts, []string{"app-01", "db-01", "web-01", "web-02"}) ||
+		!slices.Equal(lx.Sources, []string{"libxml2 (Debian bookworm)"}) || !slices.Equal(lx.Why, []string{"no fix in Debian yet (Debian urgency: high)"}) ||
+		lx.KEV.RequiredAction != actiontest.KEVAction || lx.KEV.Notes != actiontest.KEVNotes || !lx.KEV.Ransomware || lx.KEV.DueDate != "2099-02-05" {
+		t.Errorf("libxml2 %+v", lx)
+	}
+	if pk := w.KEV[1]; pk.CVE != actiontest.PolkitCVE || !slices.Equal(pk.Hosts, []string{"app-01"}) ||
+		!slices.Equal(pk.Why, []string{"fix not installable: " + match.AptUnknown}) {
+		t.Errorf("polkit %+v", pk)
 	}
 }
 

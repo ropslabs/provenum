@@ -33,27 +33,17 @@ func printSummary(out io.Writer, s api.SummaryResponse) error {
 		fmt.Fprintln(out, "Actions: none open.")
 	}
 
-	if len(s.KEV) > 0 {
-		fmt.Fprintf(out, "\nKnown exploited (CISA KEV), no fix to install:\n")
-		for _, k := range s.KEV {
-			fmt.Fprintf(out, "  %s  %s\n", printable(k.CVE), printable(k.KEV.Name))
-			fmt.Fprintf(out, "      on %s · %s · %s\n", hostList(k.Hosts), printable(strings.Join(k.Sources, ", ")),
-				printable(strings.Join(k.Why, "; ")))
-			kev := "in CISA KEV since " + k.KEV.DateAdded
-			if k.KEV.Ransomware {
-				kev += ", known ransomware use"
+	if k := s.KEV; k.Advisories > 0 {
+		fmt.Fprintf(out, "\nKnown exploited (CISA KEV), no fix to install: %d %s on %d %s\n", k.Advisories,
+			plural(k.Advisories, "vulnerability", "vulnerabilities"), k.Hosts, plural(k.Hosts, "host", "hosts"))
+		for _, p := range k.Packages {
+			line := fmt.Sprintf("  %d in %s on %s · %s", p.Advisories, printable(p.Package), hostList(p.Hosts), printable(strings.Join(p.Why, "; ")))
+			if p.Ransomware > 0 {
+				line += fmt.Sprintf(" · %d with known ransomware use", p.Ransomware)
 			}
-			if k.KEV.DueDate != "" {
-				kev += ", due " + k.KEV.DueDate
-			}
-			fmt.Fprintf(out, "      %s\n", printable(kev))
-			if k.KEV.RequiredAction != "" {
-				fmt.Fprintf(out, "      CISA: %s\n", printable(k.KEV.RequiredAction))
-			}
-			if k.KEV.Notes != "" {
-				fmt.Fprintf(out, "      notes: %s\n", printable(k.KEV.Notes))
-			}
+			fmt.Fprintln(out, line)
 		}
+		fmt.Fprintln(out, "  What CISA says to do: provenum actions --watchlist --raw")
 	}
 
 	if ni := s.NotInstallable; ni.Findings > 0 {
@@ -106,7 +96,7 @@ func printSummary(out io.Writer, s api.SummaryResponse) error {
 		fmt.Fprintf(out, "\nDebian security support ended, no further fixes (debian-security-support):\n")
 		for _, e := range s.SecuritySupportEnded {
 			advs := "no open advisories"
-			if n := len(e.Advisories); n > 0 {
+			if n := e.Advisories; n > 0 {
 				advs = fmt.Sprintf("%d open %s", n, plural(n, "advisory", "advisories"))
 				if e.KEV > 0 {
 					advs += fmt.Sprintf(", %d in CISA KEV", e.KEV)
@@ -178,7 +168,33 @@ func printSummary(out io.Writer, s api.SummaryResponse) error {
 	return nil
 }
 
-func printWatchlist(out io.Writer, w api.WatchlistResponse) error {
+// printWatchlist prints the watchlist: counts per package, and with raw
+// the advisory IDs and the known exploited vulnerabilities no action fixes
+// with CISA's texts (level 3, ADR 0014).
+func printWatchlist(out io.Writer, w api.WatchlistResponse, raw bool) error {
+	if raw && len(w.KEV) > 0 {
+		fmt.Fprintf(out, "Known exploited (CISA KEV), no fix to install:\n")
+		for _, k := range w.KEV {
+			fmt.Fprintf(out, "  %s  %s\n", printable(k.CVE), printable(k.KEV.Name))
+			fmt.Fprintf(out, "      on %s · %s · %s\n", hostList(k.Hosts), printable(strings.Join(k.Sources, ", ")),
+				printable(strings.Join(k.Why, "; ")))
+			kev := "in CISA KEV since " + k.KEV.DateAdded
+			if k.KEV.Ransomware {
+				kev += ", known ransomware use"
+			}
+			if k.KEV.DueDate != "" {
+				kev += ", due " + k.KEV.DueDate
+			}
+			fmt.Fprintf(out, "      %s\n", printable(kev))
+			if k.KEV.RequiredAction != "" {
+				fmt.Fprintf(out, "      CISA: %s\n", printable(k.KEV.RequiredAction))
+			}
+			if k.KEV.Notes != "" {
+				fmt.Fprintf(out, "      notes: %s\n", printable(k.KEV.Notes))
+			}
+		}
+		fmt.Fprintln(out)
+	}
 	if len(w.Items) == 0 {
 		fmt.Fprintln(out, "No advisories without a fix.")
 		return nil
@@ -191,7 +207,7 @@ func printWatchlist(out io.Writer, w api.WatchlistResponse) error {
 		} else {
 			head = fmt.Sprintf("%s (%s) on %s", it.Source, eco, hostList(it.Hosts))
 		}
-		counts := []string{fmt.Sprintf("%d %s without a fix", len(it.Advisories), plural(len(it.Advisories), "advisory", "advisories"))}
+		counts := []string{fmt.Sprintf("%d %s without a fix", it.Advisories, plural(it.Advisories, "advisory", "advisories"))}
 		if it.KEV > 0 {
 			counts = append(counts, fmt.Sprintf("%d in CISA KEV", it.KEV))
 		}
@@ -199,18 +215,21 @@ func printWatchlist(out io.Writer, w api.WatchlistResponse) error {
 			counts = append(counts, fmt.Sprintf("%d unimportant", it.Unimportant))
 		}
 		fmt.Fprintf(out, "%s: %s\n", printable(head), strings.Join(counts, ", "))
-		if it.Kernel {
-			continue // hundreds: counted only (ADR 0010); --json lists them
+		if !raw || it.Kernel {
+			continue // counts only (ADR 0014); a kernel has hundreds: --raw --json lists them (ADR 0010)
 		}
-		advs := it.Advisories
+		advs := it.AdvisoryIDs
 		more := ""
 		if len(advs) > watchAdvisories {
-			more = fmt.Sprintf(" and %d more", len(advs)-watchAdvisories)
+			more = fmt.Sprintf(" and %d more (--json lists them)", len(advs)-watchAdvisories)
 			advs = advs[:watchAdvisories]
 		}
 		fmt.Fprintf(out, "    %s%s\n", printable(strings.Join(advs, ", ")), more)
 	}
-	fmt.Fprintln(out, "\nNo fix in the distribution yet: no action until there is one. KEV entries among them are on the summary.")
+	fmt.Fprintln(out, "\nNo fix in the distribution yet: no action until there is one. KEV entries among them are counted on the summary.")
+	if !raw {
+		fmt.Fprintln(out, "Advisory IDs, and what CISA says about known exploited ones: provenum actions --watchlist --raw")
+	}
 	fmt.Fprintln(out, "Unimportant: Debian rates the issue as minor or not reachable in the package (never an action without a fix).")
 	return nil
 }

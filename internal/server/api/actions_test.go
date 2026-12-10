@@ -110,7 +110,7 @@ func TestGetAction(t *testing.T) {
 	if code := f.get(t, "/api/v1/actions/"+id, &d); code != http.StatusOK {
 		t.Fatalf("get: %d", code)
 	}
-	if d.Title != "Upgrade openssl on 2 hosts (Debian bookworm): closes CVE-2099-0042" || len(d.Targets) != 2 || d.Evidence != nil {
+	if d.Title != "Upgrade openssl on 2 hosts (Debian bookworm): closes 1 CVE" || len(d.Targets) != 2 || d.Evidence != nil {
 		t.Fatalf("detail %+v", d)
 	}
 	web := d.Targets[0]

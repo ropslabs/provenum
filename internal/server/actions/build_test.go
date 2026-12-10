@@ -118,10 +118,10 @@ func TestBuild(t *testing.T) {
 		t.Errorf("title %q", up.Title)
 	}
 	wantReasons := []string{
-		"CVE-2099-0042: EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)",
-		"CVE-2099-0042: used by nginx.service",
-		"not closed: CVE-2099-0002 (fix not installable: security repository not configured (no package list for bookworm-security))",
-		"not closed: TEMP-0000000-1A2B3C (no fix in Debian yet)",
+		"EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)",
+		"used by nginx.service",
+		"1 CVE not closed by this upgrade: fix not installable: security repository not configured (no package list for bookworm-security)",
+		"1 advisory not closed by this upgrade: no fix in Debian yet",
 	}
 	if !slices.Equal(up.Reasons, wantReasons) {
 		t.Errorf("reasons\n%q\nwant\n%q", up.Reasons, wantReasons)
@@ -136,8 +136,8 @@ func TestBuild(t *testing.T) {
 	}
 
 	pk := as["package-upgrade:Debian:bookworm:policykit-1"]
-	if pk.Priority != P0 || pk.Title != "Upgrade policykit-1 on db-01 (Debian bookworm): closes CVE-2021-4034" ||
-		!slices.Contains(pk.Reasons, "CVE-2021-4034: in CISA KEV since 2022-06-27") {
+	if pk.Priority != P0 || pk.Title != "Upgrade policykit-1 on db-01 (Debian bookworm): closes 1 CVE" ||
+		!slices.Contains(pk.Reasons, "in CISA KEV since 2022-06-27") {
 		t.Errorf("policykit-1: %+v", pk)
 	}
 
@@ -145,7 +145,7 @@ func TestBuild(t *testing.T) {
 	if rs.Priority != P2 || rs.Title != "Restart bash (pid 900), cron.service on web-01: still using replaced files" ||
 		!slices.Equal(rs.Targets[0].Detail, []string{
 			"bash (pid 900): replaced files of libfoo1:amd64 (no open finding)",
-			"cron.service: replaced files of libxml2:amd64 (CVE-2099-0002)",
+			"cron.service: replaced files of libxml2:amd64 (1 CVE)",
 		}) || !slices.Equal(rs.Targets[0].Findings, []int64{20}) {
 		t.Errorf("restart web-01: %+v", rs)
 	}
@@ -239,8 +239,8 @@ func TestBuildKEVUnimportant(t *testing.T) {
 	as := byKey(Build(in))
 	up := as["package-upgrade:Debian:bookworm:openssh"]
 	want := []string{
-		"CVE-2099-0666: in CISA KEV since 2026-03-01, known ransomware use; " + KEVUnimportantBasis,
-		"CVE-2099-0666: not in use by a running process (KEV: stays P1)",
+		"in CISA KEV since 2026-03-01, known ransomware use; " + KEVUnimportantBasis,
+		"not in use by a running process (KEV: stays P1)",
 	}
 	if up.Priority != P1 || !slices.Equal(up.Reasons, want) {
 		t.Errorf("upgrade P%d %q\nwant %q", up.Priority, up.Reasons, want)
@@ -362,8 +362,8 @@ func TestAptSources(t *testing.T) {
 	}
 	wantReasons := []string{
 		security.Reason,
-		"CVE-2021-4034: in CISA KEV since 2022-06-27",
-		"CVE-2021-4034: privileged program /usr/bin/sudo (setuid, setgid or capabilities), not running (KEV: stays P0)",
+		"in CISA KEV since 2022-06-27",
+		"privileged program /usr/bin/sudo (setuid, setgid or capabilities), not running (KEV: stays P0)",
 		"no EPSS data yet: priority without it",
 	}
 	if !slices.Equal(sec.Reasons, wantReasons) {
@@ -376,20 +376,69 @@ func TestAptSources(t *testing.T) {
 	minor := byKey(Build(minorIn))["apt-sources:add-security:id-web-01"]
 	wantMinor := []string{
 		security.Reason,
-		"CVE-2099-0666: in CISA KEV since 2026-03-01, known ransomware use; " + KEVUnimportantBasis,
-		"CVE-2099-0666: not in use by a running process (KEV: stays P1)",
+		"in CISA KEV since 2026-03-01, known ransomware use; " + KEVUnimportantBasis,
+		"not in use by a running process (KEV: stays P1)",
 		"no EPSS data yet: priority without it",
 	}
 	if minor.Priority != P1 || !slices.Equal(minor.Reasons, wantMinor) {
 		t.Errorf("KEV unimportant: P%d\n%q\nwant\n%q", minor.Priority, minor.Reasons, wantMinor)
 	}
 	if tg := sec.Targets[0]; tg.Priority != P0 || !slices.Equal(tg.Findings, []int64{1, 2, 3}) || !slices.Equal(tg.Detail, []string{
-		security.Reason, "fixes waiting: openssl (CVE-2099-0002, CVE-2099-0042), policykit-1 (CVE-2021-4034)",
+		security.Reason, "fixes waiting: openssl (2 CVEs), policykit-1 (1 CVE)",
 	}) {
 		t.Errorf("target %+v", tg)
 	}
 	if r := as["apt-sources:refresh:id-web-01"]; r.Variant != store.AptRefresh ||
 		r.Title != "Refresh the package lists on web-01 (apt update): apt lists 9 days old, 3 published fixes not installable" {
 		t.Errorf("refresh: %+v", r)
+	}
+}
+
+// Levels 0 and 1 name no single advisory (ADR 0014): reasons count the
+// advisories with the same basis, the most first, and those not closed
+// per cause.
+func TestReasonsCountAdvisories(t *testing.T) {
+	kev := []string{"in CISA KEV since 2026-10-26"}
+	r := func(id string, basis []string, use string, weight float64) rated {
+		return rated{f: store.Finding{Advisory: id}, p: P0, basis: basis, use: use, weight: weight}
+	}
+	var acc reasonAcc
+	for _, x := range []rated{
+		r("CVE-1", kev, "used by nginx.service", 2), r("CVE-1", kev, "", 2), r("CVE-1", kev, "", 2), // 3 hosts
+		r("CVE-2", kev, "", 2),
+		r("CVE-3", []string{"EPSS 0.30"}, "", 0.3),
+		r("TEMP-4", []string{"EPSS 0.40"}, "", 0.4),
+		r("CVE-5", []string{"EPSS 0.92"}, "", 0.92),
+		r("CVE-6", []string{"EPSS 0.50"}, "", 0.5),
+	} {
+		acc.add(x)
+	}
+	got := acc.reasons(P0, 3)
+	want := []string{
+		"2 CVEs: in CISA KEV since 2026-10-26 (1 to 3 of 3 hosts)",
+		"used by nginx.service",
+		"EPSS 0.92 (1 of 3 hosts)",
+		"EPSS 0.50 (1 of 3 hosts)",
+		"and 2 more advisories at P0",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("reasons\n%q\nwant\n%q", got, want)
+	}
+
+	nc := notClosedReasons(map[string]string{"CVE-7": "no fix in Debian yet", "CVE-8": "no fix in Debian yet",
+		"CVE-9": "fix not installable: a", "TEMP-1": "fix not installable: b", "CVE-10": "fix not installable: c"})
+	wantNC := []string{
+		"2 CVEs not closed by this upgrade: no fix in Debian yet",
+		"1 CVE not closed by this upgrade: fix not installable: a",
+		"1 advisory not closed by this upgrade: fix not installable: b",
+		"and 1 more CVE not closed for other reasons",
+	}
+	if !slices.Equal(nc, wantNC) {
+		t.Errorf("not closed\n%q\nwant\n%q", nc, wantNC)
+	}
+	for _, line := range append(got, nc...) {
+		if strings.Contains(line, "CVE-") || strings.Contains(line, "TEMP-") {
+			t.Errorf("an advisory ID at level 1: %q", line)
+		}
 	}
 }

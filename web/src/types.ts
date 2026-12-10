@@ -34,7 +34,13 @@ export interface Summary {
   sentence: string;
   hosts: number;
   actions: { open: number; p0: number; p1: number; p2: number; p3: number; hosts: number };
-  kev_without_fix: { cve: string; hosts: string[]; sources: string[]; why: string[] }[];
+  // Counts per source package: level 0 names no single CVE (ADR 0014).
+  kev_without_fix: {
+    advisories: number;
+    hosts: number;
+    ransomware?: number;
+    packages: { package: string; advisories: number; ransomware?: number; hosts: string[]; why: string[] }[];
+  };
   not_installable: { findings: number; hosts: number; causes: CauseInfo[] };
   coverage_gaps: { host: string; gaps: string[] }[];
   os_support_ending: { os: string; ends: string; hosts: string[]; reason: string }[];
@@ -50,6 +56,8 @@ export interface PackageSupport {
   source: string;
   ends?: string;
   hosts: string[];
+  advisories: number;
+  kev?: number;
 }
 
 export interface Action {

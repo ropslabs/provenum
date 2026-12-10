@@ -52,3 +52,25 @@ principle; change 4 was decided with it. All four are made in M3a:
 Level 2 (`provenum actions show`, `GET /api/v1/actions/{id}` without `evidence`) already names
 no single advisory. Until the changes are made, the outputs above are known deviations from the
 principle.
+
+## Implementation (2026-12-10)
+
+Changes 1 to 4 are made, for the API, the CLI and the web UI at once (`docs/actions.md`):
+
+1. `kev_without_fix` in the summary counts per source package (`packages`: advisories, hosts, why,
+   known ransomware use). The CVEs with CISA's texts are in `GET /api/v1/watchlist?raw=true`
+   and `provenum actions --watchlist --raw`.
+2. "closes 1 CVE".
+3. The security support sections count their open advisories.
+4. The watchlist counts per package; `?raw=true` and `--raw` add the IDs.
+
+The principle reached two more outputs, not listed above:
+
+- **Reasons** of an action (levels 1 and 2) named each advisory ("CVE-…: in CISA KEV since …",
+  "not closed: CVE-…"). They now count the advisories with the same basis, the strongest first
+  ("2 CVEs: in CISA KEV since … (490 of 490 hosts)"), and those not closed per cause.
+- **Level 2 details** of `service-restart` and `apt-sources` targets listed the advisories that
+  wait ("cron.service: … (CVE-…)", "fixes waiting: openssl (CVE-…)"); they count them.
+
+The unconfirmed list (`--unconfirmed`, `GET /api/v1/unconfirmed`) keeps its IDs and tracker
+links: it is a list for review, which means looking each one up; the summary counts it.

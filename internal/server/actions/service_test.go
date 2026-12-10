@@ -167,7 +167,7 @@ func TestServiceEndToEnd(t *testing.T) {
 	}
 	key := "package-upgrade:Debian:bookworm:openssl"
 	a := e.actions()[key]
-	if a.Priority != P2 || len(a.Targets) != 2 || a.InUse != 1 || a.Title != "Upgrade openssl on 2 hosts (Debian bookworm): closes CVE-2099-0042" {
+	if a.Priority != P2 || len(a.Targets) != 2 || a.InUse != 1 || a.Title != "Upgrade openssl on 2 hosts (Debian bookworm): closes 1 CVE" {
 		t.Fatalf("action %+v", a)
 	}
 	if n := len(a.Reasons); n < 2 || a.Reasons[n-2] != "no CISA KEV data yet: priority without it" || a.Reasons[n-1] != "no EPSS data yet: priority without it" {
@@ -186,7 +186,7 @@ func TestServiceEndToEnd(t *testing.T) {
 	if a.ID != id || a.Priority != P1 || a.Targets[0].HostID != web || a.Targets[0].Priority != P1 || a.Targets[1].Priority != P2 {
 		t.Fatalf("after EPSS: %+v", a)
 	}
-	if a.Reasons[0] != "CVE-2099-0042: EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)" {
+	if a.Reasons[0] != "EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)" {
 		t.Errorf("reasons %q", a.Reasons)
 	}
 

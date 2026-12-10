@@ -106,6 +106,6 @@ Decision:
 Consequences:
 - The UI is first built against the demo hosts (Docker containers) and the loadgen fleet; real
   hosts come with the M3a acceptance. Where real data shows a gap in the UI, it is fixed then.
-- The UI shows titles and reasons as the API sends them. Until the API changes of ADR 0014 (an
-  open M3a item) are done, action titles and reasons at level 1 still name single advisories;
-  those changes bring the CLI and the UI to counts at once.
+- The UI shows titles and reasons as the API sends them; with the API changes of ADR 0014, made
+  right after M4 step 1's first version, levels 0 and 1 name no single advisory in the CLI and
+  the UI alike.
