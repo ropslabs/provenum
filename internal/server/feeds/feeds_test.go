@@ -644,3 +644,32 @@ func TestDebianTrackerConfiguredReleases(t *testing.T) {
 		t.Fatalf("state %+v", tr)
 	}
 }
+
+// TestFailingInSameSecond: times are stored in whole seconds, so a failed
+// attempt in the same second as the last success has the same time. It
+// must still show as failing (TestFeedsListAndSync was flaky on this),
+// and the next success in that second clears it.
+func TestFailingInSameSecond(t *testing.T) {
+	f := newFixture(t, nil)
+	ctx := context.Background()
+	if err := f.svc.Sync(ctx, nil, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(300 * time.Millisecond)
+	f.srv.status = http.StatusBadGateway
+	if err := f.svc.Sync(ctx, nil, false, "test"); err == nil {
+		t.Fatal("sync against HTTP 502 succeeded")
+	}
+	st, err := f.svc.Status(ctx)
+	if err != nil || !st[0].Failing() || !strings.Contains(st[0].LastError, "HTTP 502") {
+		t.Fatalf("failure in the second of the last success not shown: %+v %v", st, err)
+	}
+	f.now = f.now.Add(300 * time.Millisecond)
+	f.srv.status = 0
+	if err := f.svc.Sync(ctx, nil, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = f.svc.Status(ctx); st[0].Failing() || st[0].LastError != "" {
+		t.Fatalf("success after the failure still failing: %+v", st[0])
+	}
+}
