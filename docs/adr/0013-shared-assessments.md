@@ -1,6 +1,6 @@
 # ADR 0013: shared assessments per package version, precomputed summary
 
-- Status: proposed
+- Status: accepted (2026-12-10)
 - Date: 2026-12-09
 - Amends: ADR 0010 (where findings are stored; the states, rules and reasons stay)
 
@@ -33,6 +33,10 @@ Profiling on the same data (development machine, no concurrent load):
 How an advisory affects a package version is the same on every host. Only the apt candidate,
 restart, use and privileged files depend on the host.
 
+Findings are keyed by **asset**, not by host. Today an asset is a host. In M3b, containers
+become assets of their own, and their packages are assessed the same way, so the data model must
+not need a second rebuild for them.
+
 ## Decision
 
 ### 1. Assessments are shared, per (release, source, version)
@@ -47,28 +51,34 @@ restart, use and privileged files depend on the host.
 
   An `assessed_versions` row per (ecosystem, source, version) records the feed generation it was
   computed from, also when no advisory applies. Unknown is not absent: a version that has no row
-  has not been assessed.
-- **`host_sources`**: per host and installed source package, only what depends on the host:
+  has not been assessed. Assessments do not know which assets have the version: a host and a
+  container image with the same Debian package version share one assessment.
+- **`asset_sources`**: per asset and installed source package, only what depends on the asset:
   - the source version and its binaries;
   - the apt candidates and why a fix is not installable;
   - the restart and reboot state, use and privileged files;
-  - host-level unconfirmed reasons, such as a kernel not from a package.
+  - asset-level unconfirmed reasons, such as a kernel not from a package.
 
-  The running kernel is a host source of its own (`linux` at the running build's version). Its
+  The key is the asset ID. Today it is the host ID; M3b adds container assets with IDs of their
+  own, and their own asset-level data (for a container: the image and whether a newer image
+  exists, instead of the apt candidate). Columns that apply to one kind only stay empty for the
+  other; no column assumes a host.
+
+  The running kernel is a source of the host asset (`linux` at the running build's version). Its
   assessment is shared like any other version.
-- **A host's findings are a join** of `host_sources` and `assessments`. The state of each
+- **An asset's findings are a join** of `asset_sources` and `assessments`. The state of each
   finding comes from that join, with the existing rules of ADR 0010:
   - `fix_available` if the candidate is at or above the fixed version;
   - otherwise `fix_published` with the host's reason;
   - `affected` without a fix;
   - unconfirmed from either side.
 
-  The API keeps its shape. A finding is identified by (host, ecosystem, source, advisory), and
-  its ID in the API becomes that key. Action targets reference (host, source) and list the
+  The API keeps its shape. A finding is identified by (asset, ecosystem, source, advisory), and
+  its ID in the API becomes that key. Action targets reference (asset, source) and list the
   advisories they close, instead of finding row IDs.
 - **History stays complete, at the level where it happens.**
-  - A host event records a source version change of a host. It lists the advisories that closed
-    (`remediated`) or opened, in one row.
+  - An asset event records a source version change of an asset. It lists the advisories that
+    closed (`remediated`) or opened, in one row.
   - An assessment event records a change of the advisory data for a version, such as "fixed in
     3.0.17", "advisory removed" or "now undetermined", in one row for all hosts.
   - A finding's journal (`provenum actions show … --raw`, evidence events) merges both. The
@@ -82,21 +92,24 @@ restart, use and privileged files depend on the host.
 - Before a tracker import is committed, the feed service computes which (release, source) pairs
   changed between the two generations. Only the assessments of those sources are recomputed, and
   only for versions installed somewhere.
-- Host rows are untouched, since their candidates did not change. Hosts whose findings change
+- Asset rows are untouched, since their candidates did not change. Assets whose findings change
   get their events through the assessment events.
 - A full recompute runs when the releases or their frozen state change, on the first import, and
   on the daily run for the OS support dates. A scan or upload of a host recomputes that host's
-  `host_sources`, and assessments for versions not yet assessed.
+  `asset_sources`, and assessments for versions not yet assessed.
 
 ### 3. Precomputed summary and aggregation in SQL
 
 - The action service stores the overview with its time (`computed_at`) when it recomputes:
   counts, the KEV list, not installable, unconfirmed counts, and the security support sections.
+  The counts include the open findings by state (`fix_available`, `fix_published`, `affected`,
+  `unconfirmed`), so that "N open findings → M actions" can be read from the summary
+  (ARCHITECTURE §6).
 - `GET /api/v1/summary` reads the stored overview. Feed freshness and coverage gaps are cheap,
   so they are read live. The response shows the overview's time.
 - The watchlist and "KEV without a fix" are aggregated in SQL over the join, grouped by
   (ecosystem, source), instead of loading findings into memory.
-- Building the actions reads only host sources with a fix (`fix_available` or `fix_published`)
+- Building the actions reads only asset sources with a fix (`fix_available` or `fix_published`)
   and their assessments.
 
 ### 4. Measurable targets
@@ -118,7 +131,7 @@ Estimate from the profile:
   assessments, the tracker query and evaluation run about 1,500 times instead of 1,000 times per
   source, and the host part writes about 143 rows instead of about 2,000. The estimate is well
   under a minute.
-- **RSS.** The data held at once is about 11,000 assessment rows and 143,000 host-source rows,
+- **RSS.** The data held at once is about 11,000 assessment rows and 143,000 asset-source rows,
   tens of MB. The 500 MB limit leaves room for the 1,000 parallel uploads.
 - **Summary.** A stored overview reads in milliseconds.
 - **Queue.** Its size depends on the number of targets per action (up to 1,000 hosts each). It
@@ -131,7 +144,7 @@ Estimate from the profile:
 
 ## Consequences
 
-- **Storage.** About 11,000 assessment rows plus about 143,000 host-source rows replace about
+- **Storage.** About 11,000 assessment rows plus about 143,000 asset-source rows replace about
   1.5 million finding rows, with their 1.1 million events, at 1,000 hosts. The database shrinks
   accordingly.
 - **Freshness.** The summary is as fresh as the last action recompute, normally seconds, and
@@ -139,10 +152,12 @@ Estimate from the profile:
 - **Migration.** A migration replaces `findings` and `finding_events`. The finding history of a
   development database is not carried over, because no release exists yet. Instead, the matcher
   rebuilds the current state on the first start. The migration and `docs/findings.md` say so.
+- **Containers (M3b).** They add asset rows and their own asset-level data, not a new findings
+  model.
 - **Unchanged.** ADR 0010's states, rules and reasons, and the API's levels and shapes, except
   the finding IDs. Tests of the matcher rules run unchanged against the join.
 - **Order of work.** Each step is measured before the next:
-  1. shared assessments and host sources, with the join;
+  1. shared assessments and asset sources, with the join;
   2. history;
   3. incremental rematch;
   4. precomputed summary and SQL aggregation.
