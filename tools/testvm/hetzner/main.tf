@@ -95,7 +95,7 @@ resource "hcloud_server" "machine" {
   user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
     ssh_public_key = local.ssh_public_key
     docker         = each.value.docker
-    snapshot       = coalesce(each.value.snapshot, "")
+    snapshot       = each.value.snapshot == null ? "" : each.value.snapshot
   })
 
   public_net {
