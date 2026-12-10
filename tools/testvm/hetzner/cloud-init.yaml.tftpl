@@ -93,7 +93,10 @@ write_files:
       # kernel is intended here.
       echo "linux-base linux-base/removing-running-kernel boolean false" | debconf-set-selections
       keep="$(dpkg-query -W -f='$${Depends}' linux-image-amd64 | sed 's/[ ,].*//')"
-      for p in $(dpkg-query -W -f='$${Package}\n' 'linux-image-[0-9]*'); do
+      # Only installed images: dpkg also knows packages it never installed
+      # (such as an -unsigned variant), and naming one that is not in the
+      # snapshot makes apt-get fail.
+      for p in $(dpkg-query -W -f='$${Package} $${Status}\n' 'linux-image-[0-9]*' | awk '$NF == "installed" { print $1 }'); do
         if [ "$p" != "$keep" ]; then apt-get purge -y "$p"; fi
       done
       update-grub
