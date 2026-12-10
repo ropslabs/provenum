@@ -30,7 +30,7 @@ variable "targets" {
   }))
   validation {
     condition = alltrue([for t in values(var.targets) : t.snapshot == null || (
-      can(regex("^20[0-9]{6}$", coalesce(t.snapshot, "x"))) && t.image == "debian-12" && !t.docker
+      can(regex("^20[0-9]{6}$", t.snapshot)) && t.image == "debian-12" && !t.docker
     )])
     error_message = "snapshot: a date YYYYMMDD, only for image debian-12 and without Docker (the snapshot host has only Debian packages)."
   }
@@ -45,6 +45,11 @@ variable "location" {
   description = "Default Hetzner location of the VMs (nbg1, fsn1, hel1; all in network zone eu-central). Override per machine with its location attribute."
   type        = string
   default     = "hel1"
+  # Machines without a location fall back to this one (coalesce in main.tf).
+  validation {
+    condition     = trimspace(var.location) != ""
+    error_message = "location must not be empty."
+  }
 }
 
 variable "network_zone" {
