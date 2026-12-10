@@ -174,6 +174,13 @@ type Store interface {
 	UserByID(ctx context.Context, id string) (User, error)
 	UserByName(ctx context.Context, name string) (User, error)
 
+	// CreateSession stores a web UI session and deletes expired ones;
+	// SessionByHash finds one by the SHA-256 of its secret (ErrNotFound),
+	// expired or not; DeleteSession ends one.
+	CreateSession(ctx context.Context, se Session) error
+	SessionByHash(ctx context.Context, hash []byte) (Session, error)
+	DeleteSession(ctx context.Context, id string) error
+
 	CreateToken(ctx context.Context, t Token, audit AuditEntry) error
 	TokenByHash(ctx context.Context, hash []byte) (Token, error)
 	ListTokens(ctx context.Context) ([]Token, error)

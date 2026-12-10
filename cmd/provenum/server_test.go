@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ropslabs/provenum/web"
 )
 
 func freeAddr(t *testing.T) string {
@@ -165,7 +167,12 @@ func TestInitThenServe(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("server did not stop")
 	}
-	for _, want := range []string{"provenum server starting", "web UI is not included", "provenum server stopped"} {
+	// Whether this test binary embeds the web UI depends on make web.
+	uiLine := "web UI is not included"
+	if web.UI() != nil {
+		uiLine = `msg="web UI"`
+	}
+	for _, want := range []string{"provenum server starting", uiLine, "provenum server stopped"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("log lacks %q:\n%s", want, logs.String())
 		}

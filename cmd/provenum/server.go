@@ -20,6 +20,7 @@ import (
 	"github.com/ropslabs/provenum/internal/server/secrets"
 	"github.com/ropslabs/provenum/internal/server/store"
 	"github.com/ropslabs/provenum/internal/version"
+	"github.com/ropslabs/provenum/web"
 )
 
 func newServerCmd() *cobra.Command {
@@ -124,7 +125,12 @@ func newServerCmd() *cobra.Command {
 			if !cfg.TLS() && cfg.InsecureHTTP {
 				log.Warn("serving plain HTTP on a non-loopback address (insecure_http: true); tokens travel unencrypted unless a TLS proxy terminates in front")
 			}
-			log.Info("the web UI is not included in this build; serving the API only")
+			ui := web.UI()
+			if ui != nil {
+				log.Info("web UI", "url", scheme+"://"+ln.Addr().String()+"/")
+			} else {
+				log.Info("the web UI is not included in this build (make web); serving the API only")
+			}
 			if cfg.ScanInterval > 0 {
 				log.Info("scanning every host on a schedule", "interval", cfg.ScanInterval, "workers", cfg.ScanWorkers)
 			} else {
@@ -143,7 +149,7 @@ func newServerCmd() *cobra.Command {
 				Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans,
 				StaleAfterRuns: cfg.StaleAfterRuns, AssetStaleAfter: cfg.AssetStaleAfter,
 				ClockSkewTolerance: cfg.ClockSkewTolerance, Ingest: ingester, ScanHistory: cfg.ScanHistory,
-				Feeds: feedSvc, HostChanged: matcher.HostChanged, HostsChanged: actionSvc.Changed,
+				Feeds: feedSvc, HostChanged: matcher.HostChanged, HostsChanged: actionSvc.Changed, UI: ui,
 			}).Handler(), api.ServeOptions{
 				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
 			})

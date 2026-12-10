@@ -26,6 +26,9 @@ import (
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
+// adminPassword is the password of the fixture's admin user.
+const adminPassword = "correct horse battery staple"
+
 type fixture struct {
 	srv   *httptest.Server
 	api   *Server
@@ -61,8 +64,13 @@ func setup(t *testing.T, opts ...func(*Options)) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Cheap argon2id parameters: the hash records them.
+	pwHash, err := auth.HashPassword(adminPassword, auth.Argon2Params{Memory: 64, Time: 1, Threads: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = st.Bootstrap(context.Background(), store.Bootstrap{
-		Admin:  store.User{ID: "u1", Name: "admin", PasswordHash: "x", IsAdmin: true, CreatedAt: now()},
+		Admin:  store.User{ID: "u1", Name: "admin", PasswordHash: pwHash, IsAdmin: true, CreatedAt: now()},
 		Token:  tok,
 		SSHKey: store.SSHKey{ID: "k1", Name: "default", PublicKey: "ssh-ed25519 AAAA", PrivateEnc: []byte{1}, CreatedAt: now()},
 	})
@@ -129,7 +137,7 @@ func (f *fixture) createToken(t *testing.T, by string, req CreateTokenRequest) (
 	return code, body
 }
 
-func TestHealthzIsTheOnlyOpenEndpoint(t *testing.T) {
+func TestOpenEndpoints(t *testing.T) {
 	f := setup(t)
 	code, body, h := f.do(t, http.MethodGet, "/healthz", "", nil)
 	if code != http.StatusOK || body["status"] != "ok" || h.Get("X-Content-Type-Options") != "nosniff" {
@@ -138,11 +146,18 @@ func TestHealthzIsTheOnlyOpenEndpoint(t *testing.T) {
 	if code, _, _ := f.do(t, http.MethodPost, "/healthz", "", nil); code != http.StatusMethodNotAllowed {
 		t.Errorf("POST /healthz: %d", code)
 	}
-	// Without a token every other path is 401, existing or not: no route discovery.
-	for _, p := range []string{"/", "/api/v1/whoami", "/api/v1/tokens", "/api/v1/nope", "/healthz/x"} {
+	// Without a token every other API path is 401, existing or not: no route discovery.
+	for _, p := range []string{"/api", "/api/", "/api/v1/whoami", "/api/v1/tokens", "/api/v1/nope", "/api/v1/session"} {
 		code, _, h := f.do(t, http.MethodGet, p, "", nil)
 		if code != http.StatusUnauthorized || !strings.HasPrefix(h.Get("WWW-Authenticate"), "Bearer") {
 			t.Errorf("GET %s without token: %d", p, code)
+		}
+	}
+	// Other paths are the web UI's; this server has none and says so.
+	for _, p := range []string{"/", "/healthz/x", "/actions"} {
+		code, body, _ := f.do(t, http.MethodGet, p, "", nil)
+		if code != http.StatusNotFound || body["error"] != noUI {
+			t.Errorf("GET %s without a UI: %d %v", p, code, body)
 		}
 	}
 	if code, _, _ := f.do(t, http.MethodGet, "/api/v1/nope", f.admin, nil); code != http.StatusNotFound {

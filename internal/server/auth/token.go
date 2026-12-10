@@ -210,10 +210,12 @@ func NewID() string {
 // Principal is the authenticated caller of a request.
 type Principal struct {
 	TokenID string
-	Kind    store.TokenKind
-	Scopes  []Scope
-	UserID  string
-	HostID  string
+	// SessionID is set instead of TokenID for a web UI session.
+	SessionID string
+	Kind      store.TokenKind
+	Scopes    []Scope
+	UserID    string
+	HostID    string
 	// Interactive is true only for a human session (web UI login or
 	// `provenum watch` login), never for a bearer token. Approvals need it.
 	Interactive bool
@@ -223,7 +225,12 @@ type Principal struct {
 func (p Principal) Has(s Scope) bool { return slices.Contains(p.Scopes, s) }
 
 // Actor names the principal in the audit log.
-func (p Principal) Actor() string { return "token:" + p.TokenID }
+func (p Principal) Actor() string {
+	if p.SessionID != "" {
+		return "session:" + p.SessionID
+	}
+	return "token:" + p.TokenID
+}
 
 // CanApprove reports whether the principal may approve an operation: a human
 // with the approve scope in an interactive session. A token alone never can.
