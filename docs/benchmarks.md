@@ -102,6 +102,34 @@ During the first attempt with 1,000 hosts on main, before this change, a pass ov
 5 min 44 s (2.9 s per host) at 2.95 GB RSS, while uploads and the actions recompute competed for
 the database; 7 of 1,000 uploads failed with a closed connection (EOF). The run was stopped.
 
+### Uploads under overload (development machine, not a reference)
+
+The EOFs above were uploads that waited for the single database writer past the server's 60 s
+write timeout; Go then closes the connection without an answer, although the server had stored
+all 1,000 snapshots. Since then an upload waits at most 15 s for one of 4 ingest slots and is
+otherwise refused with `503` and `Retry-After: 10` ([server.md](server.md#configuration));
+loadgen retries such a refusal up to 5 attempts, as `curl --retry 5` does on real hosts.
+
+Same setup, 2026-12-10, 1,000 hosts with `-once` (every host at once, which a real fleet spread
+over its upload interval does not do), while the matcher and the actions recompute ran:
+
+| What | Before | 503 with Retry-After |
+|---|---|---|
+| Uploads without an answer (EOF) | 7 | **0** |
+| Stored | 1,000 (7 of them reported as failed to the client) | 962 |
+| Refused (`503`), retried | — | 766 |
+| Refused on all 5 attempts (`http503`) | — | 38 |
+| Longest request on the server | cut off at 60 s | 30.5 s |
+| Duration | 4 min 57 s | 10 min 5 s |
+
+Every upload now gets an answer, and the client knows whether its snapshot was stored. The 38
+refused on all 5 attempts (about 50 s of retrying) are not lost data: the host sends again at
+its next interval, and until then its coverage shows the previous snapshot's age. The ingest
+rate (962 in 10 min, against 4.2 per second without a matcher running) is limited by the
+matcher's finding writes and the actions recompute, which reads every open finding (up to 2.5 GB
+RSS in this run); ADR 0013 steps 2 and 4 address both. A fleet of 1,000 hosts uploading every
+15 minutes needs about 1.1 uploads per second.
+
 ## Server: SSH scans (`TestSSHScale`)
 
 `PROVENUM_SSH_SCALE=30 go test -tags integration -run TestSSHScale ./test/integration`: 30 Debian 12

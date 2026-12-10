@@ -131,6 +131,16 @@ such as a reverse proxy container on a Docker network; the server then warns at 
 On SIGINT or SIGTERM the server stops accepting connections and waits up to 15 s for running
 requests. This build has no web UI yet; the server says so at start and serves the API only.
 
+**Under load the server answers every request**, if need be with a refusal, and never just closes
+the connection: a client could not tell whether its snapshot was taken. Snapshot uploads share
+one database writer, so the server ingests at most 4 at a time. An upload that finds no free slot
+within 15 s is answered with `503 Service Unavailable` and `Retry-After: 10`; nothing of it was
+stored, and the client should send it again then (`curl --retry`, see
+[hosts.md](hosts.md#upload-hosts)). An admitted upload is answered however long the ingest takes
+(up to 5 minutes). Any other request that is not done within 50 s is answered with `503` and a JSON
+error, before the connection's 60 s write timeout would cut it off. Offline feed bundles
+(`feeds export`, `feeds import`) have their own, longer limit.
+
 ## Authentication
 
 Every endpoint except `GET /healthz` requires `Authorization: Bearer <token>`. The check runs

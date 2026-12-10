@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// writeTimeout cuts off a response that is not written in time; requests
+// are answered before it (overload.go).
+const writeTimeout = 60 * time.Second
+
 // ServeOptions configure the listener.
 type ServeOptions struct {
 	Listener        net.Listener // already bound
@@ -25,7 +29,7 @@ func Serve(ctx context.Context, log *slog.Logger, h http.Handler, o ServeOptions
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      60 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),

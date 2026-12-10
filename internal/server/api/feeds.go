@@ -160,13 +160,6 @@ func (s *Server) syncFeeds(w http.ResponseWriter, r *http.Request) {
 // transfers, which can be large.
 const bundleDeadline = 30 * time.Minute
 
-func extendDeadlines(w http.ResponseWriter) {
-	rc := http.NewResponseController(w)
-	at := time.Now().Add(bundleDeadline)
-	_ = rc.SetReadDeadline(at)
-	_ = rc.SetWriteDeadline(at)
-}
-
 // startWriter sends the response header with the first byte, so that an
 // error before it can still become a JSON answer.
 type startWriter struct {
@@ -188,7 +181,7 @@ func (s *Server) exportFeeds(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "this server does not sync feeds")
 		return
 	}
-	extendDeadlines(w)
+	extendDeadlines(w, bundleDeadline)
 	name := "provenum-feeds-" + time.Now().UTC().Format("20060102-150405") + ".tar"
 	sw := &startWriter{w: w, start: func() {
 		w.Header().Set("Content-Type", "application/x-tar")
@@ -219,7 +212,7 @@ func (s *Server) importFeeds(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "this server does not sync feeds")
 		return
 	}
-	extendDeadlines(w)
+	extendDeadlines(w, bundleDeadline)
 	force := r.URL.Query().Get("force") == "true"
 	res, err := s.feeds.ImportBundle(r.Context(), r.Body, force, callerFrom(r.Context()).principal.Actor())
 	switch {

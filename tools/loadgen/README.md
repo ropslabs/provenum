@@ -53,6 +53,12 @@ changed for `-settle` (default 20 s), so that matcher and actions are done. Then
 the `read` scope as well (the init admin token has it).
 
 Every `-report` interval (default 1 minute) it prints the number of uploads, the HTTP status codes
-and the upload latency (p50, p95, p99, max) for that interval. With `-server-pid` it also prints
+and the upload latency (p50, p95, p99, max) for that interval. A `503` (server busy) is retried
+after its `Retry-After` plus up to a second of jitter, at most 5 attempts per snapshot, as
+`curl --retry` does on real hosts. `busy-retried=N` counts these retries; the status codes and the
+latency (from the first attempt to the final answer) count each snapshot once, so a snapshot still
+refused on its fifth attempt shows as `http503`. `errors=N` counts uploads without an answer, such
+as a connection closed by the server (EOF): the server must answer every upload, so any error is a
+finding. Errors are not retried. With `-server-pid` it also prints
 VmRSS and VmHWM of the server process. At the end it prints the same for the whole run.
 Results go into [docs/benchmarks.md](../../docs/benchmarks.md).

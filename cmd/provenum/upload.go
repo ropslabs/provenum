@@ -22,7 +22,7 @@ func newHostsIngestTokenCmd() *cobra.Command {
 			"which keeps the token out of process arguments (visible to every local user).",
 		Example: "  provenum hosts ingest-token db-01 --as-header --output db-01.header\n" +
 			"  # copy it to db-01 as /etc/provenum/ingest.header (root:root 0600), then as root:\n" +
-			"  provenum-collect | gzip | curl --fail-with-body -H @/etc/provenum/ingest.header \\\n" +
+			"  provenum-collect | gzip | curl --fail-with-body --retry 5 -H @/etc/provenum/ingest.header \\\n" +
 			"    -H 'Content-Type: application/json' -H 'Content-Encoding: gzip' --data-binary @- https://provenum.example/api/v1/snapshots",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
