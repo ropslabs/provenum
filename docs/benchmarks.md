@@ -77,6 +77,31 @@ Not usable at this scale: summary and actions read every open finding into memor
 request and recompute, and every tracker import rematches every host. Planned changes:
 [ROADMAP](ROADMAP.md), M3a.
 
+### ADR 0013 step 1: shared assessments in the matcher (development machine, not a reference)
+
+Laptop as above, 2026-12-10, all feeds imported live (Debian tracker 152,497 rows). Both
+binaries ran on a copy of the same feed database, with the same loadgen fleet (200 hosts, 956
+packages per host on average, packages 20260601 → 2026-12-10), one after the other. "First
+match" is from the start of the uploads until the matcher is idle; the full rematch is the pass
+over every host after a server restart (log line `match pass done`).
+
+| What | Before (main) | Shared assessments |
+|---|---|---|
+| Full rematch, 200 hosts | 24.1 s (121 ms per host) | **6.2 s (31 ms per host)** |
+| First match, 200 hosts | 98 s | 88 s |
+| Server peak memory (VmHWM) | 720 MB | 770 MB |
+| Findings | 292,699 | 292,699, identical in every field |
+
+The full rematch is 3.9 times faster: tracker rows and the rows open at a version are computed
+once per tracker generation, and each host only evaluates the advisories open at its versions.
+The first match barely changes, since writing about 1,500 finding rows per host and the actions
+recompute (which reads every open finding) dominate it; steps 2 and 4 address those. At this rate
+a full rematch of 1,000 hosts takes about 30 s (target: under 5 minutes).
+
+During the first attempt with 1,000 hosts on main, before this change, a pass over 120 hosts took
+5 min 44 s (2.9 s per host) at 2.95 GB RSS, while uploads and the actions recompute competed for
+the database; 7 of 1,000 uploads failed with a closed connection (EOF). The run was stopped.
+
 ## Server: SSH scans (`TestSSHScale`)
 
 `PROVENUM_SSH_SCALE=30 go test -tags integration -run TestSSHScale ./test/integration`: 30 Debian 12
