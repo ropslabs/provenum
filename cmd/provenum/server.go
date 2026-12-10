@@ -83,8 +83,9 @@ func newServerCmd() *cobra.Command {
 			for _, src := range feeds.Defaults() {
 				staleAfter[src.Name] = src.StaleAfter
 			}
-			actionSvc := actions.New(st, log, actions.Options{Settle: 2 * time.Second, StaleAfter: staleAfter})
-			matcher, err := match.New(st, log, match.Options{AptListsMaxAge: cfg.AptListsMaxAge, Matched: actionSvc.Changed})
+			actionSvc := actions.New(st, log, actions.Options{StaleAfter: staleAfter,
+				Causes: actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}})
+			matcher, err := match.New(st, log, match.Options{AptListsMaxAge: cfg.AptListsMaxAge, Matched: actionSvc.Matched})
 			if err != nil {
 				return err
 			}
@@ -142,7 +143,7 @@ func newServerCmd() *cobra.Command {
 				Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans,
 				StaleAfterRuns: cfg.StaleAfterRuns, AssetStaleAfter: cfg.AssetStaleAfter,
 				ClockSkewTolerance: cfg.ClockSkewTolerance, Ingest: ingester, ScanHistory: cfg.ScanHistory,
-				Feeds: feedSvc, HostChanged: func(id string) { matcher.HostChanged(id); actionSvc.Changed() },
+				Feeds: feedSvc, HostChanged: matcher.HostChanged, HostsChanged: actionSvc.Changed,
 			}).Handler(), api.ServeOptions{
 				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
 			})

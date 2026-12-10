@@ -461,7 +461,8 @@ func (s *Server) archiveHost(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "archive host failed", err)
 	default:
 		s.log.Info("host archived", "host", name, "by", callerFrom(r.Context()).principal.Actor())
-		s.hostChanged(h.ID) // its actions go
+		s.hostChanged(h.ID)
+		s.hostsChanged() // its actions go
 		writeJSON(w, http.StatusOK, hostInfo(h))
 	}
 }
@@ -480,6 +481,7 @@ func (s *Server) restoreHost(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.log.Info("host restored", "host", name, "by", callerFrom(r.Context()).principal.Actor())
 		s.hostChanged(h.ID)
+		s.hostsChanged()
 		writeJSON(w, http.StatusOK, hostInfo(h))
 	}
 }

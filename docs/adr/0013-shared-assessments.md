@@ -162,7 +162,7 @@ Estimate from the profile:
   3. incremental rematch;
   4. precomputed summary and SQL aggregation.
 
-## Amendment: order of work, and findings kept open after a fix (proposed 2026-12-10)
+## Amendment: order of work, and findings kept open after a fix (decided 2026-12-10)
 
 Found while implementing step 1:
 
@@ -174,6 +174,13 @@ Found while implementing step 1:
   the old version, with "restart needed"; the row goes when the processes are restarted or the
   next scan no longer shows them. The kernel needs nothing new: its row is the running build,
   and the installed images only decide between "reboot needed" and an upgrade.
+
+  **Decided:** the row kept is the **oldest version whose files are still loaded**. A newer
+  version installed in between does not replace it while the process keeps running: with
+  u1 → u2 → u3 between two scans and a service running since u1, the row is u1, and the finding
+  lists the advisories open at u1. When the version before an upgrade is unknown (the host's
+  first scan already shows the new version, with processes mapping deleted files), no row is
+  kept: a known gap, closed in M3b. Both cases have tests.
 - **The join and the history go together.** The findings table can only be dropped together with
   what replaces its history (opened, closed, events). The order becomes:
   1. **shared assessments in the matcher**: per tracker generation, the rows of a source and
@@ -185,3 +192,33 @@ Found while implementing step 1:
   4. precomputed summary and SQL aggregation.
 
   Each step is still measured before the next.
+
+- **Memory: the aggregation moves into step 2.** A heap profile of the 200-host run after step
+  1 (`docs/benchmarks.md`): 94 % of the live heap (375 of 399 MB) is the action recompute
+  reading every open finding (292,699 rows) into memory; the shared assessments take about
+  21 MB. Extrapolated to 1,000 hosts that is about 1.9 GB live and 4 GB RSS. The join alone does
+  not change this, since the actions would still read every finding. So step 2 also takes from
+  step 4:
+  - **Actions and overview never hold all findings.** They read them per group (ecosystem,
+    source) and host, one at a time, and keep per group only what the action and the overview
+    need (counts, host and advisory sets). The overview (summary, watchlist, unconfirmed) is
+    stored with its time when the actions are recomputed; `GET /api/v1/summary` reads it
+    (`overview_at` in the response) and never touches the findings.
+  - **Recompute what changed, at most every 5 s.** The matcher reports per host the groups whose
+    findings changed (all groups of the host when its match state changed: pending restarts
+    and reboots, package sources, security support, OS support). The action service collects
+    them and recomputes at most once per 5 s, only those groups on every host and the host's own
+    actions, and closes only actions in that scope. Archiving or restoring a host, and a KEV or
+    EPSS import, recompute everything. This relieves the single database writer, which the
+    uploads share (503 under overload, `docs/server.md`).
+  - **Upload spread.** The upload timer in `docs/hosts.md` uses `RandomizedDelaySec=` with
+    `FixedRandomDelay=`, so each host has its own time within the interval; `loadgen -once
+    -spread` simulates it. The acceptance measures both: spread (practically no 503) and all at
+    once (503 with a successful retry allowed; no connection closed without an answer, no upload
+    lost).
+  - **`GOMEMLIMIT=400MiB`** in `provenum.service`, as a safety net below the 500 MB target.
+
+  Step 2 is delivered in two parts, each measured: **2a** the aggregation, the scoped and
+  rate-limited recompute, the stored overview, the upload spread and the memory limit, on the
+  current findings table; **2b** asset sources, the join, the history, the finding keys and the
+  rows kept for a restart.

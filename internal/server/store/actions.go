@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 )
 
@@ -95,12 +96,24 @@ type ActionChanges struct {
 
 const actionCols = "id, key, kind, variant, title, priority, reasons, impact, closes, advisories, in_use, targets, status, opened_at, updated_at, closed_at"
 
-// ApplyActions implements Store.
-func (s *SQLite) ApplyActions(ctx context.Context, want []Action, now time.Time) (ActionChanges, error) {
+// ApplyActions implements Store. Only the actions of want are read in
+// full; the others are only listed by key, to close those in scope.
+func (s *SQLite) ApplyActions(ctx context.Context, want []Action, inScope func(key string) bool, now time.Time) (ActionChanges, error) {
 	var ch ActionChanges
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	if inScope == nil {
+		inScope = func(string) bool { return true }
+	}
+	keys := make([]string, 0, len(want))
+	for _, a := range want {
+		keys = append(keys, a.Key)
+	}
+	keyList, err := json.Marshal(keys)
+	if err != nil {
+		return ch, fmt.Errorf("actions: %w", err)
+	}
+	err = s.tx(ctx, func(tx *sql.Tx) error {
 		ch = ActionChanges{}
-		existing, err := queryActions(ctx, tx, "")
+		existing, err := queryActions(ctx, tx, "WHERE key IN (SELECT value FROM json_each(?))", string(keyList))
 		if err != nil {
 			return err
 		}
@@ -112,6 +125,9 @@ func (s *SQLite) ApplyActions(ctx context.Context, want []Action, now time.Time)
 		for _, a := range want {
 			if seen[a.Key] {
 				return fmt.Errorf("action key %q twice", a.Key)
+			}
+			if !inScope(a.Key) {
+				return fmt.Errorf("action key %q outside the recomputed scope", a.Key)
 			}
 			seen[a.Key] = true
 			a.ID, a.Status, a.ClosedAt, a.UpdatedAt = ActionID(a.Key), ActionOpen, time.Time{}, now
@@ -130,18 +146,81 @@ func (s *SQLite) ApplyActions(ctx context.Context, want []Action, now time.Time)
 				return err
 			}
 		}
-		for _, a := range existing {
-			if a.Status == ActionOpen && !seen[a.Key] {
-				if _, err := tx.ExecContext(ctx, "UPDATE actions SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?",
-					ActionClosed, now.Unix(), now.Unix(), a.ID); err != nil {
-					return fmt.Errorf("close action %s: %w", a.ID, err)
-				}
-				ch.Closed++
+		open, err := openActionKeys(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, key := range open {
+			if seen[key] || !inScope(key) {
+				continue
 			}
+			if _, err := tx.ExecContext(ctx, "UPDATE actions SET status = ?, updated_at = ?, closed_at = ? WHERE key = ?",
+				ActionClosed, now.Unix(), now.Unix(), key); err != nil {
+				return fmt.Errorf("close action %s: %w", key, err)
+			}
+			ch.Closed++
 		}
 		return nil
 	})
 	return ch, err
+}
+
+func openActionKeys(ctx context.Context, q querier) ([]string, error) {
+	rows, err := q.QueryContext(ctx, "SELECT key FROM actions WHERE status = 'open'")
+	if err != nil {
+		return nil, fmt.Errorf("open actions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, fmt.Errorf("open actions: %w", err)
+		}
+		out = append(out, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("open actions: %w", err)
+	}
+	return out, nil
+}
+
+// ActionCounts counts open actions (ARCHITECTURE §6, level 0).
+type ActionCounts struct {
+	Open       int    `json:"open"`
+	ByPriority [4]int `json:"by_priority"`
+	Hosts      int    `json:"hosts"` // active hosts with at least one open action
+}
+
+// ActionCounts implements Store.
+func (s *SQLite) ActionCounts(ctx context.Context) (ActionCounts, error) {
+	var c ActionCounts
+	const active = `json_each(a.targets) t ON t.value ->> '$.host_id' IN (SELECT id FROM hosts WHERE archived_at IS NULL)`
+	rows, err := s.r.QueryContext(ctx, `SELECT a.priority, COUNT(DISTINCT a.id) FROM actions a JOIN `+active+`
+		WHERE a.status = 'open' GROUP BY a.priority`)
+	if err != nil {
+		return c, fmt.Errorf("action counts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var p, n int
+		if err := rows.Scan(&p, &n); err != nil {
+			return c, fmt.Errorf("action counts: %w", err)
+		}
+		if p >= 0 && p < len(c.ByPriority) {
+			c.ByPriority[p] = n
+			c.Open += n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return c, fmt.Errorf("action counts: %w", err)
+	}
+	err = s.r.QueryRowContext(ctx, `SELECT COUNT(DISTINCT t.value ->> '$.host_id') FROM actions a JOIN `+active+`
+		WHERE a.status = 'open'`).Scan(&c.Hosts)
+	if err != nil {
+		return c, fmt.Errorf("action counts: %w", err)
+	}
+	return c, nil
 }
 
 // sameAction compares what an action says, not its times.
@@ -189,13 +268,21 @@ func writeAction(ctx context.Context, tx *sql.Tx, a Action) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+	ids := make([]string, 0, len(a.Targets))
+	for _, t := range a.Targets {
+		ids = append(ids, t.HostID)
+	}
+	hosts, err := jsonArray(ids)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`, hosts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
 		ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, variant = excluded.variant, title = excluded.title, priority = excluded.priority,
 		reasons = excluded.reasons, impact = excluded.impact, closes = excluded.closes, advisories = excluded.advisories,
 		in_use = excluded.in_use, targets = excluded.targets, status = excluded.status, opened_at = excluded.opened_at,
-		updated_at = excluded.updated_at, closed_at = NULL`,
+		updated_at = excluded.updated_at, closed_at = NULL, hosts = excluded.hosts`,
 		a.ID, a.Key, a.Kind, a.Variant, a.Title, a.Priority, reasons, impact, a.Closes, a.Advisories, a.InUse, targets, a.Status,
-		a.OpenedAt.Unix(), a.UpdatedAt.Unix())
+		a.OpenedAt.Unix(), a.UpdatedAt.Unix(), hosts)
 	if err != nil {
 		return fmt.Errorf("write action %s: %w", a.Key, err)
 	}
@@ -212,6 +299,15 @@ func (s *SQLite) Actions(ctx context.Context, closed bool) ([]Action, error) {
 	return queryActions(ctx, s.r, where)
 }
 
+// ActionsBrief implements Store.
+func (s *SQLite) ActionsBrief(ctx context.Context, closed bool) ([]Action, error) {
+	where := "WHERE status = 'open'"
+	if closed {
+		where = ""
+	}
+	return selectActions(ctx, s.r, true, where)
+}
+
 // ActionByID implements Store.
 func (s *SQLite) ActionByID(ctx context.Context, id string) (Action, error) {
 	out, err := queryActions(ctx, s.r, "WHERE id = ?", id)
@@ -225,8 +321,18 @@ func (s *SQLite) ActionByID(ctx context.Context, id string) (Action, error) {
 }
 
 func queryActions(ctx context.Context, q querier, where string, args ...any) ([]Action, error) {
-	rows, err := q.QueryContext(ctx, "SELECT "+actionCols+" FROM actions "+where+
-		" ORDER BY status = 'closed', priority, in_use DESC, json_array_length(targets) DESC, key", args...)
+	return selectActions(ctx, q, false, where, args...)
+}
+
+// selectActions reads actions; brief reads only the host IDs of the
+// targets (Targets then have HostID only).
+func selectActions(ctx context.Context, q querier, brief bool, where string, args ...any) ([]Action, error) {
+	cols := actionCols
+	if brief {
+		cols = strings.Replace(actionCols, "targets", "hosts", 1)
+	}
+	rows, err := q.QueryContext(ctx, "SELECT "+cols+" FROM actions "+where+
+		" ORDER BY status = 'closed', priority, in_use DESC, json_array_length(hosts) DESC, key", args...)
 	if err != nil {
 		return nil, fmt.Errorf("actions: %w", err)
 	}
@@ -241,13 +347,21 @@ func queryActions(ctx context.Context, q querier, where string, args ...any) ([]
 			&a.InUse, &targets, &a.Status, &opened, &updated, &closed); err != nil {
 			return nil, fmt.Errorf("actions: %w", err)
 		}
+		var hosts []string
+		target := any(&a.Targets)
+		if brief {
+			target = &hosts
+		}
 		for _, f := range []struct {
 			s string
 			v any
-		}{{reasons, &a.Reasons}, {impact, &a.Impact}, {targets, &a.Targets}} {
+		}{{reasons, &a.Reasons}, {impact, &a.Impact}, {targets, target}} {
 			if err := json.Unmarshal([]byte(f.s), f.v); err != nil {
 				return nil, fmt.Errorf("action %s: %w", a.ID, err)
 			}
+		}
+		for _, h := range hosts {
+			a.Targets = append(a.Targets, ActionTarget{HostID: h})
 		}
 		a.OpenedAt, a.UpdatedAt = time.Unix(opened, 0).UTC(), time.Unix(updated, 0).UTC()
 		if closed.Valid {

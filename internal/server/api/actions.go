@@ -290,7 +290,7 @@ func (s *Server) listActions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	all, err := s.store.Actions(r.Context(), aq.status != store.ActionOpen)
+	all, err := s.store.ActionsBrief(r.Context(), aq.status != store.ActionOpen)
 	if err != nil {
 		s.internalError(w, "list actions failed", err)
 		return

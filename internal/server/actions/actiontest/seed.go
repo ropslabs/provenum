@@ -129,7 +129,7 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 			return fl, fmt.Errorf("match %s: %w", h.name, err)
 		}
 	}
-	svc := actions.New(st, log, actions.Options{Now: clock})
+	svc := actions.New(st, log, actions.Options{Now: clock, Causes: actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}})
 	if _, err := svc.Recompute(ctx); err != nil {
 		return fl, fmt.Errorf("actions: %w", err)
 	}
@@ -196,9 +196,9 @@ func snapshot(name string, at time.Time, nginx, security, aptFailed bool) model.
 	return s
 }
 
-// SeedSecuritySupport imports rows as the debian-security-support list and
-// matches the fleet's hosts again; the actions are not recomputed (the
-// list changes none).
+// SeedSecuritySupport imports rows as the debian-security-support list,
+// matches the fleet's hosts again and recomputes the actions and the
+// overview.
 func SeedSecuritySupport(ctx context.Context, st *store.SQLite, now time.Time, fl Fleet, rows ...store.SecuritySupport) error {
 	if err := feed(ctx, st, now, feeds.SecuritySupportFeed, func(gen int64) error {
 		return st.InsertSecuritySupport(ctx, gen, rows)
@@ -214,6 +214,11 @@ func SeedSecuritySupport(ctx context.Context, st *store.SQLite, now time.Time, f
 		if _, err := m.Host(ctx, id); err != nil {
 			return fmt.Errorf("match %s: %w", id, err)
 		}
+	}
+	svc := actions.New(st, log, actions.Options{Now: func() time.Time { return now },
+		Causes: actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}})
+	if _, err := svc.Recompute(ctx); err != nil {
+		return fmt.Errorf("actions: %w", err)
 	}
 	return nil
 }

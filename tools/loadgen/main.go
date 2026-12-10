@@ -41,6 +41,7 @@ type options struct {
 	interval    time.Duration
 	duration    time.Duration
 	once        bool
+	spread      time.Duration
 	concurrency int
 	report      time.Duration
 	serverPID   int
@@ -62,7 +63,9 @@ func main() {
 	flag.StringVar(&o.prefix, "prefix", "loadgen-", "name prefix of the simulated hosts")
 	flag.DurationVar(&o.interval, "interval", 15*time.Minute, "time between two snapshots of a host")
 	flag.DurationVar(&o.duration, "duration", time.Hour, "how long to run")
-	flag.BoolVar(&o.once, "once", false, "send one snapshot per host as fast as possible, then stop")
+	flag.BoolVar(&o.once, "once", false, "send one snapshot per host, then stop: all at once, or spread over -spread")
+	flag.DurationVar(&o.spread, "spread", 0, "with -once: start the uploads evenly over this time, as hosts with a random "+
+		"timer delay do (0: all at once, limited by -concurrency)")
 	flag.IntVar(&o.concurrency, "concurrency", 64, "uploads in flight at most")
 	flag.DurationVar(&o.report, "report", time.Minute, "print statistics this often")
 	flag.IntVar(&o.serverPID, "server-pid", 0, "sample VmRSS and VmHWM of this local process (the server)")
@@ -94,8 +97,11 @@ func run(ctx context.Context, o options, out io.Writer) error {
 	if o.token == "" {
 		return errors.New("set PROVENUM_TOKEN to a token with the admin scope (it creates the hosts and their ingest tokens)")
 	}
-	if o.hosts < 1 || o.concurrency < 1 || o.interval <= 0 {
-		return errors.New("-hosts, -concurrency and -interval must be positive")
+	if o.hosts < 1 || o.concurrency < 1 || o.interval <= 0 || o.spread < 0 {
+		return errors.New("-hosts, -concurrency and -interval must be positive, -spread not negative")
+	}
+	if o.spread > 0 && !o.once {
+		return errors.New("-spread goes with -once; without it uploads are spread over -interval")
 	}
 	if (o.packagesOld == "") != (o.packagesNew == "") {
 		return errors.New("-packages-old and -packages-new go together")
@@ -152,10 +158,11 @@ func run(ctx context.Context, o options, out io.Writer) error {
 		wg.Go(func() {
 			// Each host has a fixed offset within the interval, as the
 			// server's own schedule does, so load is spread evenly.
-			next := start
-			if !o.once {
-				next = start.Add(time.Duration(int64(o.interval) * int64(i) / int64(len(hosts))))
+			spread := o.interval
+			if o.once {
+				spread = o.spread
 			}
+			next := start.Add(time.Duration(int64(spread) * int64(i) / int64(len(hosts))))
 			for {
 				select {
 				case <-runCtx.Done():

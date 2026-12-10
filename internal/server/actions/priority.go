@@ -24,6 +24,8 @@ type Data struct {
 	EPSS map[string]store.EPSSScore
 	// EPSSDate is the score date of the EPSS data (YYYY-MM-DD).
 	EPSSDate string
+	// intern shares repeated strings during a recompute; nil: none.
+	intern interner
 }
 
 // rated is a finding with its priority and the reasons for it.

@@ -19,8 +19,10 @@ import (
 
 	gossh "golang.org/x/crypto/ssh"
 
+	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/auth"
 	"github.com/ropslabs/provenum/internal/server/ingest"
+	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -71,7 +73,14 @@ func setup(t *testing.T, opts ...func(*Options)) *fixture {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	o := Options{Now: now, Keys: f.keys, Feeds: f.feeds,
 		Ingest:      ingest.New(st, log, ingest.Options{Now: now}),
-		HostChanged: func(id string) { f.changedMu.Lock(); f.changed = append(f.changed, id); f.changedMu.Unlock() }}
+		HostChanged: func(id string) { f.changedMu.Lock(); f.changed = append(f.changed, id); f.changedMu.Unlock() },
+		// The server recomputes in the background; here at once.
+		HostsChanged: func() {
+			svc := actions.New(st, log, actions.Options{Now: now, Causes: actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}})
+			if _, err := svc.Recompute(context.Background()); err != nil {
+				t.Errorf("recompute actions: %v", err)
+			}
+		}}
 	for _, opt := range opts {
 		opt(&o)
 	}

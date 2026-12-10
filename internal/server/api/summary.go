@@ -9,7 +9,6 @@ import (
 
 	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/feeds"
-	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -18,10 +17,14 @@ import (
 // vulnerabilities without a fix, published fixes that are not installable,
 // coverage gaps, OS support ending soon, feed freshness.
 type SummaryResponse struct {
-	GeneratedAt time.Time      `json:"generated_at"`
-	Sentence    string         `json:"sentence"`
-	Hosts       int            `json:"hosts"` // active hosts
-	Actions     SummaryActions `json:"actions"`
+	GeneratedAt time.Time `json:"generated_at"`
+	// OverviewAt is when the action service last computed the actions and
+	// the overview of the findings; nil before it has (ADR 0013). Hosts,
+	// coverage gaps and feed freshness are read at GeneratedAt.
+	OverviewAt *time.Time     `json:"overview_at,omitempty"`
+	Sentence   string         `json:"sentence"`
+	Hosts      int            `json:"hosts"` // active hosts
+	Actions    SummaryActions `json:"actions"`
 	// KEV are known exploited vulnerabilities no action fixes: "no fix" is
 	// not "no urgency" (ARCHITECTURE §5.3).
 	KEV            []KEVWithoutFix     `json:"kev_without_fix"`
@@ -186,56 +189,49 @@ type WatchItemInfo struct {
 	Unimportant int `json:"unimportant,omitempty"`
 }
 
-func (s *Server) overview(r *http.Request) (actions.Input, actions.Overview, error) {
-	in, err := actions.LoadInput(r.Context(), s.store, s.now())
+// summaryInput reads the active hosts, their assets and match states
+// without what the hosts need apart from their findings: what the summary
+// shows live besides the stored overview.
+func (s *Server) summaryInput(r *http.Request) (actions.Input, error) {
+	in := actions.Input{Now: s.now().UTC().Truncate(time.Second), Hosts: map[string]store.Host{}}
+	hosts, err := s.store.ListHosts(r.Context())
 	if err != nil {
-		return in, actions.Overview{}, err
+		return in, err
 	}
-	return in, actions.Summarise(in, actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}), nil
+	for _, h := range hosts {
+		if h.ArchivedAt.IsZero() {
+			in.Hosts[h.ID] = h
+		}
+	}
+	if in.Assets, err = s.store.ListAssets(r.Context()); err != nil {
+		return in, err
+	}
+	in.States, err = s.store.MatchStatesBrief(r.Context())
+	return in, err
 }
 
 func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
-	in, o, err := s.overview(r)
+	in, err := s.summaryInput(r)
 	if err != nil {
 		s.internalError(w, "summary failed", err)
 		return
 	}
+	// The overview the action service stored (ADR 0013): the summary
+	// never reads the findings.
+	stored, at, _, err := actions.LoadOverview(r.Context(), s.store, false)
+	if err != nil {
+		s.internalError(w, "summary failed", err)
+		return
+	}
+	o := stored.Overview
 	resp := SummaryResponse{GeneratedAt: in.Now, Hosts: len(in.Hosts), KEV: []KEVWithoutFix{},
 		Gaps: []HostGaps{}, SupportEnding: []SupportEndingInfo{},
 		NotInstallable: NotInstallableInfo{Findings: o.NotInstallable.Findings, Hosts: o.NotInstallable.Hosts, Causes: []CauseInfo{}}}
-
-	open, err := s.store.Actions(r.Context(), false)
-	if err != nil {
-		s.internalError(w, "list actions failed", err)
-		return
+	if !at.IsZero() {
+		resp.OverviewAt = &at
 	}
-	actionHosts := map[string]bool{}
-	for _, a := range open {
-		if a.Status != store.ActionOpen {
-			continue
-		}
-		active := false
-		for _, t := range a.Targets {
-			if _, ok := in.Hosts[t.HostID]; ok {
-				actionHosts[t.HostID], active = true, true
-			}
-		}
-		if !active {
-			continue
-		}
-		resp.Actions.Open++
-		switch a.Priority {
-		case actions.P0:
-			resp.Actions.P0++
-		case actions.P1:
-			resp.Actions.P1++
-		case actions.P2:
-			resp.Actions.P2++
-		default:
-			resp.Actions.P3++
-		}
-	}
-	resp.Actions.Hosts = len(actionHosts)
+	c := stored.Actions
+	resp.Actions = SummaryActions{Open: c.Open, P0: c.ByPriority[0], P1: c.ByPriority[1], P2: c.ByPriority[2], P3: c.ByPriority[3], Hosts: c.Hosts}
 
 	for _, k := range o.KEV {
 		resp.KEV = append(resp.KEV, KEVWithoutFix{CVE: k.Entry.CVE, KEV: *kevInfo(k.Entry), Hosts: k.Hosts, Sources: k.Sources, Why: k.Why})
@@ -257,7 +253,7 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		}
 		resp.Feeds = feedFreshness(sts)
 	}
-	resp.Watchlist = watchlistCounts(in, o)
+	resp.Watchlist = WatchlistCounts(stored.Watch)
 	resp.Unconfirmed = UnconfirmedCounts{Findings: o.Unconfirmed.Findings, Hosts: o.Unconfirmed.Hosts, KEV: o.Unconfirmed.KEV, Causes: []CauseInfo{}}
 	for _, c := range o.Unconfirmed.Causes {
 		resp.Unconfirmed.Causes = append(resp.Unconfirmed.Causes, CauseInfo(c))
@@ -267,7 +263,8 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getWatchlist(w http.ResponseWriter, r *http.Request) {
-	_, o, err := s.overview(r)
+	stored, _, _, err := actions.LoadOverview(r.Context(), s.store, true)
+	o := stored.Overview
 	if err != nil {
 		s.internalError(w, "watchlist failed", err)
 		return
@@ -280,7 +277,8 @@ func (s *Server) getWatchlist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getUnconfirmed(w http.ResponseWriter, r *http.Request) {
-	_, o, err := s.overview(r)
+	stored, _, _, err := actions.LoadOverview(r.Context(), s.store, true)
+	o := stored.Overview
 	if err != nil {
 		s.internalError(w, "unconfirmed failed", err)
 		return
@@ -386,26 +384,6 @@ func feedFreshness(sts []feeds.Status) []FeedFreshness {
 		out = append(out, f)
 	}
 	return out
-}
-
-func watchlistCounts(in actions.Input, o actions.Overview) WatchlistCounts {
-	c := WatchlistCounts{Lines: len(o.Watchlist)}
-	advs, hosts := map[string]bool{}, map[string]bool{}
-	for _, w := range o.Watchlist {
-		for _, a := range w.Advisories {
-			if !advs[a] {
-				advs[a] = true
-				if _, ok := in.Data.KEV[a]; ok {
-					c.KEV++
-				}
-			}
-		}
-		for _, h := range w.Hosts {
-			hosts[h] = true
-		}
-	}
-	c.Advisories, c.Hosts = len(advs), len(hosts)
-	return c
 }
 
 // summarySentence says in one sentence what the summary shows, e.g.

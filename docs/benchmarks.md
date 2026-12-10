@@ -130,6 +130,49 @@ matcher's finding writes and the actions recompute, which reads every open findi
 RSS in this run); ADR 0013 steps 2 and 4 address both. A fleet of 1,000 hosts uploading every
 15 minutes needs about 1.1 uploads per second.
 
+### ADR 0013 step 2a: aggregation and scoped recompute (development machine, not a reference)
+
+**Where the memory went.** A heap profile (pprof) of the 200-host run after step 1, at the peak
+of the live heap:
+
+| What | Live heap |
+|---|---|
+| Actions recompute reading every open finding into memory (292,699 rows) | 375 MB (94 %) |
+| Shared assessments of the matcher (step 1) | 21 MB |
+| Everything else | 3 MB |
+| **Total** | **399 MB** (RSS about 2.2 times that: the garbage collector's headroom) |
+
+Step 2a ([ADR 0013](adr/0013-shared-assessments.md), amendment) reads the findings group by group
+(ecosystem, source package) from an index, keeps only counts and sets per group, recomputes only
+the groups the matcher reports as changed (at most every 5 s), and stores the overview that
+`GET /api/v1/summary` reads. A refused upload's `Retry-After` now places it behind the uploads
+already waiting, at the rate the server admits uploads while others wait (measured); before,
+it was mostly 10 s.
+
+Same setup as above, 2026-12-10, 1,000 hosts with `-once`, the server with `GOMEMLIMIT=400MiB`
+as in `provenum.service`. "All at once" starts every host at the same moment; "spread" starts
+them evenly over 15 minutes (`-spread 15m`), as the upload timer in [hosts.md](hosts.md) does.
+The API timings are 20 requests each after the matcher settled; the full rematch is the pass
+over every host after a restart.
+
+| What | Before (`main`, all at once) | 2a, all at once | 2a, spread over 15 min |
+|---|---|---|---|
+| Stored | 962 of 1,000 | **1,000** | **1,000** |
+| Refused (`503`) and retried | 766 | 258 (each once) | **0** |
+| Refused on all 5 attempts | 38 | **0** | **0** |
+| Uploads without an answer (EOF) | 0 | 0 | 0 |
+| Upload latency p50 / p95 | — | 15.3 s / 1 min 26 s | 112 ms / 4.4 s |
+| Server peak memory (VmHWM) | up to 2.5 GB | **246 MB** | **232 MB** |
+| `GET /api/v1/summary` p95 | — | 72 ms | 49 ms |
+| `GET /api/v1/actions` p95 | — | 92 ms | 43 ms |
+| Full rematch, 1,000 hosts | — | 37.5 s | 35.7 s |
+| Peak memory after restart and rematch | — | 170 MB | 169 MB |
+| Actions recomputes (full ones) | — | 79 (3) | 111 (3) |
+
+All three ADR 0013 targets hold at 1,000 hosts: memory under 500 MB, summary and action queue
+under 200 ms at p95, full rematch under 5 minutes. With the uploads spread, as on a real fleet,
+no upload was refused. All at once, a quarter were refused once and stored on the retry.
+
 ## Server: SSH scans (`TestSSHScale`)
 
 `PROVENUM_SSH_SCALE=30 go test -tags integration -run TestSSHScale ./test/integration`: 30 Debian 12
