@@ -26,6 +26,7 @@ import (
 
 type fixture struct {
 	srv   *httptest.Server
+	api   *Server
 	st    *store.SQLite
 	admin string // secret of the bootstrap admin token
 	now   *atomic.Int64
@@ -42,7 +43,7 @@ func (f *fixture) hostsChanged() []string {
 	return slices.Clone(f.changed)
 }
 
-func setup(t *testing.T) *fixture {
+func setup(t *testing.T, opts ...func(*Options)) *fixture {
 	t.Helper()
 	st, err := store.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
@@ -68,9 +69,14 @@ func setup(t *testing.T) *fixture {
 	}
 	f.admin = secret
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f.srv = httptest.NewServer(New(st, log, Options{Now: now, Keys: f.keys, Feeds: f.feeds,
+	o := Options{Now: now, Keys: f.keys, Feeds: f.feeds,
 		Ingest:      ingest.New(st, log, ingest.Options{Now: now}),
-		HostChanged: func(id string) { f.changedMu.Lock(); f.changed = append(f.changed, id); f.changedMu.Unlock() }}).Handler())
+		HostChanged: func(id string) { f.changedMu.Lock(); f.changed = append(f.changed, id); f.changedMu.Unlock() }}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	f.api = New(st, log, o)
+	f.srv = httptest.NewServer(f.api.Handler())
 	t.Cleanup(f.srv.Close)
 	return f
 }

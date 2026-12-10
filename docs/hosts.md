@@ -171,7 +171,7 @@ the curl command line: process arguments are visible to every local user.
 On the host, with the `provenum-collect` package installed, run as root:
 
 ```sh
-provenum-collect | gzip | curl --fail-with-body --silent --show-error --max-time 120 \
+provenum-collect | gzip | curl --fail-with-body --silent --show-error --max-time 120 --retry 5 \
   -H @/etc/provenum/ingest.header -H 'Content-Type: application/json' -H 'Content-Encoding: gzip' \
   --data-binary @- https://provenum.example.org/api/v1/snapshots
 ```
@@ -187,7 +187,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'set -o pipefail; /usr/bin/provenum-collect | gzip | curl --fail-with-body --silent --show-error --max-time 120 -H @/etc/provenum/ingest.header -H "Content-Type: application/json" -H "Content-Encoding: gzip" --data-binary @- https://provenum.example.org/api/v1/snapshots'
+ExecStart=/bin/bash -c 'set -o pipefail; /usr/bin/provenum-collect | gzip | curl --fail-with-body --silent --show-error --max-time 120 --retry 5 -H @/etc/provenum/ingest.header -H "Content-Type: application/json" -H "Content-Encoding: gzip" --data-binary @- https://provenum.example.org/api/v1/snapshots'
 
 # /etc/systemd/system/provenum-upload.timer
 [Timer]
@@ -202,7 +202,9 @@ WantedBy=timers.target
 The server accepts up to 64 MiB of snapshot (uncompressed, the same limit as over SSH), plain or
 with `Content-Encoding: gzip`. It answers with what changed, including `clock_skew_seconds` and,
 if the host's clock is off, a warning. The same snapshot sent again (a retry) is answered with
-`"duplicate": true` and changes nothing. An invalid snapshot (`400`) counts as a failed run in the
+`"duplicate": true` and changes nothing. A busy server answers `503` with `Retry-After` and has
+stored nothing; `--retry 5` makes curl send the snapshot again after the time the server asks for
+([server.md](server.md#configuration)). An invalid snapshot (`400`) counts as a failed run in the
 host's coverage. Every upload is a run in `provenum hosts list` (trigger `upload`). A host that stops
 sending turns stale after `asset_stale_after`. Use HTTPS (see [server.md](server.md)): the token
 travels with every upload.

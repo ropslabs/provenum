@@ -47,6 +47,15 @@ type Options struct {
 	// or the host was archived or restored (findings and actions are
 	// recomputed); may be nil.
 	HostChanged func(hostID string)
+	// MaxIngests bounds the snapshot uploads ingested at once (default
+	// DefaultMaxIngests); IngestWait is how long an upload waits for a
+	// slot before it is refused with 503 and Retry-After (default
+	// DefaultIngestWait).
+	MaxIngests int
+	IngestWait time.Duration
+	// RequestTimeout answers other requests with 503 when they are not
+	// done in time; default just below the server's write timeout.
+	RequestTimeout time.Duration
 }
 
 // Server serves the HTTP API.
@@ -65,6 +74,9 @@ type Server struct {
 	scanHistory     time.Duration
 	feeds           FeedService
 	hostChanged     func(hostID string)
+	ingestSlots     chan struct{}
+	ingestWait      time.Duration
+	requestTimeout  time.Duration
 }
 
 // New returns the API server.
@@ -89,6 +101,16 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	}
 	if s.hostChanged == nil {
 		s.hostChanged = func(string) {}
+	}
+	if o.MaxIngests <= 0 {
+		o.MaxIngests = DefaultMaxIngests
+	}
+	s.ingestSlots = make(chan struct{}, o.MaxIngests)
+	if s.ingestWait = o.IngestWait; s.ingestWait <= 0 {
+		s.ingestWait = DefaultIngestWait
+	}
+	if s.requestTimeout = o.RequestTimeout; s.requestTimeout <= 0 {
+		s.requestTimeout = requestTimeout
 	}
 	s.mux.HandleFunc("GET /api/v1/whoami", s.whoami)
 	s.mux.Handle("GET /api/v1/tokens", s.require(auth.ScopeAdmin, s.listTokens))
@@ -134,7 +156,7 @@ func (s *Server) Handler() http.Handler {
 			s.healthz(w, r)
 			return
 		}
-		s.authenticate(s.mux).ServeHTTP(w, r)
+		s.authenticate(s.bounded(s.mux)).ServeHTTP(w, r)
 	})))
 }
 

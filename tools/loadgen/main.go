@@ -17,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"os/signal"
@@ -255,30 +256,66 @@ type uploader struct {
 	stats *stats
 }
 
+// maxAttempts bounds the attempts per snapshot: the first and the retries
+// after a 503 (server busy).
+const maxAttempts = 5
+
+// defaultRetryAfter is waited after a 503 without a usable Retry-After.
+const defaultRetryAfter = 10 * time.Second
+
+// send uploads one snapshot. A 503 is the server refusing under load: it is
+// counted and retried after Retry-After (plus up to a second of jitter, so
+// refused hosts do not return all at once), at most maxAttempts times. A
+// connection closed without an answer (EOF) is an error and not retried:
+// the server must answer every upload.
 func (u *uploader) send(ctx context.Context, token string, body []byte) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	_, _ = zw.Write(body)
 	_ = zw.Close()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.url, &buf)
-	if err != nil {
-		u.stats.record(0, 0, err)
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Content-Encoding", "gzip")
 	t0 := time.Now()
-	resp, err := u.http.Do(req)
-	if err != nil {
-		if ctx.Err() == nil {
+	for attempt := 1; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.url, bytes.NewReader(buf.Bytes()))
+		if err != nil {
 			u.stats.record(0, 0, err)
+			return
 		}
-		return
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Encoding", "gzip")
+		resp, err := u.http.Do(req)
+		if err != nil {
+			if ctx.Err() == nil {
+				u.stats.record(0, 0, err)
+			}
+			return
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable || attempt == maxAttempts {
+			u.stats.record(resp.StatusCode, time.Since(t0), nil)
+			return
+		}
+		u.stats.busy()
+		wait := retryAfter(resp.Header.Get("Retry-After")) + rand.N(time.Second) //nolint:gosec // jitter, not a secret
+		t := time.NewTimer(wait)
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return
+		}
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-	_ = resp.Body.Close()
-	u.stats.record(resp.StatusCode, time.Since(t0), nil)
+}
+
+// retryAfter reads a Retry-After header in seconds (the server sends
+// seconds; an HTTP date or a bad value falls back to defaultRetryAfter).
+func retryAfter(v string) time.Duration {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < 0 {
+		return defaultRetryAfter
+	}
+	return time.Duration(n) * time.Second
 }
 
 // stats keeps latencies and status codes, overall and since the last report.
@@ -290,6 +327,9 @@ type stats struct {
 	errs     int
 	lastErr  error
 	failures int
+	// retries counts 503 answers that were retried; a 503 on the last
+	// attempt is a failure in codes instead.
+	retries int
 }
 
 func newStats() *stats { return &stats{codes: map[int]int{}} }
@@ -308,6 +348,12 @@ func (s *stats) record(code int, d time.Duration, err error) {
 	}
 	s.all = append(s.all, d)
 	s.window = append(s.window, d)
+}
+
+func (s *stats) busy() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retries++
 }
 
 func (s *stats) failed() int {
@@ -333,6 +379,9 @@ func (s *stats) line(elapsed time.Duration, rss *rssSampler, window bool) string
 	slices.Sort(codes)
 	for _, c := range codes {
 		fmt.Fprintf(&b, " http%d=%d", c, s.codes[c])
+	}
+	if s.retries > 0 {
+		fmt.Fprintf(&b, " busy-retried=%d", s.retries)
 	}
 	if s.errs > 0 {
 		fmt.Fprintf(&b, " errors=%d (last: %v)", s.errs, s.lastErr)

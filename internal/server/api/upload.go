@@ -93,6 +93,11 @@ func (s *Server) postSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, ok := s.admitIngest(w, r)
+	if !ok {
+		return
+	}
+	defer release()
 	raw, status, msg := readSnapshot(w, r)
 	received := s.now().UTC()
 	if status != 0 {
