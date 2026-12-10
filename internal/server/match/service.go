@@ -43,6 +43,7 @@ type Service struct {
 	o      Options
 	eolMap feeds.EOLMap
 	rules  supportRules
+	assess assessments
 	mu     sync.Mutex
 	all    bool
 	hosts  map[string]bool
@@ -130,13 +131,21 @@ func (s *Service) Run(ctx context.Context) {
 			s.log.Error("match: list hosts", "err", err)
 			continue
 		}
+		start := time.Now()
+		failed := 0
 		for _, id := range ids {
 			if ctx.Err() != nil {
 				return
 			}
 			if _, err := s.Host(ctx, id); err != nil && ctx.Err() == nil {
+				failed++
 				s.log.Error("match failed", "host_id", id, "err", err)
 			}
+		}
+		if len(ids) > 0 {
+			// The duration of a full rematch is a scale target (ADR 0013).
+			s.log.Info("match pass done", "hosts", len(ids), "all", all, "failed", failed,
+				"duration", time.Since(start).Round(time.Millisecond).String())
 		}
 	}
 }
@@ -393,9 +402,11 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 		}
 		limits = supportLimits(rules, slices.Sorted(maps.Keys(installed)), now)
 	}
+	open := map[string][]string{} // source -> advisories of its open findings
 	for _, f := range existing {
 		if store.FindingOpen(f.State) && f.Ecosystem == Ecosystem(release) {
 			sources[f.Source] = true
+			open[f.Source] = append(open[f.Source], f.Advisory)
 		}
 	}
 	names := make([]string, 0, len(sources))
@@ -403,19 +414,19 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 		names = append(names, src)
 	}
 	slices.Sort(names)
-	rows, err := v.DebianAdvisories(release, names)
+	// Shared per tracker generation (ADR 0013): every host with a source
+	// reads its rows once, and the rows open at a version are computed once.
+	srcs, err := s.assess.sources(v, feed.Gen, release, names)
 	if err != nil {
 		return nil, err
 	}
-	in.Release, in.Components, in.Advisories = release, list, rows
-	listed := make(map[string]bool, len(rows))
-	for _, r := range rows {
-		listed[r.Source+"\x00"+r.Advisory] = true
-	}
+	rk := kernelOf(in, installed)
+	in.Release, in.Components, in.Advisories = release, list, s.assess.relevantRows(srcs, installed, rk, open)
 	dpkgOK := dpkg.Status == string(model.StatusOK)
 	l := lifecycle{now: now, ecosystem: Ecosystem(release), release: release, dpkgOK: dpkgOK,
-		installed: installed, outcomes: Debian(in), listed: listed, frozen: frozen, restart: in.Restart, usage: in.Usage}
-	if rk := kernelOf(in, installed); rk.proven() {
+		installed: installed, outcomes: Debian(in), frozen: frozen, restart: in.Restart, usage: in.Usage,
+		listed: func(source, advisory string) bool { return listed(srcs, source, advisory) }}
+	if rk.proven() {
 		l.runningKernel = rk.source
 	}
 	ch.Findings = l.plan(existing)

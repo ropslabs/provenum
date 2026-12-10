@@ -19,8 +19,8 @@ type lifecycle struct {
 	dpkgOK    bool
 	installed map[string][]store.Component // by source
 	outcomes  map[string]Outcome           // by source\x00advisory
-	// listed: the current feed data has a row for source\x00advisory.
-	listed map[string]bool
+	// listed: the current feed data has a row for the source and advisory.
+	listed func(source, advisory string) bool
 	// runningKernel is the advisory source of the running kernel when the
 	// latest scan proves it (its build); "" otherwise.
 	runningKernel string
@@ -124,7 +124,7 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 			return f, false
 		}
 		state, reason = store.FindingPackageRemoved, "no binary package of "+f.Source+" is installed any more"
-	case !l.listed[key]:
+	case !l.listed(f.Source, f.Advisory):
 		if l.frozen {
 			return f, false
 		}

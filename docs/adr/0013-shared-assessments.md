@@ -161,3 +161,27 @@ Estimate from the profile:
   2. history;
   3. incremental rematch;
   4. precomputed summary and SQL aggregation.
+
+## Amendment: order of work, and findings kept open after a fix (proposed 2026-12-10)
+
+Found while implementing step 1:
+
+- **A gap in the join.** ADR 0010 keeps a finding open (`fix_available`, "restart needed") while
+  the fix is installed but a process still maps the replaced files. The join of the installed
+  version with its assessments does not yield such a finding: the installed version is fixed.
+  **Proposal:** a replaced version stays in `asset_sources`, marked as only still loaded, as long
+  as a process maps its files (procmaps). The join over that row yields the open advisories of
+  the old version, with "restart needed"; the row goes when the processes are restarted or the
+  next scan no longer shows them. The kernel needs nothing new: its row is the running build,
+  and the installed images only decide between "reboot needed" and an upgrade.
+- **The join and the history go together.** The findings table can only be dropped together with
+  what replaces its history (opened, closed, events). The order becomes:
+  1. **shared assessments in the matcher**: per tracker generation, the rows of a source and
+     the rows open at a version are computed once (in memory); each host evaluates only the
+     advisories open at its versions and those of its open findings. The findings table stays;
+  2. **asset sources, the join and the history**, including the rows kept for a restart, the
+     finding keys in the API, and the migration;
+  3. incremental rematch;
+  4. precomputed summary and SQL aggregation.
+
+  Each step is still measured before the next.
