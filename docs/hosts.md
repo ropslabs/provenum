@@ -191,13 +191,20 @@ ExecStart=/bin/bash -c 'set -o pipefail; /usr/bin/provenum-collect | gzip | curl
 
 # /etc/systemd/system/provenum-upload.timer
 [Timer]
-OnBootSec=5min
-OnUnitActiveSec=15min
-RandomizedDelaySec=5min
+OnCalendar=*:0/15
+RandomizedDelaySec=15min
+FixedRandomDelay=true
 
 [Install]
 WantedBy=timers.target
 ```
+
+**Spread the uploads over the interval.** `RandomizedDelaySec=` as long as the interval, with
+`FixedRandomDelay=true`, gives every host its own fixed time within each quarter of an hour
+(derived from its machine ID), so a fleet uploads evenly instead of all at once. The server
+ingests a few uploads at a time; hosts that all upload at the same moment are partly refused with
+`503` and retry (`--retry 5`), which delays their data but loses nothing
+([server.md](server.md#configuration)).
 
 The server accepts up to 64 MiB of snapshot (uncompressed, the same limit as over SSH), plain or
 with `Content-Encoding: gzip`. It answers with what changed, including `clock_skew_seconds` and,

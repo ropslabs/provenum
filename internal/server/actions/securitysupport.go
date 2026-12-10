@@ -2,6 +2,7 @@ package actions
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -70,26 +71,40 @@ func supportEnded(in Input, f store.Finding) bool {
 	return ok && l.Status == store.SupportLimitEnded
 }
 
+// supportLimitKey identifies a SupportItem: the release, the package and
+// what Debian's list says about it.
+func supportLimitKey(ecosystem string, l store.SupportLimit) string {
+	return strings.Join([]string{ecosystem, l.Source, l.Status, l.Ends, l.LastVersion, l.Details}, "\x00")
+}
+
+// shownLimit: a limit on the summary: ended, or ending within
+// SupportEndingWithin.
+func shownLimit(l store.SupportLimit, now time.Time) bool {
+	soon := now.Add(SupportEndingWithin).UTC().Format(time.DateOnly)
+	return l.Status == store.SupportLimitEnded || (l.Status == store.SupportLimitEnding && l.Ends <= soon)
+}
+
 // supportItems groups the ended packages and those ending within
-// SupportEndingWithin of active hosts, with their open advisories.
-func supportItems(in Input) (ended, ending []SupportItem) {
+// SupportEndingWithin of active hosts, with the open advisories the parts
+// found on those hosts (supportPart).
+func supportItems(in Input, parts map[store.Group]*part) (ended, ending []SupportItem) {
 	type acc struct {
 		item  *SupportItem
 		hosts map[string]bool
 		advs  map[string]bool
 	}
 	byKey := map[string]*acc{}
-	soon := in.Now.Add(SupportEndingWithin).UTC().Format(time.DateOnly)
 	var keys []string
-	for hostID, st := range in.States {
+	for _, hostID := range slices.Sorted(maps.Keys(in.States)) {
+		st := in.States[hostID]
 		if _, ok := in.Hosts[hostID]; !ok {
 			continue
 		}
 		for _, l := range st.Pending.SecuritySupport {
-			if l.Status != store.SupportLimitEnded && (l.Status != store.SupportLimitEnding || l.Ends > soon) {
+			if !shownLimit(l, in.Now) {
 				continue
 			}
-			key := strings.Join([]string{st.Ecosystem, l.Source, l.Status, l.Ends, l.LastVersion, l.Details}, "\x00")
+			key := supportLimitKey(st.Ecosystem, l)
 			a := byKey[key]
 			if a == nil {
 				a = &acc{item: &SupportItem{Ecosystem: st.Ecosystem, Source: l.Source, Ends: l.Ends, LastVersion: l.LastVersion,
@@ -106,23 +121,21 @@ func supportItems(in Input) (ended, ending []SupportItem) {
 	if len(byKey) == 0 {
 		return nil, nil
 	}
-	for _, f := range in.Findings {
-		if unconfirmedReason(f, in.Data) != "" || !store.FindingOpen(f.State) || f.Scope != 0 {
-			continue
-		}
-		l, ok := SupportOf(in.States[f.HostID], f.Source)
-		if !ok {
-			continue
-		}
-		st := in.States[f.HostID]
-		a := byKey[strings.Join([]string{st.Ecosystem, l.Source, l.Status, l.Ends, l.LastVersion, l.Details}, "\x00")]
-		if a == nil || !a.hosts[f.HostID] || a.advs[f.Advisory] {
-			continue
-		}
-		a.advs[f.Advisory] = true
-		a.item.Advisories = append(a.item.Advisories, f.Advisory)
-		if _, ok := in.Data.KEV[f.Advisory]; ok {
-			a.item.KEV++
+	for _, p := range parts {
+		for key, sp := range p.support {
+			a := byKey[key]
+			if a == nil {
+				continue
+			}
+			for adv, kev := range sp {
+				if !a.advs[adv] {
+					a.advs[adv] = true
+					a.item.Advisories = append(a.item.Advisories, adv)
+					if kev {
+						a.item.KEV++
+					}
+				}
+			}
 		}
 	}
 	for _, key := range keys {

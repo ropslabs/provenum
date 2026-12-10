@@ -17,23 +17,85 @@ const (
 	epssFeed = "epss"
 )
 
+// DefaultInterval is the least time between two recomputes: changes in
+// between are collected and recomputed together (ADR 0013, amendment of
+// 2026-12-10), so a burst of uploads does not keep the database busy.
+const DefaultInterval = 5 * time.Second
+
 // Options configure the service.
 type Options struct {
 	Now func() time.Time
-	// Settle is how long the service waits after a change for more
-	// changes before it recomputes (a matcher run over many hosts).
-	Settle time.Duration
+	// Interval is the least time between two recomputes (DefaultInterval).
+	Interval time.Duration
 	// StaleAfter is the staleness limit per feed (kev, epss).
 	StaleAfter map[string]time.Duration
+	// Causes sort the reasons of findings for the overview; nil: each
+	// reason is its own cause.
+	Causes Causes
 }
 
-// Service keeps the stored actions in line with the findings.
+// Service keeps the stored actions and the overview in line with the
+// findings. It recomputes only what changed: the groups (ecosystem,
+// source) whose findings changed and the hosts whose state did, reading
+// their findings one at a time; everything at start and after a change of
+// the exploitation data.
 type Service struct {
 	st   store.Store
 	log  *slog.Logger
 	o    Options
 	wake chan struct{}
-	mu   sync.Mutex // one recompute at a time
+
+	pmu     sync.Mutex
+	pending scope
+
+	mu    sync.Mutex            // one recompute at a time
+	parts map[store.Group]*part // nil until the first full recompute
+}
+
+// scope is what a recompute covers.
+type scope struct {
+	all    bool
+	groups map[store.Group]bool
+	hosts  map[string]bool
+}
+
+func (sc *scope) merge(o scope) {
+	sc.all = sc.all || o.all
+	for g := range o.groups {
+		if sc.groups == nil {
+			sc.groups = map[store.Group]bool{}
+		}
+		sc.groups[g] = true
+	}
+	for h := range o.hosts {
+		if sc.hosts == nil {
+			sc.hosts = map[string]bool{}
+		}
+		sc.hosts[h] = true
+	}
+}
+
+func (sc *scope) empty() bool { return !sc.all && len(sc.groups) == 0 && len(sc.hosts) == 0 }
+
+// inScope reports whether an action key is recomputed by sc.
+func (sc *scope) inScope(key string) bool {
+	if sc.all {
+		return true
+	}
+	kind, rest, _ := strings.Cut(key, ":")
+	switch kind {
+	case store.ActionPackageUpgrade:
+		i := strings.LastIndex(rest, ":")
+		return i > 0 && sc.groups[store.Group{Ecosystem: rest[:i], Source: rest[i+1:]}]
+	case store.ActionServiceRestart, store.ActionHostReboot:
+		return sc.hosts[rest]
+	case store.ActionAptSources:
+		_, id, _ := strings.Cut(rest, ":")
+		return sc.hosts[id]
+	case store.ActionOSMigration:
+		return true // recomputed every time, from the match states
+	}
+	return false
 }
 
 // New returns a service; call Run to keep the actions current.
@@ -41,11 +103,48 @@ func New(st store.Store, log *slog.Logger, o Options) *Service {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.Interval <= 0 {
+		o.Interval = DefaultInterval
+	}
+	same := func(r string) string { return r }
+	if o.Causes.Fix == nil {
+		o.Causes.Fix = same
+	}
+	if o.Causes.Unconfirmed == nil {
+		o.Causes.Unconfirmed = same
+	}
 	return &Service{st: st, log: log, o: o, wake: make(chan struct{}, 1)}
 }
 
-// Changed schedules a recompute: findings or match states changed.
+// Changed schedules a recompute of everything: hosts were archived or
+// restored, or the data every priority depends on changed.
 func (s *Service) Changed() {
+	s.pmu.Lock()
+	s.pending.all = true
+	s.pmu.Unlock()
+	s.signal()
+}
+
+// Matched schedules a recompute after a match of a host: of the groups
+// whose findings changed, and of the host's own actions. A host whose
+// match state changed reports all its groups (match.Options.Matched).
+func (s *Service) Matched(hostID string, groups []store.Group) {
+	s.pmu.Lock()
+	if s.pending.hosts == nil {
+		s.pending.hosts = map[string]bool{}
+	}
+	if s.pending.groups == nil {
+		s.pending.groups = map[store.Group]bool{}
+	}
+	s.pending.hosts[hostID] = true
+	for _, g := range groups {
+		s.pending.groups[g] = true
+	}
+	s.pmu.Unlock()
+	s.signal()
+}
+
+func (s *Service) signal() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
@@ -60,54 +159,56 @@ func (s *Service) FeedChanged(feed string) {
 	}
 }
 
-// Run recomputes the actions at start and after every change, until ctx
-// ends.
+// Run recomputes everything at start, then what changed, at most once per
+// Interval, until ctx ends.
 func (s *Service) Run(ctx context.Context) {
 	s.Changed()
+	var last time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.wake:
 		}
-		if s.o.Settle > 0 {
-			t := time.NewTimer(s.o.Settle)
-		settle:
-			for {
-				select {
-				case <-ctx.Done():
-					t.Stop()
-					return
-				case <-s.wake:
-					t.Reset(s.o.Settle)
-				case <-t.C:
-					break settle
-				}
+		if wait := s.o.Interval - time.Since(last); wait > 0 {
+			t := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
 			}
 		}
-		if _, err := s.Recompute(ctx); err != nil && ctx.Err() == nil {
+		last = time.Now()
+		if _, err := s.Flush(ctx); err != nil && ctx.Err() == nil {
 			s.log.Error("actions: recompute failed", "err", err)
 		}
 	}
 }
 
-// Recompute computes every action from the current findings and stores
-// them.
+// Flush recomputes what changed since the last recompute, now.
+func (s *Service) Flush(ctx context.Context) (store.ActionChanges, error) {
+	s.pmu.Lock()
+	sc := s.pending
+	s.pending = scope{}
+	s.pmu.Unlock()
+	if sc.empty() {
+		return store.ActionChanges{}, nil
+	}
+	ch, err := s.recompute(ctx, sc)
+	if err != nil {
+		// Not lost: recomputed with the next change.
+		s.pmu.Lock()
+		s.pending.merge(sc)
+		s.pmu.Unlock()
+	}
+	return ch, err
+}
+
+// Recompute computes every action and the overview from the current
+// findings and stores them.
 func (s *Service) Recompute(ctx context.Context) (store.ActionChanges, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	in, err := s.input(ctx)
-	if err != nil {
-		return store.ActionChanges{}, err
-	}
-	ch, err := s.st.ApplyActions(ctx, Build(in), in.Now)
-	if err != nil {
-		return ch, fmt.Errorf("store actions: %w", err)
-	}
-	if ch.Opened+ch.Changed+ch.Closed > 0 {
-		s.log.Info("actions updated", "opened", ch.Opened, "changed", ch.Changed, "closed", ch.Closed)
-	}
-	return ch, nil
+	return s.recompute(ctx, scope{all: true})
 }
 
 func (s *Service) input(ctx context.Context) (Input, error) {
@@ -123,9 +224,9 @@ func (s *Service) input(ctx context.Context) (Input, error) {
 	return in, nil
 }
 
-// LoadInput reads what the actions, the summary and the watchlist are
-// computed from: the active hosts, their assets, match states and open
-// findings, and the exploitation data. Notes are left empty.
+// LoadInput reads the active hosts, their assets and match states: what
+// actions and overview need besides the findings and the exploitation data,
+// which are read per recompute (Findings and Data stay empty).
 func LoadInput(ctx context.Context, st store.Store, now time.Time) (Input, error) {
 	in := Input{Now: now.UTC().Truncate(time.Second), Hosts: map[string]store.Host{}}
 	hosts, err := st.ListHosts(ctx)
@@ -143,25 +244,28 @@ func LoadInput(ctx context.Context, st store.Store, now time.Time) (Input, error
 	if in.States, err = st.MatchStates(ctx); err != nil {
 		return in, fmt.Errorf("match states: %w", err)
 	}
-	if in.Findings, err = st.OpenFindings(ctx); err != nil {
-		return in, fmt.Errorf("findings: %w", err)
-	}
-	if in.Data, err = LoadData(ctx, st, in.Findings); err != nil {
-		return in, err
-	}
 	return in, nil
 }
 
 // LoadData reads the KEV entries and EPSS scores of the findings'
 // advisories.
 func LoadData(ctx context.Context, st store.Store, findings []store.Finding) (Data, error) {
+	advs := make([]string, 0, len(findings))
+	for _, f := range findings {
+		advs = append(advs, f.Advisory)
+	}
+	return LoadDataFor(ctx, st, advs)
+}
+
+// LoadDataFor reads the KEV entries and EPSS scores of advisories.
+func LoadDataFor(ctx context.Context, st store.Store, advisories []string) (Data, error) {
 	var d Data
 	var cves []string
 	seen := map[string]bool{}
-	for _, f := range findings {
-		if strings.HasPrefix(f.Advisory, "CVE-") && !seen[f.Advisory] {
-			seen[f.Advisory] = true
-			cves = append(cves, f.Advisory)
+	for _, a := range advisories {
+		if strings.HasPrefix(a, "CVE-") && !seen[a] {
+			seen[a] = true
+			cves = append(cves, a)
 		}
 	}
 	var err error

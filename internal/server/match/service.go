@@ -1,6 +1,7 @@
 package match
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,9 +32,12 @@ type Options struct {
 	// EOLStaleAfter is how old the endoflife.date data may be to decide a
 	// release's support; default: the endoflife feed's staleness limit.
 	EOLStaleAfter time.Duration
-	// Matched is called after every successful match of a host (the
-	// actions recompute from it); nil: nothing is called.
-	Matched func()
+	// Matched is called after every successful match of a host with the
+	// groups (ecosystem, source) whose findings changed; when the host's
+	// match state changed (what it needs apart from findings, its OS
+	// support), with every group of its open findings. The actions
+	// recompute from it; nil: nothing is called.
+	Matched func(hostID string, groups []store.Group)
 }
 
 // Service recomputes findings when a host's inventory or the advisory data
@@ -188,10 +193,12 @@ func (s *Service) Host(ctx context.Context, hostID string) (Result, error) {
 	}
 	in.MaxListAge = s.o.AptListsMaxAge
 	var res Result
+	var groups []store.Group
 	err = s.st.MatchHost(ctx, hostID, func(v store.MatchView) (*store.FindingChanges, error) {
 		ch, err := s.plan(v, hostID, in)
-		if ch != nil {
+		if ch != nil && err == nil {
 			res = summarise(ch)
+			groups, err = changedGroups(v, ch)
 		}
 		return ch, err
 	})
@@ -199,12 +206,58 @@ func (s *Service) Host(ctx context.Context, hostID string) (Result, error) {
 		return Result{}, fmt.Errorf("match host %s: %w", hostID, err)
 	}
 	if s.o.Matched != nil {
-		s.o.Matched()
+		s.o.Matched(hostID, groups)
 	}
 	if res.Opened+res.Changed+res.Closed > 0 {
 		s.log.Info("findings updated", "host_id", hostID, "status", res.Status, "opened", res.Opened, "changed", res.Changed, "closed", res.Closed)
 	}
 	return res, nil
+}
+
+// changedGroups are the groups whose findings a match changes, or, if it
+// changes the host's match state in what the actions and the overview read
+// (pending restarts and reboots, package sources, security support, OS
+// support), every group of the host's open findings before and after.
+func changedGroups(v store.MatchView, ch *store.FindingChanges) ([]store.Group, error) {
+	set := map[store.Group]bool{}
+	for _, f := range ch.Findings {
+		set[store.Group{Ecosystem: f.Ecosystem, Source: f.Source}] = true
+	}
+	prev, err := v.MatchState()
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return nil, err
+	}
+	st := ch.State
+	if err != nil || prev.Status != st.Status || prev.Ecosystem != st.Ecosystem || !sameJSON(prev.Pending, st.Pending) ||
+		!sameJSON(prev.OSSupport, st.OSSupport) {
+		existing, err := v.Findings(0)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range existing {
+			if store.FindingOpen(f.State) {
+				set[store.Group{Ecosystem: f.Ecosystem, Source: f.Source}] = true
+			}
+		}
+	}
+	out := make([]store.Group, 0, len(set))
+	for g := range set {
+		out = append(out, g)
+	}
+	slices.SortFunc(out, func(a, b store.Group) int {
+		return cmp.Or(strings.Compare(a.Ecosystem, b.Ecosystem), strings.Compare(a.Source, b.Source))
+	})
+	return out, nil
+}
+
+// sameJSON compares two values as the store keeps them: in JSON, where an
+// empty list and none are the same.
+func sameJSON(a, b any) bool {
+	ja, errA := json.Marshal(a)
+	jb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && string(ja) == string(jb)
 }
 
 func summarise(ch *store.FindingChanges) Result {

@@ -320,17 +320,40 @@ type Store interface {
 	MatchStateByHost(ctx context.Context, hostID string) (MatchState, error)
 	// MatchStates returns the latest match state of every active host.
 	MatchStates(ctx context.Context) (map[string]MatchState, error)
-	// OpenFindings returns the open findings of every active host.
+	// MatchStatesBrief is MatchStates without what the hosts need apart
+	// from their findings (Pending): what the summary reads.
+	MatchStatesBrief(ctx context.Context) (map[string]MatchState, error)
+	// OpenFindings returns the open findings of every active host. Tests
+	// only: at scale they do not fit in memory; use EachOpenFinding.
 	OpenFindings(ctx context.Context) ([]Finding, error)
+	// EachOpenFinding calls fn with the open findings of active hosts that
+	// q selects, one at a time, in q's order.
+	EachOpenFinding(ctx context.Context, q FindingQuery, fn func(Finding) error) error
+	// OpenAdvisories returns the distinct advisories of the open findings q
+	// selects, sorted.
+	OpenAdvisories(ctx context.Context, q FindingQuery) ([]string, error)
+	// PutOverview stores the overview computed with the actions: in full
+	// (data) and without its long lists (summary).
+	PutOverview(ctx context.Context, summary, data []byte, at time.Time) error
+	// Overview returns the stored overview, in full or the summary, and
+	// when it was computed (ErrNotFound before the first).
+	Overview(ctx context.Context, full bool) ([]byte, time.Time, error)
 
 	// Actions (ARCHITECTURE §5.4).
 
-	// ApplyActions makes want the open actions, matched by key: new ones
-	// open, changed ones are updated, closed ones reopen with their ID, and
-	// open ones missing from want close.
-	ApplyActions(ctx context.Context, want []Action, now time.Time) (ActionChanges, error)
+	// ApplyActions makes want the open actions within a scope, matched by
+	// key: new ones open, changed ones are updated, closed ones reopen with
+	// their ID, and open ones in scope missing from want close. inScope
+	// reports whether a key belongs to the recomputed scope; nil: every key.
+	ApplyActions(ctx context.Context, want []Action, inScope func(key string) bool, now time.Time) (ActionChanges, error)
+	// ActionCounts counts the open actions with an active target, by
+	// priority, and the active hosts they target.
+	ActionCounts(ctx context.Context) (ActionCounts, error)
 	// Actions returns the open actions, or all with closed.
 	Actions(ctx context.Context, closed bool) ([]Action, error)
+	// ActionsBrief returns the open actions, or all with closed, with only
+	// the host of each target (the queue, level 1).
+	ActionsBrief(ctx context.Context, closed bool) ([]Action, error)
 	// ActionByID returns one action (ErrNotFound if there is none).
 	ActionByID(ctx context.Context, id string) (Action, error)
 }

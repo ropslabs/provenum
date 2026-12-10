@@ -296,9 +296,19 @@ run `provenum scan`.
       packages; U unconfirmed", with the snapshot date and the feed dates. The README quotes it
       from there. Levels 0 and 1 name no single advisory (ADR 0014): check `provenum actions
       --summary`, `provenum actions` and their `--json`.
-- [ ] Summary and queue respond in under 200 ms at loadgen scale on the server VM. Measure with
-      `loadgen -hosts 1000 -once -packages-old … -packages-new … -measure 20` (packages from
-      `scripts/loadgen-packages.sh`), and record the result in `docs/benchmarks.md`.
+- [ ] **Load (ADR 0013).** On the server VM (installed package, so `provenum.service` with its
+      `GOMEMLIMIT`), with real package lists (`scripts/loadgen-packages.sh`), each run on a fresh
+      server with the same feeds, `-server-pid "$(pidof provenum)"`, two runs of 1,000 hosts:
+      - **spread:** `loadgen -hosts 1000 -once -spread 15m -packages-old … -packages-new … -measure 20`:
+        practically no `503` (`busy-retried` at most a few);
+      - **all at once:** `loadgen -hosts 1000 -once -packages-old … -packages-new … -measure 20`:
+        `503` with a successful retry is allowed; `errors=0` (no connection closed without an
+        answer) and no `http503` left after the retries (no upload lost: the server log shows
+        1,000 `snapshot uploaded`).
+
+      In both: summary and queue p95 < 200 ms, server RSS (VmHWM) < 500 MB during the uploads and
+      the recompute after them; then restart the server and time the full rematch (log line
+      `match pass done`, `"all":true`) < 5 min. Record both runs in `docs/benchmarks.md`.
 
 ## K. Kernel build (mandatory)
 

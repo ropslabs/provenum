@@ -21,7 +21,14 @@ export PROVENUM_TOKEN=pvn_usr_...                 # admin scope: creates hosts a
 bin/loadgen -server https://provenum.example.org -ca-file ca.pem -hosts 1000 -duration 1h \
   -server-pid "$(pidof provenum)"                 # on the server machine: also report its RSS
 bin/loadgen -hosts 1000 -once -cleanup            # one snapshot per host, as fast as possible, then remove them
+bin/loadgen -hosts 1000 -once -spread 15m         # one snapshot per host, started evenly over 15 minutes
 ```
+
+`-once` alone sends every host's snapshot at once (at most `-concurrency` in flight): the worst
+case, as when every host of a fleet is set up at the same moment. Real hosts with a timer and
+`RandomizedDelaySec=` ([docs/hosts.md](../../docs/hosts.md#upload-hosts)) arrive spread out;
+`-once -spread 15m` simulates that for the first upload of every host. The M3a acceptance measures
+both ([ACCEPTANCE.md](../testvm/hetzner/ACCEPTANCE.md)).
 
 **Real Debian packages.** By default package names and versions are made up, so the matcher
 finds nothing. With `-packages-old` and `-packages-new` the hosts get real Debian 12 packages:

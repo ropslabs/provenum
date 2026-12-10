@@ -3,6 +3,7 @@ package actions
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -24,47 +25,108 @@ type Input struct {
 	Notes []string
 }
 
-// Build computes the actions (ARCHITECTURE §5.4). Unconfirmed findings
-// create none (ADR 0010); findings of archived hosts are not in Input.
+// Build computes the actions (ARCHITECTURE §5.4) from in.Findings.
+// Unconfirmed findings create none (ADR 0010); findings of archived hosts
+// are not in Input. The service computes the same from findings read one
+// at a time (recompute.go); Build feeds it in.Findings.
 func Build(in Input) []store.Action {
-	byHost := map[string][]rated{}
-	var hostIDs []string
+	byGroup := map[store.Group]map[string][]store.Finding{}
+	var groups []store.Group
+	hostLevel := map[string][]rated{}
 	for _, f := range in.Findings {
-		if f.Unconfirmed != "" || !store.FindingOpen(f.State) || f.Scope != 0 {
+		if !actionable(in, f) {
 			continue
 		}
-		if _, ok := in.Hosts[f.HostID]; !ok {
-			continue
+		g := store.Group{Ecosystem: f.Ecosystem, Source: f.Source}
+		if byGroup[g] == nil {
+			byGroup[g] = map[string][]store.Finding{}
+			groups = append(groups, g)
 		}
-		if _, ok := byHost[f.HostID]; !ok {
-			hostIDs = append(hostIDs, f.HostID)
+		byGroup[g][f.HostID] = append(byGroup[g][f.HostID], f)
+		if hostLevelFinding(f) {
+			hostLevel[f.HostID] = append(hostLevel[f.HostID], rate(f, in.Data))
 		}
-		byHost[f.HostID] = append(byHost[f.HostID], rate(f, in.Data))
 	}
-	for id := range in.States {
-		if _, ok := in.Hosts[id]; ok && !slices.Contains(hostIDs, id) {
+	var out []store.Action
+	for _, g := range groups {
+		u := newUpgrade(g)
+		for _, id := range slices.Sorted(maps.Keys(byGroup[g])) {
+			u.host(id, rateAll(byGroup[g][id], in.Data))
+		}
+		if a, ok := u.action(in); ok {
+			out = append(out, a)
+		}
+	}
+	hostIDs := activeHosts(in)
+	for id := range hostLevel {
+		if !slices.Contains(hostIDs, id) {
 			hostIDs = append(hostIDs, id)
 		}
 	}
 	slices.Sort(hostIDs)
-
-	var out []store.Action
-	out = append(out, upgrades(in, hostIDs, byHost)...)
 	for _, id := range hostIDs {
-		if a, ok := restart(in, id, byHost[id]); ok {
-			out = append(out, a)
-		}
-		if a, ok := reboot(in, id, byHost[id]); ok {
-			out = append(out, a)
-		}
-		out = append(out, aptSources(in, id, byHost[id])...)
+		out = append(out, hostActions(in, id, hostLevel[id])...)
 	}
 	out = append(out, migrations(in, hostIDs)...)
+	sortActions(out)
+	return out
+}
+
+// actionable: an open, confirmed finding of an active host's own packages
+// (scope 0).
+func actionable(in Input, f store.Finding) bool {
+	if f.Unconfirmed != "" || !store.FindingOpen(f.State) || f.Scope != 0 {
+		return false
+	}
+	_, ok := in.Hosts[f.HostID]
+	return ok
+}
+
+// hostLevelFinding: what the actions of a host read (store.FindingQuery
+// HostLevel): a fix waiting for a restart or a reboot, or a published fix
+// that is not installable.
+func hostLevelFinding(f store.Finding) bool {
+	return len(f.Restart) > 0 || f.Reboot || f.State == store.FindingFixPublished
+}
+
+func rateAll(fs []store.Finding, d Data) []rated {
+	out := make([]rated, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, rate(f, d))
+	}
+	return out
+}
+
+// activeHosts are the active hosts with a match state, sorted.
+func activeHosts(in Input) []string {
+	var ids []string
+	for id := range in.States {
+		if _, ok := in.Hosts[id]; ok {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// hostActions are a host's service-restart, host-reboot and apt-sources
+// actions, from its host-level findings (hostLevelFinding) and match state.
+func hostActions(in Input, id string, rs []rated) []store.Action {
+	var out []store.Action
+	if a, ok := restart(in, id, rs); ok {
+		out = append(out, a)
+	}
+	if a, ok := reboot(in, id, rs); ok {
+		out = append(out, a)
+	}
+	return append(out, aptSources(in, id, rs)...)
+}
+
+func sortActions(out []store.Action) {
 	slices.SortFunc(out, func(a, b store.Action) int {
 		return cmp.Or(cmp.Compare(a.Priority, b.Priority), cmp.Compare(b.InUse, a.InUse),
 			cmp.Compare(len(b.Targets), len(a.Targets)), strings.Compare(a.Key, b.Key))
 	})
-	return out
 }
 
 // upgradable: what a package upgrade closes. Fixes already installed that
@@ -73,117 +135,119 @@ func upgradable(f store.Finding) bool {
 	return f.State == store.FindingFixAvailable && !f.Reboot && len(f.Restart) == 0
 }
 
-// upgrades: one package-upgrade per ecosystem and source package (decided
-// 2026-12-07); its targets are the hosts where apt offers a fix.
-func upgrades(in Input, hostIDs []string, byHost map[string][]rated) []store.Action {
-	type group struct {
-		ecosystem, source string
-		hosts             []string
+// upgrade builds one package-upgrade per ecosystem and source package
+// (decided 2026-12-07) from the group's findings, one host at a time; its
+// targets are the hosts where apt offers a fix. It keeps per host only the
+// target, and per advisory only what the reasons need, so a group on many
+// hosts (the kernel) needs little memory.
+type upgrade struct {
+	g         store.Group
+	a         store.Action
+	hosts     []string
+	closes    map[string]bool
+	open      map[string]bool
+	notClosed map[string]string // advisory -> why
+	impact    []string
+	kernel    bool
+	reasons   reasonAcc
+}
+
+func newUpgrade(g store.Group) *upgrade {
+	return &upgrade{g: g, a: store.Action{Key: UpgradeKey(g), Kind: store.ActionPackageUpgrade, Priority: P3},
+		closes: map[string]bool{}, open: map[string]bool{}, notClosed: map[string]string{}}
+}
+
+// UpgradeKey is the key of a group's package-upgrade action.
+func UpgradeKey(g store.Group) string {
+	return store.ActionPackageUpgrade + ":" + g.Ecosystem + ":" + g.Source
+}
+
+// host adds the group's actionable findings on one host.
+func (u *upgrade) host(id string, rs []rated) {
+	if !slices.ContainsFunc(rs, func(r rated) bool { return upgradable(r.f) }) {
+		return
 	}
-	groups := map[string]*group{}
-	var keys []string
-	for _, id := range hostIDs {
-		for _, r := range byHost[id] {
-			if !upgradable(r.f) {
+	u.hosts = append(u.hosts, id)
+	t := store.ActionTarget{HostID: id, Priority: P3}
+	inUse := false
+	for _, r := range rs {
+		f := r.f
+		if f.Reboot || len(f.Restart) > 0 {
+			continue
+		}
+		u.open[f.Advisory] = true
+		if !upgradable(f) {
+			if _, ok := u.notClosed[f.Advisory]; !ok {
+				u.notClosed[f.Advisory] = notClosedWhy(f)
+			}
+			continue
+		}
+		u.closes[f.Advisory] = true
+		u.reasons.add(r)
+		t.Findings = append(t.Findings, f.ID)
+		t.Priority = min(t.Priority, r.p)
+		inUse = inUse || r.f.Usage.InUse == store.UsageYes || r.f.Usage.Privileged == store.UsageYes
+		for _, b := range f.Binaries {
+			// fix_available: every binary without the fix has a candidate
+			// with it; one whose candidate is what is installed (the
+			// running kernel image) is not upgraded.
+			if b.Candidate == "" || b.Candidate == b.Version {
 				continue
 			}
-			key := store.ActionPackageUpgrade + ":" + r.f.Ecosystem + ":" + r.f.Source
-			g, ok := groups[key]
-			if !ok {
-				g = &group{ecosystem: r.f.Ecosystem, source: r.f.Source}
-				groups[key] = g
-				keys = append(keys, key)
+			p := store.PackageUpgrade{Name: b.Name, Arch: b.Arch, From: b.Version, To: b.Candidate}
+			if !slices.Contains(t.Packages, p) {
+				t.Packages = append(t.Packages, p)
 			}
-			if !slices.Contains(g.hosts, id) {
-				g.hosts = append(g.hosts, id)
+		}
+		if slices.Contains(f.Usage.By, store.UsageRunningKernel) {
+			u.kernel = true
+		} else {
+			for _, by := range f.Usage.By {
+				if !slices.Contains(u.impact, by) {
+					u.impact = append(u.impact, by)
+				}
 			}
 		}
 	}
-	out := make([]store.Action, 0, len(keys))
-	for _, key := range keys {
-		g := groups[key]
-		a := store.Action{Key: key, Kind: store.ActionPackageUpgrade, Priority: P3}
-		var closing []rated
-		closes, open := map[string]bool{}, map[string]bool{}
-		notClosed := map[string]string{} // advisory -> why
-		var impact []string
-		kernel := false
-		for _, id := range g.hosts {
-			t := store.ActionTarget{HostID: id, Priority: P3}
-			inUse := false
-			for _, r := range byHost[id] {
-				f := r.f
-				if f.Ecosystem != g.ecosystem || f.Source != g.source || f.Reboot || len(f.Restart) > 0 {
-					continue
-				}
-				open[f.Advisory] = true
-				if !upgradable(f) {
-					if _, ok := notClosed[f.Advisory]; !ok {
-						notClosed[f.Advisory] = notClosedWhy(f)
-					}
-					continue
-				}
-				closes[f.Advisory] = true
-				closing = append(closing, r)
-				t.Findings = append(t.Findings, f.ID)
-				t.Priority = min(t.Priority, r.p)
-				inUse = inUse || r.f.Usage.InUse == store.UsageYes || r.f.Usage.Privileged == store.UsageYes
-				for _, b := range f.Binaries {
-					// fix_available: every binary without the fix has a
-					// candidate with it; one whose candidate is what is
-					// installed (the running kernel image) is not upgraded.
-					if b.Candidate == "" || b.Candidate == b.Version {
-						continue
-					}
-					p := store.PackageUpgrade{Name: b.Name, Arch: b.Arch, From: b.Version, To: b.Candidate}
-					if !slices.Contains(t.Packages, p) {
-						t.Packages = append(t.Packages, p)
-					}
-				}
-				if slices.Contains(f.Usage.By, store.UsageRunningKernel) {
-					kernel = true
-				} else {
-					for _, by := range f.Usage.By {
-						if !slices.Contains(impact, by) {
-							impact = append(impact, by)
-						}
-					}
-				}
-			}
-			slices.SortFunc(t.Packages, func(a, b store.PackageUpgrade) int {
-				return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Arch, b.Arch))
-			})
-			for _, p := range t.Packages {
-				d := fmt.Sprintf("%s %s → %s", p.Name, p.From, p.To)
-				if !slices.Contains(t.Detail, d) {
-					t.Detail = append(t.Detail, d) // one line for all architectures
-				}
-			}
-			if inUse {
-				a.InUse++
-			}
-			a.Priority = min(a.Priority, t.Priority)
-			a.Targets = append(a.Targets, t)
+	slices.SortFunc(t.Packages, func(a, b store.PackageUpgrade) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Arch, b.Arch))
+	})
+	for _, p := range t.Packages {
+		d := fmt.Sprintf("%s %s → %s", p.Name, p.From, p.To)
+		if !slices.Contains(t.Detail, d) {
+			t.Detail = append(t.Detail, d) // one line for all architectures
 		}
-		sortTargets(in, a.Targets)
-		for adv := range closes {
-			delete(notClosed, adv) // closed on another host
-		}
-		a.Closes, a.Advisories = len(closes), len(open)
-		a.Reasons = append(topReasons(closing, a.Priority, len(g.hosts)), notClosedReasons(notClosed)...)
-		a.Reasons = append(a.Reasons, in.Notes...)
-		slices.Sort(impact)
-		switch {
-		case kernel:
-			a.Impact = []string{"reboot needed after the upgrade"}
-		case len(impact) > 0:
-			a.Impact = []string{"restart after the upgrade: " + list(impact)}
-		}
-		a.Title = fmt.Sprintf("Upgrade %s on %s (%s): %s", g.source, hostsLabel(in, g.hosts), ecosystemLabel(g.ecosystem),
-			closesLabel(a.Closes, a.Advisories, closes, open))
-		out = append(out, a)
 	}
-	return out
+	if inUse {
+		u.a.InUse++
+	}
+	u.a.Priority = min(u.a.Priority, t.Priority)
+	u.a.Targets = append(u.a.Targets, t)
+}
+
+// action returns the package-upgrade, if a host has a fix to install.
+func (u *upgrade) action(in Input) (store.Action, bool) {
+	if len(u.hosts) == 0 {
+		return store.Action{}, false
+	}
+	a := u.a
+	sortTargets(in, a.Targets)
+	for adv := range u.closes {
+		delete(u.notClosed, adv) // closed on another host
+	}
+	a.Closes, a.Advisories = len(u.closes), len(u.open)
+	a.Reasons = append(u.reasons.reasons(a.Priority, len(u.hosts)), notClosedReasons(u.notClosed)...)
+	a.Reasons = append(a.Reasons, in.Notes...)
+	slices.Sort(u.impact)
+	switch {
+	case u.kernel:
+		a.Impact = []string{"reboot needed after the upgrade"}
+	case len(u.impact) > 0:
+		a.Impact = []string{"restart after the upgrade: " + list(u.impact)}
+	}
+	a.Title = fmt.Sprintf("Upgrade %s on %s (%s): %s", u.g.Source, hostsLabel(in, u.hosts), ecosystemLabel(u.g.Ecosystem),
+		closesLabel(a.Closes, a.Advisories, u.closes, u.open))
+	return a, true
 }
 
 // notClosedWhy says why an open advisory is not closed by the upgrade.
@@ -220,29 +284,48 @@ func notClosedReasons(m map[string]string) []string {
 // topReasons explains an action's priority by the findings that have it:
 // per advisory its basis, and how it is used on the targets.
 func topReasons(rs []rated, p, hosts int) []string {
-	type adv struct {
-		basis []string
-		uses  []string
-		hosts map[string]bool
-	}
-	advs := map[string]*adv{}
-	var ids []string
+	var acc reasonAcc
 	for _, r := range rs {
-		if r.p != p {
-			continue
-		}
-		a, ok := advs[r.f.Advisory]
-		if !ok {
-			a = &adv{basis: r.basis, hosts: map[string]bool{}}
-			advs[r.f.Advisory] = a
-			ids = append(ids, r.f.Advisory)
-		}
-		a.hosts[r.f.HostID] = true
-		if r.use != "" && !slices.Contains(a.uses, r.use) {
-			a.uses = append(a.uses, r.use)
-		}
+		acc.add(r)
 	}
-	slices.Sort(ids)
+	return acc.reasons(p, hosts)
+}
+
+// reasonAcc keeps, per priority and advisory, what topReasons says: the
+// basis, the distinct uses and on how many hosts. An advisory is counted
+// once per finding; the findings of one group on one host are one per
+// advisory.
+type reasonAcc struct {
+	byP [P3 + 1]map[string]*advReason
+}
+
+type advReason struct {
+	basis []string
+	uses  []string
+	hosts int
+}
+
+func (acc *reasonAcc) add(r rated) {
+	m := acc.byP[r.p]
+	if m == nil {
+		m = map[string]*advReason{}
+		acc.byP[r.p] = m
+	}
+	a, ok := m[r.f.Advisory]
+	if !ok {
+		a = &advReason{basis: r.basis}
+		m[r.f.Advisory] = a
+	}
+	a.hosts++
+	if r.use != "" && !slices.Contains(a.uses, r.use) {
+		a.uses = append(a.uses, r.use)
+	}
+}
+
+// reasons explains priority p: up to three advisories that have it.
+func (acc *reasonAcc) reasons(p, hosts int) []string {
+	advs := acc.byP[p]
+	ids := slices.Sorted(maps.Keys(advs))
 	var out []string
 	for i, id := range ids {
 		if i == 3 {
@@ -252,17 +335,17 @@ func topReasons(rs []rated, p, hosts int) []string {
 		a := advs[id]
 		why := id + ": " + strings.Join(a.basis, "; ")
 		if hosts > 1 {
-			why += fmt.Sprintf(" (%d of %d hosts)", len(a.hosts), hosts)
+			why += fmt.Sprintf(" (%d of %d hosts)", a.hosts, hosts)
 		}
 		out = append(out, why)
-		slices.Sort(a.uses)
-		for _, u := range a.uses {
-			if len(a.uses) <= 2 {
+		uses := slices.Sorted(slices.Values(a.uses))
+		for _, u := range uses {
+			if len(uses) <= 2 {
 				out = append(out, id+": "+u)
 			}
 		}
-		if len(a.uses) > 2 {
-			out = append(out, fmt.Sprintf("%s: use differs between hosts (%d cases)", id, len(a.uses)))
+		if len(uses) > 2 {
+			out = append(out, fmt.Sprintf("%s: use differs between hosts (%d cases)", id, len(uses)))
 		}
 	}
 	return out

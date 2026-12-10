@@ -20,6 +20,12 @@ StateDirectory=provenum
 StateDirectoryMode=0700
 UMask=0077
 LimitNOFILE=65536
+# A soft limit for the Go runtime: near it, the garbage collector runs more
+# often instead of letting the heap grow (a safety net; the target is less
+# than 500 MB at 1,000 hosts, ADR 0013, docs/benchmarks.md). Not a hard limit:
+# above it the server slows down, it does not fail. Raise it in a drop-in
+# for larger fleets.
+Environment=GOMEMLIMIT=400MiB
 
 # Hardening. The server needs the network (API, SSH to hosts, feeds) and
 # nothing else. To listen on a port below 1024, add in a drop-in:

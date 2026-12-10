@@ -129,3 +129,56 @@ func TestBoundedAnswersSlowRequests(t *testing.T) {
 		}
 	}
 }
+
+// Uploads refused at once are told times one after the other, at the rate
+// the server ingests, within the bounds.
+func TestRetryQueue(t *testing.T) {
+	var q retryQueue
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	// Not measured yet: 2 s per ingest and 4 slots, one place per 0.5 s.
+	var got []time.Duration
+	for range 30 {
+		got = append(got, q.next(now, 4))
+	}
+	if got[0] != minRetryAfter || got[19] != minRetryAfter || got[21] != 11*time.Second || got[29] != 15*time.Second {
+		t.Errorf("spread %v", got)
+	}
+
+	// Releases without uploads waiting are idle time, not a rate.
+	q.released(now)
+	q.released(now.Add(time.Hour))
+	if q.gap != 0 {
+		t.Errorf("idle gap %s", q.gap)
+	}
+	// Uploads waiting: one release per second is the rate; the moving
+	// average follows, not one sample.
+	q.waiting(10)
+	for i := range 4 {
+		q.released(now.Add(time.Duration(i) * time.Second))
+	}
+	if q.gap != time.Second {
+		t.Errorf("gap %s", q.gap)
+	}
+	q.released(now.Add(12 * time.Second))
+	if q.gap != 2*time.Second {
+		t.Errorf("average %s", q.gap)
+	}
+
+	// A day later: behind the 10 waiting uploads, at 2 s each.
+	later := now.Add(24 * time.Hour)
+	if d := q.next(later, 4); d != 22*time.Second {
+		t.Errorf("behind the waiting %s", d)
+	}
+	q.waiting(-10)
+	// A whole fleet: capped at maxRetryAfter.
+	for range 5000 {
+		q.next(later, 4)
+	}
+	if d := q.next(later, 4); d != maxRetryAfter {
+		t.Errorf("cap %s", d)
+	}
+	// Another day later, with the queue run empty: back to the minimum.
+	if d := q.next(later.Add(24*time.Hour), 4); d != minRetryAfter {
+		t.Errorf("a day later %s", d)
+	}
+}

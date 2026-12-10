@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -212,6 +213,9 @@ type MatchView interface {
 	Inventory
 	// Findings returns the asset's findings in a scope, open and closed.
 	Findings(scope int64) ([]Finding, error)
+	// MatchState returns the asset's latest match state (ErrNotFound if
+	// it was never matched).
+	MatchState() (MatchState, error)
 	FeedState(feed string) (FeedState, error)
 	// DebianAdvisories returns the current tracker rows of the sources in
 	// one release.
@@ -237,6 +241,17 @@ type txMatch struct {
 
 func (t txMatch) Findings(scope int64) ([]Finding, error) {
 	return queryFindings(t.ctx, t.tx, "WHERE asset_id = ? AND scope = ?", t.hostID, scope)
+}
+
+func (t txMatch) MatchState() (MatchState, error) {
+	states, err := queryMatchStates(t.ctx, t.tx, "WHERE asset_id = ?", t.hostID)
+	if err != nil {
+		return MatchState{}, err
+	}
+	if len(states) == 0 {
+		return MatchState{}, ErrNotFound
+	}
+	return states[0], nil
 }
 
 func (t txMatch) FeedState(feed string) (FeedState, error) { return feedState(t.ctx, t.tx, feed) }
@@ -367,13 +382,22 @@ const findingCols = `id, asset_id, scope, ecosystem, source, advisory, state, re
 	binaries, restart, reboot, usage, tracker_status, urgency, nodsa, nodsa_reason, opened_at, updated_at, closed_at`
 
 func queryFindings(ctx context.Context, q querier, where string, args ...any) ([]Finding, error) {
-	rows, err := q.QueryContext(ctx, "SELECT "+findingCols+" FROM findings "+where+
-		" ORDER BY scope, ecosystem, source, advisory", args...)
+	var out []Finding
+	err := eachFinding(ctx, q, "SELECT "+findingCols+" FROM findings "+where+" ORDER BY scope, ecosystem, source, advisory", args, func(f Finding) error {
+		out = append(out, f)
+		return nil
+	})
+	return out, err
+}
+
+// eachFinding calls fn with every finding the query selects, one row at a
+// time: a caller that keeps only what it needs holds no more in memory.
+func eachFinding(ctx context.Context, q querier, query string, args []any, fn func(Finding) error) error {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("findings: %w", err)
+		return fmt.Errorf("findings: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var out []Finding
 	for rows.Next() {
 		var f Finding
 		var reasons, binaries, restart, usage string
@@ -382,33 +406,200 @@ func queryFindings(ctx context.Context, q querier, where string, args ...any) ([
 		if err := rows.Scan(&f.ID, &f.HostID, &f.Scope, &f.Ecosystem, &f.Source, &f.Advisory, &f.State, &reasons,
 			&f.Unconfirmed, &f.Installed, &f.FixedVersion, &binaries, &restart, &f.Reboot, &usage, &f.TrackerStatus, &f.Urgency, &f.NoDSA,
 			&f.NoDSAReason, &opened, &updated, &closed); err != nil {
-			return nil, fmt.Errorf("findings: %w", err)
+			return fmt.Errorf("findings: %w", err)
 		}
 		if err := json.Unmarshal([]byte(reasons), &f.Reasons); err != nil {
-			return nil, fmt.Errorf("finding %d reasons: %w", f.ID, err)
+			return fmt.Errorf("finding %d reasons: %w", f.ID, err)
 		}
 		if err := json.Unmarshal([]byte(binaries), &f.Binaries); err != nil {
-			return nil, fmt.Errorf("finding %d binaries: %w", f.ID, err)
+			return fmt.Errorf("finding %d binaries: %w", f.ID, err)
 		}
 		if err := json.Unmarshal([]byte(restart), &f.Restart); err != nil {
-			return nil, fmt.Errorf("finding %d restart: %w", f.ID, err)
+			return fmt.Errorf("finding %d restart: %w", f.ID, err)
 		}
 		if len(f.Restart) == 0 {
 			f.Restart = nil
 		}
 		if err := json.Unmarshal([]byte(usage), &f.Usage); err != nil {
-			return nil, fmt.Errorf("finding %d usage: %w", f.ID, err)
+			return fmt.Errorf("finding %d usage: %w", f.ID, err)
 		}
 		f.OpenedAt, f.UpdatedAt = time.Unix(opened, 0).UTC(), time.Unix(updated, 0).UTC()
 		if closed.Valid {
 			f.ClosedAt = time.Unix(closed.Int64, 0).UTC()
 		}
-		out = append(out, f)
+		if err := fn(f); err != nil {
+			return err
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("findings: %w", err)
+		return fmt.Errorf("findings: %w", err)
+	}
+	return nil
+}
+
+// Group is one source package of an ecosystem: what a package-upgrade
+// action and a line of the watchlist are about.
+type Group struct {
+	Ecosystem string `json:"e"`
+	Source    string `json:"s"`
+}
+
+// FindingQuery selects open findings of active hosts.
+type FindingQuery struct {
+	// Groups: only findings of these groups; nil: all.
+	Groups []Group
+	// HostIDs: only findings of these hosts; nil: all.
+	HostIDs []string
+	// HostLevel: only what the actions of a host read (service-restart,
+	// host-reboot, apt-sources): findings waiting for a restart or a
+	// reboot, and fix_published ones.
+	HostLevel bool
+	// ByHost orders by host, then group; by default by group, then host.
+	ByHost bool
+}
+
+// hostLevelCond selects what FindingQuery.HostLevel reads; the same text
+// as the condition of the partial index findings_open_host (0021).
+const hostLevelCond = "(restart <> '[]' OR reboot = 1 OR state = 'fix_published')"
+
+// where builds the condition of q without its groups. +asset_id keeps the
+// filter on active hosts from choosing the index: the group and host
+// indexes return the rows in the order the callers read them.
+func (q FindingQuery) where() (string, []any, error) {
+	where := "WHERE closed_at IS NULL AND +asset_id IN (SELECT id FROM hosts WHERE archived_at IS NULL)"
+	var args []any
+	if q.HostIDs != nil {
+		b, err := json.Marshal(q.HostIDs)
+		if err != nil {
+			return "", nil, fmt.Errorf("findings: %w", err)
+		}
+		where += " AND asset_id IN (SELECT value FROM json_each(?))"
+		args = append(args, string(b))
+	}
+	if q.HostLevel {
+		where += " AND " + hostLevelCond
+	}
+	return where, args, nil
+}
+
+// statement is a query with its arguments.
+type statement struct {
+	sql  string
+	args []any
+}
+
+// statements returns the queries EachOpenFinding runs for q, in order.
+// Selected groups are read one query each, from the group index in order:
+// a query for all of them at once would sort their rows first.
+func (q FindingQuery) statements() ([]statement, error) {
+	where, args, err := q.where()
+	if err != nil {
+		return nil, err
+	}
+	sel := "SELECT " + findingCols + " FROM findings "
+	switch {
+	case q.ByHost && q.Groups == nil:
+		return []statement{{sel + where + " ORDER BY asset_id, ecosystem, source, advisory", args}}, nil
+	case q.ByHost:
+		return nil, errors.New("findings: ByHost with groups is not supported")
+	case q.Groups == nil:
+		return []statement{{sel + where + " ORDER BY ecosystem, source, asset_id, advisory", args}}, nil
+	}
+	out := make([]statement, 0, len(q.Groups))
+	for _, g := range q.Groups {
+		out = append(out, statement{sel + where + " AND ecosystem = ? AND source = ? ORDER BY asset_id, advisory",
+			append(slices.Clone(args), g.Ecosystem, g.Source)})
 	}
 	return out, nil
+}
+
+// advisoriesStatement returns the query of OpenAdvisories for q.
+func (q FindingQuery) advisoriesStatement() (statement, error) {
+	where, args, err := q.where()
+	if err != nil {
+		return statement{}, err
+	}
+	from := "findings"
+	switch {
+	case q.Groups != nil:
+		b, err := json.Marshal(q.Groups)
+		if err != nil {
+			return statement{}, fmt.Errorf("open advisories: %w", err)
+		}
+		where += " AND (ecosystem, source) IN (SELECT value ->> '$.e', value ->> '$.s' FROM json_each(?))"
+		args = append(args, string(b))
+	case q.HostIDs == nil && !q.HostLevel:
+		from = "findings INDEXED BY findings_open_group" // covers the query
+	}
+	return statement{"SELECT DISTINCT advisory FROM " + from + " " + where + " ORDER BY advisory", args}, nil
+}
+
+// EachOpenFinding implements Store.
+func (s *SQLite) EachOpenFinding(ctx context.Context, q FindingQuery, fn func(Finding) error) error {
+	stmts, err := q.statements()
+	if err != nil {
+		return err
+	}
+	for _, st := range stmts {
+		if err := eachFinding(ctx, s.r, st.sql, st.args, fn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// OpenAdvisories implements Store.
+func (s *SQLite) OpenAdvisories(ctx context.Context, q FindingQuery) ([]string, error) {
+	st, err := q.advisoriesStatement()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.r.QueryContext(ctx, st.sql, st.args...)
+	if err != nil {
+		return nil, fmt.Errorf("open advisories: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, fmt.Errorf("open advisories: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("open advisories: %w", err)
+	}
+	return out, nil
+}
+
+// PutOverview implements Store.
+func (s *SQLite) PutOverview(ctx context.Context, summary, data []byte, at time.Time) error {
+	_, err := s.w.ExecContext(ctx, `INSERT INTO overview (id, computed_at, summary, data) VALUES (1, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET computed_at = excluded.computed_at, summary = excluded.summary, data = excluded.data`,
+		at.Unix(), string(summary), string(data))
+	if err != nil {
+		return fmt.Errorf("store overview: %w", err)
+	}
+	return nil
+}
+
+// Overview implements Store.
+func (s *SQLite) Overview(ctx context.Context, full bool) ([]byte, time.Time, error) {
+	col := "summary"
+	if full {
+		col = "data"
+	}
+	var at int64
+	var data string
+	err := s.r.QueryRowContext(ctx, "SELECT computed_at, "+col+" FROM overview WHERE id = 1").Scan(&at, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("overview: %w", err)
+	}
+	return []byte(data), time.Unix(at, 0).UTC(), nil
 }
 
 // FindingsByHost implements Store.
@@ -481,7 +672,25 @@ func (s *SQLite) MatchStates(ctx context.Context) (map[string]MatchState, error)
 }
 
 func queryMatchStates(ctx context.Context, q querier, where string, args ...any) ([]MatchState, error) {
-	rows, err := q.QueryContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, pending FROM match_state "+
+	return selectMatchStates(ctx, q, "pending", where, args...)
+}
+
+// MatchStatesBrief implements Store.
+func (s *SQLite) MatchStatesBrief(ctx context.Context) (map[string]MatchState, error) {
+	states, err := selectMatchStates(ctx, s.r, "'{}'", "WHERE asset_id IN (SELECT id FROM hosts WHERE archived_at IS NULL)")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]MatchState, len(states))
+	for _, m := range states {
+		out[m.HostID] = m
+	}
+	return out, nil
+}
+
+// selectMatchStates reads match states; pending is the column (or '{}').
+func selectMatchStates(ctx context.Context, q querier, pending, where string, args ...any) ([]MatchState, error) {
+	rows, err := q.QueryContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, "+pending+" FROM match_state "+
 		where+" ORDER BY asset_id", args...)
 	if err != nil {
 		return nil, fmt.Errorf("match state: %w", err)

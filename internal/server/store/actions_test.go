@@ -20,7 +20,7 @@ func TestApplyActions(t *testing.T) {
 	restart := Action{Key: "service-restart:id-web-01", Kind: ActionServiceRestart, Title: "Restart cron.service on web-01",
 		Priority: 3, Impact: []string{"restart: cron.service"}, Targets: []ActionTarget{{HostID: "id-web-01", Priority: 3}}}
 
-	ch, err := s.ApplyActions(ctx, []Action{up, mig, restart}, t0)
+	ch, err := s.ApplyActions(ctx, []Action{up, mig, restart}, nil, t0)
 	if err != nil || ch != (ActionChanges{Opened: 3}) {
 		t.Fatalf("first: %+v %v", ch, err)
 	}
@@ -40,14 +40,14 @@ func TestApplyActions(t *testing.T) {
 	}
 
 	// The same again: nothing changes.
-	if ch, err := s.ApplyActions(ctx, []Action{up, mig, restart}, t0.Add(time.Hour)); err != nil || ch != (ActionChanges{}) {
+	if ch, err := s.ApplyActions(ctx, []Action{up, mig, restart}, nil, t0.Add(time.Hour)); err != nil || ch != (ActionChanges{}) {
 		t.Fatalf("same: %+v %v", ch, err)
 	}
 
 	// A host more for the upgrade, the migration done, restart unchanged.
 	up2 := up
 	up2.Targets = append(slices.Clone(up.Targets), ActionTarget{HostID: "id-web-02", Priority: 3})
-	ch, err = s.ApplyActions(ctx, []Action{up2, restart}, t0.Add(2*time.Hour))
+	ch, err = s.ApplyActions(ctx, []Action{up2, restart}, nil, t0.Add(2*time.Hour))
 	if err != nil || ch != (ActionChanges{Changed: 1, Closed: 1}) {
 		t.Fatalf("change: %+v %v", ch, err)
 	}
@@ -67,7 +67,7 @@ func TestApplyActions(t *testing.T) {
 	}
 
 	// Needed again: reopens with the same ID.
-	ch, err = s.ApplyActions(ctx, []Action{up2, restart, mig}, t0.Add(3*time.Hour))
+	ch, err = s.ApplyActions(ctx, []Action{up2, restart, mig}, nil, t0.Add(3*time.Hour))
 	if err != nil || ch != (ActionChanges{Opened: 1}) {
 		t.Fatalf("reopen: %+v %v", ch, err)
 	}
@@ -79,7 +79,7 @@ func TestApplyActions(t *testing.T) {
 	if _, err := s.ActionByID(ctx, "a00000000000"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing: %v", err)
 	}
-	if _, err := s.ApplyActions(ctx, []Action{up, up}, t0); err == nil {
+	if _, err := s.ApplyActions(ctx, []Action{up, up}, nil, t0); err == nil {
 		t.Error("a key twice must fail")
 	}
 }
@@ -88,5 +88,69 @@ func TestActionID(t *testing.T) {
 	id := ActionID("package-upgrade:Debian:bookworm:openssl")
 	if len(id) != 12 || id[0] != 'a' || id != ActionID("package-upgrade:Debian:bookworm:openssl") || id == ActionID("x") {
 		t.Errorf("%q", id)
+	}
+}
+
+// A recompute of some groups and hosts closes only the actions in its
+// scope; the counts include only actions with an active target.
+func TestApplyActionsInScope(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := t.Context()
+	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	for _, name := range []string{"web-01", "db-01"} {
+		h := Host{ID: "id-" + name, Name: name, Address: name, Port: 22, User: "provenum", Mode: ModeSSHInstalled,
+			KeyStatus: KeyPending, CreatedAt: at, UpdatedAt: at}
+		if err := s.CreateHost(ctx, h, AuditEntry{Actor: "t", Action: "host.create", At: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ssl := Action{Key: "package-upgrade:Debian:bookworm:openssl", Kind: ActionPackageUpgrade, Title: "openssl", Priority: 0,
+		Targets: []ActionTarget{{HostID: "id-web-01"}, {HostID: "id-db-01"}}}
+	vim := Action{Key: "package-upgrade:Debian:bookworm:vim", Kind: ActionPackageUpgrade, Title: "vim", Priority: 2,
+		Targets: []ActionTarget{{HostID: "id-db-01"}}}
+	restart := Action{Key: "service-restart:id-db-01", Kind: ActionServiceRestart, Title: "restart", Priority: 3,
+		Targets: []ActionTarget{{HostID: "id-db-01"}}}
+	if _, err := s.ApplyActions(ctx, []Action{ssl, vim, restart}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.ActionCounts(ctx)
+	if err != nil || c != (ActionCounts{Open: 3, ByPriority: [4]int{1, 0, 1, 1}, Hosts: 2}) {
+		t.Fatalf("counts %+v %v", c, err)
+	}
+
+	// Only openssl was recomputed, and it is gone: vim and the restart stay.
+	onlySSL := func(key string) bool { return key == ssl.Key }
+	ch, err := s.ApplyActions(ctx, nil, onlySSL, at.Add(time.Minute))
+	if err != nil || ch != (ActionChanges{Closed: 1}) {
+		t.Fatalf("scoped: %+v %v", ch, err)
+	}
+	if _, err := s.ApplyActions(ctx, []Action{vim}, onlySSL, at); err == nil {
+		t.Error("an action outside the scope was accepted")
+	}
+
+	// db-01 archived: its actions are not counted.
+	if _, err := s.ArchiveHost(ctx, "db-01", AuditEntry{Actor: "t", Action: "host.archive", At: at}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := s.ActionCounts(ctx); err != nil || c != (ActionCounts{}) {
+		t.Errorf("counts after archive %+v %v", c, err)
+	}
+
+	if _, _, err := s.Overview(ctx, false); !errors.Is(err, ErrNotFound) {
+		t.Errorf("overview before the first: %v", err)
+	}
+	if err := s.PutOverview(ctx, []byte(`{"s":1}`), []byte(`{"a":1}`), at); err != nil {
+		t.Fatal(err)
+	}
+	if data, when, err := s.Overview(ctx, true); err != nil || string(data) != `{"a":1}` || !when.Equal(at) {
+		t.Errorf("overview %s %s %v", data, when, err)
+	}
+	if data, _, err := s.Overview(ctx, false); err != nil || string(data) != `{"s":1}` {
+		t.Errorf("summary %s %v", data, err)
+	}
+	got, err := s.ActionsBrief(ctx, true)
+	// Closed actions come last.
+	if err != nil || len(got) != 3 || got[2].Key != ssl.Key || len(got[2].Targets) != 2 || got[2].Targets[1].HostID != "id-db-01" {
+		t.Errorf("brief %+v %v", got, err)
 	}
 }

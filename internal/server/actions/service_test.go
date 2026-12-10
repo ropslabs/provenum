@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ type e2e struct {
 	// noSecurity: the next scan has no bookworm-security list and source;
 	// noLists: no lists at all, the sources unchanged.
 	noSecurity, noLists bool
+	// matched: the groups the matcher reported last.
+	matched []store.Group
 }
 
 func newE2E(t *testing.T) *e2e {
@@ -40,10 +43,11 @@ func newE2E(t *testing.T) *e2e {
 	e := &e2e{t: t, st: st, now: now}
 	clock := func() time.Time { return e.now }
 	e.in = ingest.New(st, quiet, ingest.Options{Now: clock})
-	if e.m, err = match.New(st, quiet, match.Options{Now: clock}); err != nil {
+	e.a = New(st, quiet, Options{Now: clock, StaleAfter: map[string]time.Duration{kevFeed: 48 * time.Hour, epssFeed: 72 * time.Hour}})
+	matched := func(hostID string, groups []store.Group) { e.matched = groups; e.a.Matched(hostID, groups) }
+	if e.m, err = match.New(st, quiet, match.Options{Now: clock, Matched: matched}); err != nil {
 		t.Fatal(err)
 	}
-	e.a = New(st, quiet, Options{Now: clock, StaleAfter: map[string]time.Duration{kevFeed: 48 * time.Hour, epssFeed: 72 * time.Hour}})
 	return e
 }
 
@@ -293,5 +297,88 @@ func TestServiceAptSourcesNoLists(t *testing.T) {
 	if !ok || a.Title != "Refresh the package lists on web-01 (apt update): no package lists, 1 published fix not installable" ||
 		a.Reasons[0] != "no package lists for bookworm (apt update has not run, or the lists were removed)" {
 		t.Errorf("refresh %+v", a)
+	}
+}
+
+// flush recomputes what the matcher reported, and checks that a full
+// recompute by a new service (as after a restart) changes nothing: not an
+// action, not the overview.
+func (e *e2e) flush() store.ActionChanges {
+	e.t.Helper()
+	ctx := e.t.Context()
+	ch, err := e.a.Flush(ctx)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	before, _, err := e.st.Overview(ctx, true)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	full := New(e.st, quiet, e.a.o)
+	if fch, err := full.Recompute(ctx); err != nil || fch != (store.ActionChanges{}) {
+		e.t.Fatalf("a full recompute after the incremental one changed %+v (%v)", fch, err)
+	}
+	after, _, err := e.st.Overview(ctx, true)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		e.t.Fatalf("overview differs from a full recompute:\nincremental %s\nfull        %s", before, after)
+	}
+	return ch
+}
+
+// Only what a match changed is recomputed, with the same result as a full
+// recompute (ADR 0013, amendment of 2026-12-10).
+func TestServiceIncremental(t *testing.T) {
+	e := newE2E(t)
+	ctx := t.Context()
+	e.feed(match.TrackerFeed, func(gen int64) error {
+		return e.st.InsertDebianAdvisories(ctx, gen, []store.DebianAdvisory{
+			{Release: "bookworm", Source: "openssl", Advisory: "CVE-2099-0042", Status: "resolved", FixedVersion: "3.0.23-1~deb12u1", Urgency: "medium"},
+			{Release: "bookworm", Source: "openssl", Advisory: "CVE-2099-0043", Status: "open", Urgency: "low"},
+		})
+	}, 2, "")
+	web, db := e.host("web-01"), e.host("db-01")
+	e.scan(web, "3.0.22-1~deb12u2", nil)
+	e.scan(db, "3.0.22-1~deb12u2", nil)
+	if ch := e.flush(); ch.Opened != 1 {
+		t.Fatalf("first: %+v", ch)
+	}
+	openssl := []store.Group{{Ecosystem: "Debian:bookworm", Source: "openssl"}}
+
+	// Unchanged rescan: nothing to recompute.
+	e.scan(db, "3.0.22-1~deb12u2", nil)
+	if len(e.matched) != 0 {
+		t.Errorf("unchanged rescan reported %v", e.matched)
+	}
+	if ch := e.flush(); ch != (store.ActionChanges{}) {
+		t.Errorf("unchanged: %+v", ch)
+	}
+
+	// web-01 upgraded, nginx still runs the old library: the upgrade loses
+	// a target, a restart opens.
+	e.scan(web, "3.0.23-1~deb12u1", []model.ProcessGroup{{Kind: model.WorkloadUnit, Unit: "nginx.service", Processes: 2,
+		PackageIndex: "ok", RestartNeeded: []model.RestartNeeded{{PID: 812, Comm: "nginx",
+			DeletedFiles: []model.DeletedFile{{Path: "/usr/lib/x86_64-linux-gnu/libssl.so.3", Package: "libssl3:amd64"}}}}}})
+	if !slices.Equal(e.matched, openssl) {
+		t.Errorf("reported %v", e.matched)
+	}
+	if ch := e.flush(); ch.Opened != 1 || ch.Changed != 1 {
+		t.Errorf("upgraded: %+v", ch)
+	}
+	if as := e.actions(); len(as["package-upgrade:Debian:bookworm:openssl"].Targets) != 1 || as["service-restart:"+web].Key == "" {
+		t.Errorf("actions %+v", as)
+	}
+
+	// Restarted: the restart closes; db-01 upgraded too: the upgrade closes.
+	e.scan(web, "3.0.23-1~deb12u1", nil)
+	e.scan(db, "3.0.23-1~deb12u1", nil)
+	if ch := e.flush(); ch.Closed != 2 {
+		t.Errorf("restarted and upgraded: %+v", ch)
+	}
+	o, _, ok, err := LoadOverview(ctx, e.st, true)
+	if err != nil || !ok || len(o.Overview.Watchlist) != 1 || len(o.Overview.Watchlist[0].Hosts) != 2 || o.Actions.Open != 0 {
+		t.Errorf("overview %+v %v %v", o, ok, err)
 	}
 }

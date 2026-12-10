@@ -1,0 +1,348 @@
+package actions
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// part is what the overview counts of one group's findings (one ecosystem
+// and source package), with host IDs instead of names. The service keeps
+// one per group and recomputes only the groups whose findings changed;
+// merge turns all parts into the Overview (ADR 0013, amendment of
+// 2026-12-10). Everything in a part is per group, except what merge sums
+// up across groups: the KEV entries, the not-installable and unconfirmed
+// counts and their hosts.
+type part struct {
+	kev map[string]*kevPart // advisory
+
+	niFindings int
+	niHosts    map[string]bool
+	niCauses   map[string]*causePart
+
+	watch map[string]*watchPart // watch line key
+
+	uncFindings int
+	uncHosts    map[string]bool
+	uncKEV      map[string]bool // advisories in CISA KEV
+	uncCauses   map[string]*causePart
+	uncItems    map[string]*uncPart
+
+	// support: support limit key -> advisory -> in CISA KEV.
+	support map[string]map[string]bool
+}
+
+type kevPart struct {
+	entry   store.KEVEntry
+	hosts   map[string]bool
+	sources []string
+	why     []string
+}
+
+type causePart struct {
+	findings int
+	hosts    map[string]bool
+}
+
+type watchPart struct {
+	item  WatchItem // Host is the host ID, Hosts unused
+	hosts []string  // IDs, in order of first finding
+	seen  map[string]bool
+	advs  map[string]bool
+	kev   map[string]bool // advisories in CISA KEV
+}
+
+type uncPart struct {
+	item    UnconfirmedItem // Host is the host ID, Hosts unused
+	hosts   []string
+	seen    map[string]bool
+	advs    map[string]bool
+	reasons map[string]bool
+	links   map[string]bool
+}
+
+func newPart() *part {
+	return &part{kev: map[string]*kevPart{}, niHosts: map[string]bool{}, niCauses: map[string]*causePart{},
+		watch: map[string]*watchPart{}, uncHosts: map[string]bool{}, uncKEV: map[string]bool{},
+		uncCauses: map[string]*causePart{}, uncItems: map[string]*uncPart{}, support: map[string]map[string]bool{}}
+}
+
+func (c *causePart) add(hostID string) {
+	c.findings++
+	c.hosts[hostID] = true
+}
+
+func causeOf(m map[string]*causePart, cause string) *causePart {
+	c := m[cause]
+	if c == nil {
+		c = &causePart{hosts: map[string]bool{}}
+		m[cause] = c
+	}
+	return c
+}
+
+// add counts one open finding of an active host (ADR 0010):
+//   - unconfirmed ones only as unconfirmed;
+//   - a published fix that no apt-sources action covers as not
+//     installable;
+//   - KEV advisories that no action fixes on the summary;
+//   - advisories without a fix on the watchlist, except those of packages
+//     whose security support ended;
+//   - the advisories of packages with limited support for SupportItem.
+func (p *part) add(in Input, f store.Finding, causes Causes) {
+	if !store.FindingOpen(f.State) || f.Scope != 0 {
+		return
+	}
+	if _, ok := in.Hosts[f.HostID]; !ok {
+		return
+	}
+	if reason := unconfirmedReason(f, in.Data); reason != "" {
+		p.addUnconfirmed(in, f, reason, causes.Unconfirmed)
+		return
+	}
+	st := in.States[f.HostID]
+	if l, ok := SupportOf(st, f.Source); ok && shownLimit(l, in.Now) {
+		key := supportLimitKey(st.Ecosystem, l)
+		if p.support[key] == nil {
+			p.support[key] = map[string]bool{}
+		}
+		_, inKEV := in.Data.KEV[f.Advisory]
+		p.support[key][f.Advisory] = inKEV
+	}
+	covered := len(st.Pending.AptSources) > 0 // an apt-sources action
+	ended := supportEnded(in, f)
+	var why string
+	switch {
+	case f.State == store.FindingAffected && ended:
+		why = "no fix in " + distribution(f.Ecosystem) + ": its security support for " + f.Source + " ended"
+	case f.State == store.FindingAffected:
+		why = "no fix in " + distribution(f.Ecosystem) + " yet" + urgencyNote(f.Urgency)
+	case f.State == store.FindingFixPublished && !covered:
+		why = "fix not installable"
+		c := causes.Fix("")
+		if len(f.Reasons) > 0 {
+			why += ": " + f.Reasons[0]
+			c = causes.Fix(f.Reasons[0])
+		}
+		causeOf(p.niCauses, c).add(f.HostID)
+		p.niHosts[f.HostID] = true
+		p.niFindings++
+	}
+	k, inKEV := in.Data.KEV[f.Advisory]
+	// Debian rates it unimportant: not an alarm, with a fix or without one
+	// (ADR 0010, decided 2026-12-08); a published fix is a P1 apt-sources
+	// action or counted as not installable.
+	if inKEV && why != "" && !unimportant(f.Urgency) {
+		e := p.kev[f.Advisory]
+		if e == nil {
+			e = &kevPart{entry: k, hosts: map[string]bool{}}
+			p.kev[f.Advisory] = e
+		}
+		e.hosts[f.HostID] = true
+		e.sources = appendUnique(e.sources, f.Source+" ("+ecosystemLabel(f.Ecosystem)+")")
+		e.why = appendUnique(e.why, why)
+	}
+	if f.State != store.FindingAffected || ended {
+		return
+	}
+	key := f.Ecosystem + "\x00" + f.Source
+	kernel := slices.Contains(f.Usage.By, store.UsageRunningKernel)
+	if kernel {
+		key += "\x00" + f.HostID
+	}
+	w := p.watch[key]
+	if w == nil {
+		w = &watchPart{item: WatchItem{Ecosystem: f.Ecosystem, Source: f.Source, Kernel: kernel},
+			seen: map[string]bool{}, advs: map[string]bool{}, kev: map[string]bool{}}
+		if kernel {
+			w.item.Host, w.item.Installed = f.HostID, f.Installed
+		}
+		p.watch[key] = w
+	}
+	if !w.seen[f.HostID] {
+		w.seen[f.HostID] = true
+		w.hosts = append(w.hosts, f.HostID)
+	}
+	if !w.advs[f.Advisory] {
+		w.advs[f.Advisory] = true
+		w.item.Advisories = append(w.item.Advisories, f.Advisory)
+		if inKEV {
+			w.item.KEV++
+			w.kev[f.Advisory] = true
+		}
+		if unimportant(f.Urgency) {
+			w.item.Unimportant++
+		}
+	}
+}
+
+func (p *part) addUnconfirmed(in Input, f store.Finding, reason string, cause func(string) string) {
+	p.uncFindings++
+	p.uncHosts[f.HostID] = true
+	_, inKEV := in.Data.KEV[f.Advisory]
+	if inKEV {
+		p.uncKEV[f.Advisory] = true
+	}
+	c := KEVUnimportant
+	if reason != KEVUnimportant {
+		c = cause(reason)
+	}
+	causeOf(p.uncCauses, c).add(f.HostID)
+
+	key := f.Ecosystem + "\x00" + f.Source + "\x00" + c
+	kernel := slices.Contains(f.Usage.By, store.UsageRunningKernel)
+	if kernel {
+		key += "\x00" + f.HostID
+	}
+	g := p.uncItems[key]
+	if g == nil {
+		g = &uncPart{item: UnconfirmedItem{Ecosystem: f.Ecosystem, Source: f.Source, Cause: c, Kernel: kernel},
+			seen: map[string]bool{}, advs: map[string]bool{}, reasons: map[string]bool{}, links: map[string]bool{}}
+		if kernel {
+			g.item.Host = f.HostID
+		}
+		p.uncItems[key] = g
+	}
+	if !g.seen[f.HostID] {
+		g.seen[f.HostID] = true
+		g.hosts = append(g.hosts, f.HostID)
+	}
+	if !g.advs[f.Advisory] {
+		g.advs[f.Advisory] = true
+		g.item.Advisories = append(g.item.Advisories, f.Advisory)
+		if inKEV {
+			g.item.KEV++
+		}
+	}
+	if !g.reasons[reason] {
+		g.reasons[reason] = true
+		g.item.Reasons = append(g.item.Reasons, reason)
+	}
+	if l := TrackerLink(f.Ecosystem, f.Advisory); reason == KEVUnimportant && l != "" && !g.links[l] {
+		g.links[l] = true
+		g.item.Links = append(g.item.Links, l)
+	}
+}
+
+// merge computes the overview from the parts of every group, with the
+// current host names.
+func merge(in Input, parts map[store.Group]*part) Overview {
+	var o Overview
+	o.SupportEnded, o.SupportEnding = supportItems(in, parts)
+	names := func(ids []string) []string {
+		out := make([]string, 0, len(ids))
+		for _, id := range ids {
+			out = append(out, hostLabel(in, id))
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	kev := map[string]*kevPart{}
+	niHosts := map[string]bool{}
+	niCauses := map[string]*causePart{}
+	uncHosts, uncKEV, watchKEV := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	uncCauses := map[string]*causePart{}
+	for _, g := range slices.SortedFunc(maps.Keys(parts), func(a, b store.Group) int {
+		return cmp.Or(strings.Compare(a.Ecosystem, b.Ecosystem), strings.Compare(a.Source, b.Source))
+	}) {
+		p := parts[g]
+		for adv, e := range p.kev {
+			m := kev[adv]
+			if m == nil {
+				m = &kevPart{entry: e.entry, hosts: map[string]bool{}}
+				kev[adv] = m
+			}
+			maps.Copy(m.hosts, e.hosts)
+			for _, s := range e.sources {
+				m.sources = appendUnique(m.sources, s)
+			}
+			for _, w := range e.why {
+				m.why = appendUnique(m.why, w)
+			}
+		}
+		o.NotInstallable.Findings += p.niFindings
+		maps.Copy(niHosts, p.niHosts)
+		mergeCauses(niCauses, p.niCauses)
+		for _, w := range p.watch {
+			item := w.item
+			if item.Kernel {
+				item.Host = hostLabel(in, item.Host)
+			}
+			item.Hosts = names(w.hosts)
+			item.Advisories = slices.Sorted(slices.Values(item.Advisories))
+			o.Watchlist = append(o.Watchlist, item)
+			maps.Copy(watchKEV, w.kev)
+		}
+		o.Unconfirmed.Findings += p.uncFindings
+		maps.Copy(uncHosts, p.uncHosts)
+		maps.Copy(uncKEV, p.uncKEV)
+		mergeCauses(uncCauses, p.uncCauses)
+		for _, u := range p.uncItems {
+			item := u.item
+			if item.Kernel {
+				item.Host = hostLabel(in, item.Host)
+			}
+			item.Hosts = names(u.hosts)
+			item.Advisories = slices.Sorted(slices.Values(item.Advisories))
+			item.Reasons = slices.Sorted(slices.Values(item.Reasons))
+			item.Links = slices.Sorted(slices.Values(item.Links))
+			o.Unconfirmed.Items = append(o.Unconfirmed.Items, item)
+		}
+	}
+
+	for _, e := range kev {
+		ko := KEVOpen{Entry: e.entry, Hosts: names(slices.Collect(maps.Keys(e.hosts))),
+			Sources: slices.Sorted(slices.Values(e.sources)), Why: slices.Sorted(slices.Values(e.why))}
+		o.KEV = append(o.KEV, ko)
+	}
+	// Most hosts first; known ransomware use first among equals.
+	slices.SortFunc(o.KEV, func(a, b KEVOpen) int {
+		return cmp.Or(cmp.Compare(len(b.Hosts), len(a.Hosts)), boolFirst(a.Entry.Ransomware, b.Entry.Ransomware),
+			strings.Compare(a.Entry.CVE, b.Entry.CVE))
+	})
+
+	o.WatchlistKEV = len(watchKEV)
+	o.NotInstallable.Hosts = len(niHosts)
+	o.NotInstallable.Causes = causeCounts(niCauses)
+
+	// KEV first, then the most advisories that matter (not unimportant).
+	slices.SortFunc(o.Watchlist, func(a, b WatchItem) int {
+		return cmp.Or(cmp.Compare(b.KEV, a.KEV),
+			cmp.Compare(len(b.Advisories)-b.Unimportant, len(a.Advisories)-a.Unimportant),
+			cmp.Compare(len(b.Hosts), len(a.Hosts)),
+			strings.Compare(a.Source, b.Source), strings.Compare(a.Ecosystem, b.Ecosystem), strings.Compare(a.Host, b.Host))
+	})
+
+	o.Unconfirmed.Hosts, o.Unconfirmed.KEV = len(uncHosts), len(uncKEV)
+	o.Unconfirmed.Causes = causeCounts(uncCauses)
+	slices.SortFunc(o.Unconfirmed.Items, func(a, b UnconfirmedItem) int {
+		return cmp.Or(cmp.Compare(b.KEV, a.KEV), cmp.Compare(len(b.Advisories), len(a.Advisories)),
+			strings.Compare(a.Source, b.Source), strings.Compare(a.Ecosystem, b.Ecosystem),
+			strings.Compare(a.Cause, b.Cause), strings.Compare(a.Host, b.Host))
+	})
+	return o
+}
+
+func mergeCauses(into, from map[string]*causePart) {
+	for c, cp := range from {
+		m := causeOf(into, c)
+		m.findings += cp.findings
+		maps.Copy(m.hosts, cp.hosts)
+	}
+}
+
+// causeCounts: most findings first.
+func causeCounts(m map[string]*causePart) []CauseCount {
+	var out []CauseCount
+	for c, cp := range m {
+		out = append(out, CauseCount{Cause: c, Findings: cp.findings, Hosts: len(cp.hosts)})
+	}
+	slices.SortFunc(out, func(a, b CauseCount) int {
+		return cmp.Or(cmp.Compare(b.Findings, a.Findings), strings.Compare(a.Cause, b.Cause))
+	})
+	return out
+}

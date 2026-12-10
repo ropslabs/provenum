@@ -44,9 +44,13 @@ type Options struct {
 	// Feeds reports and syncs feeds; nil: no feed endpoints.
 	Feeds FeedService
 	// HostChanged is called with a host's ID after an upload was recorded
-	// or the host was archived or restored (findings and actions are
-	// recomputed); may be nil.
+	// or the host was archived or restored (its findings are recomputed);
+	// may be nil.
 	HostChanged func(hostID string)
+	// HostsChanged is called after a host was archived or restored: every
+	// action and the overview are recomputed without it, or with it again;
+	// may be nil.
+	HostsChanged func()
 	// MaxIngests bounds the snapshot uploads ingested at once (default
 	// DefaultMaxIngests); IngestWait is how long an upload waits for a
 	// slot before it is refused with 503 and Retry-After (default
@@ -74,7 +78,9 @@ type Server struct {
 	scanHistory     time.Duration
 	feeds           FeedService
 	hostChanged     func(hostID string)
+	hostsChanged    func()
 	ingestSlots     chan struct{}
+	retries         retryQueue
 	ingestWait      time.Duration
 	requestTimeout  time.Duration
 }
@@ -83,7 +89,7 @@ type Server struct {
 func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux(),
 		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, clockSkew: o.ClockSkewTolerance, ingest: o.Ingest, scanHistory: o.ScanHistory, feeds: o.Feeds,
-		hostChanged: o.HostChanged}
+		hostChanged: o.HostChanged, hostsChanged: o.HostsChanged}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -101,6 +107,9 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	}
 	if s.hostChanged == nil {
 		s.hostChanged = func(string) {}
+	}
+	if s.hostsChanged == nil {
+		s.hostsChanged = func() {}
 	}
 	if o.MaxIngests <= 0 {
 		o.MaxIngests = DefaultMaxIngests
@@ -279,9 +288,12 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 			attrs = append(attrs, "token", sw.token)
 		}
 		level := slog.LevelDebug
-		if sw.status >= 500 {
+		switch {
+		case sw.status == http.StatusServiceUnavailable:
+			level = slog.LevelWarn // refused under load (overload.go): expected, not a fault
+		case sw.status >= 500:
 			level = slog.LevelError
-		} else if sw.status == http.StatusUnauthorized || sw.status == http.StatusForbidden {
+		case sw.status == http.StatusUnauthorized || sw.status == http.StatusForbidden:
 			level = slog.LevelInfo
 		}
 		s.log.Log(r.Context(), level, "request", attrs...)

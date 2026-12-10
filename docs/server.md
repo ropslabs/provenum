@@ -131,12 +131,21 @@ such as a reverse proxy container on a Docker network; the server then warns at 
 On SIGINT or SIGTERM the server stops accepting connections and waits up to 15 s for running
 requests. This build has no web UI yet; the server says so at start and serves the API only.
 
+**Memory.** The packaged `provenum.service` sets `GOMEMLIMIT=400MiB`: near it, Go's garbage
+collector runs more often instead of letting the heap grow. It is a safety net, not a hard limit,
+and the target is less than 500 MB of memory at 1,000 hosts ([ADR 0013](adr/0013-shared-assessments.md),
+measured in [benchmarks.md](benchmarks.md)). For a
+larger fleet raise it in a drop-in (`systemctl edit provenum`, `Environment=GOMEMLIMIT=…`).
+
 **Under load the server answers every request**, if need be with a refusal, and never just closes
 the connection: a client could not tell whether its snapshot was taken. Snapshot uploads share
 one database writer, so the server ingests at most 4 at a time. An upload that finds no free slot
-within 15 s is answered with `503 Service Unavailable` and `Retry-After: 10`; nothing of it was
+within 15 s is answered with `503 Service Unavailable` and `Retry-After`; nothing of it was
 stored, and the client should send it again then (`curl --retry`, see
-[hosts.md](hosts.md#upload-hosts)). An admitted upload is answered however long the ingest takes
+[hosts.md](hosts.md#upload-hosts)). `Retry-After` gives each refused upload its own time, as in a
+queue: behind the uploads already waiting for a slot, one after the other at the rate the server
+admits uploads while others wait (measured), at least 10 s and at most 15 minutes. A fleet refused at once comes back spread out instead of all
+again. An admitted upload is answered however long the ingest takes
 (up to 5 minutes). Any other request that is not done within 50 s is answered with `503` and a JSON
 error, before the connection's 60 s write timeout would cut it off. Offline feed bundles
 (`feeds export`, `feeds import`) have their own, longer limit.
