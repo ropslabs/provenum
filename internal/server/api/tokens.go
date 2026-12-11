@@ -41,9 +41,19 @@ func tokenInfo(t store.Token) TokenInfo {
 
 func (s *Server) whoami(w http.ResponseWriter, r *http.Request) {
 	c := callerFrom(r.Context())
-	resp := map[string]any{"token": tokenInfo(c.token)}
-	if c.token.UserID != "" {
-		u, err := s.store.UserByID(r.Context(), c.token.UserID)
+	resp := map[string]any{}
+	if c.session.ID != "" {
+		resp["session"] = sessionInfo(c.session)
+	} else {
+		resp["token"] = tokenInfo(c.token)
+	}
+	scopes := make([]string, 0, len(c.principal.Scopes))
+	for _, sc := range c.principal.Scopes {
+		scopes = append(scopes, string(sc))
+	}
+	resp["scopes"] = scopes
+	if c.principal.UserID != "" {
+		u, err := s.store.UserByID(r.Context(), c.principal.UserID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			s.log.Error("user lookup failed", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal error")

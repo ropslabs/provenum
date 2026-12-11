@@ -152,7 +152,7 @@ then the web UI (M4), and Ubuntu after that (M3b): [ADR 0012](adr/0012-web-ui-be
 - [x] EOL logic: distribution support vs. distro-packaged vs. upstream software (ARCHITECTURE §5.3); releases without advisory data shown as a coverage gap, with `os-migration`; the hosts of a release that left the tracker after its support end go to `os-migration`, with a test; a Debian release with Freexian ELTS sources configured gets the gap "ELTS active, no advisory data" and no `os-migration` (ADR 0009). **A release never blocks the others (decided 2026-12-07, ADR 0011):** a release missing from the tracker import does not reject it; its last good data stays frozen, marked out of date ("release missing from tracker since …"), and closes no findings; its hosts go to `os-migration` once its support end per EOL data is reached, without `--force`
   - Done 2026-12-07. Feeds: a missing release's rows are copied into each new generation (`CarryFeedReleases`), with `missing_since` and a record count per release in `feed_state.release_state` (migration 0012, filled for existing imports); the shrink rule compares each current release with its own count; the first import without a release is audited as `feed.release-missing` with what endoflife.date says; `provenum feeds` shows frozen releases. Matcher: frozen releases are matched, gap "advisory data for … is out of date"; an advisory missing from frozen data closes nothing, but `remediated` and `package_removed` depend only on the host and still close (corrected 2026-12-07). Frozen data is kept while an active host runs the release and dropped after 30 days without one (`feed.release-dropped`); a changed release selection is applied to the kept download at server start (`feed_state.selected`, migration 0014). Tests also: `TestFrozenReleaseRetention`, `TestFrozenReleaseWithoutHosts`, `TestReselectAtStart`, `TestReleaseInUse`. every host gets a support status (`supported`, `ending` within 90 days, `ended`, `extended` for ELTS, `unknown` with its reason) in `match_state.os_support` (migration 0013), from endoflife.date data within its staleness limit; Debian ends with LTS; ELTS recognised by `Origin: Freexian` / `Label: Freexian-Extended-LTS` (checked against Freexian's Release files); Ubuntu in ESM is `unknown` until M3b; hosts are recomputed after endoflife imports and daily after midnight UTC. Distro-packaged software never gets upstream EOL (`TestNoUpstreamEOLForDistroPackages`). Tests: `TestTrackerReleaseEnded`, `TestPlausibleShrinkPerRelease`, `TestCarryFeedReleases`, `TestFeedReleaseStateBackfill`, `TestFrozenRelease`, `TestFrozenReleaseEnded`, `TestSupportWithoutAdvisoryData`, `TestOSSupport` (20 cases). The `os-migration` action itself and showing the status come with the actions items; upstream EOL for images with the image items (Later)
 - [ ] Incremental recompute on snapshot change and feed delta; stale data never auto-resolves findings
-  - Since the matcher (2026-12-07): a host is recomputed after each scan or upload, and every host after each accepted tracker import; a failed dpkg run never closes a finding. Still to do: recompute only the hosts with sources in a feed delta, measured at loadgen scale
+  - Since the matcher (2026-12-07): a host is recomputed after each scan or upload, and every host after each accepted tracker import; a failed dpkg run never closes a finding. Still to do: recompute only the hosts with sources in a feed delta, measured at loadgen scale. Moved with ADR 0013 step 2b after M4 (2026-12-10): a full rematch of 1,000 hosts takes 37.5 s since step 2a, well within the 5-minute target
 - [x] Restart before `remediated` (decided 2026-12-07, ADR 0010): a finding whose fix is installed while a running process still maps deleted files of the source's packages stays `fix_available` with "restart needed: <units/processes>" (finding field `restart`; kernel: `reboot`); procmaps failed or not collected: `remediated` with "restart state unknown"; container processes do not count for host findings; a fix installed before the first scan opens nothing
 - [x] Collector `privileged` (first named `setuid`): the host's package files that start with raised privileges (`privileged_files[]`): the setuid or setgid bit, or file capabilities (`security.capability`, e.g. `cap_net_raw`, `cap_setuid`; added 2026-12-07). "Not in use" never downgrades a finding of such a program (decided 2026-12-07: their flaws are exploited by starting them, and `procmaps` only sees what runs at scan time). Only dpkg-registered files outside data trees, checked with `lstat` and `lgetxattr`; a file whose mode cannot be checked fails the collector, one whose capabilities cannot be read is listed as privileged with the reason
 - [x] Host actions: `package-upgrade` (one per ecosystem and source, "closes N of M CVEs"), `service-restart`, `host-reboot`, `os-migration`; stored with an ID derived from the grouping key (never the set of hosts), reopened with the same ID; priority P0–P3 with `reasons[]` that always name the basis (ADR 0010); KEV always P0 (P1 when Debian rates it `unimportant`, decided 2026-12-08); "not in use" lowers only non-KEV findings, by one level (P1 → P2, P2 → P3), never privileged programs (setuid, setgid, capabilities) or unknown use; use orders actions within a priority; restarts and reboots take the priority of the findings waiting for them, P3 without one; Debian `unimportant` capped at P3 unless in KEV; a kernel finding whose fix is installed but not running leads to `host-reboot`, never to `package-upgrade`; missing or stale KEV/EPSS data named in the reasons
@@ -167,8 +167,9 @@ then the web UI (M4), and Ubuntu after that (M3b): [ADR 0012](adr/0012-web-ui-be
   - Step 1 done 2026-12-10: shared assessments in the matcher (tracker rows and the rows open at a version, once per tracker generation); full rematch of 200 hosts 24.1 → 6.2 s, findings identical (`docs/benchmarks.md`). The join moves to step 2, with the history and findings kept open for a restart (ADR 0013 amendment, decided 2026-12-10)
   - Step 2 in two parts (ADR 0013 amendment): **2a** actions and overview read findings per group and host, one at a time, and never hold them all; the overview is stored (`overview_at`); the matcher reports changed groups and the action service recomputes only those, at most every 5 s; upload spread (`RandomizedDelaySec=` with `FixedRandomDelay=`, `loadgen -once -spread`); `GOMEMLIMIT=400MiB` in `provenum.service`. **2b** asset sources, the join, the history, finding keys, rows kept for a restart (oldest loaded version)
   - Step 2a done 2026-12-10 (development machine, `docs/benchmarks.md`): 1,000 hosts at 246 MB peak memory (before up to 2.5 GB), summary p95 72 ms, action queue p95 92 ms, full rematch 37.5 s; all at once every upload stored (258 refused once and retried, `Retry-After` from the measured admission rate), spread over 15 min none refused. On the server VM: acceptance item M "Load (ADR 0013)"
-- [ ] Actions and counts first ([ADR 0014](adr/0014-actions-and-counts-before-cves.md), decided 2026-12-10): levels 0 and 1 name no single advisory. Summary: KEV without a fix as a count per package with its hosts; no advisory lists in the summary JSON. Queue: "closes 1 CVE" instead of the ID. Watchlist: counts per package, the IDs with `--raw`
-- [ ] Debian checked against the snapshot host (acceptance below) before M4 starts
+  - All targets are met with 2a; step 2b is an internal rebuild the next visible steps do not need. It moved after M4 (decided 2026-12-10; section "ADR 0013 step 2b" below), and steps 3 and 4 with it
+- [x] Actions and counts first ([ADR 0014](adr/0014-actions-and-counts-before-cves.md), decided 2026-12-10): levels 0 and 1 name no single advisory. Summary: KEV without a fix as a count per package with its hosts; no advisory lists in the summary JSON. Queue: "closes 1 CVE" instead of the ID. Watchlist: counts per package, the IDs with `--raw` *Done 2026-12-10 for API, CLI and web UI, also the reasons (counted per basis) and the level 2 details of restarts and apt-sources (ADR 0014, implementation); the CISA texts per CVE moved to the raw watchlist*
+- [ ] Debian checked against the snapshot host (acceptance below), on the VMs after the first visible web UI stage (M4 step 1), together with a first look at the UI with real hosts ([ADR 0012](adr/0012-web-ui-before-ubuntu.md), amendment of 2026-12-10)
 
 Moved to M3b on 2026-12-08 ([ADR 0012](adr/0012-web-ui-before-ubuntu.md), amendment), still
 required for v0.1: container package matching and the container action kinds, and "restart
@@ -180,16 +181,51 @@ needed" for upgrades before the first scan.
 
 ## M4 — Minimal web UI (Debian first, ADR 0012)
 
-- [ ] React app per ADR 0003 in `web/`, embedded; login with session cookie, CSRF protection
-- [ ] Level 0 summary (incl. coverage gaps and feed freshness) + level 1 action queue
-- [ ] Level 2 action detail: targets, what runs there, restart/downtime needed
+Started on 2026-12-10, before the M3a acceptance on the VMs ([ADR 0012](adr/0012-web-ui-before-ubuntu.md),
+amendment). The first visible stage comes first; everything else follows it.
+
+**Step 1 (first visible stage):**
+
+- [x] React app per ADR 0003 in `web/`, embedded in `provenum`; the server still starts without it and says so *2026-12-10: Vite, React, TypeScript, Tailwind, TanStack Query and nothing else; `make web` builds only when its inputs changed and is skipped with a note without npm; CI builds it with Node 22 and runs `npm audit --omit=dev`; files outside `/api/` are public (they hold no data), with a strict CSP and hashed assets cached for a year*
+- [x] Login with a password and a session cookie (HttpOnly, SameSite=Strict), CSRF protection for the UI API, logout *2026-12-10: `POST`/`DELETE /api/v1/session`, 12 h sessions (migration 0022, only the SHA-256 stored), CSRF header `X-Provenum-Request`, sessions read only (scope `read`), at most 2 password checks at once (`docs/server.md`)*
+- [x] Level 0 summary (incl. coverage gaps and feed freshness) + level 1 action queue, against the existing API *2026-12-10: layout and style after the user's design: dark header with navigation, the headline "N urgent actions today, M hosts affected" (P0 actions and their hosts; without P0 what comes next) over the server's sentence, known exploited vulnerabilities without a fix above the counts, five counts (P0, P1, P2–P3, watchlist, unconfirmed), the action queue on the left with the selected action's level 2 below it, on the right what else needs attention, coverage gaps, the watchlist as counts and feed freshness with the data sources credited. Inter for text and Space Grotesk for headings, self-hosted (`@fontsource-variable`, OFL-1.1, licence texts served under `/licenses/`). Counts only at levels 0 and 1 (ADR 0014)*
+- [x] `make demo` serves the UI: open it in a browser, log in, see the demo hosts' summary and actions *2026-12-10: the demo names the URL and where the password is, without printing it; `npm run dev` for hot reload against the demo*
+
+**After step 1:**
+
+- [ ] Login details: login rate limit, session expiry and list, password change
+- [ ] Router for the level 2 and 3 pages (TanStack Router or React Router, ADR 0003), with links that can be shared
+- [ ] Frontend checks beyond `tsc`: lint (ESLint or Biome) and component tests, in `make check` and CI
+- [ ] Level 2 action detail: targets, what runs there, restart/downtime needed *First version 2026-12-10 below the queue: reasons, impact, per host OS, installed and fixed versions (or what the action does there) and what uses the packages. Missing: downtime per host (the design's "Downtime" column), which needs the server to say per target what restarts or reboots*
+- [ ] The pages Actions, Assets, Journal and Feeds: the navigation shows them, not yet clickable
+- [ ] "Plan this action" (with M6) and "Show evidence" (level 3): shown, not yet clickable; the panel names the CLI command instead
 - [ ] Level 3 evidence panels: advisories, exact versions, finding state history
-- [ ] Data sources credited in the UI wherever their data is shown, and on an about/feeds page: Debian Security Tracker, CISA KEV, FIRST EPSS, endoflife.date (as in `provenum feeds` and `docs/feeds.md`)
+- [ ] Data sources credited in the UI wherever their data is shown, and on an about/feeds page *2026-12-10: credited under feed freshness on the overview*: Debian Security Tracker, CISA KEV, FIRST EPSS, endoflife.date (as in `provenum feeds` and `docs/feeds.md`)
 - [ ] Asset detail page (host → units/containers → components, coverage per collector)
-- [ ] Dark mode, keyboard navigation, responsive
+- [ ] Dark mode (the first stage follows the light design only), keyboard navigation, responsive
 - [ ] Ecosystems, states, reasons and data source credits come from the API, not fixed Debian cases, so that M3b adds Ubuntu without rework (ADR 0012)
 
 **Acceptance:** met on Debian hosts. A new user answers "what do I do today and why?" from the home screen without clicking; install-to-first-action in < 15 minutes following the README on a fresh Debian 12 VM, **without installing anything on the scanned hosts** (SSH temporary mode).
+
+---
+
+## ADR 0013 step 2b (after M4, before M3b and v0.1)
+
+Moved here from M3a on 2026-12-10: all ADR 0013 targets are met with step 2a, and 2b is an internal
+rebuild that the web UI does not need. It comes before M3b, whose restart gap builds on the rows
+kept for a restart.
+
+- [ ] Asset sources, the join of installed versions with the shared assessments, the history
+      (asset and assessment events), the finding keys (asset, ecosystem, source, advisory) in the
+      API, and the migration ([ADR 0013](adr/0013-shared-assessments.md), amendment)
+- [ ] Rows kept for a restart: the **oldest version whose files are still loaded** stays; a newer
+      version installed in between does not replace it while the process keeps running. When the
+      version before an upgrade is unknown (first scan), no row is kept (known gap, M3b). Tests
+      for both cases: u1 → u2 → u3 between two scans with a service running since u1 keeps u1;
+      an unknown previous version keeps nothing
+- [ ] Steps 3 (incremental rematch) and 4 (rest of the SQL aggregation) of ADR 0013, if a
+      measurement still needs them
+- [ ] Measured with loadgen before and after (1,000 hosts, same targets as step 2a)
 
 ---
 
@@ -216,6 +252,7 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance.
 - [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM
 - [x] Branch protection on `main` with the CI jobs as required checks, as soon as the repository is public (not available for this private repository on the current GitHub plan) *Public since 2026-12-09; ruleset active since 2026-12-09 with the six required checks, secret scanning with push protection on; settings in [repository.md](repository.md)*
 - [ ] Licence of the Debian Security Tracker data clarified (ADR 0009, ADR 0011): test data excerpts, passing the data on in the offline bundle, licence or attribution; docs, fixtures and the offline export follow the answer
+- [ ] Third-party licence notices shipped with the binaries and packages (Go modules, the web UI's npm runtime dependencies and fonts): so far only the two font licences are served by the UI under `/licenses/`
 - [ ] arm64 on real hardware (ADR 0008): an arm64 target in SSH installed mode (arm64 `.deb` via the role) and in temporary mode with `/tmp` noexec, steps 2–4 of `tools/testvm/hetzner/ACCEPTANCE.md`; the arm64 server package installed, initialised and started, with login and one scan
 
 **Acceptance:** arm64 packages are released only after the run on real arm64 hardware has passed (ADR 0008); otherwise v0.1 ships amd64 only.

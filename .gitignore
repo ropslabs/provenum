@@ -2,7 +2,8 @@
 /dev.db*
 /dev-data/
 /demo-data/
-/web/dist/
+/web/dist/*
+!/web/dist/.keep
 /web/node_modules/
 *.test
 *.out

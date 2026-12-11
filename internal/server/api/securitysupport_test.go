@@ -34,12 +34,12 @@ func TestSecuritySupport(t *testing.T) {
 		t.Fatalf("summary: %d", code)
 	}
 	wantEnded := []PackageSupportInfo{{Ecosystem: "Debian:bookworm", Source: "libxml2", Details: "Unsuitable", Hosts: hosts,
-		Advisories: []string{actiontest.LibxmlKEV, actiontest.LibxmlMinor}, KEV: 1}}
+		Advisories: 2, KEV: 1}}
 	if !reflect.DeepEqual(s.SecuritySupportEnded, wantEnded) {
 		t.Errorf("ended\n got %+v\nwant %+v", s.SecuritySupportEnded, wantEnded)
 	}
 	wantEnding := []PackageSupportInfo{{Ecosystem: "Debian:bookworm", Source: "openssl", Ends: ends, LastVersion: actiontest.OpenSSLFix,
-		Details: "EOL upstream", Hosts: hosts, Advisories: []string{actiontest.OpenSSLCVE}}}
+		Details: "EOL upstream", Hosts: hosts, Advisories: 1}}
 	if !reflect.DeepEqual(s.SecuritySupportEnding, wantEnding) {
 		t.Errorf("ending\n got %+v\nwant %+v", s.SecuritySupportEnding, wantEnding)
 	}
@@ -49,8 +49,8 @@ func TestSecuritySupport(t *testing.T) {
 			t.Errorf("sentence %q lacks %q", s.Sentence, part)
 		}
 	}
-	if len(s.KEV) != 2 || s.KEV[0].CVE != actiontest.LibxmlKEV ||
-		!slices.Equal(s.KEV[0].Why, []string{"no fix in Debian: its security support for libxml2 ended"}) {
+	if s.KEV.Advisories != 2 || s.KEV.Packages[0].Package != "libxml2 (Debian bookworm)" ||
+		!slices.Equal(s.KEV.Packages[0].Why, []string{"no fix in Debian: its security support for libxml2 ended"}) {
 		t.Errorf("KEV %+v", s.KEV)
 	}
 	if s.Watchlist.Lines != 0 {

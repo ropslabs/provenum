@@ -25,11 +25,11 @@ func TestActionsCmd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"P0  Upgrade policykit-1 on 2 hosts (Debian bookworm): closes CVE-2021-4034\n",
-		"package-upgrade · web-01, web-02\n    why: CVE-2021-4034: in CISA KEV since 2022-06-27 (2 of 2 hosts)\n",
+		"P0  Upgrade policykit-1 on 2 hosts (Debian bookworm): closes 1 CVE\n",
+		"package-upgrade · web-01, web-02\n    why: in CISA KEV since 2022-06-27 (2 of 2 hosts)\n",
 		"P0  Add the security repository bookworm-security on db-01: 2 published fixes not installable\n",
 		"apt-sources (add-security) · db-01\n",
-		"P1  Upgrade openssl on 2 hosts (Debian bookworm): closes CVE-2099-0042\n",
+		"P1  Upgrade openssl on 2 hosts (Debian bookworm): closes 1 CVE\n",
 		"    impact: restart after the upgrade: nginx.service\n",
 		"3 open actions: 2 P0, 1 P1. Details: provenum actions show ID\n",
 	} {

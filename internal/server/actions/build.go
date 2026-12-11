@@ -246,7 +246,7 @@ func (u *upgrade) action(in Input) (store.Action, bool) {
 		a.Impact = []string{"restart after the upgrade: " + list(u.impact)}
 	}
 	a.Title = fmt.Sprintf("Upgrade %s on %s (%s): %s", u.g.Source, hostsLabel(in, u.hosts), ecosystemLabel(u.g.Ecosystem),
-		closesLabel(a.Closes, a.Advisories, u.closes, u.open))
+		closesLabel(a.Closes, a.Advisories, u.open))
 	return a, true
 }
 
@@ -264,21 +264,46 @@ func notClosedWhy(f store.Finding) string {
 	return f.State
 }
 
+// notClosedReasons counts the advisories the upgrade does not close, per
+// cause, most first: "2 CVEs not closed by this upgrade: no fix in Debian
+// yet". Levels 0 and 1 name no single advisory (ADR 0014).
 func notClosedReasons(m map[string]string) []string {
-	advs := make([]string, 0, len(m))
-	for a := range m {
-		advs = append(advs, a)
+	byWhy := map[string][]string{}
+	for a, why := range m {
+		byWhy[why] = append(byWhy[why], a)
 	}
-	slices.Sort(advs)
-	var out []string
-	for i, a := range advs {
-		if i == 3 {
-			out = append(out, fmt.Sprintf("and %d more advisories not closed by this upgrade", len(advs)-3))
-			break
+	whys := slices.Collect(maps.Keys(byWhy))
+	slices.SortFunc(whys, func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(byWhy[b]), len(byWhy[a])), strings.Compare(a, b))
+	})
+	var out, rest []string
+	for i, why := range whys {
+		if i >= 3 {
+			rest = append(rest, byWhy[why]...)
+			continue
 		}
-		out = append(out, "not closed: "+a+" ("+m[a]+")")
+		advs := byWhy[why]
+		out = append(out, fmt.Sprintf("%d %s not closed by this upgrade: %s", len(advs), advisoryNoun(advs), why))
+	}
+	if len(rest) > 0 {
+		out = append(out, fmt.Sprintf("and %d more %s not closed for other reasons", len(rest), advisoryNoun(rest)))
 	}
 	return out
+}
+
+// advisoryNoun names a count of the advisories ids: "CVE"/"CVEs" when all
+// are CVEs, else "advisory"/"advisories".
+func advisoryNoun(ids []string) string {
+	cve := !slices.ContainsFunc(ids, func(id string) bool { return !strings.HasPrefix(id, "CVE-") })
+	switch {
+	case cve && len(ids) == 1:
+		return "CVE"
+	case cve:
+		return "CVEs"
+	case len(ids) == 1:
+		return "advisory"
+	}
+	return "advisories"
 }
 
 // topReasons explains an action's priority by the findings that have it:
@@ -300,9 +325,10 @@ type reasonAcc struct {
 }
 
 type advReason struct {
-	basis []string
-	uses  []string
-	hosts int
+	basis  []string
+	uses   []string
+	hosts  int
+	weight float64
 }
 
 func (acc *reasonAcc) add(r rated) {
@@ -313,7 +339,7 @@ func (acc *reasonAcc) add(r rated) {
 	}
 	a, ok := m[r.f.Advisory]
 	if !ok {
-		a = &advReason{basis: r.basis}
+		a = &advReason{basis: r.basis, weight: r.weight}
 		m[r.f.Advisory] = a
 	}
 	a.hosts++
@@ -322,31 +348,75 @@ func (acc *reasonAcc) add(r rated) {
 	}
 }
 
-// reasons explains priority p: up to three advisories that have it.
+// reasons explains priority p by the bases of the advisories that have it,
+// up to three, the strongest first (KEV, then the highest EPSS score), then
+// the most advisories: "2 CVEs: in CISA KEV since
+// 2026-10-26 (490 of 490 hosts)", then how they are used. Levels 0 and 1
+// name no single advisory (ADR 0014); the evidence does.
 func (acc *reasonAcc) reasons(p, hosts int) []string {
-	advs := acc.byP[p]
-	ids := slices.Sorted(maps.Keys(advs))
-	var out []string
-	for i, id := range ids {
-		if i == 3 {
-			out = append(out, fmt.Sprintf("and %d more advisories at P%d", len(ids)-3, p))
-			break
+	type group struct {
+		basis      string
+		ids        []string
+		minH, maxH int
+		uses       []string
+		weight     float64
+	}
+	byBasis := map[string]*group{}
+	for id, a := range acc.byP[p] {
+		key := strings.Join(a.basis, "; ")
+		g := byBasis[key]
+		if g == nil {
+			g = &group{basis: key, minH: a.hosts, maxH: a.hosts}
+			byBasis[key] = g
 		}
-		a := advs[id]
-		why := id + ": " + strings.Join(a.basis, "; ")
-		if hosts > 1 {
-			why += fmt.Sprintf(" (%d of %d hosts)", a.hosts, hosts)
-		}
-		out = append(out, why)
-		uses := slices.Sorted(slices.Values(a.uses))
-		for _, u := range uses {
-			if len(uses) <= 2 {
-				out = append(out, id+": "+u)
+		g.ids = append(g.ids, id)
+		g.minH, g.maxH, g.weight = min(g.minH, a.hosts), max(g.maxH, a.hosts), max(g.weight, a.weight)
+		for _, u := range a.uses {
+			if !slices.Contains(g.uses, u) {
+				g.uses = append(g.uses, u)
 			}
 		}
-		if len(uses) > 2 {
-			out = append(out, fmt.Sprintf("%s: use differs between hosts (%d cases)", id, len(uses)))
+	}
+	groups := slices.Collect(maps.Values(byBasis))
+	slices.SortFunc(groups, func(a, b *group) int {
+		return cmp.Or(cmp.Compare(b.weight, a.weight), cmp.Compare(len(b.ids), len(a.ids)), cmp.Compare(b.maxH, a.maxH),
+			strings.Compare(a.basis, b.basis))
+	})
+	var out []string
+	add := func(line string) {
+		if !slices.Contains(out, line) {
+			out = append(out, line)
 		}
+	}
+	var rest []string
+	for i, g := range groups {
+		if i >= 3 {
+			rest = append(rest, g.ids...)
+			continue
+		}
+		why := g.basis
+		if len(g.ids) > 1 {
+			why = fmt.Sprintf("%d %s: %s", len(g.ids), advisoryNoun(g.ids), why)
+		}
+		switch {
+		case hosts <= 1:
+		case g.minH == g.maxH:
+			why += fmt.Sprintf(" (%d of %d hosts)", g.maxH, hosts)
+		default:
+			why += fmt.Sprintf(" (%d to %d of %d hosts)", g.minH, g.maxH, hosts)
+		}
+		add(why)
+		slices.Sort(g.uses)
+		if len(g.uses) <= 2 {
+			for _, u := range g.uses {
+				add(u)
+			}
+		} else {
+			add(fmt.Sprintf("use differs between hosts (%d cases)", len(g.uses)))
+		}
+	}
+	if len(rest) > 0 {
+		add(fmt.Sprintf("and %d more %s at P%d", len(rest), advisoryNoun(rest), p))
 	}
 	return out
 }
@@ -394,8 +464,7 @@ func restart(in Input, hostID string, rs []rated) (store.Action, bool) {
 			d += ": replaced files of " + list(p)
 		}
 		if advs := targets[name]; len(advs) > 0 {
-			slices.Sort(advs)
-			d += " (" + list(advs) + ")"
+			d += fmt.Sprintf(" (%d %s)", len(advs), advisoryNoun(advs)) // level 2: counts (ADR 0014)
 		} else {
 			d += " (no open finding)"
 		}
@@ -529,20 +598,11 @@ func hostsLabel(in Input, ids []string) string {
 // ecosystemLabel turns "Debian:bookworm" into "Debian bookworm".
 func ecosystemLabel(e string) string { return strings.ReplaceAll(e, ":", " ") }
 
-// closesLabel: "closes CVE-2099-0001", "closes 3 CVEs", "closes 2 of 3 CVEs".
-func closesLabel(n, m int, closes, open map[string]bool) string {
-	noun := "CVEs"
-	for adv := range open {
-		if !strings.HasPrefix(adv, "CVE-") {
-			noun = "advisories"
-		}
-	}
-	switch {
-	case n == 1 && m == 1:
-		for adv := range closes {
-			return "closes " + adv
-		}
-	case n == m:
+// closesLabel: "closes 1 CVE", "closes 3 CVEs", "closes 2 of 3 CVEs";
+// never an ID (ADR 0014).
+func closesLabel(n, m int, open map[string]bool) string {
+	noun := advisoryNoun(slices.Collect(maps.Keys(open)))
+	if n == m {
 		return fmt.Sprintf("closes %d %s", n, noun)
 	}
 	return fmt.Sprintf("closes %d of %d %s", n, m, noun)

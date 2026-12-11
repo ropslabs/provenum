@@ -1,14 +1,16 @@
 // Package api contains the HTTP handlers for the UI, agent and MCP-facing APIs.
 //
-// Every endpoint except GET /healthz requires authentication. The check runs
-// before routing, so an unauthenticated caller cannot even tell which paths
-// exist.
+// Every API endpoint except GET /healthz and the login (POST
+// /api/v1/session) requires authentication. The check runs before routing,
+// so an unauthenticated caller cannot even tell which API paths exist. Paths
+// outside /api/ serve the web UI's files, which hold no data.
 package api
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -60,6 +62,9 @@ type Options struct {
 	// RequestTimeout answers other requests with 503 when they are not
 	// done in time; default just below the server's write timeout.
 	RequestTimeout time.Duration
+	// UI holds the web UI's built files (index.html at its root); nil: the
+	// server has no web UI and says so on its pages.
+	UI fs.FS
 }
 
 // Server serves the HTTP API.
@@ -83,6 +88,8 @@ type Server struct {
 	retries         retryQueue
 	ingestWait      time.Duration
 	requestTimeout  time.Duration
+	logins          logins
+	ui              http.Handler
 }
 
 // New returns the API server.
@@ -122,6 +129,7 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 		s.requestTimeout = requestTimeout
 	}
 	s.mux.HandleFunc("GET /api/v1/whoami", s.whoami)
+	s.mux.HandleFunc("DELETE /api/v1/session", s.logout)
 	s.mux.Handle("GET /api/v1/tokens", s.require(auth.ScopeAdmin, s.listTokens))
 	s.mux.Handle("POST /api/v1/tokens", s.require(auth.ScopeAdmin, s.createToken))
 	s.mux.Handle("DELETE /api/v1/tokens/{id}", s.require(auth.ScopeAdmin, s.revokeToken))
@@ -151,21 +159,31 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("POST /api/v1/feeds/sync", s.require(auth.ScopeAdmin, s.syncFeeds))
 	s.mux.Handle("GET /api/v1/feeds/export", s.require(auth.ScopeAdmin, s.exportFeeds))
 	s.mux.Handle("POST /api/v1/feeds/import", s.require(auth.ScopeAdmin, s.importFeeds))
+	s.logins.slots = make(chan struct{}, maxLogins)
+	s.ui = uiHandler(o.UI)
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
 	return s
 }
 
-// Handler returns the root handler: logging, security headers, /healthz and
-// authentication in front of every other route.
+// Handler returns the root handler: logging, security headers, /healthz,
+// the login, authentication in front of every other API route, and the web
+// UI's files (public: they hold no data) on every other path.
 func (s *Server) Handler() http.Handler {
+	api := s.authenticate(s.bounded(s.mux))
+	login := s.bounded(http.HandlerFunc(s.login))
 	return s.logRequests(securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" {
+		switch {
+		case r.URL.Path == "/healthz":
 			s.healthz(w, r)
-			return
+		case r.URL.Path == "/api/v1/session" && r.Method == http.MethodPost:
+			login.ServeHTTP(w, r)
+		case r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/"):
+			api.ServeHTTP(w, r)
+		default:
+			s.ui.ServeHTTP(w, r)
 		}
-		s.authenticate(s.bounded(s.mux)).ServeHTTP(w, r)
 	})))
 }
 
@@ -189,7 +207,8 @@ type ctxKey struct{}
 
 type caller struct {
 	principal auth.Principal
-	token     store.Token
+	token     store.Token   // a bearer token's row
+	session   store.Session // a web UI session's row
 }
 
 func callerFrom(ctx context.Context) caller {
@@ -197,10 +216,24 @@ func callerFrom(ctx context.Context) caller {
 	return c
 }
 
-// authenticate accepts "Authorization: Bearer pvn_…" and rejects everything
-// else with 401 before any route is matched.
+// authenticate accepts "Authorization: Bearer pvn_…", or else a web UI
+// session cookie (session.go), and rejects everything else with 401 before
+// any route is matched.
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			if ck, err := r.Cookie(sessionCookie); err == nil && ck.Value != "" {
+				c, ok := s.authenticateSession(w, r, ck.Value)
+				if !ok {
+					return
+				}
+				if lw, ok := w.(*statusWriter); ok {
+					lw.session = c.session.ID
+				}
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, c)))
+				return
+			}
+		}
 		secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		kind, valid := auth.ParseToken(secret)
 		if !ok || !valid {
@@ -269,8 +302,9 @@ func securityHeaders(next http.Handler) http.Handler {
 
 type statusWriter struct {
 	http.ResponseWriter
-	status int
-	token  string
+	status  int
+	token   string
+	session string
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -286,6 +320,9 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		attrs := []any{"method", r.Method, "path", r.URL.Path, "status", sw.status, "duration_ms", time.Since(start).Milliseconds()}
 		if sw.token != "" {
 			attrs = append(attrs, "token", sw.token)
+		}
+		if sw.session != "" {
+			attrs = append(attrs, "session", sw.session)
 		}
 		level := slog.LevelDebug
 		switch {

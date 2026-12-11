@@ -49,7 +49,7 @@ collectors: ## Cross-build provenum-collect for every shipped arch into ./bin/co
 	cd $(COLLECTORS_DIR) && sha256sum provenum-collect-linux-* > SHA256SUMS
 
 .PHONY: debs
-debs: collectors $(NFPM) ## Build .deb packages (provenum, provenum-collect) for DEB_ARCHES into ./bin/packages
+debs: web collectors $(NFPM) ## Build .deb packages (provenum, provenum-collect) for DEB_ARCHES into ./bin/packages
 	@test -n '$(DEB_VERSION)' || { echo "debs: no valid Debian version" >&2; exit 1; }
 	@mkdir -p $(PACKAGES_DIR)
 	@# Packages of earlier versions would sit next to the new ones.
@@ -129,13 +129,24 @@ vuln: ## Run govulncheck per binary (pinned as a Go tool in go.mod)
 schema: ## Regenerate docs/schema/snapshot.v1.json from internal/model
 	go generate ./internal/model
 
+# The web UI is built into web/dist and embedded in provenum (web/embed.go).
+# Without npm the build goes on without the UI (ADR 0003); the server then
+# says so. npm ci and the build run only when their inputs changed.
+WEB_SRC := $(shell find web/src web/public -type f 2>/dev/null) web/index.html web/package.json web/tsconfig.json web/vite.config.ts
+
 .PHONY: web
-web: ## Build the frontend (no-op until web/package.json exists)
-	@if [ -f web/package.json ]; then \
-		cd web && npm ci && npm run build; \
+web: ## Build the web UI into web/dist (skipped with a note when npm is missing)
+	@if command -v npm >/dev/null 2>&1; then \
+		$(MAKE) --no-print-directory web/dist/index.html; \
 	else \
-		echo "web: no frontend yet (web/package.json missing), skipping"; \
+		echo "web: npm not found; building provenum without the web UI"; \
 	fi
+
+web/node_modules/.package-lock.json: web/package-lock.json
+	cd web && npm ci --no-fund --no-audit
+
+web/dist/index.html: web/node_modules/.package-lock.json $(WEB_SRC)
+	cd web && npm run build
 
 .PHONY: run-server
 DEV_DATA := $(CURDIR)/dev-data

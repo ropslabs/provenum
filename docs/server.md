@@ -129,7 +129,17 @@ It also checks the address it actually bound to, in case `localhost` resolves el
 such as a reverse proxy container on a Docker network; the server then warns at every start.
 
 On SIGINT or SIGTERM the server stops accepting connections and waits up to 15 s for running
-requests. This build has no web UI yet; the server says so at start and serves the API only.
+requests.
+
+**Web UI.** The server serves the web UI on every path outside `/api/` (`http://127.0.0.1:8080/`
+for a local server): so far one overview page with the summary, the action queue and the
+selected action's hosts (M4, in progress); it shows counts, the CVEs stay in the CLI's `--raw`
+output and the API (ADR 0014). Its fonts are Inter and Space Grotesk (SIL Open Font License 1.1,
+texts under `/licenses/`). Its files are
+built by `make web` (Node.js 20.19 or later) and embedded in `provenum`; a binary built without
+them serves the API only and says so at start and on those paths. Log in with a user's name and
+password, such as `admin` and the `admin_password` from `provenum init`
+([Authentication](#authentication)).
 
 **Memory.** The packaged `provenum.service` sets `GOMEMLIMIT=400MiB`: near it, Go's garbage
 collector runs more often instead of letting the heap grow. It is a safety net, not a hard limit,
@@ -152,8 +162,25 @@ error, before the connection's 60 s write timeout would cut it off. Offline feed
 
 ## Authentication
 
-Every endpoint except `GET /healthz` requires `Authorization: Bearer <token>`. The check runs
-before routing: without a valid token every path answers `401`, existing or not.
+Every API endpoint except `GET /healthz` and the login requires `Authorization: Bearer <token>`
+or a web UI session. The check runs before routing: without valid credentials every path under
+`/api/` answers `401`, existing or not. Paths outside `/api/` serve the web UI's files, which
+hold no data.
+
+**Web UI sessions.** `POST /api/v1/session` with `{"name": …, "password": …}` checks the password
+(argon2id) and sets the session cookie `provenum_session`: `HttpOnly`, `SameSite=Strict`, and
+`Secure` except on plain HTTP to a loopback address. A session lasts 12 hours;
+`DELETE /api/v1/session` ends it. The server stores only the SHA-256 of the cookie's value.
+
+- **CSRF:** a request with the cookie that is not `GET` or `HEAD`, and the login itself, must carry
+  the header `X-Provenum-Request` (any value). A page on another site cannot send it without a CORS
+  preflight, which the server never allows; the browser keeps the `SameSite=Strict` cookie off
+  cross-site requests as well.
+- **Read only for now:** a session carries the scope `read`. The web UI does not change anything
+  yet; more scopes come with the UI features that need them.
+- At most 2 password checks run at once (each takes 64 MiB); a login that waits longer than 5 s
+  for one is answered with `503` and `Retry-After`. A bearer token in a request wins over a
+  cookie.
 
 Tokens have a fixed format, so that secret scanners recognise a leaked token and its kind:
 
@@ -196,7 +223,7 @@ curl -H "Authorization: Bearer $PROVENUM_TOKEN" -d '{"name":"claude","kind":"ai"
 curl -X DELETE -H "Authorization: Bearer $PROVENUM_TOKEN" http://127.0.0.1:8080/api/v1/tokens/<id>
 ```
 
-`GET /api/v1/whoami` shows the calling token and its user.
+`GET /api/v1/whoami` shows the calling token (or web UI session), its scopes and its user.
 
 ## CLI
 

@@ -2,7 +2,7 @@
 
 - Status: accepted (changes the milestone order in `docs/ROADMAP.md`; amends the "M4" references
   of ADR 0008, ADR 0009 and ADR 0011); amended 2026-12-08 (containers and the restart gap move to
-  M3b, below)
+  M3b, below) and 2026-12-10 (M4 starts before the M3a acceptance, below)
 - Date: 2026-12-07
 
 ## Context
@@ -79,3 +79,33 @@ Consequences:
   otherwise.
 - Until M3b, a service that was started before an upgrade installed before the first scan is not
   reported as needing a restart (the known gap of ADR 0010).
+
+## Amendment (2026-12-10): M4 starts before the M3a acceptance
+
+Context: ADR 0013 step 2a met every load target (1,000 hosts: 246 MB peak memory, summary and
+queue p95 under 100 ms, full rematch 37.5 s, `docs/benchmarks.md`). The M3a acceptance needs the
+two VMs, which the user recreates later. The user wants a visible web UI as early as possible, and
+a first look at it with real hosts during the acceptance.
+
+Decision:
+- M4 starts now, before the M3a acceptance on the VMs. Its **step 1** is the first visible stage:
+  the React app embedded in `provenum`, a password login with a session cookie, level 0 (summary)
+  and level 1 (action queue) against the existing API, served by `make demo` for a browser.
+  Levels 2 and 3, login details and polish follow step 1.
+- The M3a acceptance (snapshot-host recall run, kernel build check, no EOL action for a supported
+  release, the hand-checked Debian sample, load) runs on the VMs after M4 step 1, together with a
+  first look at the UI with real hosts. It is unchanged in content, and still required before the
+  v0.1 release; the M4 acceptance still needs Debian hosts.
+- ADR 0013 step 2b (asset sources, the join, the history, finding keys, the rows kept for a
+  restart with the "oldest loaded version" rule and its two tests) moves after M4 and before
+  M3b; the open M3a item "recompute only the hosts of a feed delta" (ADR 0013 step 3) moves with
+  it. Both are internal and not needed by the UI.
+- From now on, improvements that do not block the next visible step are recorded in
+  `docs/ROADMAP.md` instead of being made at once.
+
+Consequences:
+- The UI is first built against the demo hosts (Docker containers) and the loadgen fleet; real
+  hosts come with the M3a acceptance. Where real data shows a gap in the UI, it is fixed then.
+- The UI shows titles and reasons as the API sends them; with the API changes of ADR 0014, made
+  right after M4 step 1's first version, levels 0 and 1 name no single advisory in the CLI and
+  the UI alike.

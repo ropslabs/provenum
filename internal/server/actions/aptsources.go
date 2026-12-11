@@ -47,8 +47,7 @@ func aptSources(in Input, hostID string, rs []rated) []store.Action {
 	var waits []string
 	for _, src := range sources {
 		advs := bySource[src]
-		slices.Sort(advs)
-		waits = append(waits, src+" ("+list(advs)+")")
+		waits = append(waits, fmt.Sprintf("%s (%d %s)", src, len(advs), advisoryNoun(advs))) // level 2: counts (ADR 0014)
 	}
 
 	var out []store.Action

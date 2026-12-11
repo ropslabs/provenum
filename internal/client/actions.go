@@ -59,10 +59,16 @@ func (c *Client) Summary(ctx context.Context) (api.SummaryResponse, error) {
 	return r, err
 }
 
-// Watchlist returns the advisories without a fix in the distribution.
-func (c *Client) Watchlist(ctx context.Context) (api.WatchlistResponse, error) {
+// Watchlist returns the advisories without a fix in the distribution, as
+// counts; raw adds the advisory IDs and the known exploited
+// vulnerabilities no action fixes, with CISA's texts (level 3).
+func (c *Client) Watchlist(ctx context.Context, raw bool) (api.WatchlistResponse, error) {
 	var r api.WatchlistResponse
-	err := c.Do(ctx, http.MethodGet, "/api/v1/watchlist", nil, &r)
+	path := "/api/v1/watchlist"
+	if raw {
+		path += "?raw=true"
+	}
+	err := c.Do(ctx, http.MethodGet, path, nil, &r)
 	return r, err
 }
 
