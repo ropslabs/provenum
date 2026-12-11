@@ -22,10 +22,17 @@ BIN="$ROOT/bin/provenum"
 PORT=${DEMO_PORT:-8090}
 SERVER="http://127.0.0.1:$PORT"
 
-# name | image | mode | SSH port on 127.0.0.1
-TARGETS="debian12|debian:12|ssh-installed|${DEMO_SSH_PORT_BASE:-2201}
-debian13|debian:13|ssh-installed|$((${DEMO_SSH_PORT_BASE:-2201} + 1))
-ubuntu2404|ubuntu:24.04|ssh-temporary|$((${DEMO_SSH_PORT_BASE:-2201} + 2))"
+# The Debian targets are at the state of this date (snapshot.debian.org, base
+# image of the same date): older than the current mirrors, so that apt
+# offers fixes for them, among them a known exploited vulnerability (brotli,
+# CVE-2026-111497, fixed 2026-10-23). See target.Dockerfile.
+SNAPSHOT=20260824
+PACKAGES=ca-certificates,curl,nginx,php-cli
+
+# name | image | mode | SSH port on 127.0.0.1 | snapshot | packages (comma-separated)
+TARGETS="debian12|debian:bookworm-$SNAPSHOT|ssh-installed|${DEMO_SSH_PORT_BASE:-2201}|$SNAPSHOT|$PACKAGES
+debian13|debian:trixie-$SNAPSHOT|ssh-installed|$((${DEMO_SSH_PORT_BASE:-2201} + 1))|$SNAPSHOT|$PACKAGES
+ubuntu2404|ubuntu:24.04|ssh-temporary|$((${DEMO_SSH_PORT_BASE:-2201} + 2))||"
 
 say() { printf '==> %s\n' "$*"; }
 die() {
@@ -95,10 +102,16 @@ up() {
 	collector="$ROOT/bin/collectors/provenum-collect-linux-$(arch)"
 	[ -x "$collector" ] || die "$collector missing: run make demo"
 
-	echo "$TARGETS" | while IFS='|' read -r name image mode port; do
+	echo "$TARGETS" | while IFS='|' read -r name image mode port snapshot packages; do
 		tag="provenum-demo-target:$name"
-		say "building $tag from $image"
-		docker build -q -t "$tag" --build-arg BASE="$image" -f "$ROOT/tools/demo/target.Dockerfile" "$ROOT/tools/demo" >/dev/null
+		if [ -n "$snapshot" ]; then
+			say "building $tag from $image, packages from snapshot.debian.org at $snapshot"
+		else
+			say "building $tag from $image"
+		fi
+		docker build -q -t "$tag" --build-arg BASE="$image" --build-arg SNAPSHOT="$snapshot" \
+			--build-arg PACKAGES="$(echo "$packages" | tr ',' ' ')" \
+			-f "$ROOT/tools/demo/target.Dockerfile" "$ROOT/tools/demo" >/dev/null
 		container="provenum-demo-$name"
 		docker rm -f "$container" >/dev/null 2>&1 || true
 		mount=""
@@ -106,8 +119,11 @@ up() {
 			mount="--volume=$collector:/usr/bin/provenum-collect:ro"
 		fi
 		say "starting $container ($image, $mode, ssh on 127.0.0.1:$port)"
+		# SYS_PTRACE: root in the container may read every process's memory
+		# maps, as root on a real host (procmaps, the in-use data); Docker
+		# withholds it by default.
 		# shellcheck disable=SC2086 # $mount is one option or empty
-		docker run -d --name "$container" --hostname "demo-$name" --label provenum-demo=1 \
+		docker run -d --name "$container" --hostname "demo-$name" --label provenum-demo=1 --cap-add SYS_PTRACE \
 			-p "127.0.0.1:$port:22" -e MODE="$mode" -e KEYLINE="$keyline" \
 			--volume "provenum-demo-$name-keys:/keys" $mount "$tag" >/dev/null
 
@@ -121,6 +137,11 @@ up() {
 			[ "$i" -lt 60 ] || die "$container did not come up: docker logs $container"
 			[ -n "$fp" ] || sleep 1
 		done
+		# Current package lists, as on a maintained host: apt then offers the
+		# fixes (without lists Provenum reports them as not installable).
+		say "apt-get update in $container"
+		docker exec "$container" apt-get -o Acquire::Retries=3 update -qq >/dev/null ||
+			say "apt-get update failed in $container (no network?): fixes show as not installable"
 		user=provenum
 		[ "$mode" = ssh-temporary ] && user=demo
 		if cli hosts show "demo-$name" >/dev/null 2>&1; then
