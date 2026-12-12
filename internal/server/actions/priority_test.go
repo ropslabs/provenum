@@ -113,3 +113,39 @@ func TestList(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// Level 2 says only what decides the priority: in use, or not in use when
+// that lowered it. "… not lowered" and "KEV: stays P0" stay in the
+// evidence (Explain, level 3).
+func TestShownUse(t *testing.T) {
+	tests := []struct {
+		name  string
+		adv   string
+		usage store.Usage
+		shown string
+		use   string
+	}{
+		{"in use", "CVE-2099-0002", inUse, "used by nginx.service", "used by nginx.service"},
+		{"lowered", "CVE-2099-0002", notInUse, "not in use by a running process (P2 → P3)", "not in use by a running process (P2 → P3)"},
+		{"privileged", "CVE-2099-0002", privileged, "", "privileged program /usr/bin/sudo (setuid, setgid or capabilities): not lowered"},
+		{"unknown", "CVE-2099-0002", useUnknown, "", "use unknown (procmaps failed): not lowered"},
+		{"KEV not in use", "CVE-2021-4034", notInUse, "", "not in use by a running process (KEV: stays P0)"},
+	}
+	for _, tt := range tests {
+		f := store.Finding{Advisory: tt.adv, Urgency: "medium", Usage: tt.usage}
+		r := rate(f, testData())
+		if r.shown != tt.shown || r.use != tt.use {
+			t.Errorf("%s: shown %q, use %q", tt.name, r.shown, r.use)
+		}
+		if _, why := Explain(f, testData()); !slices.Contains(why, tt.use) {
+			t.Errorf("%s: evidence %q lacks %q", tt.name, why, tt.use)
+		}
+		var acc reasonAcc
+		acc.add(r)
+		for _, line := range acc.reasons(r.p, 1) {
+			if strings.Contains(line, "not lowered") || strings.Contains(line, "stays P") {
+				t.Errorf("%s: level 2 reason %q", tt.name, line)
+			}
+		}
+	}
+}

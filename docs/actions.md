@@ -115,7 +115,7 @@ Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum 
   - `candidate version not comparable`.
 
   The finding's own reason has the details (`provenum actions show ID --raw` on the
-  `package-upgrade` of its source, "… not closed by this upgrade: …").
+  `package-upgrade` of its source, whose "not closed" lines count them by cause).
 - **Unconfirmed**: findings Provenum cannot decide reliably (ADR 0010), counted by cause, with how
   many are in CISA KEV. They create no actions; `--unconfirmed` lists them for review.
 - **Coverage gaps**, per host: no snapshot yet, a failed last scan, no snapshot for longer than
@@ -188,9 +188,9 @@ again later, it reopens with the same ID. Unconfirmed findings create no action.
 are left out.
 
 A `package-upgrade` names what it closes: "closes 1 CVE", "closes 3 CVEs", or "closes 2 of 3 CVEs"
-when the version apt offers does not fix every open advisory of the package on its hosts. Its
-reasons then count the others by why they stay open: "1 CVE not closed by this upgrade: no fix in
-Debian yet" or "…: fix not installable: security repository not configured …". Its impact names the services that use the package
+when the version apt offers does not fix every open advisory of the package on its hosts. It then
+counts the others by why they stay open ("not closed", API `not_closed`, level 2): "1 CVE: no fix in
+Debian yet" or "1 CVE: fix not installable: security repository not configured …". Its impact names the services that use the package
 ("restart after the upgrade: nginx.service"), or "reboot needed after the upgrade" for the kernel.
 
 ### Package sources (`apt-sources`)
@@ -248,18 +248,22 @@ Within one priority, actions whose packages are in use on more hosts come first.
 
 ## Reasons
 
-Every action lists the basis of its priority and what it lacks. Advisories with the same basis are
-counted together, the strongest basis first (KEV, then the highest EPSS score), up to three, then
-"and 4 more CVEs at P1"; the IDs are in the evidence (ADR 0014):
+Every action lists what decides its priority (level 2: "why" in `show`, "Why this priority" in the
+UI) and what that decision lacks. Advisories with the same basis are counted together, the
+strongest basis first (KEV, then the highest EPSS score), up to three, then "and 4 more CVEs at
+P1"; the IDs are in the evidence (ADR 0014):
 - `in CISA KEV since 2022-06-27`
 - `2 CVEs: in CISA KEV since 2099-01-20; Debian urgency: unimportant, likely not the affected
   configuration (KEV: P1 instead of P0) (2 of 3 hosts)`
 - `EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)`
 - `used by nginx.service, other processes`
 - `not in use by a running process (P1 → P2)`
-- `privileged program /usr/bin/sudo (setuid, setgid or capabilities): not lowered`
-- `use unknown (procmaps failed): not lowered`
 - `no CISA KEV data yet: priority without it`, `EPSS data is stale (last checked …)`
+
+Why a priority was *not* lowered decides nothing, so it is evidence (level 3, `show ID --raw`, the
+finding's own reasons): `privileged program /usr/bin/sudo (setuid, setgid or capabilities): not
+lowered`, `use unknown (procmaps failed): not lowered`, `not in use by a running process (KEV:
+stays P0)`.
 
 A restart lists per service how many advisories wait for it ("cron.service: replaced files of
 libxml2:amd64 (1 CVE)").

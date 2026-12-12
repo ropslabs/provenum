@@ -256,6 +256,7 @@ func printAction(out io.Writer, d api.ActionDetail) error {
 	}
 	fmt.Fprintf(out, "    %s · %s · %s\n", d.ID, kindLabel(d.Kind, d.Variant), state)
 	printLabelled(out, "    ", "why", d.Reasons)
+	printLabelled(out, "    ", "not closed", d.NotClosed)
 	printLabelled(out, "    ", "impact", d.Impact)
 
 	fmt.Fprintf(out, "\n%d %s:\n", len(d.Targets), plural(len(d.Targets), "host", "hosts"))

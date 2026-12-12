@@ -35,6 +35,10 @@ type rated struct {
 	// basis: KEV, EPSS, Debian urgency; use: what usage did to it.
 	basis []string
 	use   string
+	// shown is use when it decides the priority (level 2): "used by …",
+	// or "not in use …" when that lowered it. "… not lowered" and "KEV:
+	// stays P0" are evidence only (level 3, Explain).
+	shown string
 	// inUse: used, privileged or unknown: it is not lowered.
 	inUse bool
 	// kev: the advisory is in CISA KEV (known exploited).
@@ -110,9 +114,13 @@ func rate(f store.Finding, d Data) rated {
 		r.basis = append(r.basis, "Debian urgency: "+urgency)
 	}
 	r.use, r.inUse = useReason(f.Usage)
-	if !r.inUse && r.p < P3 {
+	switch {
+	case !r.inUse && r.p < P3:
 		r.use = fmt.Sprintf("%s (P%d → P%d)", r.use, r.p, r.p+1)
 		r.p++
+		r.shown = r.use
+	case f.Usage.InUse == store.UsageYes:
+		r.shown = r.use
 	}
 	return r
 }

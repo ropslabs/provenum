@@ -43,6 +43,7 @@ function Detail({ a, hosts }: { a: ActionDetail; hosts?: HostInfo[] }) {
 
       <Bullets title="Why this priority" items={a.reasons} />
       {a.impact && a.impact.length > 0 && <Bullets title="What it causes" items={a.impact} />}
+      {a.not_closed && a.not_closed.length > 0 && <Bullets title="Not closed by this action" items={a.not_closed} />}
 
       <div className="space-y-2">
         <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">Targets and what runs there</h3>

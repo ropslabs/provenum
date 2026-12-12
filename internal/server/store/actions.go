@@ -53,6 +53,9 @@ type Action struct {
 	Priority int      // 0 (P0) to 3 (P3)
 	Reasons  []string // why this priority, always with its basis
 	Impact   []string // restarts or reboots it causes
+	// NotClosed: the advisories open on its targets that it does not
+	// close, counted per cause ("10 CVEs: no fix in Debian yet").
+	NotClosed []string
 	// Closes is how many advisories it closes of the Advisories open on
 	// its targets ("closes 2 of 3 CVEs"); both 0 for non-vulnerability
 	// actions.
@@ -99,7 +102,7 @@ type ActionChanges struct {
 	Opened, Changed, Closed int
 }
 
-const actionCols = "id, key, kind, variant, title, effect, priority, reasons, impact, closes, advisories, in_use, targets, status, opened_at, updated_at, closed_at"
+const actionCols = "id, key, kind, variant, title, effect, priority, reasons, impact, not_closed, closes, advisories, in_use, targets, status, opened_at, updated_at, closed_at"
 
 // ApplyActions implements Store. Only the actions of want are read in
 // full; the others are only listed by key, to close those in scope.
@@ -239,6 +242,9 @@ func sameAction(a, b Action) bool {
 		if len(a.Impact) == 0 {
 			a.Impact = nil
 		}
+		if len(a.NotClosed) == 0 {
+			a.NotClosed = nil
+		}
 		if len(a.Targets) == 0 {
 			a.Targets = nil
 		}
@@ -269,6 +275,10 @@ func writeAction(ctx context.Context, tx *sql.Tx, a Action) error {
 	if err != nil {
 		return err
 	}
+	notClosed, err := jsonArray(a.NotClosed)
+	if err != nil {
+		return err
+	}
 	targets, err := jsonArray(a.Targets)
 	if err != nil {
 		return err
@@ -281,12 +291,12 @@ func writeAction(ctx context.Context, tx *sql.Tx, a Action) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`, hosts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`, hosts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
 		ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, variant = excluded.variant, title = excluded.title, effect = excluded.effect, priority = excluded.priority,
-		reasons = excluded.reasons, impact = excluded.impact, closes = excluded.closes, advisories = excluded.advisories,
+		reasons = excluded.reasons, impact = excluded.impact, not_closed = excluded.not_closed, closes = excluded.closes, advisories = excluded.advisories,
 		in_use = excluded.in_use, targets = excluded.targets, status = excluded.status, opened_at = excluded.opened_at,
 		updated_at = excluded.updated_at, closed_at = NULL, hosts = excluded.hosts`,
-		a.ID, a.Key, a.Kind, a.Variant, a.Title, a.Effect, a.Priority, reasons, impact, a.Closes, a.Advisories, a.InUse, targets, a.Status,
+		a.ID, a.Key, a.Kind, a.Variant, a.Title, a.Effect, a.Priority, reasons, impact, notClosed, a.Closes, a.Advisories, a.InUse, targets, a.Status,
 		a.OpenedAt.Unix(), a.UpdatedAt.Unix(), hosts)
 	if err != nil {
 		return fmt.Errorf("write action %s: %w", a.Key, err)
@@ -345,10 +355,10 @@ func selectActions(ctx context.Context, q querier, brief bool, where string, arg
 	var out []Action
 	for rows.Next() {
 		var a Action
-		var reasons, impact, targets string
+		var reasons, impact, notClosed, targets string
 		var opened, updated int64
 		var closed sql.NullInt64
-		if err := rows.Scan(&a.ID, &a.Key, &a.Kind, &a.Variant, &a.Title, &a.Effect, &a.Priority, &reasons, &impact, &a.Closes, &a.Advisories,
+		if err := rows.Scan(&a.ID, &a.Key, &a.Kind, &a.Variant, &a.Title, &a.Effect, &a.Priority, &reasons, &impact, &notClosed, &a.Closes, &a.Advisories,
 			&a.InUse, &targets, &a.Status, &opened, &updated, &closed); err != nil {
 			return nil, fmt.Errorf("actions: %w", err)
 		}
@@ -360,7 +370,7 @@ func selectActions(ctx context.Context, q querier, brief bool, where string, arg
 		for _, f := range []struct {
 			s string
 			v any
-		}{{reasons, &a.Reasons}, {impact, &a.Impact}, {targets, target}} {
+		}{{reasons, &a.Reasons}, {impact, &a.Impact}, {notClosed, &a.NotClosed}, {targets, target}} {
 			if err := json.Unmarshal([]byte(f.s), f.v); err != nil {
 				return nil, fmt.Errorf("action %s: %w", a.ID, err)
 			}
