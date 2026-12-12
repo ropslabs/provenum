@@ -129,7 +129,10 @@ Notes:
   their os-release and `inventory.status: unsupported` — packages are never guessed.
 - `runtime.max_rss_kb` is the peak memory (resident set size, KiB) of the collector process when
   collection finished; writing the JSON afterwards is not included.
-- `processes[]` groups processes by systemd unit, container or `other`. Only executable mappings
+- `processes[]` groups processes by systemd unit, container or `other`. Other processes (no unit,
+  e.g. on hosts without systemd) are grouped by process name (`command`, from
+  `/proc/<pid>/comm`, control characters replaced by `?`); beyond 32 names the rest share one
+  group without a name. Only executable mappings
   (binaries and shared libraries) are reported. `restart_needed` lists processes that still map a
   deleted file that a package owns today (e.g. a library replaced by an upgrade).
 

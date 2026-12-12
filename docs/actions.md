@@ -261,7 +261,8 @@ P1"; the IDs are in the evidence (ADR 0014):
 - `2 CVEs: in CISA KEV since 2099-01-20; Debian urgency: unimportant, likely not the affected
   configuration (KEV: P1 instead of P0) (2 of 3 hosts)`
 - `EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)`
-- `used by nginx.service, other processes`
+- `used by nginx.service, php-fpm8.2` (a unit, or the process name when the process runs outside
+  a systemd unit; "other processes" for snapshots without process names)
 - `not in use by a running process (P1 → P2)`
 - `no CISA KEV data yet: priority without it`, `EPSS data is stale (last checked …)`
 

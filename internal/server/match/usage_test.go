@@ -37,6 +37,11 @@ func TestUsage(t *testing.T) {
 			{Kind: model.WorkloadContainer, ContainerID: "c1", PackageIndex: "ok", InUse: []model.InUsePackage{{Package: "openssl:amd64"}}},
 		}, "", nil,
 			store.Usage{InUse: store.UsageYes, By: []string{"nginx.service", "other processes"}, Privileged: store.UsageNo}},
+		{"other processes named by process (no systemd unit)", "", []model.ProcessGroup{
+			{Kind: model.WorkloadOther, Command: "nginx", PackageIndex: "ok", InUse: []model.InUsePackage{{Package: "libssl3:amd64"}}},
+			{Kind: model.WorkloadOther, Command: "php-fpm8.2", PackageIndex: "ok", InUse: []model.InUsePackage{{Package: "libssl3:amd64"}}},
+		}, "", nil,
+			store.Usage{InUse: store.UsageYes, By: []string{"nginx", "php-fpm8.2"}, Privileged: store.UsageNo}},
 		{"not in use (a container's copy does not count)", "", []model.ProcessGroup{
 			inUseBy("cron.service", "libc6:amd64"),
 			{Kind: model.WorkloadContainer, ContainerID: "c1", PackageIndex: "ok", InUse: []model.InUsePackage{{Package: "libssl3:amd64"}}},

@@ -249,11 +249,13 @@ const (
 )
 
 // ProcessGroup aggregates the running processes of one workload: a systemd
-// unit (service or scope), a container, or other processes.
+// unit (service or scope), a container, or other processes, grouped by
+// process name.
 type ProcessGroup struct {
 	Kind        string `json:"kind" desc:"unit, container or other."`
 	Unit        string `json:"unit,omitempty"`
 	ContainerID string `json:"container_id,omitempty"`
+	Command     string `json:"command,omitempty" desc:"Process name (comm) of the group's other processes; empty for units, containers and other processes beyond the cap of named groups."`
 	Processes   int    `json:"processes"`
 	// PackageIndex says whether files could be mapped to packages:
 	// "ok" or "unavailable" (e.g. container without a dpkg file index).

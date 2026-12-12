@@ -576,6 +576,10 @@
     "ProcessGroup": {
       "additionalProperties": false,
       "properties": {
+        "command": {
+          "description": "Process name (comm) of the group's other processes; empty for units, containers and other processes beyond the cap of named groups.",
+          "type": "string"
+        },
         "container_id": {
           "type": "string"
         },

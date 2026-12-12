@@ -16,7 +16,7 @@ import (
 type Usage struct {
 	procKnown   bool
 	procUnknown string
-	inUse       map[string][]string // package name -> units or "other processes"
+	inUse       map[string][]string // package name -> units, process names or "other processes"
 	privKnown   bool
 	privUnknown string
 	files       map[string][]string // package name -> privileged files
@@ -49,8 +49,11 @@ func (u *Usage) setProcesses(groups []model.ProcessGroup) {
 			return
 		}
 		by := otherProcesses
-		if g.Kind == model.WorkloadUnit && g.Unit != "" {
+		switch {
+		case g.Kind == model.WorkloadUnit && g.Unit != "":
 			by = g.Unit
+		case g.Kind == model.WorkloadOther && g.Command != "":
+			by = g.Command
 		}
 		for _, p := range g.InUse {
 			name, _, _ := strings.Cut(p.Package, ":")

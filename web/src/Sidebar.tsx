@@ -7,11 +7,12 @@ import type { Feeds, FeedInfo, Summary } from "./types";
 // At most this many hosts with coverage gaps; the CLI lists all.
 const maxGapHosts = 5;
 
-// The right column: what needs attention besides the actions, what
-// Provenum does not know, the watchlist as counts and how fresh the data is.
+// The row below the counts: what needs attention besides the actions, what
+// Provenum does not know, the watchlist as counts and how fresh the data
+// is. Side by side on wide screens, as many columns as fit otherwise.
 export function Sidebar({ s }: { s: Summary }) {
   return (
-    <aside className="space-y-4">
+    <aside aria-label="Status" className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(16rem,1fr))]">
       <Attention s={s} />
       <CoverageGaps s={s} />
       <Watchlist s={s} />
@@ -149,8 +150,20 @@ function FeedFreshness() {
           </li>
         ))}
       </Rows>
-      <p className="px-5 pb-4 text-xs leading-relaxed text-muted">Data: {feeds.map((f) => f.attribution).join(" · ")}</p>
+      <p className="px-5 pb-4 text-xs text-muted">Sources and licences: at the bottom of the page</p>
     </Card>
+  );
+}
+
+// The data sources with their licences, below everything: credited on the
+// page that shows their data, without stretching the status row.
+export function DataCredits() {
+  const q = useQuery({ queryKey: ["feeds"], queryFn: () => api<Feeds>("/api/v1/feeds"), refetchInterval: 60_000 });
+  if (!q.isSuccess || q.data.feeds.length === 0) return null;
+  return (
+    <footer className="border-t border-line pt-4 text-xs leading-relaxed text-muted">
+      Data: {q.data.feeds.map((f) => f.attribution).join(" · ")}
+    </footer>
   );
 }
 
