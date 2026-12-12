@@ -27,12 +27,16 @@ provenum actions --unconfirmed            # findings Provenum cannot decide reli
 Every command takes `--json`. Example:
 
 ```
-P1  Upgrade openssl on 2 hosts (Debian bookworm): closes 1 CVE
+P1  Upgrade openssl · 2 Debian bookworm hosts
+    closes 1 CVE
     a65d2f998b36 · package-upgrade · web-01, web-02
-    why: EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)
-         used by nginx.service
     impact: restart after the upgrade: nginx.service
 ```
+
+The queue (level 1) shows per action its title, what and where ("Upgrade openssl · 2 Debian
+bookworm hosts"; one host: its name), and under it its effect, what it achieves ("closes 3 CVEs,
+1 known exploited", "23 fixes waiting"); in the API `title` and `effect`. Why it has its priority
+is level 2: `show ID` lists every reason.
 
 **Actions and counts first** ([ADR 0014](adr/0014-actions-and-counts-before-cves.md)): the
 summary (level 0), the queue (level 1) and an action's hosts (level 2) name packages, hosts,
@@ -197,8 +201,8 @@ cause, named by its `variant`:
 
 | Variant | Cause | Title |
 |---|---|---|
-| `refresh` | the apt lists are older than `apt_lists_max_age` (default 48 hours, [server.md](server.md)); the host has no lists of its release at all; or the security suite is configured but has no list | "Refresh the package lists on web-01 (apt update): apt lists 9 days old, 3 published fixes not installable" |
-| `add-security` | the security suite is not configured (`/etc/apt/sources.list*`) | "Add the security repository bookworm-security on web-01: 3 published fixes not installable" |
+| `refresh` | the apt lists are older than `apt_lists_max_age` (default 48 hours, [server.md](server.md)); the host has no lists of its release at all; or the security suite is configured but has no list | "Refresh package lists · web-01", effect "3 fixes waiting"; the cause ("apt lists 9 days old") is its first reason |
+| `add-security` | the security suite is not configured (`/etc/apt/sources.list*`) | "Add security repository bookworm-security · web-01", effect "3 fixes waiting" |
 
 A missing list is not a missing repository: Provenum reads the configured sources (suites only,
 never URIs) to tell them apart. When it cannot (an older `provenum-collect`, an unreadable sources

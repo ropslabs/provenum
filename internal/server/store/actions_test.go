@@ -11,8 +11,8 @@ func TestApplyActions(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := t.Context()
 	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	up := Action{Key: "package-upgrade:Debian:bookworm:openssl", Kind: ActionPackageUpgrade, Title: "Upgrade openssl on web-01",
-		Priority: 1, Reasons: []string{"CVE-2099-0042: EPSS 0.42 (2026-12-07)"}, Closes: 1, Advisories: 2, InUse: 1,
+	up := Action{Key: "package-upgrade:Debian:bookworm:openssl", Kind: ActionPackageUpgrade, Title: "Upgrade openssl · web-01",
+		Effect: "closes 1 of 2 CVEs", Priority: 1, Reasons: []string{"CVE-2099-0042: EPSS 0.42 (2026-12-07)"}, Closes: 1, Advisories: 2, InUse: 1,
 		Targets: []ActionTarget{{HostID: "id-web-01", Priority: 1, Findings: []int64{10}, Detail: []string{"libssl3 1.0 → 1.1"},
 			Packages: []PackageUpgrade{{Name: "libssl3", Arch: "amd64", From: "1.0", To: "1.1"}}}}}
 	mig := Action{Key: "os-migration:debian:11", Kind: ActionOSMigration, Title: "Migrate old-01", Priority: 1,
@@ -35,13 +35,23 @@ func TestApplyActions(t *testing.T) {
 	a := got[0]
 	if a.ID != ActionID(up.Key) || a.Status != ActionOpen || !a.OpenedAt.Equal(t0) || a.Closes != 1 || a.Advisories != 2 ||
 		!slices.Equal(a.Targets[0].Detail, up.Targets[0].Detail) || !slices.Equal(a.Targets[0].Packages, up.Targets[0].Packages) ||
-		!slices.Equal(a.Reasons, up.Reasons) {
+		!slices.Equal(a.Reasons, up.Reasons) || a.Title != up.Title || a.Effect != up.Effect {
 		t.Errorf("stored %+v", a)
 	}
 
 	// The same again: nothing changes.
 	if ch, err := s.ApplyActions(ctx, []Action{up, mig, restart}, nil, t0.Add(time.Hour)); err != nil || ch != (ActionChanges{}) {
 		t.Fatalf("same: %+v %v", ch, err)
+	}
+
+	// Only the effect changes: the action changes.
+	upEffect := up
+	upEffect.Effect = "closes 2 of 2 CVEs"
+	if ch, err := s.ApplyActions(ctx, []Action{upEffect, mig, restart}, nil, t0.Add(time.Hour)); err != nil || ch != (ActionChanges{Changed: 1}) {
+		t.Fatalf("effect: %+v %v", ch, err)
+	}
+	if a, err := s.ActionByID(ctx, ActionID(up.Key)); err != nil || a.Effect != upEffect.Effect {
+		t.Errorf("effect: %+v %v", a, err)
 	}
 
 	// A host more for the upgrade, the migration done, restart unchanged.

@@ -167,7 +167,7 @@ func TestServiceEndToEnd(t *testing.T) {
 	}
 	key := "package-upgrade:Debian:bookworm:openssl"
 	a := e.actions()[key]
-	if a.Priority != P2 || len(a.Targets) != 2 || a.InUse != 1 || a.Title != "Upgrade openssl on 2 hosts (Debian bookworm): closes 1 CVE" {
+	if a.Priority != P2 || len(a.Targets) != 2 || a.InUse != 1 || a.Title != "Upgrade openssl · 2 Debian bookworm hosts" || a.Effect != "closes 1 CVE" {
 		t.Fatalf("action %+v", a)
 	}
 	if n := len(a.Reasons); n < 2 || a.Reasons[n-2] != "no CISA KEV data yet: priority without it" || a.Reasons[n-1] != "no EPSS data yet: priority without it" {
@@ -206,7 +206,7 @@ func TestServiceEndToEnd(t *testing.T) {
 			DeletedFiles: []model.DeletedFile{{Path: "/usr/lib/x86_64-linux-gnu/libssl.so.3", Package: "libssl3:amd64"}}}}}})
 	e.recompute()
 	as := e.actions()
-	if r := as["service-restart:"+web]; r.Priority != P0 || r.Title != "Restart nginx.service on web-01: still using replaced files" {
+	if r := as["service-restart:"+web]; r.Priority != P0 || r.Title != "Restart nginx.service · web-01" {
 		t.Errorf("restart: %+v", r)
 	}
 	if u := as[key]; len(u.Targets) != 1 || u.Targets[0].HostID != db {
@@ -250,7 +250,7 @@ func TestServiceAptSources(t *testing.T) {
 	key := "apt-sources:add-security:" + web
 	a, ok := e.actions()[key]
 	if !ok || a.Kind != store.ActionAptSources || a.Variant != store.AptAddSecurity || a.Priority != P1 ||
-		a.Title != "Add the security repository bookworm-security on web-01: 1 published fix not installable" {
+		a.Title != "Add security repository bookworm-security · web-01" || a.Effect != "1 fix waiting" {
 		t.Fatalf("apt-sources: %+v", a)
 	}
 	if a.Reasons[0] != "security repository not configured (no source for bookworm-security)" {
@@ -294,7 +294,7 @@ func TestServiceAptSourcesNoLists(t *testing.T) {
 		t.Fatalf("actions %+v", as)
 	}
 	a, ok := as["apt-sources:refresh:"+web]
-	if !ok || a.Title != "Refresh the package lists on web-01 (apt update): no package lists, 1 published fix not installable" ||
+	if !ok || a.Title != "Refresh package lists · web-01" || a.Effect != "1 fix waiting" ||
 		a.Reasons[0] != "no package lists for bookworm (apt update has not run, or the lists were removed)" {
 		t.Errorf("refresh %+v", a)
 	}

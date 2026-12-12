@@ -19,10 +19,12 @@ import (
 // ActionInfo is an action at level 1 of the progressive disclosure
 // (ARCHITECTURE §6): what to do, how urgent, and why.
 type ActionInfo struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Variant  string `json:"variant,omitempty"` // apt-sources: refresh, add-security, enable-esm
-	Title    string `json:"title"`
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Variant string `json:"variant,omitempty"` // apt-sources: refresh, add-security, enable-esm
+	Title   string `json:"title"`
+	// Effect: what it achieves, the line under the title at level 1.
+	Effect   string `json:"effect,omitempty"`
 	Priority int    `json:"priority"` // 0 (P0, most urgent) to 3 (P3)
 	// Reasons say what the priority is based on, always (ADR 0010).
 	Reasons []string `json:"reasons"`
@@ -150,7 +152,7 @@ type FindingEventInfo struct {
 }
 
 func actionInfo(a store.Action, names map[string]string) ActionInfo {
-	ai := ActionInfo{ID: a.ID, Kind: a.Kind, Variant: a.Variant, Title: a.Title, Priority: a.Priority,
+	ai := ActionInfo{ID: a.ID, Kind: a.Kind, Variant: a.Variant, Title: a.Title, Effect: a.Effect, Priority: a.Priority,
 		Reasons: nonNil(a.Reasons), Impact: a.Impact, Closes: a.Closes, Advisories: a.Advisories, InUse: a.InUse,
 		Hosts: []string{}, Status: a.Status, OpenedAt: a.OpenedAt, UpdatedAt: a.UpdatedAt, ClosedAt: optTime(a.ClosedAt)}
 	for _, t := range a.Targets {

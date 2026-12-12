@@ -1,7 +1,6 @@
 package actions
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 
@@ -65,23 +64,26 @@ func aptSources(in Input, hostID string, rs []rated) []store.Action {
 		a.Targets = []store.ActionTarget{tg}
 		a.Reasons = append([]string{is.Reason}, topReasons(waiting, a.Priority, 1)...)
 		a.Reasons = append(a.Reasons, in.Notes...)
-		host, fixes := hostLabel(in, hostID), fixesLabel(advisories)
+		host := hostLabel(in, hostID)
+		a.Effect = fixesLabel(advisories)
 		switch is.Variant {
 		case store.AptRefresh:
-			a.Title = fmt.Sprintf("Refresh the package lists on %s (apt update): %s, %s not installable", host, cmp.Or(is.Short, is.Reason), fixes)
+			a.Title = "Refresh package lists · " + host
 		case store.AptAddSecurity:
-			a.Title = fmt.Sprintf("Add the security repository %s on %s: %s not installable", is.Suite, host, fixes)
+			a.Title = fmt.Sprintf("Add security repository %s · %s", is.Suite, host)
 		default:
-			a.Title = fmt.Sprintf("Fix the package sources on %s (%s): %s not installable", host, is.Reason, fixes)
+			a.Title = "Fix package sources · " + host
 		}
 		out = append(out, a)
 	}
 	return out
 }
 
+// fixesLabel: "1 fix waiting", "23 fixes waiting": published fixes the
+// sources do not offer.
 func fixesLabel(n int) string {
 	if n == 1 {
-		return "1 published fix"
+		return "1 fix waiting"
 	}
-	return fmt.Sprintf("%d published fixes", n)
+	return fmt.Sprintf("%d fixes waiting", n)
 }
