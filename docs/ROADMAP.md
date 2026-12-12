@@ -201,6 +201,8 @@ amendment). The first visible stage comes first; everything else follows it.
 - [ ] Router for the level 2 and 3 pages (TanStack Router or React Router, ADR 0003), with links that can be shared
 - [ ] Frontend checks beyond `tsc`: lint (ESLint or Biome) and component tests, in `make check` and CI
 - [ ] Level 2 action detail: targets, what runs there, restart/downtime needed *First version 2026-12-10 below the queue: reasons, impact, per host OS, installed and fixed versions (or what the action does there) and what uses the packages. Missing: downtime per host (the design's "Downtime" column), which needs the server to say per target what restarts or reboots*
+- [ ] A long queue keeps the selected action in view *Seen 2026-12-12 on the realistic demo: with 34 actions the level 2 panel is about 3,500 px below the top. Options: the panel next to the queue or sticky, or the queue shows P0/P1 and folds P2/P3 ("28 planned actions")*
+- [ ] "Affected services" names the process when there is no unit *Seen 2026-12-12: on hosts without systemd (the demo containers) procmaps reports nginx as "other processes"; the process name says more*
 - [ ] The pages Actions, Assets, Journal and Feeds: the navigation shows them, not yet clickable
 - [ ] "Plan this action" (with M6) and "Show evidence" (level 3): shown, not yet clickable; the panel names the CLI command instead
 - [ ] Level 3 evidence panels: advisories, exact versions, finding state history
