@@ -37,8 +37,9 @@ func TestActionsSummaryCmd(t *testing.T) {
 			"  1 in policykit-1 (Debian bookworm) on app-01 · fix not installable: package lists unknown (aptsources failed)\n" +
 			"  What CISA says to do: provenum actions --watchlist --raw\n",
 		"Not installable: 2 published fixes on 1 host: package lists unknown (aptsources failed) (2)\n",
-		"Coverage gaps on 4 hosts:\n  app-01: collector aptsources failed: open /var/lib/apt/lists: permission denied\n" +
-			"      package lists unknown (aptsources failed): fixes are not checked against the host's package sources\n",
+		"Coverage gaps on 4 hosts:\n  app-01: Package sources could not be read, collector needs root\n" +
+			"      Package sources unknown: fixes not checked against them\n",
+		"  Details: provenum hosts show HOST\n",
 		"Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum actions --watchlist\n",
 	} {
 		if !strings.Contains(out, want) {

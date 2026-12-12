@@ -53,8 +53,11 @@ type HostInfo struct {
 	// SecuritySupport: installed source packages whose Debian security
 	// support is limited, ends or ended (single host only; level 3).
 	SecuritySupport []store.SupportLimit `json:"security_support,omitempty"`
-	CreatedAt       time.Time            `json:"created_at"`
-	UpdatedAt       time.Time            `json:"updated_at"`
+	// Gaps: what is not known about the host, each in short (as in the
+	// summary) and with its technical detail (single host only).
+	Gaps      []store.Gap `json:"gaps,omitempty"`
+	CreatedAt time.Time   `json:"created_at"`
+	UpdatedAt time.Time   `json:"updated_at"`
 	// ArchivedAt is set for an archived host: not collected, no uploads,
 	// inventory and journal kept until it is purged.
 	ArchivedAt *time.Time `json:"archived_at,omitempty"`
@@ -250,8 +253,10 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "list scans failed", err)
 		return
 	}
-	if run, ok := last[h.ID]; ok {
-		hi.LastScan = lastScan(run)
+	var run *store.ScanRun
+	if lr, ok := last[h.ID]; ok {
+		hi.LastScan = lastScan(lr)
+		run = &lr
 	}
 	if err := s.addInventory(r, h, &hi); err != nil {
 		s.internalError(w, "host inventory failed", err)
@@ -263,6 +268,12 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hi.SecuritySupport = st.Pending.SecuritySupport
+	if h.ArchivedAt.IsZero() {
+		if hi.Gaps, err = s.hostGapsDetail(r, h, run, st); err != nil {
+			s.internalError(w, "host gaps failed", err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, hi)
 }
 

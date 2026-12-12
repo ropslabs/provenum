@@ -250,7 +250,25 @@ func (e *env) state() store.MatchState {
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	checkShortForms(e.t, s.Gaps)
 	return s
+}
+
+// checkShortForms: every gap of a match state has a short form in plain
+// words for the summary (level 0), without the technical terms of its
+// detail.
+func checkShortForms(t *testing.T, gaps []store.Gap) {
+	t.Helper()
+	for _, g := range gaps {
+		if g.Short == "" || g.Detail == "" || g.Short == g.Detail {
+			t.Errorf("gap without a short form: %+v", g)
+		}
+		for _, term := range []string{"advisor", "dpkg", "collector", "fix_published", "uname", "UTC", "Tracker"} {
+			if strings.Contains(g.Short, term) {
+				t.Errorf("short form %q has the technical term %q", g.Short, term)
+			}
+		}
+	}
 }
 
 var bookworm = []string{"bookworm", "trixie"}
@@ -337,7 +355,7 @@ func TestRemediatedNeedsASuccessfulScan(t *testing.T) {
 		t.Fatalf("closed on a failed scan: %+v", r)
 	}
 	e.wantState("CVE-2099-0001", store.FindingAffected)
-	if gaps := e.state().Gaps; len(gaps) == 0 || !strings.Contains(gaps[0], "dpkg failed since") {
+	if gaps := details(e.state().Gaps); len(gaps) == 0 || !strings.Contains(gaps[0], "dpkg failed since") {
 		t.Errorf("gaps %q", gaps)
 	}
 
@@ -388,7 +406,7 @@ func TestReleaseLeavingTheFeedClosesNothing(t *testing.T) {
 	}
 	e.wantState("CVE-2099-0001", store.FindingAffected)
 	st := e.state()
-	if st.Status != store.MatchNoAdvisoryData || !slices.Equal(st.Gaps, []string{"no advisory data for Debian GNU/Linux 12 (bookworm)"}) {
+	if st.Status != store.MatchNoAdvisoryData || !slices.Equal(details(st.Gaps), []string{"no advisory data for Debian GNU/Linux 12 (bookworm) (release not imported from the Debian Security Tracker)"}) {
 		t.Errorf("match state %+v", st)
 	}
 	// The host's packages change meanwhile: still nothing closes.
@@ -427,7 +445,7 @@ func TestFrozenRelease(t *testing.T) {
 	e.wantState("CVE-2099-0004", store.FindingAffected)
 	want := "advisory data for bookworm is out of date: release missing from the Debian Security Tracker since " +
 		since.UTC().Format(time.DateTime) + " UTC; its last good data is used, and an advisory missing from it closes nothing"
-	if st := e.state(); !slices.Contains(st.Gaps, want) {
+	if st := e.state(); !slices.Contains(details(st.Gaps), want) {
 		t.Errorf("gaps %q", st.Gaps)
 	}
 
@@ -561,7 +579,7 @@ func TestMatchStates(t *testing.T) {
 	}
 	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
 	e.match()
-	if st := e.state(); st.Status != store.MatchNoAdvisoryData || !strings.Contains(st.Gaps[0], "not been imported yet") {
+	if st := e.state(); st.Status != store.MatchNoAdvisoryData || !strings.Contains(st.Gaps[0].Detail, "not been imported yet") {
 		t.Errorf("no tracker data: %+v", st)
 	}
 	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", "3.0.23-1~deb12u1"),
@@ -571,7 +589,7 @@ func TestMatchStates(t *testing.T) {
 	e.match()
 	st := e.state()
 	if st.Status != store.MatchMatched || st.Ecosystem != "Debian:bookworm" || st.FeedGen == 0 ||
-		!slices.Equal(st.Gaps, []string{"kernel unknown (not collected): kernel advisories are not matched"}) {
+		!slices.Equal(details(st.Gaps), []string{"kernel unknown (not collected): kernel advisories are not matched"}) {
 		t.Errorf("matched: %+v", st)
 	}
 	e.wantState("CVE-2099-0001", store.FindingFixAvailable)
@@ -669,7 +687,7 @@ func TestKernelReboot(t *testing.T) {
 	e.scan(pkgs)
 	e.match()
 	e.wantState("CVE-2099-0001", store.FindingFixAvailable)
-	if st := e.state(); len(st.Gaps) != 1 || !strings.Contains(st.Gaps[0], "build of the running kernel unknown") {
+	if st := e.state(); len(st.Gaps) != 1 || !strings.Contains(st.Gaps[0].Detail, "build of the running kernel unknown") {
 		t.Errorf("gaps %q", st.Gaps)
 	}
 
@@ -705,7 +723,7 @@ func TestInventoryMustMatchRelease(t *testing.T) {
 		t.Errorf("changed findings without a usable inventory: %+v", r)
 	}
 	st := e.state()
-	if want := []string{"package inventory is from debian 12 bookworm, but the host now runs Debian GNU/Linux 13 (trixie): not matched until dpkg succeeds again"}; st.Status != store.MatchNoInventory || !slices.Equal(st.Gaps, want) {
+	if want := []string{"package inventory is from debian 12 bookworm, but the host now runs Debian GNU/Linux 13 (trixie): not matched until dpkg succeeds again"}; st.Status != store.MatchNoInventory || !slices.Equal(details(st.Gaps), want) {
 		t.Errorf("after the upgrade: %+v", st)
 	}
 	e.wantState("CVE-2099-0001", store.FindingAffected)
@@ -761,4 +779,14 @@ func TestKernelSeriesChange(t *testing.T) {
 		t.Errorf("reasons %q", old.Reasons)
 	}
 	e.wantState("CVE-2099-0002", store.FindingAffected)
+}
+
+// details are the technical details of gaps, the texts the tests check;
+// state() checks the short forms (checkShortForms).
+func details(gaps []store.Gap) []string {
+	out := make([]string, 0, len(gaps))
+	for _, g := range gaps {
+		out = append(out, g.Detail)
+	}
+	return out
 }

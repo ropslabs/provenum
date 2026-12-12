@@ -60,11 +60,21 @@ func TestSummary(t *testing.T) {
 		t.Errorf("not installable %+v", s.NotInstallable)
 	}
 
-	// aptsources failed is a coverage gap of the host, not only a count.
+	// aptsources failed is a coverage gap of the host, not only a count; in
+	// short and plain words at level 0.
 	if len(s.Gaps) != 4 || s.Gaps[0].Host != "app-01" ||
-		!slices.Contains(s.Gaps[0].Gaps, "collector aptsources failed: open /var/lib/apt/lists: permission denied") ||
-		!slices.Contains(s.Gaps[0].Gaps, match.AptUnknown+": fixes are not checked against the host's package sources") {
+		!slices.Contains(s.Gaps[0].Gaps, "Package sources could not be read, collector needs root") ||
+		!slices.Contains(s.Gaps[0].Gaps, "Package sources unknown: fixes not checked against them") {
 		t.Errorf("gaps %+v", s.Gaps)
+	}
+	// The host detail has each gap with its technical detail.
+	var h HostInfo
+	if code := f.get(t, "/api/v1/hosts/app-01", &h); code != http.StatusOK ||
+		!slices.Contains(h.Gaps, store.Gap{Short: "Package sources could not be read, collector needs root",
+			Detail: "collector aptsources failed: open /var/lib/apt/lists: permission denied"}) ||
+		!slices.Contains(h.Gaps, store.Gap{Short: "Package sources unknown: fixes not checked against them",
+			Detail: match.AptUnknown + ": fixes are not checked against the host's package sources"}) {
+		t.Errorf("host gaps: %d %+v", code, h.Gaps)
 	}
 	if len(s.Feeds) != 1 || s.Feeds[0].State != feeds.StateOK || s.Feeds[0].LastError != "" {
 		t.Errorf("feeds %+v", s.Feeds)

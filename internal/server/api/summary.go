@@ -178,7 +178,9 @@ type CauseInfo struct {
 	Hosts    int    `json:"hosts"`
 }
 
-// HostGaps is what is not known about a host (principle 8).
+// HostGaps is what is not known about a host (principle 8), in short and
+// plain words ("Usage data incomplete, collector needs root"); the
+// technical details are in the host detail.
 type HostGaps struct {
 	Host string   `json:"host"`
 	Gaps []string `json:"gaps"`
@@ -372,9 +374,8 @@ func (s *Server) getUnconfirmed(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// hostGaps lists per active host what is not known: no snapshot yet, a
-// failed scan, a stale asset, failed or stale collectors, and what the
-// match could not cover.
+// hostGaps lists per active host what is not known, in short (level 0);
+// the details are in the host detail (GET /api/v1/hosts/{name}).
 func (s *Server) hostGaps(r *http.Request, in actions.Input) ([]HostGaps, error) {
 	last, err := s.store.LastScans(r.Context())
 	if err != nil {
@@ -386,31 +387,15 @@ func (s *Server) hostGaps(r *http.Request, in actions.Input) ([]HostGaps, error)
 	}
 	out := []HostGaps{}
 	for id, h := range in.Hosts {
-		var gaps []string
-		if run, ok := last[id]; ok && run.Status == "failed" {
-			gaps = append(gaps, withError("last scan failed at "+utc(run.FinishedAt), run.Error))
+		var run *store.ScanRun
+		if r, ok := last[id]; ok {
+			run = &r
 		}
-		a, hasAsset := in.Assets[id]
-		switch {
-		case !hasAsset:
-			gaps = append(gaps, "no snapshot received yet")
-		case in.Now.Sub(a.LastSeen) > s.assetStaleAfter:
-			gaps = append(gaps, "no snapshot since "+utc(a.LastSeen)+" (stale)")
+		var asset *store.Asset
+		if a, ok := in.Assets[id]; ok {
+			asset = &a
 		}
-		for _, c := range coverage[id] {
-			switch ci := s.coverageInfo(c); ci.Status {
-			case "failed":
-				gaps = append(gaps, withError("collector "+c.Collector+" failed", c.Error))
-			case "stale":
-				since := "never succeeded"
-				if !c.LastSuccess.IsZero() {
-					since = "data from " + utc(c.LastSuccess)
-				}
-				gaps = append(gaps, withError(fmt.Sprintf("collector %s failed %d times in a row (%s)", c.Collector, c.Failures, since), c.Error))
-			}
-		}
-		gaps = append(gaps, in.States[id].Gaps...)
-		if len(gaps) > 0 {
+		if gaps := shortGaps(s.gapsOf(in.Now, run, asset, coverage[id], in.States[id])); len(gaps) > 0 {
 			out = append(out, HostGaps{Host: h.Name, Gaps: gaps})
 		}
 	}

@@ -231,7 +231,7 @@ stopped, the host's containers stay listed and no removals are journaled; the co
 
 ```sh
 provenum hosts list                      # COVERAGE: ok, "1 failed", "2 stale", "host stale", "clock 2h behind"
-provenum hosts show web-01               # JSON: asset (OS, kernel, last seen) and coverage per collector
+provenum hosts show web-01               # JSON: asset (OS, kernel, last seen), coverage per collector, gaps with details
 provenum hosts packages web-01           # packages; --container NAME for a container's packages
 provenum hosts workloads web-01          # systemd units and containers
 provenum journal --since 24h             # what changed; --host, --name openssl:amd64, --limit, --json

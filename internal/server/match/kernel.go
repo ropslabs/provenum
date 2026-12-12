@@ -79,7 +79,7 @@ type runningKernel struct {
 	// unconfirmed is set when the running kernel is not from a package and
 	// the newest installed image stands in for it.
 	unconfirmed string
-	gaps        []string
+	gaps        []store.Gap
 }
 
 // proven: the latest scan shows which kernel runs (its build), so the
@@ -114,7 +114,7 @@ func kernelOf(in DebianInput, installed map[string][]store.Component) runningKer
 	slices.Sort(sources)
 	k := in.Kernel
 	if k == nil {
-		return runningKernel{gaps: []string{in.KernelUnknown + ": kernel advisories are not matched"}}
+		return runningKernel{gaps: []store.Gap{{Short: "Kernel unknown: kernel not checked", Detail: in.KernelUnknown + ": kernel advisories are not matched"}}}
 	}
 
 	var rk runningKernel
@@ -126,14 +126,17 @@ func kernelOf(in DebianInput, installed map[string][]store.Component) runningKer
 			}
 		}
 		if rk.image.Name == "" {
-			return runningKernel{gaps: []string{fmt.Sprintf("running kernel %s is not from a Debian package (WSL, custom build): kernel advisories are not matched", k.Running)}}
+			return runningKernel{gaps: []store.Gap{{Short: "Kernel not from Debian: kernel not checked",
+				Detail: fmt.Sprintf("running kernel %s is not from a Debian package (WSL, custom build): kernel advisories are not matched", k.Running)}}}
 		}
 		rk.unconfirmed = fmt.Sprintf("the running kernel %s"+unconfirmedKernel+"%s %s", k.Running, rk.image.Name, rk.image.Version)
-		rk.gaps = append(rk.gaps, fmt.Sprintf("running kernel %s is not from a Debian package: kernel findings are unconfirmed", k.Running))
+		rk.gaps = append(rk.gaps, store.Gap{Short: "Kernel origin unclear: kernel findings unconfirmed",
+			Detail: fmt.Sprintf("running kernel %s is not from a Debian package: kernel findings are unconfirmed", k.Running)})
 	} else {
 		c, ok := byName[k.RunningPackage]
 		if !ok {
-			return runningKernel{gaps: []string{fmt.Sprintf("running kernel %s (package %s) is not a Debian kernel package: kernel advisories are not matched", k.Running, k.RunningPackage)}}
+			return runningKernel{gaps: []store.Gap{{Short: "Kernel not from Debian: kernel not checked",
+				Detail: fmt.Sprintf("running kernel %s (package %s) is not a Debian kernel package: kernel advisories are not matched", k.Running, k.RunningPackage)}}}
 		}
 		rk.image = c
 		if b := debianBuildVersion(k.Build); b != "" {
@@ -142,28 +145,31 @@ func kernelOf(in DebianInput, installed map[string][]store.Component) runningKer
 			}
 		}
 		if !rk.exact {
-			rk.gaps = append(rk.gaps, fmt.Sprintf("build of the running kernel unknown (uname -v %q): compared by the version of %s, so no kernel finding closes",
-				k.Build, c.Name))
+			rk.gaps = append(rk.gaps, store.Gap{Short: "Kernel build unknown: fixed kernel findings stay open",
+				Detail: fmt.Sprintf("build of the running kernel unknown (uname -v %q): compared by the version of %s, so no kernel finding closes",
+					k.Build, c.Name)})
 		}
 	}
 	rk.source = AdvisorySource(rk.image.SourceName)
 	if !rk.exact {
 		v, ok := parseVersion(rk.image.Version)
 		if !ok {
-			return runningKernel{gaps: []string{fmt.Sprintf("kernel image %s has an invalid version %q: kernel advisories are not matched", rk.image.Name, rk.image.Version)}}
+			return runningKernel{gaps: []store.Gap{{Short: "Kernel version unreadable: kernel not checked",
+				Detail: fmt.Sprintf("kernel image %s has an invalid version %q: kernel advisories are not matched", rk.image.Name, rk.image.Version)}}}
 		}
 		rk.version = Version{s: rk.image.Version, v: v}
 	}
 	for _, src := range sources {
 		if src != rk.source && slices.ContainsFunc(installed[src], func(c store.Component) bool { return isImage(c.Name) }) {
-			rk.gaps = append(rk.gaps, "kernel "+src+" is installed but not running: its advisories are not matched")
+			rk.gaps = append(rk.gaps, store.Gap{Short: "Installed kernel " + src + " not running: not checked",
+				Detail: "kernel " + src + " is installed but not running: its advisories are not matched"})
 		}
 	}
 	return rk
 }
 
 // KernelGaps says what limits kernel matching on the host.
-func KernelGaps(in DebianInput) []string {
+func KernelGaps(in DebianInput) []store.Gap {
 	return kernelOf(in, Installed(in.Components)).gaps
 }
 

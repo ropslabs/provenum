@@ -110,7 +110,7 @@ func TestFrozenReleaseEnded(t *testing.T) {
 	// The tracker drops bookworm before its LTS ends.
 	e.frozenTracker(bookworm, "bookworm", e.now, rows...)
 	e.match()
-	if st := e.state(); st.OSSupport.Status != store.SupportSupported || !slices.ContainsFunc(st.Gaps, func(g string) bool {
+	if st := e.state(); st.OSSupport.Status != store.SupportSupported || !slices.ContainsFunc(details(st.Gaps), func(g string) bool {
 		return strings.HasPrefix(g, "advisory data for bookworm is out of date")
 	}) {
 		t.Fatalf("frozen, supported: %+v", st)
@@ -149,7 +149,7 @@ func TestSupportWithoutAdvisoryData(t *testing.T) {
 	e.scan([]model.Package{pkg("libssl1.1", "openssl", "1.1.1w-0+deb11u1")})
 	e.match()
 	st := e.state()
-	if st.OSSupport.Status != store.SupportExtended || !slices.Contains(st.Gaps, "ELTS active, no advisory data") {
+	if st.OSSupport.Status != store.SupportExtended || !slices.Contains(details(st.Gaps), "ELTS active, no advisory data") {
 		t.Fatalf("ELTS: %+v", st)
 	}
 }
@@ -168,7 +168,7 @@ func TestNoUpstreamEOLForDistroPackages(t *testing.T) {
 	if st.OSSupport.Status != store.SupportSupported {
 		t.Fatalf("support %+v", st.OSSupport)
 	}
-	for _, g := range st.Gaps {
+	for _, g := range details(st.Gaps) {
 		if strings.Contains(g, "nginx") || strings.Contains(g, "support") {
 			t.Errorf("gap %q", g)
 		}
