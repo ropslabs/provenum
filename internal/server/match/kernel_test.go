@@ -222,12 +222,13 @@ func TestKernelOutcomes(t *testing.T) {
 				t.Errorf("reasons %q, want %q", o.Finding.Reasons, tt.want.reason)
 			}
 			gaps := KernelGaps(in)
+			checkShortForms(t, gaps)
 			if len(gaps) != len(tt.gaps) {
 				t.Fatalf("gaps %q, want %q", gaps, tt.gaps)
 			}
 			for i := range gaps {
-				if !strings.Contains(gaps[i], tt.gaps[i]) {
-					t.Errorf("gap %q, want %q", gaps[i], tt.gaps[i])
+				if !strings.Contains(gaps[i].Detail, tt.gaps[i]) {
+					t.Errorf("gap %q, want %q", gaps[i].Detail, tt.gaps[i])
 				}
 			}
 		})
@@ -280,7 +281,7 @@ func TestKernelUnknown(t *testing.T) {
 	if out := Debian(in); len(out) != 0 {
 		t.Errorf("outcomes %+v", out)
 	}
-	if gaps := KernelGaps(in); !slices.Equal(gaps, []string{"kernel unknown (kernel collector failed): kernel advisories are not matched"}) {
+	if gaps := details(KernelGaps(in)); !slices.Equal(gaps, []string{"kernel unknown (kernel collector failed): kernel advisories are not matched"}) {
 		t.Errorf("gaps %q", gaps)
 	}
 	// No kernel package at all (a container): nothing to say.

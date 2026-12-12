@@ -196,11 +196,14 @@ amendment). The first visible stage comes first; everything else follows it.
 
 - [x] Short action titles at level 1, in API, CLI and UI *2026-12-12: the title says what and where ("Upgrade openssl · 3 Debian bookworm hosts", "Refresh package lists · demo-debian13"), the new field `effect` what it achieves ("closes 3 CVEs, 1 known exploited", "23 fixes waiting"; migration 0023); `provenum actions` shows title, effect, hosts and impact, the reasons are level 2 (`show`)*
 - [x] "Why this priority" (level 2) lists only what decides the priority *2026-12-12: the bases (KEV, EPSS, Debian urgency), "used by …" and "not in use … (P2 → P3)" when that lowered it; "… not lowered" and "KEV: stays P0" are evidence only (level 3). What a package upgrade leaves open is the new field `not_closed` ("10 CVEs: no fix in Debian yet", migration 0024), shown as "Not closed by this action"*
+- [x] Coverage gaps at level 0 in short, plain words, the technical details in the host detail *2026-12-12: every gap has a short form and a detail (`store.Gap`; gaps stored as plain strings are still read); the summary, `provenum actions --summary` and the UI show the short forms ("Usage data incomplete, collector needs root"), `GET /api/v1/hosts/{name}` and `provenum hosts show` both*
 
 - [ ] Login details: login rate limit, session expiry and list, password change
 - [ ] Router for the level 2 and 3 pages (TanStack Router or React Router, ADR 0003), with links that can be shared
 - [ ] Frontend checks beyond `tsc`: lint (ESLint or Biome) and component tests, in `make check` and CI
 - [ ] Level 2 action detail: targets, what runs there, restart/downtime needed *First version 2026-12-10 below the queue: reasons, impact, per host OS, installed and fixed versions (or what the action does there) and what uses the packages. Missing: downtime per host (the design's "Downtime" column), which needs the server to say per target what restarts or reboots*
+- [ ] A long queue keeps the selected action in view *Seen 2026-12-12 on the realistic demo: with 34 actions the level 2 panel is about 3,500 px below the top. Options: the panel next to the queue or sticky, or the queue shows P0/P1 and folds P2/P3 ("28 planned actions")*
+- [ ] "Affected services" names the process when there is no unit *Seen 2026-12-12: on hosts without systemd (the demo containers) procmaps reports nginx as "other processes"; the process name says more*
 - [ ] The pages Actions, Assets, Journal and Feeds: the navigation shows them, not yet clickable
 - [ ] "Plan this action" (with M6) and "Show evidence" (level 3): shown, not yet clickable; the panel names the CLI command instead
 - [ ] Level 3 evidence panels: advisories, exact versions, finding state history

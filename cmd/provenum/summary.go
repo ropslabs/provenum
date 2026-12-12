@@ -90,6 +90,7 @@ func printSummary(out io.Writer, s api.SummaryResponse) error {
 				fmt.Fprintf(out, "      (%d more: provenum hosts show %s)\n", n, printable(h.Host))
 			}
 		}
+		fmt.Fprintln(out, "  Details: provenum hosts show HOST")
 	}
 
 	if len(s.SecuritySupportEnded) > 0 {

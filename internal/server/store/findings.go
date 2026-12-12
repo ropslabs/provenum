@@ -129,9 +129,37 @@ type MatchState struct {
 	Status     string
 	Ecosystem  string
 	FeedGen    int64
-	Gaps       []string // plain English
+	Gaps       []Gap
 	OSSupport  OSSupport
 	Pending    HostPending
+}
+
+// Gap is something Provenum does not know about a host (CLAUDE.md,
+// principle 8). Short says it in plain words for the summary (level 0):
+// "Usage data incomplete, collector needs root". Detail has the
+// technical cause for the host detail: "collector procmaps failed: could
+// not read 3 of 5 processes (permission denied)".
+type Gap struct {
+	Short  string `json:"short"`
+	Detail string `json:"detail"`
+}
+
+// UnmarshalJSON also reads a gap stored as a plain string, before gaps
+// had a short form: both fields get the string.
+func (g *Gap) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return fmt.Errorf("gap: %w", err)
+		}
+		g.Short, g.Detail = s, s
+		return nil
+	}
+	type plain Gap
+	if err := json.Unmarshal(b, (*plain)(g)); err != nil {
+		return fmt.Errorf("gap: %w", err)
+	}
+	return nil
 }
 
 // HostPending is what a host needs apart from its findings.

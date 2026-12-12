@@ -87,8 +87,9 @@ Not installable: 2 published fixes on 1 host: package lists unknown (aptsources 
 Unconfirmed: 4 findings on 4 hosts, no actions: Debian has not determined yet whether the package is affected (4). Review: provenum actions --unconfirmed
 
 Coverage gaps on 1 host:
-  app-01: collector aptsources failed: open /var/lib/apt/lists: permission denied
-      package lists unknown (aptsources failed): fixes are not checked against the host's package sources
+  app-01: Package sources could not be read, collector needs root
+      Package sources unknown: fixes not checked against them
+  Details: provenum hosts show HOST
 
 Feeds: all current.
 
@@ -118,10 +119,14 @@ Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum 
   `package-upgrade` of its source, whose "not closed" lines count them by cause).
 - **Unconfirmed**: findings Provenum cannot decide reliably (ADR 0010), counted by cause, with how
   many are in CISA KEV. They create no actions; `--unconfirmed` lists them for review.
-- **Coverage gaps**, per host: no snapshot yet, a failed last scan, no snapshot for longer than
-  `asset_stale_after`, failed or stale collectors (with the error), and what the match could not
-  cover (no advisory data for the release, lists not readable, the kernel, unknown OS support…).
-  Unknown is not absent (principle 8): a host with gaps may have more to do than it shows.
+- **Coverage gaps**, per host, in short and plain words ("Usage data incomplete, collector needs
+  root", "No vulnerability data for Ubuntu 24.04.5 LTS yet", "Data out of date: last snapshot 27 h
+  ago"): no snapshot yet, a failed last scan, no snapshot for longer than `asset_stale_after`,
+  failed or stale collectors, and what the match could not cover (no advisory data for the release,
+  lists not readable, the kernel, unknown OS support…). The technical detail of each gap (the
+  collector's error, dates, the exact cause) is in the host detail: `provenum hosts show HOST`,
+  `GET /api/v1/hosts/{name}`, field `gaps` (`short`, `detail`). Unknown is not absent (principle
+  8): a host with gaps may have more to do than it shows.
 - **Debian security support ended**: installed source packages whose security support Debian
   ended before the release's (`debian-security-support`, ADR 0010), with their hosts, the date
   (or "date not stated"), Debian's reason and how many open advisories they have there (counted;

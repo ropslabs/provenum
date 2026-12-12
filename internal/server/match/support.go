@@ -134,15 +134,15 @@ func daysBetween(from, to string) int {
 }
 
 // supportGap is the coverage gap a support status adds, if any.
-func supportGap(sup store.OSSupport, extendedName string) string {
+func supportGap(sup store.OSSupport, extendedName string) (store.Gap, bool) {
 	switch sup.Status {
 	case store.SupportExtended:
 		// ADR 0009: no advisory data for ELTS.
-		return extendedName + " active, no advisory data"
+		return store.Gap{Short: "No vulnerability data for " + extendedName, Detail: extendedName + " active, no advisory data"}, true
 	case store.SupportUnknown:
 		if sup.Reason != "" {
-			return "support status unknown: " + sup.Reason
+			return store.Gap{Short: "Support status unknown", Detail: "support status unknown: " + sup.Reason}, true
 		}
 	}
-	return ""
+	return store.Gap{}, false
 }
