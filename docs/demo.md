@@ -29,17 +29,26 @@ For work on the web UI, `cd web && npm run dev` serves it with hot reload on
 
 | Host | Image | Mode | SSH |
 |---|---|---|---|
-| `demo-debian12` | `debian:12` | `ssh-installed`: user `provenum`, forced command, sudo only for `provenum-collect` (what the `provenum_target` role sets up) | `127.0.0.1:2201` |
-| `demo-debian13` | `debian:13` | `ssh-installed` | `127.0.0.1:2202` |
+| `demo-debian12` | `debian:bookworm-20260824` | `ssh-installed`: user `provenum`, forced command, sudo only for `provenum-collect` (what the `provenum_target` role sets up) | `127.0.0.1:2201` |
+| `demo-debian13` | `debian:trixie-20260824` | `ssh-installed` | `127.0.0.1:2202` |
 | `demo-ubuntu2404` | `ubuntu:24.04` | `ssh-temporary`: user `demo` with passwordless sudo; the collector is copied for each scan and removed afterwards | `127.0.0.1:2203` |
 
 - **Server:** `./bin/provenum server` on `http://127.0.0.1:8090`, with its own database and master
   key in `./demo-data` (log: `demo-data/server.log`). It runs on your machine, not in a container,
   because the server accepts plain HTTP only on a loopback address; in a container it would need
   TLS.
-- **Targets:** stock images with `openssh-server` and `sudo` added (`tools/demo/target.Dockerfile`).
-  In installed mode the collector from `./bin/collectors` is mounted read-only at
-  `/usr/bin/provenum-collect`.
+- **Targets** (`tools/demo/target.Dockerfile`): `openssh-server` and `sudo` on each image. The
+  Debian targets are a host that has not been upgraded for a while: base image and packages
+  (`curl`, `nginx`, `php-cli`) are at the state of 2026-08-24, installed from
+  [snapshot.debian.org](https://snapshot.debian.org/), as on the M3a snapshot host. Their apt
+  sources are the current Debian mirrors again, and `make demo` runs `apt-get update` in every
+  container, so apt offers today's fixes: package upgrades, some of them for known exploited
+  vulnerabilities (CISA KEV). nginx runs in them, so the in-use data has a service to show (a
+  process: there is no systemd). In installed mode the collector from `./bin/collectors` is mounted
+  read-only at `/usr/bin/provenum-collect`.
+- **The collector runs as root, as on a real host:** the containers get the capability
+  `SYS_PTRACE`, which Docker withholds by default and without which even root may not read the
+  memory maps of every process (the `procmaps` collector).
 - **Host keys are not trusted on first use**, as with real hosts: the script reads each container's
   fingerprint with `docker exec` (on the host itself) and passes it to `provenum hosts add
   --fingerprint`. The host keys are kept in Docker volumes, so recreated containers keep them.
@@ -66,7 +75,7 @@ provenum actions show ID --raw               # an action's hosts and the evidenc
 See a change in the journal:
 
 ```sh
-docker exec provenum-demo-debian13 sh -c 'apt-get update -qq && apt-get install -y -qq curl >/dev/null'
+docker exec provenum-demo-debian13 sh -c 'apt-get install -y -qq jq >/dev/null'
 provenum scan demo-debian13
 provenum journal --host demo-debian13
 ```
@@ -84,16 +93,18 @@ provenum hosts confirm-key demo-debian12 --fingerprint SHA256:…
 
 ## What to expect from containers as hosts
 
-- Coverage shows gaps, which is correct for containers: `systemd` is `unsupported` (no systemd
-  running), `procmaps` fails for processes the collector may not read, and Docker and Podman are
-  `skipped`.
+- Coverage shows what containers lack: `systemd` is `unsupported` (no systemd running), and
+  Docker and Podman are `skipped`. Services therefore show as processes, not as units.
 - The kernel is your machine's kernel (on WSL: `…-microsoft-standard-WSL2`), not a Debian package,
-  so kernel advisories are not matched (a gap of each host, see [findings.md](findings.md)).
+  so kernel advisories are not matched and no reboot action appears (see [findings.md](findings.md));
+  a kernel case needs a VM, such as the M3a snapshot host (`tools/testvm/hetzner`).
 - On the first start the server downloads the feeds, the Debian Security Tracker included (about
   100 MB, a few minutes; `provenum feeds` shows the state). Findings are computed then; a CLI to
   list them comes with `provenum actions` (ROADMAP M3a). The Ubuntu host shows "no advisory data
   for Ubuntu" until Ubuntu is supported (M3b).
-- The images are current, so the Debian hosts have few findings.
+- The Debian hosts get more findings over time: the snapshot date is fixed, the mirrors move on.
+- `apt-get update` needs network access; without it the fixes show as not installable (an
+  `apt-sources` action per host), which is what Provenum reports for such a host.
 
 ## Not for production
 
