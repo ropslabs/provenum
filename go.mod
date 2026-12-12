@@ -2,7 +2,7 @@ module github.com/ropslabs/provenum
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/coreos/go-systemd/v22 v22.8.0

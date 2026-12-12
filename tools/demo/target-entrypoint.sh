@@ -43,5 +43,11 @@ printf '%s\n' "$rule" >/etc/sudoers.d/provenum-demo
 chmod 440 /etc/sudoers.d/provenum-demo
 visudo -cf /etc/sudoers.d/provenum-demo >/dev/null
 
+# A service for the in-use data (procmaps): nginx where it is installed.
+# Without systemd it shows as a process, not as a unit.
+if command -v nginx >/dev/null 2>&1; then
+	nginx
+fi
+
 mkdir -p /run/sshd
 exec /usr/sbin/sshd -D -e -o HostKey=/etc/ssh/ssh_host_ed25519_key
