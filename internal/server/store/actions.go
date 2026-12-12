@@ -40,11 +40,16 @@ const (
 // Action is a group of findings (or a host state) that one fix resolves,
 // across its targets (ARCHITECTURE §3, §5.4).
 type Action struct {
-	ID       string // derived from Key
-	Key      string // grouping key, never the set of hosts
-	Kind     string
-	Variant  string // apt-sources: the cause (AptRefresh, ...); "" otherwise
+	ID      string // derived from Key
+	Key     string // grouping key, never the set of hosts
+	Kind    string
+	Variant string // apt-sources: the cause (AptRefresh, ...); "" otherwise
+	// Title says what and where ("Upgrade openssl · 3 hosts"); Effect,
+	// the line under it, what it achieves ("closes 3 CVEs, 1 known
+	// exploited", "23 fixes waiting"). Both name no single advisory
+	// (ADR 0014).
 	Title    string
+	Effect   string
 	Priority int      // 0 (P0) to 3 (P3)
 	Reasons  []string // why this priority, always with its basis
 	Impact   []string // restarts or reboots it causes
@@ -94,7 +99,7 @@ type ActionChanges struct {
 	Opened, Changed, Closed int
 }
 
-const actionCols = "id, key, kind, variant, title, priority, reasons, impact, closes, advisories, in_use, targets, status, opened_at, updated_at, closed_at"
+const actionCols = "id, key, kind, variant, title, effect, priority, reasons, impact, closes, advisories, in_use, targets, status, opened_at, updated_at, closed_at"
 
 // ApplyActions implements Store. Only the actions of want are read in
 // full; the others are only listed by key, to close those in scope.
@@ -276,12 +281,12 @@ func writeAction(ctx context.Context, tx *sql.Tx, a Action) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`, hosts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
-		ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, variant = excluded.variant, title = excluded.title, priority = excluded.priority,
+	_, err = tx.ExecContext(ctx, `INSERT INTO actions (`+actionCols+`, hosts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+		ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, variant = excluded.variant, title = excluded.title, effect = excluded.effect, priority = excluded.priority,
 		reasons = excluded.reasons, impact = excluded.impact, closes = excluded.closes, advisories = excluded.advisories,
 		in_use = excluded.in_use, targets = excluded.targets, status = excluded.status, opened_at = excluded.opened_at,
 		updated_at = excluded.updated_at, closed_at = NULL, hosts = excluded.hosts`,
-		a.ID, a.Key, a.Kind, a.Variant, a.Title, a.Priority, reasons, impact, a.Closes, a.Advisories, a.InUse, targets, a.Status,
+		a.ID, a.Key, a.Kind, a.Variant, a.Title, a.Effect, a.Priority, reasons, impact, a.Closes, a.Advisories, a.InUse, targets, a.Status,
 		a.OpenedAt.Unix(), a.UpdatedAt.Unix(), hosts)
 	if err != nil {
 		return fmt.Errorf("write action %s: %w", a.Key, err)
@@ -343,7 +348,7 @@ func selectActions(ctx context.Context, q querier, brief bool, where string, arg
 		var reasons, impact, targets string
 		var opened, updated int64
 		var closed sql.NullInt64
-		if err := rows.Scan(&a.ID, &a.Key, &a.Kind, &a.Variant, &a.Title, &a.Priority, &reasons, &impact, &a.Closes, &a.Advisories,
+		if err := rows.Scan(&a.ID, &a.Key, &a.Kind, &a.Variant, &a.Title, &a.Effect, &a.Priority, &reasons, &impact, &a.Closes, &a.Advisories,
 			&a.InUse, &targets, &a.Status, &opened, &updated, &closed); err != nil {
 			return nil, fmt.Errorf("actions: %w", err)
 		}

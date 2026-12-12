@@ -34,6 +34,7 @@ function Detail({ a, hosts }: { a: ActionDetail; hosts?: HostInfo[] }) {
           </span>
           <h2 className="text-xl font-semibold">{a.title}</h2>
         </div>
+        {a.effect && <p className="text-[15px]">{a.effect}</p>}
         <p className="font-mono text-xs text-muted">
           {a.variant ? `${a.kind} (${a.variant})` : a.kind} · {plural(a.hosts.length, "host")}
           {a.in_use > 0 && ` · in use on ${a.in_use}`} · id {a.id}

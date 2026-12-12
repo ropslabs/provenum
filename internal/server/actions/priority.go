@@ -37,6 +37,8 @@ type rated struct {
 	use   string
 	// inUse: used, privileged or unknown: it is not lowered.
 	inUse bool
+	// kev: the advisory is in CISA KEV (known exploited).
+	kev bool
 	// weight orders reasons of the same priority, strongest first: KEV
 	// (with known ransomware use above), then the EPSS score.
 	weight float64
@@ -62,7 +64,7 @@ func rate(f store.Finding, d Data) rated {
 	r := rated{f: f, p: P2}
 	urgency := strings.TrimRight(f.Urgency, "*")
 	if k, ok := d.KEV[f.Advisory]; ok {
-		r.p, r.inUse, r.weight = P0, true, 2
+		r.p, r.inUse, r.kev, r.weight = P0, true, true, 2
 		why := "in CISA KEV since " + k.DateAdded
 		if k.Ransomware {
 			why += ", known ransomware use"

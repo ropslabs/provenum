@@ -64,7 +64,8 @@ export interface Action {
   id: string;
   kind: string;
   variant?: string;
-  title: string;
+  title: string; // what and where: "Upgrade openssl · 3 hosts"
+  effect?: string; // what it achieves: "closes 3 CVEs, 1 known exploited"
   priority: number; // 0 (P0, most urgent) to 3
   reasons: string[];
   impact?: string[];

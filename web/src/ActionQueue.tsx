@@ -4,8 +4,8 @@ import { plural, priorityLabel, priorityStyle } from "./format";
 import type { Action } from "./types";
 
 // Level 1: the open actions, most urgent first (the server's order). A row
-// says what to do, the main reason and how many hosts; picking it shows
-// level 2 below the queue.
+// says what to do and where, what it achieves and how many hosts; the
+// reasons are level 2, below the queue when the row is picked.
 export function ActionQueue({
   query,
   selected,
@@ -51,7 +51,7 @@ function ActionRow({ a, selected, onSelect }: { a: Action; selected: boolean; on
         <Pill priority={a.priority} />
         <span className="min-w-0 flex-1 space-y-1">
           <span className="block font-medium">{a.title}</span>
-          {a.reasons.length > 0 && <span className="block text-sm text-ink/80">{a.reasons[0]}</span>}
+          {a.effect && <span className="block text-sm text-ink/80">{a.effect}</span>}
           <span className="block font-mono text-xs text-muted">
             {kind} · {plural(a.hosts.length, "host")}
             {a.in_use > 0 && ` · in use on ${a.in_use}`}

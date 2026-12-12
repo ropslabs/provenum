@@ -12,9 +12,6 @@ import (
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
-// listReasons is how many reasons the queue shows per action; show has all.
-const listReasons = 3
-
 func newActionsCmd() *cobra.Command {
 	var asJSON, closed, all, summary, watchlist, unconfirmed, raw bool
 	var f client.ActionFilter
@@ -140,14 +137,18 @@ func printActions(out io.Writer, as []api.ActionInfo, status string) error {
 	}
 	counts := [4]int{}
 	for _, a := range as {
+		// Level 1: what and where, what it achieves, what it causes; the
+		// reasons are level 2 (provenum actions show ID).
 		fmt.Fprintf(out, "%s  %s\n", priority(a.Priority), printable(a.Title))
+		if a.Effect != "" {
+			fmt.Fprintf(out, "    %s\n", printable(a.Effect))
+		}
 		meta := []string{a.ID, kindLabel(a.Kind, a.Variant), hostList(a.Hosts)}
 		if a.Status == store.ActionClosed && a.ClosedAt != nil {
 			meta = append(meta, "closed "+a.ClosedAt.UTC().Format("2006-01-02 15:04")+" UTC")
 		}
 		fmt.Fprintf(out, "    %s\n", strings.Join(meta, " · "))
-		printLabelled(out, "    ", "why", a.Reasons, listReasons, a.ID)
-		printLabelled(out, "    ", "impact", a.Impact, 0, "")
+		printLabelled(out, "    ", "impact", a.Impact)
 		fmt.Fprintln(out)
 		if a.Status == store.ActionOpen && a.Priority >= 0 && a.Priority < len(counts) {
 			counts[a.Priority]++
@@ -188,15 +189,10 @@ func hostList(hosts []string) string {
 	return printable(strings.Join(hosts[:limit], ", ")) + fmt.Sprintf(" and %d more", len(hosts)-limit)
 }
 
-// printLabelled prints items under a label, at most limit of them (0: all);
-// the rest are counted with a hint to `provenum actions show id`.
-func printLabelled(out io.Writer, indent, label string, items []string, limit int, id string) {
+// printLabelled prints items under a label.
+func printLabelled(out io.Writer, indent, label string, items []string) {
 	pad := strings.Repeat(" ", len(label)+2)
 	for i, it := range items {
-		if limit > 0 && i == limit {
-			fmt.Fprintf(out, "%s%s(%d more: provenum actions show %s)\n", indent, pad, len(items)-limit, id)
-			return
-		}
 		head := pad
 		if i == 0 {
 			head = label + ": "
@@ -251,13 +247,16 @@ func newActionsShowCmd() *cobra.Command {
 
 func printAction(out io.Writer, d api.ActionDetail) error {
 	fmt.Fprintf(out, "%s  %s\n", priority(d.Priority), printable(d.Title))
+	if d.Effect != "" {
+		fmt.Fprintf(out, "    %s\n", printable(d.Effect))
+	}
 	state := "open since " + d.OpenedAt.UTC().Format("2006-01-02 15:04") + " UTC"
 	if d.Status == store.ActionClosed && d.ClosedAt != nil {
 		state = "closed " + d.ClosedAt.UTC().Format("2006-01-02 15:04") + " UTC"
 	}
 	fmt.Fprintf(out, "    %s · %s · %s\n", d.ID, kindLabel(d.Kind, d.Variant), state)
-	printLabelled(out, "    ", "why", d.Reasons, 0, "")
-	printLabelled(out, "    ", "impact", d.Impact, 0, "")
+	printLabelled(out, "    ", "why", d.Reasons)
+	printLabelled(out, "    ", "impact", d.Impact)
 
 	fmt.Fprintf(out, "\n%d %s:\n", len(d.Targets), plural(len(d.Targets), "host", "hosts"))
 	for _, t := range d.Targets {
@@ -328,7 +327,7 @@ func printEvidence(out io.Writer, ev []api.FindingEvidence, sources []string) {
 			}
 			fmt.Fprintf(out, "      %s:%s %s, %s\n", printable(b.Name), printable(b.Arch), printable(b.Version), printable(cand))
 		}
-		printLabelled(out, "      ", "priority", e.Basis, 0, "")
+		printLabelled(out, "      ", "priority", e.Basis)
 		var data []string
 		if e.KEV != nil {
 			k := "CISA KEV since " + e.KEV.DateAdded
@@ -359,8 +358,8 @@ func printEvidence(out io.Writer, ev []api.FindingEvidence, sources []string) {
 		if e.SecuritySupport != "" {
 			data = append(data, e.SecuritySupport)
 		}
-		printLabelled(out, "      ", "data", data, 0, "")
-		printLabelled(out, "      ", "state", append(append([]string{}, e.Reasons...), restartText(e)...), 0, "")
+		printLabelled(out, "      ", "data", data)
+		printLabelled(out, "      ", "state", append(append([]string{}, e.Reasons...), restartText(e)...))
 		var history []string
 		for _, h := range e.Events {
 			from := h.From
@@ -373,8 +372,8 @@ func printEvidence(out io.Writer, ev []api.FindingEvidence, sources []string) {
 			}
 			history = append(history, line)
 		}
-		printLabelled(out, "      ", "history", history, 0, "")
-		printLabelled(out, "      ", "links", e.Links, 0, "")
+		printLabelled(out, "      ", "history", history)
+		printLabelled(out, "      ", "links", e.Links)
 	}
 	if len(sources) > 0 {
 		fmt.Fprintln(out, "\nData sources:")

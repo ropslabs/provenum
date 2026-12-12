@@ -114,8 +114,8 @@ func TestBuild(t *testing.T) {
 	if up.Priority != P1 || up.Closes != 1 || up.Advisories != 3 || up.InUse != 1 || len(up.Targets) != 2 {
 		t.Errorf("openssl: %+v", up)
 	}
-	if want := "Upgrade openssl on 2 hosts (Debian bookworm): closes 1 of 3 advisories"; up.Title != want {
-		t.Errorf("title %q", up.Title)
+	if up.Title != "Upgrade openssl · 2 Debian bookworm hosts" || up.Effect != "closes 1 of 3 advisories" {
+		t.Errorf("title %q, effect %q", up.Title, up.Effect)
 	}
 	wantReasons := []string{
 		"EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)",
@@ -136,13 +136,13 @@ func TestBuild(t *testing.T) {
 	}
 
 	pk := as["package-upgrade:Debian:bookworm:policykit-1"]
-	if pk.Priority != P0 || pk.Title != "Upgrade policykit-1 on db-01 (Debian bookworm): closes 1 CVE" ||
+	if pk.Priority != P0 || pk.Title != "Upgrade policykit-1 · db-01" || pk.Effect != "closes 1 CVE, 1 known exploited" ||
 		!slices.Contains(pk.Reasons, "in CISA KEV since 2022-06-27") {
 		t.Errorf("policykit-1: %+v", pk)
 	}
 
 	rs := as["service-restart:id-web-01"]
-	if rs.Priority != P2 || rs.Title != "Restart bash (pid 900), cron.service on web-01: still using replaced files" ||
+	if rs.Priority != P2 || rs.Title != "Restart bash (pid 900), cron.service · web-01" || rs.Effect != "activates installed fixes for 1 CVE" ||
 		!slices.Equal(rs.Targets[0].Detail, []string{
 			"bash (pid 900): replaced files of libfoo1:amd64 (no open finding)",
 			"cron.service: replaced files of libxml2:amd64 (1 CVE)",
@@ -155,20 +155,20 @@ func TestBuild(t *testing.T) {
 	}
 
 	rb := as["host-reboot:id-db-01"]
-	if rb.Priority != P1 || rb.Title != "Reboot db-01: fixed kernel 6.1.0-57-amd64 (6.1.192-3) installed, not running" {
+	if rb.Priority != P1 || rb.Title != "Reboot · db-01" || rb.Effect != "activates installed fixes for 1 CVE" {
 		t.Errorf("reboot db-01: %+v", rb)
 	}
-	if r := as["host-reboot:id-web-02"]; r.Priority != P3 || r.Title != "Reboot web-02: kernel 6.1.0-57-amd64 installed, 6.1.0-56-amd64 running" {
+	if r := as["host-reboot:id-web-02"]; r.Priority != P3 || r.Title != "Reboot · web-02" || r.Effect != "kernel 6.1.0-57-amd64 installed, 6.1.0-56-amd64 running" {
 		t.Errorf("reboot web-02: %+v", r)
 	}
 
 	mig := as["os-migration:debian:11"]
-	if mig.Priority != P1 || mig.Title != "Migrate old-01 off Debian GNU/Linux 11 (bullseye): support has ended" ||
+	if mig.Priority != P1 || mig.Title != "Migrate off Debian GNU/Linux 11 (bullseye) · old-01" || mig.Effect != "support has ended" ||
 		!slices.Equal(mig.Reasons, []string{"Debian GNU/Linux 11 (bullseye): LTS ended on 2026-08-31 per endoflife.date",
 			"distribution support has ended: no more security updates (P1)"}) {
 		t.Errorf("migration: %+v", mig)
 	}
-	if m := as["os-migration:debian:12"]; m.Priority != P2 || !strings.HasPrefix(m.Title, "Plan the migration of soon-01") {
+	if m := as["os-migration:debian:12"]; m.Priority != P2 || m.Title != "Plan the migration off Debian GNU/Linux 12 (bookworm) · soon-01" || m.Effect != "support ends soon" {
 		t.Errorf("ending: %+v", m)
 	}
 
@@ -261,7 +261,7 @@ func TestBuildClosesAllWithNotes(t *testing.T) {
 		Notes: []string{"no CISA KEV data yet: priority without it"},
 	}
 	as := Build(in)
-	if len(as) != 1 || as[0].Title != "Upgrade curl on h1 (Debian bookworm): closes 2 CVEs" || as[0].Priority != P2 ||
+	if len(as) != 1 || as[0].Title != "Upgrade curl · h1" || as[0].Effect != "closes 2 CVEs" || as[0].Priority != P2 ||
 		as[0].Reasons[len(as[0].Reasons)-1] != "no CISA KEV data yet: priority without it" {
 		t.Errorf("%+v", as)
 	}
@@ -357,7 +357,7 @@ func TestAptSources(t *testing.T) {
 	as := byKey(Build(in))
 	sec := as["apt-sources:add-security:id-web-01"]
 	if sec.Kind != store.ActionAptSources || sec.Variant != store.AptAddSecurity || sec.InUse != 1 ||
-		sec.Title != "Add the security repository bookworm-security on web-01: 3 published fixes not installable" {
+		sec.Title != "Add security repository bookworm-security · web-01" || sec.Effect != "3 fixes waiting" {
 		t.Errorf("add-security: %+v", sec)
 	}
 	wantReasons := []string{
@@ -389,7 +389,7 @@ func TestAptSources(t *testing.T) {
 		t.Errorf("target %+v", tg)
 	}
 	if r := as["apt-sources:refresh:id-web-01"]; r.Variant != store.AptRefresh ||
-		r.Title != "Refresh the package lists on web-01 (apt update): apt lists 9 days old, 3 published fixes not installable" {
+		r.Title != "Refresh package lists · web-01" || r.Effect != "3 fixes waiting" {
 		t.Errorf("refresh: %+v", r)
 	}
 }

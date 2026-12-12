@@ -145,6 +145,7 @@ type upgrade struct {
 	a         store.Action
 	hosts     []string
 	closes    map[string]bool
+	kev       map[string]bool // closed advisories in CISA KEV
 	open      map[string]bool
 	notClosed map[string]string // advisory -> why
 	impact    []string
@@ -154,7 +155,7 @@ type upgrade struct {
 
 func newUpgrade(g store.Group) *upgrade {
 	return &upgrade{g: g, a: store.Action{Key: UpgradeKey(g), Kind: store.ActionPackageUpgrade, Priority: P3},
-		closes: map[string]bool{}, open: map[string]bool{}, notClosed: map[string]string{}}
+		closes: map[string]bool{}, kev: map[string]bool{}, open: map[string]bool{}, notClosed: map[string]string{}}
 }
 
 // UpgradeKey is the key of a group's package-upgrade action.
@@ -183,6 +184,9 @@ func (u *upgrade) host(id string, rs []rated) {
 			continue
 		}
 		u.closes[f.Advisory] = true
+		if r.kev {
+			u.kev[f.Advisory] = true
+		}
 		u.reasons.add(r)
 		t.Findings = append(t.Findings, f.ID)
 		t.Priority = min(t.Priority, r.p)
@@ -245,8 +249,17 @@ func (u *upgrade) action(in Input) (store.Action, bool) {
 	case len(u.impact) > 0:
 		a.Impact = []string{"restart after the upgrade: " + list(u.impact)}
 	}
-	a.Title = fmt.Sprintf("Upgrade %s on %s (%s): %s", u.g.Source, hostsLabel(in, u.hosts), ecosystemLabel(u.g.Ecosystem),
-		closesLabel(a.Closes, a.Advisories, u.open))
+	// Several hosts: the release tells apart the actions of one source
+	// package on two releases.
+	where := hostLabel(in, u.hosts[0])
+	if len(u.hosts) > 1 {
+		where = fmt.Sprintf("%d %s hosts", len(u.hosts), ecosystemLabel(u.g.Ecosystem))
+	}
+	a.Title = fmt.Sprintf("Upgrade %s · %s", u.g.Source, where)
+	a.Effect = closesLabel(a.Closes, a.Advisories, u.open)
+	if n := len(u.kev); n > 0 {
+		a.Effect += fmt.Sprintf(", %d known exploited", n)
+	}
 	return a, true
 }
 
@@ -481,7 +494,11 @@ func restart(in Input, hostID string, rs []rated) (store.Action, bool) {
 		a.Reasons = []string{"no open finding waits for it: replaced files are still loaded (P3)"}
 	}
 	a.Impact = []string{"restart: " + list(names)}
-	a.Title = fmt.Sprintf("Restart %s on %s: still using replaced files", list(names), hostLabel(in, hostID))
+	a.Title = fmt.Sprintf("Restart %s · %s", list(names), hostLabel(in, hostID))
+	a.Effect = "still uses replaced files"
+	if advs := advisoriesOf(waiting); len(advs) > 0 {
+		a.Effect = fmt.Sprintf("activates installed fixes for %d %s", len(advs), advisoryNoun(advs))
+	}
 	return a, true
 }
 
@@ -519,7 +536,11 @@ func reboot(in Input, hostID string, rs []rated) (store.Action, bool) {
 	} else {
 		a.Reasons = []string{"no open finding waits for it: " + pending.Reboot + " (P3)"}
 	}
-	a.Title = fmt.Sprintf("Reboot %s: %s", hostLabel(in, hostID), why)
+	a.Title = "Reboot · " + hostLabel(in, hostID)
+	a.Effect = why
+	if advs := advisoriesOf(waiting); len(advs) > 0 {
+		a.Effect = fmt.Sprintf("activates installed fixes for %d %s", len(advs), advisoryNoun(advs))
+	}
 	return a, true
 }
 
@@ -564,10 +585,12 @@ func migrations(in Input, hostIDs []string) []store.Action {
 		}
 		if a.Priority == P1 {
 			a.Reasons = append(a.Reasons, "distribution support has ended: no more security updates (P1)")
-			a.Title = fmt.Sprintf("Migrate %s off %s: support has ended", hostsLabel(in, ids), name)
+			a.Title = fmt.Sprintf("Migrate off %s · %s", name, hostsLabel(in, ids))
+			a.Effect = "support has ended"
 		} else {
 			a.Reasons = append(a.Reasons, "distribution support ends within 90 days (P2)")
-			a.Title = fmt.Sprintf("Plan the migration of %s off %s: support ends soon", hostsLabel(in, ids), name)
+			a.Title = fmt.Sprintf("Plan the migration off %s · %s", name, hostsLabel(in, ids))
+			a.Effect = "support ends soon"
 		}
 		out = append(out, *a)
 	}
@@ -593,6 +616,18 @@ func hostsLabel(in Input, ids []string) string {
 		return hostLabel(in, ids[0])
 	}
 	return fmt.Sprintf("%d hosts", len(ids))
+}
+
+// advisoriesOf are the distinct advisories of rs, sorted.
+func advisoriesOf(rs []rated) []string {
+	var out []string
+	for _, r := range rs {
+		if !slices.Contains(out, r.f.Advisory) {
+			out = append(out, r.f.Advisory)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ecosystemLabel turns "Debian:bookworm" into "Debian bookworm".
