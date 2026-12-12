@@ -194,6 +194,7 @@ amendment). The first visible stage comes first; everything else follows it.
 **After step 1:**
 
 - [x] Short action titles at level 1, in API, CLI and UI *2026-12-12: the title says what and where ("Upgrade openssl · 3 Debian bookworm hosts", "Refresh package lists · demo-debian13"), the new field `effect` what it achieves ("closes 3 CVEs, 1 known exploited", "23 fixes waiting"; migration 0023); `provenum actions` shows title, effect, hosts and impact, the reasons are level 2 (`show`)*
+- [x] "Why this priority" (level 2) lists only what decides the priority *2026-12-12: the bases (KEV, EPSS, Debian urgency), "used by …" and "not in use … (P2 → P3)" when that lowered it; "… not lowered" and "KEV: stays P0" are evidence only (level 3). What a package upgrade leaves open is the new field `not_closed` ("10 CVEs: no fix in Debian yet", migration 0024), shown as "Not closed by this action"*
 
 - [ ] Login details: login rate limit, session expiry and list, password change
 - [ ] Router for the level 2 and 3 pages (TanStack Router or React Router, ADR 0003), with links that can be shared

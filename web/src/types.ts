@@ -69,6 +69,7 @@ export interface Action {
   priority: number; // 0 (P0, most urgent) to 3
   reasons: string[];
   impact?: string[];
+  not_closed?: string[]; // what it leaves open, per cause: "10 CVEs: no fix in Debian yet"
   closes?: number;
   advisories?: number;
   in_use: number;

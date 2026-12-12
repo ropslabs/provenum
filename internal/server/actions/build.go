@@ -240,7 +240,8 @@ func (u *upgrade) action(in Input) (store.Action, bool) {
 		delete(u.notClosed, adv) // closed on another host
 	}
 	a.Closes, a.Advisories = len(u.closes), len(u.open)
-	a.Reasons = append(u.reasons.reasons(a.Priority, len(u.hosts)), notClosedReasons(u.notClosed)...)
+	a.Reasons = u.reasons.reasons(a.Priority, len(u.hosts))
+	a.NotClosed = notClosedReasons(u.notClosed)
 	a.Reasons = append(a.Reasons, in.Notes...)
 	slices.Sort(u.impact)
 	switch {
@@ -278,8 +279,8 @@ func notClosedWhy(f store.Finding) string {
 }
 
 // notClosedReasons counts the advisories the upgrade does not close, per
-// cause, most first: "2 CVEs not closed by this upgrade: no fix in Debian
-// yet". Levels 0 and 1 name no single advisory (ADR 0014).
+// cause, most first: "2 CVEs: no fix in Debian yet" (Action.NotClosed).
+// Levels 0 to 2 name no single advisory (ADR 0014).
 func notClosedReasons(m map[string]string) []string {
 	byWhy := map[string][]string{}
 	for a, why := range m {
@@ -296,10 +297,10 @@ func notClosedReasons(m map[string]string) []string {
 			continue
 		}
 		advs := byWhy[why]
-		out = append(out, fmt.Sprintf("%d %s not closed by this upgrade: %s", len(advs), advisoryNoun(advs), why))
+		out = append(out, fmt.Sprintf("%d %s: %s", len(advs), advisoryNoun(advs), why))
 	}
 	if len(rest) > 0 {
-		out = append(out, fmt.Sprintf("and %d more %s not closed for other reasons", len(rest), advisoryNoun(rest)))
+		out = append(out, fmt.Sprintf("%d more %s for other reasons", len(rest), advisoryNoun(rest)))
 	}
 	return out
 }
@@ -356,8 +357,8 @@ func (acc *reasonAcc) add(r rated) {
 		m[r.f.Advisory] = a
 	}
 	a.hosts++
-	if r.use != "" && !slices.Contains(a.uses, r.use) {
-		a.uses = append(a.uses, r.use)
+	if r.shown != "" && !slices.Contains(a.uses, r.shown) {
+		a.uses = append(a.uses, r.shown)
 	}
 }
 

@@ -120,11 +120,17 @@ func TestBuild(t *testing.T) {
 	wantReasons := []string{
 		"EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)",
 		"used by nginx.service",
-		"1 CVE not closed by this upgrade: fix not installable: security repository not configured (no package list for bookworm-security)",
-		"1 advisory not closed by this upgrade: no fix in Debian yet",
 	}
 	if !slices.Equal(up.Reasons, wantReasons) {
 		t.Errorf("reasons\n%q\nwant\n%q", up.Reasons, wantReasons)
+	}
+	// What it leaves open explains "closes 1 of 3", not the priority.
+	wantNotClosed := []string{
+		"1 CVE: fix not installable: security repository not configured (no package list for bookworm-security)",
+		"1 advisory: no fix in Debian yet",
+	}
+	if !slices.Equal(up.NotClosed, wantNotClosed) {
+		t.Errorf("not closed\n%q\nwant\n%q", up.NotClosed, wantNotClosed)
 	}
 	if up.Targets[0].HostID != "id-web-01" || up.Targets[0].Priority != P1 || up.Targets[1].Priority != P2 ||
 		!slices.Equal(up.Targets[0].Detail, []string{"openssl-bin 1.0 → 1.1"}) || !slices.Equal(up.Targets[0].Findings, []int64{10}) ||
@@ -238,9 +244,9 @@ func TestBuildKEVUnimportant(t *testing.T) {
 		Data: testData(), Findings: []store.Finding{f, installed}}
 	as := byKey(Build(in))
 	up := as["package-upgrade:Debian:bookworm:openssh"]
+	// "KEV: stays P1" decides nothing: evidence only (level 3).
 	want := []string{
 		"in CISA KEV since 2026-03-01, known ransomware use; " + KEVUnimportantBasis,
-		"not in use by a running process (KEV: stays P1)",
 	}
 	if up.Priority != P1 || !slices.Equal(up.Reasons, want) {
 		t.Errorf("upgrade P%d %q\nwant %q", up.Priority, up.Reasons, want)
@@ -363,7 +369,6 @@ func TestAptSources(t *testing.T) {
 	wantReasons := []string{
 		security.Reason,
 		"in CISA KEV since 2022-06-27",
-		"privileged program /usr/bin/sudo (setuid, setgid or capabilities), not running (KEV: stays P0)",
 		"no EPSS data yet: priority without it",
 	}
 	if !slices.Equal(sec.Reasons, wantReasons) {
@@ -377,7 +382,6 @@ func TestAptSources(t *testing.T) {
 	wantMinor := []string{
 		security.Reason,
 		"in CISA KEV since 2026-03-01, known ransomware use; " + KEVUnimportantBasis,
-		"not in use by a running process (KEV: stays P1)",
 		"no EPSS data yet: priority without it",
 	}
 	if minor.Priority != P1 || !slices.Equal(minor.Reasons, wantMinor) {
@@ -400,7 +404,7 @@ func TestAptSources(t *testing.T) {
 func TestReasonsCountAdvisories(t *testing.T) {
 	kev := []string{"in CISA KEV since 2026-10-26"}
 	r := func(id string, basis []string, use string, weight float64) rated {
-		return rated{f: store.Finding{Advisory: id}, p: P0, basis: basis, use: use, weight: weight}
+		return rated{f: store.Finding{Advisory: id}, p: P0, basis: basis, use: use, shown: use, weight: weight}
 	}
 	var acc reasonAcc
 	for _, x := range []rated{
@@ -428,10 +432,10 @@ func TestReasonsCountAdvisories(t *testing.T) {
 	nc := notClosedReasons(map[string]string{"CVE-7": "no fix in Debian yet", "CVE-8": "no fix in Debian yet",
 		"CVE-9": "fix not installable: a", "TEMP-1": "fix not installable: b", "CVE-10": "fix not installable: c"})
 	wantNC := []string{
-		"2 CVEs not closed by this upgrade: no fix in Debian yet",
-		"1 CVE not closed by this upgrade: fix not installable: a",
-		"1 advisory not closed by this upgrade: fix not installable: b",
-		"and 1 more CVE not closed for other reasons",
+		"2 CVEs: no fix in Debian yet",
+		"1 CVE: fix not installable: a",
+		"1 advisory: fix not installable: b",
+		"1 more CVE for other reasons",
 	}
 	if !slices.Equal(nc, wantNC) {
 		t.Errorf("not closed\n%q\nwant\n%q", nc, wantNC)

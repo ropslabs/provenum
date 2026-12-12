@@ -30,6 +30,9 @@ type ActionInfo struct {
 	Reasons []string `json:"reasons"`
 	// Impact names what the action causes: restarts, reboots.
 	Impact []string `json:"impact,omitempty"`
+	// NotClosed counts what it leaves open, per cause ("10 CVEs: no fix
+	// in Debian yet"): why it closes fewer than are open.
+	NotClosed []string `json:"not_closed,omitempty"`
 	// Closes of Advisories: "closes 2 of 3 CVEs" (vulnerability actions).
 	Closes     int `json:"closes,omitempty"`
 	Advisories int `json:"advisories,omitempty"`
@@ -153,7 +156,7 @@ type FindingEventInfo struct {
 
 func actionInfo(a store.Action, names map[string]string) ActionInfo {
 	ai := ActionInfo{ID: a.ID, Kind: a.Kind, Variant: a.Variant, Title: a.Title, Effect: a.Effect, Priority: a.Priority,
-		Reasons: nonNil(a.Reasons), Impact: a.Impact, Closes: a.Closes, Advisories: a.Advisories, InUse: a.InUse,
+		Reasons: nonNil(a.Reasons), Impact: a.Impact, NotClosed: a.NotClosed, Closes: a.Closes, Advisories: a.Advisories, InUse: a.InUse,
 		Hosts: []string{}, Status: a.Status, OpenedAt: a.OpenedAt, UpdatedAt: a.UpdatedAt, ClosedAt: optTime(a.ClosedAt)}
 	for _, t := range a.Targets {
 		ai.Hosts = append(ai.Hosts, hostName(names, t.HostID))
