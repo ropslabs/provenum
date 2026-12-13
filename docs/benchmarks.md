@@ -173,6 +173,63 @@ All three ADR 0013 targets hold at 1,000 hosts: memory under 500 MB, summary and
 under 200 ms at p95, full rematch under 5 minutes. With the uploads spread, as on a real fleet,
 no upload was refused. All at once, a quarter were refused once and stored on the retry.
 
+### M3a acceptance: 1,000 hosts with real package lists (reference, test VM)
+
+Server VM `cpx32` in `hel1` (4 vCPU, 8 GB), Debian 12, installed package of commit f36e3d6
+(`provenum.service` with `GOMEMLIMIT=400MiB`), TLS on the private network, 2026-12-13. loadgen ran
+on the same VM with real Debian 12 package lists (`scripts/loadgen-packages.sh 20260601`: installed
+versions from snapshot.debian.org on 2026-06-01, offered versions of 2026-12-13), seed 1: 4,966
+containers, 989 host packages per host on average. Feeds: Debian tracker of 2026-12-13 11:43 UTC
+(153,107 rows), KEV 2026-12-11 (1,826), EPSS 2026-12-12. Each run started from the same copy of the
+data directory (feeds only, no hosts), with `feeds.offline: true` so that no feed changed during
+a run:
+
+```sh
+loadgen -server https://10.42.1.10:8443 -ca-file /etc/provenum/ca.pem -hosts 1000 -once [-spread 15m] \
+  -packages-old old-main,old-security -packages-new new-main,new-security -measure 20 -server-pid "$(pidof provenum)"
+```
+
+| What | Spread over 15 min | All at once |
+|---|---|---|
+| Stored | **1,000** (log: 1,000 `snapshot uploaded`) | **1,000** (log: 1,000 `snapshot uploaded`) |
+| Refused (`503`) and retried | **0** | 183 (all stored on a retry) |
+| Uploads without an answer, refused on every attempt | 0, 0 | 0, 0 |
+| Upload latency p50 / p95 / p99 | 60 ms / 93 ms / 220 ms | 5.1 s / 1 min 21 s / 2 min 43 s |
+| Server peak memory (VmHWM), uploads and recompute | **232 MiB** | **231 MiB** |
+| `GET /api/v1/summary` p95 (20 requests, after the matcher settled) | **39 ms** | **37 ms** |
+| `GET /api/v1/actions` p95 | **31 ms** | **45 ms** |
+| Full rematch after a restart (`match pass done`, `all=true`) | **18.9 s** | **19.0 s** |
+| Peak memory after restart and rematch | 174 MiB | 176 MiB |
+
+Both runs end at the same state: 209 open actions (4 P0, 3 P1, 202 P2) on 958 hosts. All three
+ADR 0013 targets hold on the reference VM: memory under 500 MB (here at most 232 MiB = 243 MB), summary and action queue under
+200 ms at p95, full rematch under 5 minutes.
+
+## Snapshot host: findings → actions
+
+The M3a snapshot host (`tools/testvm/hetzner/ACCEPTANCE.md`, steps S, E, M): Debian 12, `cpx22` in
+`hel1`, packages and apt sources pinned to snapshot.debian.org on **2026-06-01**, scanned in SSH
+installed mode on 2026-12-13 by the server above (commit f36e3d6). Feeds: Debian tracker of
+2026-12-13 11:43 UTC, KEV 2026-12-11, EPSS 2026-12-12.
+
+**8,019 open findings → 1 action (P0 1: refresh package lists, "6228 fixes waiting"); watchlist:
+1,782 advisories in 116 packages; 7 unconfirmed.**
+
+- Open findings by state: 6,228 `fix_published`, 0 `fix_available`, 1,784 `affected` (no fix
+  yet), 7 `unconfirmed` (6: Debian has not determined yet whether the package is affected;
+  1: in KEV, Debian rates it unimportant).
+- Why one action: the host's package lists are those of the snapshot (195 days old), so no fix is
+  installable from its sources. Provenum does not suggest 39 upgrades apt cannot offer; it asks
+  for fresh package lists first, P0 because known exploited vulnerabilities are among the fixes
+  waiting.
+- Recall against the advisories independent of Provenum (`expected-findings.sh` over Debian's DSA
+  and DLA lists): 35 of 35 source packages, the kernel among them, and 5,513 of 5,513 CVEs have
+  an open finding. The backport case (curl CVE-2023-46218: fixed upstream in 8.5.0, in Debian in
+  7.88.1-10+deb12u5, installed 7.88.1-10+deb12u14) has no finding.
+- Hand-checked sample: 25 findings (17 `fix_published` in 17 source packages including the kernel,
+  5 without a fix, 3 unconfirmed) checked against the tracker's JSON with `dpkg --compare-versions`:
+  25 correct, 0 false positives.
+
 ## Server: SSH scans (`TestSSHScale`)
 
 `PROVENUM_SSH_SCALE=30 go test -tags integration -run TestSSHScale ./test/integration`: 30 Debian 12

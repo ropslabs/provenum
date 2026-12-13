@@ -30,6 +30,10 @@ What works today (milestone M3a, in progress):
   prioritised with CISA KEV and FIRST EPSS, and the action queue in the CLI
   (`provenum actions`).
 
+Checked on a Debian 12 test host frozen at 2026-06-01: every one of 5,513 CVEs fixed since then
+was found, without a false positive in the hand-checked sample, and 8,019 open findings became one
+action ([benchmarks](docs/benchmarks.md#snapshot-host-findings--actions)).
+
 The web UI is in progress (M4): login and an overview with the summary, the action queue and
 the selected action's hosts so far.
 
