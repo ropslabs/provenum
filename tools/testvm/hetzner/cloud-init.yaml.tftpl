@@ -84,9 +84,13 @@ write_files:
       apt-get update
       apt-get -y --allow-downgrades -o Dpkg::Options::=--force-confold dist-upgrade
       # tools/testvm/hetzner/expected-findings.sh lists what of this is vulnerable.
+      # The base packages of every VM (ca-certificates, curl, rsync, sudo,
+      # time) are installed here, not by cloud-init's packages module: that
+      # runs while the snapshot pin is already in place and refuses the
+      # downgrade it would need.
       apt-get install -y --allow-downgrades -o Dpkg::Options::=--force-confold \
         linux-image-amd64 nginx git python3 vim bind9-dnsutils libxml2-utils sqlite3 tcpdump unzip wget \
-        gnupg openssl curl sudo rsync imagemagick postgresql-15 redis-server php8.2-cli ruby3.1 \
+        gnupg openssl ca-certificates curl sudo rsync time imagemagick postgresql-15 redis-server php8.2-cli ruby3.1 \
         exim4-daemon-light libssh2-1
       # Kernel images other than the snapshot's (the image's newer one) are
       # removed, so that the snapshot's kernel boots; removing the running
@@ -112,6 +116,7 @@ users:
     ssh_authorized_keys:
       - ${ssh_public_key}
 
+%{ if snapshot == "" ~}
 package_update: true
 packages:
   - ca-certificates
@@ -119,6 +124,7 @@ packages:
   - rsync
   - sudo
   - time # /usr/bin/time -v for scripts/bench-containers.sh
+%{ endif ~}
 
 runcmd:
   # Only interfaces whose configuration changed are touched; eth0 and DNS stay up.
