@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ropslabs/provenum/internal/collect/rootfs"
 	"github.com/ropslabs/provenum/internal/model"
@@ -33,6 +34,20 @@ import (
 // Restart needed: a process maps a deleted file whose path is owned by a
 // package today. This excludes memfd, /dev/shm, JIT and other temporary
 // mappings that are not package files.
+//
+// The scan's own processes are left out: the collector (/proc/self) and
+// its ancestors that started at most scanWindow before it, up to the first
+// that is older, never PID 1. Over SSH these are sudo, the shell and the
+// session's sshd-session (or per-connection sshd), started when the scan
+// connected; they end with the scan, and naming them as users or restarts
+// would be a false alarm on every host. The SSH listener, cron or an agent
+// that started the collector run longer and stay. The parent is not the
+// criterion: where sshd is PID 1 (a container), the session's sshd-session
+// is a child of PID 1 like a daemon on a systemd host. A daemon started
+// within scanWindow before the scan misses its own use in that scan.
+// /proc/<pid>/stat (proc_pid_stat(5)): "pid (comm) state ppid … starttime
+// …" (starttime is field 22, in clock ticks since boot); comm may hold
+// spaces and parentheses, so the fields are read after the last ')'.
 const (
 	procmapsWorkers = 8
 	maxUnowned      = 50
@@ -73,9 +88,10 @@ func (c ProcMapsCollector) Collect(ctx context.Context, run *Run) (Result, error
 	if err != nil {
 		return nil, fmt.Errorf("read /proc: %w", err)
 	}
+	scan := scanProcesses(c.Proc)
 	var pids []int
 	for _, e := range entries {
-		if pid, err := strconv.Atoi(e.Name()); err == nil && pid > 0 {
+		if pid, err := strconv.Atoi(e.Name()); err == nil && pid > 0 && !scan[pid] {
 			pids = append(pids, pid)
 		}
 	}
@@ -172,6 +188,82 @@ func (c ProcMapsCollector) readProcess(pid int) *procInfo {
 		}
 	}
 	return p
+}
+
+// maxScanAncestors caps the walk up from the collector (a cycle in a
+// broken /proc must not loop).
+const maxScanAncestors = 32
+
+// scanWindow: ancestors started at most this long before the collector
+// belong to the scan (connecting and copying the collector included).
+// clockTicks is USER_HZ, the unit of starttime: 100 on every architecture
+// Provenum builds for (amd64, arm64); sysconf(_SC_CLK_TCK) would need cgo.
+const (
+	scanWindow = 10 * time.Minute
+	clockTicks = 100
+)
+
+// scanProcesses are the PIDs of the scan's own processes (see the top of
+// this file); empty when /proc/self cannot be read. A process that cannot
+// be read ends the walk: the scan then leaves out less, never more.
+func scanProcesses(proc fs.FS) map[int]bool {
+	self, err := readLink(proc, "self")
+	if err != nil {
+		return nil
+	}
+	pid, err := strconv.Atoi(self)
+	if err != nil || pid <= 0 {
+		return nil
+	}
+	scan := map[int]bool{pid: true}
+	st, ok := readStat(proc, pid)
+	if !ok {
+		return scan
+	}
+	since := st.start - uint64(scanWindow/time.Second)*clockTicks
+	for range maxScanAncestors {
+		if st.ppid <= 1 || scan[st.ppid] {
+			break
+		}
+		parent, ok := readStat(proc, st.ppid)
+		if !ok || parent.start < since {
+			break
+		}
+		scan[st.ppid] = true
+		st = parent
+	}
+	return scan
+}
+
+type procStat struct {
+	ppid  int
+	start uint64 // clock ticks after boot
+}
+
+// readStat reads a process's parent and start time from /proc/<pid>/stat.
+func readStat(proc fs.FS, pid int) (procStat, bool) {
+	b, err := rootfs.ReadFile(proc, strconv.Itoa(pid)+"/stat", 4096)
+	if err != nil {
+		return procStat{}, false
+	}
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return procStat{}, false
+	}
+	f := strings.Fields(s[i+1:]) // f[0] is field 3 (state)
+	if len(f) < 20 {
+		return procStat{}, false
+	}
+	ppid, err := strconv.Atoi(f[1])
+	if err != nil || ppid < 0 {
+		return procStat{}, false
+	}
+	start, err := strconv.ParseUint(f[19], 10, 64)
+	if err != nil {
+		return procStat{}, false
+	}
+	return procStat{ppid: ppid, start: start}, true
 }
 
 func readLink(fsys fs.FS, name string) (string, error) {

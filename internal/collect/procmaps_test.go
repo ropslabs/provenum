@@ -2,8 +2,10 @@ package collect
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -93,7 +95,7 @@ func fakeProc() fstest.MapFS {
 		"2/cgroup": file("0::/\n"),
 		"2/maps":   file(""),
 		// non-pid entries
-		"self":    link("1"),
+		"self":    link("9999"), // the collector; not in this listing (TestProcMapsLeavesOutScan)
 		"meminfo": file("MemTotal: 1 kB\n"),
 	}
 }
@@ -323,5 +325,125 @@ func TestProcMapsTruncatesUnowned(t *testing.T) {
 	g := []model.ProcessGroup(as[procmapsResult](t, res))[0]
 	if len(g.UnownedFiles) != maxUnowned || !g.UnownedTruncated {
 		t.Errorf("unowned: %d truncated=%v", len(g.UnownedFiles), g.UnownedTruncated)
+	}
+}
+
+// stat is a /proc/<pid>/stat line (proc_pid_stat(5)) with the parent and
+// the start time (clock ticks after boot); comm may hold ") ".
+func stat(pid int, comm string, ppid int, start uint64) *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte(fmt.Sprintf(
+		"%d (%s) S %d %d %d 0 -1 4194560 100 0 0 0 0 0 0 0 20 0 1 0 %d 1000 100 18446744073709551615\n",
+		pid, comm, ppid, pid, pid, start))}
+}
+
+// TestProcMapsLeavesOutScan: the collector and its ancestors of the scan
+// session are no users and need no restart (seen on the demo 2026-12-13:
+// "then restart nginx, sshd, sudo"); the SSH listener, an older session
+// above them and PID 1 stay.
+func TestProcMapsLeavesOutScan(t *testing.T) {
+	const boot = 1000                   // ticks: started at boot
+	const scan = 9_000_000              // ticks: the scan's connection (25 h after boot)
+	const old = scan - 11*60*clockTicks // 11 min before the collector: not the scan's
+	link := func(target string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink}
+	}
+	file := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	libssl := "7b08d8000000-7b08d8100000 r-xp 00040000 08:30 3001 /usr/lib/x86_64-linux-gnu/libssl.so.3 (deleted)"
+	proc := func(fsys fstest.MapFS, pid int, comm, cgroup string, ppid int, start uint64) {
+		dir := strconv.Itoa(pid) + "/"
+		fsys[dir+"exe"] = link("/usr/sbin/" + comm)
+		fsys[dir+"comm"] = file(comm + "\n")
+		fsys[dir+"cgroup"] = file("0::" + cgroup + "\n")
+		fsys[dir+"maps"] = &fstest.MapFile{Data: mapsLines(libssl)}
+		fsys[dir+"stat"] = stat(pid, comm, ppid, start)
+	}
+	restarts := func(t *testing.T, fsys fstest.MapFS) []string {
+		t.Helper()
+		run := &Run{results: map[string]Result{"dpkgfiles": &DpkgFilesResult{Index: hostIndex(t)}}}
+		res, err := ProcMapsCollector{Proc: fsys}.Collect(context.Background(), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s model.Snapshot
+		res.Apply(&s)
+		var out []string
+		for _, g := range s.Processes {
+			for _, r := range g.RestartNeeded {
+				out = append(out, fmt.Sprintf("%d %s", r.PID, r.Comm))
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	t.Run("systemd host", func(t *testing.T) {
+		fsys := fstest.MapFS{"self": link("905")}
+		proc(fsys, 1, "systemd", "/init.scope", 0, 1)
+		proc(fsys, 600, "sshd", "/system.slice/ssh.service", 1, boot)
+		proc(fsys, 700, "tmux: server", "/user.slice/user-1000.slice/session-2.scope", 1, old)
+		proc(fsys, 900, "sshd-session", "/user.slice/user-1001.slice/session-9.scope", 600, scan)
+		proc(fsys, 901, "sshd-session", "/user.slice/user-1001.slice/session-9.scope", 900, scan+20)
+		proc(fsys, 902, "bash", "/user.slice/user-1001.slice/session-9.scope", 901, scan+30)
+		proc(fsys, 903, "sudo", "/user.slice/user-1001.slice/session-9.scope", 902, scan+31)
+		proc(fsys, 905, "provenum-collect", "/user.slice/user-1001.slice/session-9.scope", 903, scan+40)
+		want := []string{"1 systemd", "600 sshd", "700 tmux: server"}
+		if got := restarts(t, fsys); !reflect.DeepEqual(got, want) {
+			t.Errorf("restarts = %q, want %q", got, want)
+		}
+	})
+	t.Run("sshd is PID 1", func(t *testing.T) {
+		// The demo's containers: the session's sshd-session is a child of
+		// PID 1, like a daemon on a systemd host.
+		fsys := fstest.MapFS{"self": link("40")}
+		proc(fsys, 1, "sshd", "/", 0, boot)
+		proc(fsys, 7, "nginx", "/", 1, boot+50)
+		proc(fsys, 30, "sshd-session", "/", 1, scan)
+		proc(fsys, 31, "sshd-session", "/", 30, scan+10)
+		proc(fsys, 35, "sudo", "/", 31, scan+12)
+		proc(fsys, 40, "provenum-collect", "/", 35, scan+13)
+		want := []string{"1 sshd", "7 nginx"}
+		if got := restarts(t, fsys); !reflect.DeepEqual(got, want) {
+			t.Errorf("restarts = %q, want %q", got, want)
+		}
+	})
+	t.Run("an older session stops the walk", func(t *testing.T) {
+		// An admin's shell from an older login runs sudo provenum-collect:
+		// only sudo and the collector are the scan's.
+		fsys := fstest.MapFS{"self": link("52")}
+		proc(fsys, 1, "systemd", "/init.scope", 0, 1)
+		proc(fsys, 50, "bash", "/user.slice/user-1000.slice/session-2.scope", 1, old)
+		proc(fsys, 51, "sudo", "/user.slice/user-1000.slice/session-2.scope", 50, scan)
+		proc(fsys, 52, "provenum-collect", "/user.slice/user-1000.slice/session-2.scope", 51, scan+5)
+		want := []string{"1 systemd", "50 bash"}
+		if got := restarts(t, fsys); !reflect.DeepEqual(got, want) {
+			t.Errorf("restarts = %q, want %q", got, want)
+		}
+	})
+	t.Run("unreadable stat leaves out only the collector", func(t *testing.T) {
+		fsys := fstest.MapFS{"self": link("40")}
+		proc(fsys, 1, "sshd", "/", 0, boot)
+		proc(fsys, 35, "sudo", "/", 1, scan)
+		proc(fsys, 40, "provenum-collect", "/", 35, scan+13)
+		delete(fsys, "40/stat")
+		want := []string{"1 sshd", "35 sudo"}
+		if got := restarts(t, fsys); !reflect.DeepEqual(got, want) {
+			t.Errorf("restarts = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestReadStat(t *testing.T) {
+	fsys := fstest.MapFS{
+		"5/stat": stat(5, "a) (b", 4, 123456),
+		"6/stat": {Data: []byte("6 (short) S 1 2\n")},
+		"7/stat": {Data: []byte("7 no parentheses S 1\n")},
+	}
+	if st, ok := readStat(fsys, 5); !ok || st.ppid != 4 || st.start != 123456 {
+		t.Errorf("readStat(5) = %+v, %v", st, ok)
+	}
+	for _, pid := range []int{6, 7, 8} {
+		if st, ok := readStat(fsys, pid); ok {
+			t.Errorf("readStat(%d) = %+v, want not ok", pid, st)
+		}
 	}
 }
