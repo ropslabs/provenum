@@ -140,7 +140,7 @@ match records the host's installed source packages that the list of its Debian m
 
 | Status | When | Shown |
 |---|---|---|
-| `ended` | `non-supported`, the date today or earlier, or no date stated | summary section, reason on the evidence, off the watchlist |
+| `ended` | `non-supported`, the date today or earlier, or no date stated | summary section, reason on the evidence, off "No fix yet" |
 | `ending` | `non-supported` with a date in the future | a summary line within 90 days; host detail |
 | `limited` | `limited` (for example only for trusted content) | host detail and evidence only |
 

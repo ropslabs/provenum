@@ -74,8 +74,9 @@ The import is rejected when a product of `eol_map.yaml` is missing from the data
 published daily, imported in about two seconds): the probability of exploitation activity in the
 next 30 days and its percentile. The model version and the date of the scores, from the file's
 comment line, are kept with the feed state (`provenum feeds --json`: `data_version`,
-`data_date`). Priorities use it (EPSS ≥ 0.1 is P1, [ADR 0010](adr/0010-finding-states-priority-kernel.md))
-and name the score and its date in their reasons.
+`data_date`). Priorities use it (a score of at least `alerts.epss_min`, default 0.5, on a package
+in use is an alert, P1; [ADR 0015](adr/0015-inventory-first.md), [actions.md](actions.md#priority))
+and name the score and its date in their reasons. Stale EPSS data raises nothing.
 
 Sources and licences: [ADR 0009](adr/0009-advisory-sources.md).
 
