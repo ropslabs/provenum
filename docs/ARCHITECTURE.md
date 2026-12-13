@@ -7,6 +7,8 @@ Status: draft v1 (2026-12-01). Changes to this document go through an ADR in `do
 **Goals**
 
 - Inventory Linux hosts: OS release, kernel, OS packages, systemd units, containers.
+- Answer within seconds where a package, version, image or CVE is present, and whether it is
+  affected there ([ADR 0015](adr/0015-inventory-first.md): inventory first, `provenum where`).
 - Detect vulnerabilities (distro-correct), EOL status and available newer versions.
 - Turn findings into a prioritised, explainable queue of **actions**.
 - Offer three interfaces with the same mental model: web UI, MCP server for AI agents,
@@ -342,6 +344,13 @@ keeps its ID when hosts join or leave it (decided 2026-12-07).
 
 Priority (simple, explainable, deterministic; tune later via ADR). An action has the highest
 priority of the findings it resolves:
+
+> **Changed by [ADR 0015](adr/0015-inventory-first.md) (2026-12-13, made in M4 step 2):** only
+> alerts are actions of their own: KEV (P0), the operator's watchlist (P1), EPSS ≥ 0.5 on packages
+> in use, privileged or of unknown use (P1, configurable), OS support ended (P1). Debian urgency
+> `high` is a reason only. Everything else is a routine update, one line per host. The rules
+> below stay the basis and order the routine detail.
+
 - **P0**: a vulnerability in CISA KEV — always, in use or not, fix or not (decided 2026-12-07:
   flaws in sudo, pkexec, cron jobs or other programs that do not run all the time are exploited
   exactly when they are started; procmaps only sees what runs at scan time).
@@ -389,7 +398,8 @@ condense the findings is measured ("N open findings → M actions", `docs/benchm
 | 2 Affected assets | Targets of an action, what runs there, restart needed? | Action detail | `provenum actions show <id>` | `get_action`, `get_asset` |
 | 3 Evidence | Advisories, exact versions, changelog links, raw snapshot excerpt, journal | Expandable panels | `--raw` | `explain_finding` |
 
-UI principles: the default screen answers "what do I do today?" within 3 seconds; details only on
+UI principles: the default screen answers "what do I do today?" within 3 seconds, and the search
+"where does it run, am I affected?" ([ADR 0015](adr/0015-inventory-first.md)), leading to levels 2 and 3; details only on
 demand; no CVE tables on the home screen; every number is clickable down to evidence; dark mode;
 keyboard navigation. Additional views: Assets (host → units/containers → components), Journal
 (what changed), Watchlist (no fix available), Feeds (freshness), Settings.

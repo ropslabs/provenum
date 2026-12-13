@@ -193,6 +193,10 @@ needed" for upgrades before the first scan.
 Started on 2026-12-10, before the M3a acceptance on the VMs ([ADR 0012](adr/0012-web-ui-before-ubuntu.md),
 amendment). The first visible stage comes first; everything else follows it.
 
+Since 2026-12-13 ([ADR 0015](adr/0015-inventory-first.md), accepted): inventory first, alerts only
+for important vulnerabilities, "where does it run?" search. Order: step 1, the items "after step 1"
+already done, then **step 2**, then the remaining M4 items (the router before step 2.3).
+
 **Step 1 (first visible stage):**
 
 - [x] React app per ADR 0003 in `web/`, embedded in `provenum`; the server still starts without it and says so *2026-12-10: Vite, React, TypeScript, Tailwind, TanStack Query and nothing else; `make web` builds only when its inputs changed and is skipped with a note without npm; CI builds it with Node 22 and runs `npm audit --omit=dev`; files outside `/api/` are public (they hold no data), with a strict CSP and hashed assets cached for a year*
@@ -200,6 +204,19 @@ amendment). The first visible stage comes first; everything else follows it.
 - [x] Level 0 summary (incl. coverage gaps and feed freshness) + level 1 action queue, against the existing API *2026-12-10: layout and style after the user's design: dark header with navigation, the headline "N urgent actions today, M hosts affected" (P0 actions and their hosts; without P0 what comes next) over the server's sentence, known exploited vulnerabilities without a fix above the counts, five counts (P0, P1, P2–P3, watchlist, unconfirmed), the action queue on the left with the selected action's level 2 below it, on the right what else needs attention, coverage gaps, the watchlist as counts and feed freshness with the data sources credited. Inter for text and Space Grotesk for headings, self-hosted (`@fontsource-variable`, OFL-1.1, licence texts served under `/licenses/`). Counts only at levels 0 and 1 (ADR 0014)*
 - [x] `make demo` serves the UI: open it in a browser, log in, see the demo hosts' summary and actions *2026-12-10: the demo names the URL and where the password is, without printing it; `npm run dev` for hot reload against the demo*
 - [x] A realistic demo *2026-12-11: the Debian targets are at the state of 2026-08-24 (base image and `curl`, `nginx`, `php-cli` from snapshot.debian.org), with current package lists, nginx running and the collector as root with `SYS_PTRACE` (no permanent procmaps gaps): 34 package upgrades, 5 of them P0 for known exploited vulnerabilities (brotli, php). No kernel case: containers run the machine's kernel (the M3a snapshot host has one)*
+
+**Step 2: inventory and alerts ([ADR 0015](adr/0015-inventory-first.md), decided 2026-12-13):**
+
+- [ ] 2.1 Alert classes and routine updates (server, summary and queue API, CLI, home screen): KEV P0; the operator's watchlist P1; EPSS ≥ 0.5 on packages in use, privileged or of unknown use P1 (`alerts.epss_min`); OS support ended P1; Debian urgency `high` only a reason. Everything else one routine line for the fleet and one per host, no advisory counts at levels 0 and 1. The old watchlist becomes "No fix yet" (`--no-fix`, `/api/v1/no-fix`) and leaves the home screen
+- [ ] 2.2 Operator watchlist: `provenum watchlist add|list|remove` (CVE, `--package`, `--image`), API (scope `plan` to change, audited), a "watch" button in the UI
+- [ ] 2.3 Assets view: hosts (OS release, support status and end, kernel, last scan, coverage, pending updates), containers and images (where, base OS and its support), services, packages; host and container detail
+- [ ] 2.4 `where` search: `GET /api/v1/where`, `provenum where`, search field in the UI; per host and container one explicit state (ADR 0015, section 2), never blank; `docs/where.md`
+- [ ] 2.5 Container package matching for Debian-based images (moved from M3b), and packages not from Debian (PGDG, nginx.org, …) recognised and not assessed with Debian's data, on hosts and in containers
+- [ ] 2.6 Versions from image metadata: allowlisted environment variables of the image (`PHP_VERSION`, `NODE_VERSION`, `JAVA_VERSION`, …, checked against the official Dockerfiles) and `org.opencontainers.image.version`, from the existing image inspection; nothing else of the environment stored or logged, nothing executed in a container; "version known, not confirmed by the distributor"
+
+**Step 2 acceptance (ADR 0015):** KEV cases: an independently prepared list (KEV × tracker × installed sources) shown completely as P0 alerts and found by `provenum where CVE-…`, KEV entries Debian rates `unimportant` as P1 or "to check". Backport cases: at least 5 CVEs fixed by a Debian backport answered "fixed (backport)" where installed and "affected" where not; at least 3 "not affected per Debian" and 1 "unknown". Search p95 < 500 ms for package, version, image and CVE queries at 1,000 hosts with real package lists and their containers, server RSS < 500 MB, on the reference VM. Image metadata: `where php`/`where node` show official images with their declared version; no environment variable outside the allowlist in the snapshot; only list and inspect endpoints called. PGDG and nginx.org packages "not from Debian, not assessed". Routine: pending updates equal `apt list --upgradable`; no advisory counts outside alerts at levels 0 and 1 (UI, CLI, JSON).
+
+Next decision after step 2: an inventory of the `.jar` files Java processes have open ([ADR 0016](adr/0016-java-archive-inventory.md), proposed).
 
 **After step 1:**
 
@@ -223,7 +240,7 @@ amendment). The first visible stage comes first; everything else follows it.
 - [ ] Dark mode (the first stage follows the light design only), keyboard navigation, responsive
 - [ ] Ecosystems, states, reasons and data source credits come from the API, not fixed Debian cases, so that M3b adds Ubuntu without rework (ADR 0012)
 
-**Acceptance:** met on Debian hosts. A new user answers "what do I do today and why?" from the home screen without clicking; install-to-first-action in < 15 minutes following the README on a fresh Debian 12 VM, **without installing anything on the scanned hosts** (SSH temporary mode).
+**Acceptance:** met on Debian hosts. A new user answers "what do I do today and why?" from the home screen without clicking, and "where does X run, am I affected?" from the search in under a minute (ADR 0015); install-to-first-action in < 15 minutes following the README on a fresh Debian 12 VM, **without installing anything on the scanned hosts** (SSH temporary mode).
 
 ---
 
@@ -254,12 +271,12 @@ kept for a restart.
 - [ ] Ubuntu kernel variants: `linux-signed-*`, `linux-image-*`, `linux-modules-*` → their variant (`linux`, `linux-hwe-*`, `linux-aws`, `linux-azure`, `linux-gcp`, …), with their own tests
 - [ ] Livepatch: collector field for enabled live patches (`/sys/kernel/livepatch`); kernel findings `unconfirmed` and no `host-reboot` while one is active
 - [ ] Container package matching for Ubuntu-based images
-- [ ] Container package matching for Debian-based images (same matcher, container action kinds; moved from M3a, ADR 0012)
+- Container package matching for Debian-based images: moved to M4 step 2.5 (ADR 0015, 2026-12-13); the container action kinds stay below
 - [ ] Container action kinds: `image-refresh` (digest via local data only for now), `image-rebuild` (origin rules), with container package matching (moved from M3a, ADR 0012)
 - [ ] Restart needed for upgrades before the first scan (known gap, ADR 0010, decided 2026-12-07; moved from M3a, ADR 0012): collect process start times (`/proc/<pid>/stat`) and the upgrade history from `/var/log/dpkg.log` (read-only). A process that started before the upgrade that replaced its files opens the advisories whose fix lies between the previous and the current version, with "restart needed"; without a log entry, `service-restart` with "restart needed, security relevance unknown", not downgraded to P3
 - [ ] Web UI: Canonical's data credited where it is shown and on the about/feeds page (CC BY-SA 4.0, attribution); Ubuntu-specific reasons ("fix only via Ubuntu Pro") and Livepatch states checked in the UI; container actions (`image-refresh`, `image-rebuild`) checked in the UI
 
-**Acceptance (M3b, ADR 0012):** **hand-checked sample (Ubuntu part):** about 25 Ubuntu findings on test hosts are verified against Ubuntu's data with 0 false positives caused by backports; the user re-checks about 10 of them. **Recall:** the M3a recall run repeated for Ubuntu with an older `ubuntu:24.04` image pinned by digest, including the kernel. **Containers and restarts (moved from M3a, ADR 0012):** on a test host with running containers, findings of Debian- and Ubuntu-based images are found and lead to `image-refresh`/`image-rebuild`; a service started before an upgrade installed before the first scan is reported as needing a restart.
+**Acceptance (M3b, ADR 0012, ADR 0015):** **KEV and backport cases (Ubuntu part):** as in M4 step 2 for Ubuntu: the KEV cases complete, at least 5 backport cases, 3 "not affected", 1 "unknown", answered by `provenum where` (replaces the sample of about 25 arbitrary findings, ADR 0015). **Recall:** the M3a recall run repeated for Ubuntu with an older `ubuntu:24.04` image pinned by digest, including the kernel. **Containers and restarts (moved from M3a, ADR 0012):** on a test host with running containers, findings of Debian- and Ubuntu-based images are found and lead to `image-refresh`/`image-rebuild`; a service started before an upgrade installed before the first scan is reported as needing a restart.
 
 ---
 
