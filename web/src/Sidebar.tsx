@@ -3,6 +3,7 @@ import { api, ApiError } from "./api";
 import { Card } from "./App";
 import { ago, names, plural } from "./format";
 import type { Feeds, FeedInfo, Summary } from "./types";
+import { WatchlistCard } from "./Watchlist";
 
 // At most this many hosts with coverage gaps; the CLI lists all.
 const maxGapHosts = 5;
@@ -10,11 +11,13 @@ const maxGapHosts = 5;
 // The row below the counts: what needs attention besides the alerts, what
 // Provenum does not know and how fresh the data is. Side by side on wide
 // screens, as many columns as fit otherwise. Advisories without a fix are
-// not on the home screen (ADR 0015): `provenum actions --no-fix`.
+// not on the home screen (ADR 0015): `provenum actions --no-fix`; the
+// operator's watchlist is.
 export function Sidebar({ s }: { s: Summary }) {
   return (
     <aside aria-label="Status" className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(16rem,1fr))]">
       <Attention s={s} />
+      <WatchlistCard />
       <CoverageGaps s={s} />
       <FeedFreshness />
     </aside>

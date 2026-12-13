@@ -177,8 +177,9 @@ hold no data.
   the header `X-Provenum-Request` (any value). A page on another site cannot send it without a CORS
   preflight, which the server never allows; the browser keeps the `SameSite=Strict` cookie off
   cross-site requests as well.
-- **Read only for now:** a session carries the scope `read`. The web UI does not change anything
-  yet; more scopes come with the UI features that need them.
+- **Scopes:** a session carries `read` and `plan`. `plan` is for the watchlist the UI changes (M4
+  step 2.2, [actions.md](actions.md#watchlist)); a session never carries `admin`, and approving an
+  operation needs the approval flow of M6, not a scope alone.
 - At most 2 password checks run at once (each takes 64 MiB); a login that waits longer than 5 s
   for one is answered with `503` and `Retry-After`. A bearer token in a request wins over a
   cookie.

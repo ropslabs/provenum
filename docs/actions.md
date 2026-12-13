@@ -4,12 +4,13 @@ Actions are what Provenum tells you to do: "upgrade openssl on 41 hosts", "resta
 on web-03", "reboot db-01", "migrate 9 hosts off Debian 11". Findings ([findings.md](findings.md))
 are the evidence underneath. Each action has a priority from P0 to P3 and the reasons for it.
 
-Actions are recomputed after every match of a host, after every import of CISA KEV or EPSS, and
-when a host is archived or restored.
+Actions are recomputed after every match of a host, after every import of CISA KEV or EPSS, when
+a host is archived or restored, and when the watchlist changes.
 
 **Alerts and routine updates** ([ADR 0015](adr/0015-inventory-first.md)). Only actions with
-priority P0 or P1 are **alerts**: known exploited vulnerabilities (CISA KEV), a very likely exploited
-one (EPSS) on a package in use, and an OS release whose support has ended. They are the queue.
+priority P0 or P1 are **alerts**: known exploited vulnerabilities (CISA KEV), what the operator put
+on the [watchlist](#watchlist), a very likely exploited one (EPSS) on a package in use, and an OS
+release whose support has ended. They are the queue.
 Everything else is a **routine update**: one line per host ("web-03 · 41 packages pending · then
 restart nginx.service") and one for the fleet ("12 hosts have pending updates → apt upgrade"),
 without advisory counts. The P2 and P3 actions behind the routine updates are still computed and
@@ -31,6 +32,7 @@ provenum actions show a65d2f998b36 --raw  # plus the evidence of every finding
 provenum actions --no-fix                 # advisories without a fix yet, counted per package
 provenum actions --no-fix --raw           # plus their IDs, and the known exploited ones with what CISA says
 provenum actions --unconfirmed            # findings Provenum cannot decide reliably, to review
+provenum watchlist add CVE-2024-4577      # watch a CVE (or --package php8.2, --image 'php:*'); list, remove ID
 ```
 
 Every command takes `--json`. Example:
@@ -77,7 +79,10 @@ API (scope `read`):
   advisory ID (`advisory_ids`) and the known exploited vulnerabilities no action fixes with CISA's
   texts (`kev_without_fix`). `GET /api/v1/watchlist` answers the same for one more release, with
   the headers `Deprecation: true` and a `Link` to `/api/v1/no-fix`; then it returns the operator's
-  watchlist (M4 step 2.2).
+  watchlist.
+- `GET /api/v1/watchlist/entries`: the operator's [watchlist](#watchlist) with where each entry
+  stands; `POST` (`{"kind":"cve","value":"CVE-2024-4577"}`) adds an entry and `DELETE
+  /api/v1/watchlist/entries/{id}` removes one, both with the scope `plan`.
 - `GET /api/v1/unconfirmed`: the unconfirmed findings (below), every advisory listed.
 
 ## Summary
@@ -226,7 +231,49 @@ support ended are not on this list: they are listed on the summary instead. `uni
 (Debian: minor, or not reachable in the package) appear only here while they have no fix.
 
 Until ADR 0015 this list was called the watchlist; `--watchlist` is still accepted, with a
-deprecation note. "Watchlist" becomes the list of what the operator watches (M4 step 2.2).
+deprecation note. "Watchlist" is now the list of what the operator watches (below).
+
+## Watchlist
+
+The watchlist holds what you watch: the CVE you just read about, a package, an image. A watched
+item with an open finding is an **alert**: P1, and P0 when the advisory is in CISA KEV, on every
+host, whether its package is in use or not ([ADR 0015](adr/0015-inventory-first.md)).
+
+```sh
+provenum watchlist add CVE-2024-4577        # a CVE
+provenum watchlist add --package php8.2     # a source or binary package, any version; php* for a pattern
+provenum watchlist add --image 'php:*'      # an image reference pattern
+provenum watchlist list
+provenum watchlist remove 3
+```
+
+```
+ID  WATCHING        STATUS                                                                   ADDED       BY
+1   CVE-2024-4577   open on 3 hosts: action on 2, no fix yet on 1                            2026-12-13  token:5f1c…
+2   package php8.2  4 advisories open on 3 hosts: action on 3, fix not installable on 1      2026-12-13  session:9a0e…
+3   image php:*     not assessed yet: container packages are not matched yet                 2026-12-13  token:5f1c…
+4   CVE-2021-44228  no open finding on the assessed hosts; unknown on 1 host (not assessed)  2026-12-13  token:5f1c…
+```
+
+- **What matches**: a CVE entry the findings of that advisory; a package entry the findings of a
+  source package when the source or one of its installed binary packages has the name (`libssl3`
+  watches `openssl`); `*` stands for any characters and `?` for one (a pattern must name at least
+  two characters). Binary names differ between releases (`libssl3` on bookworm, `libssl3t64` on
+  trixie): to watch a library on every release, watch its source (`openssl`) or a pattern
+  (`libssl3*`). Image entries are kept, but match nothing until container packages are matched
+  (ROADMAP M4 step 2.5): their status says so.
+- **Where it stands**: per entry the hosts where an action fixes its findings (the alert is in the
+  queue, with the reason "on the watchlist: package php8.2"), where Debian has no fix yet, where a
+  published fix is not installable, and where it is unconfirmed (a host with findings in several
+  states counts in each). Findings no action fixes are named on the summary ("Watched: 1 of 3
+  entries with findings no action fixes") and in the UI. Hosts not assessed (no inventory, or no
+  advisory data for their release) are named as unknown, never as clean.
+- **Who**: the list is shared by everyone using the server. Reading needs the scope `read`;
+  adding and removing need `plan` (an AI agent may propose what to watch; nothing about it approves
+  an operation). Every change is in the audit log with who made it. The web UI has the list on the
+  overview and a "Watch" button on a package upgrade.
+
+The watchlist is not `provenum watch`, the terminal client for operations that comes with M6.
 
 ## Kinds
 
@@ -282,7 +329,7 @@ this upgrade: …").
 | Priority | When |
 |---|---|
 | P0 (alert) | A vulnerability in CISA KEV, whether its package is in use or not (also when apt cannot install its fix yet: `apt-sources`) |
-| P1 (alert) | EPSS at least `alerts.epss_min` (default 0.5) on a package in use, holding a privileged program, or of unknown use; OS release support has ended; in CISA KEV, but Debian urgency `unimportant` |
+| P1 (alert) | On the operator's [watchlist](#watchlist) (in use or not, any Debian urgency); EPSS at least `alerts.epss_min` (default 0.5) on a package in use, holding a privileged program, or of unknown use; OS release support has ended; in CISA KEV, but Debian urgency `unimportant` |
 | P2 (routine) | Other fixable vulnerabilities, Debian urgency `high` included; OS release support ends within 90 days |
 | P3 (routine) | Debian urgency `unimportant` (unless in KEV); P2 findings not in use (below); restarts and reboots no finding waits for |
 
@@ -301,6 +348,7 @@ waits for has that fix's priority: a KEV fix not yet restarted is P0.
 that no running process (outside containers) has its packages loaded. Only one level: not in use
 is not "not exploitable" — an attacker can start the program, and a cron job can run it after the
 scan. It is never lowered:
+- when it is on the watchlist (it stays P1);
 - to a package with a privileged program (setuid, setgid or file capabilities, such as `sudo`,
   `pkexec`, `ping`): such programs are exploited by starting them, whether they ran at scan time
   or not;

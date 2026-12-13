@@ -23,6 +23,9 @@ type ActionInfo struct {
 	Kind    string `json:"kind"`
 	Variant string `json:"variant,omitempty"` // apt-sources: refresh, add-security, enable-esm
 	Title   string `json:"title"`
+	// Source is the source package of a package-upgrade (what the UI's
+	// "watch" button puts on the watchlist).
+	Source string `json:"source,omitempty"`
 	// Effect: what it achieves, the line under the title at level 1.
 	Effect   string `json:"effect,omitempty"`
 	Priority int    `json:"priority"` // 0 (P0, most urgent) to 3 (P3)
@@ -160,6 +163,11 @@ func actionInfo(a store.Action, names map[string]string) ActionInfo {
 		Hosts: []string{}, Status: a.Status, OpenedAt: a.OpenedAt, UpdatedAt: a.UpdatedAt, ClosedAt: optTime(a.ClosedAt)}
 	for _, t := range a.Targets {
 		ai.Hosts = append(ai.Hosts, hostName(names, t.HostID))
+	}
+	if a.Kind == store.ActionPackageUpgrade {
+		if i := strings.LastIndexByte(a.Key, ':'); i >= 0 {
+			ai.Source = a.Key[i+1:]
+		}
 	}
 	return ai
 }

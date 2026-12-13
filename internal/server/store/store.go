@@ -363,4 +363,16 @@ type Store interface {
 	ActionsBrief(ctx context.Context, closed bool) ([]Action, error)
 	// ActionByID returns one action (ErrNotFound if there is none).
 	ActionByID(ctx context.Context, id string) (Action, error)
+
+	// The operator's watchlist (ADR 0015).
+
+	// AddWatch stores an entry and the audit entry audit returns for it
+	// (with its new ID), in one transaction; ErrExists if the same kind and
+	// value is on the list.
+	AddWatch(ctx context.Context, e WatchEntry, audit func(WatchEntry) AuditEntry) (WatchEntry, error)
+	// Watchlist returns every entry, oldest first.
+	Watchlist(ctx context.Context) ([]WatchEntry, error)
+	// RemoveWatch removes an entry (ErrNotFound if there is none) and writes
+	// the audit entry audit returns for it.
+	RemoveWatch(ctx context.Context, id int64, audit func(WatchEntry) AuditEntry) (WatchEntry, error)
 }

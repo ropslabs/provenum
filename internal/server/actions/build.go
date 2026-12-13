@@ -353,7 +353,11 @@ func (acc *reasonAcc) add(r rated) {
 	}
 	a, ok := m[r.f.Advisory]
 	if !ok {
-		a = &advReason{basis: r.basis, weight: r.weight}
+		basis := r.basis
+		if r.brief != nil {
+			basis = r.brief
+		}
+		a = &advReason{basis: basis, weight: r.weight}
 		m[r.f.Advisory] = a
 	}
 	a.hosts++

@@ -1,0 +1,213 @@
+package actions
+
+import (
+	"errors"
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+func TestNormalizeWatch(t *testing.T) {
+	tests := []struct {
+		kind, value, want string
+		ok                bool
+	}{
+		{store.WatchCVE, " cve-2024-4577 ", "CVE-2024-4577", true},
+		{store.WatchCVE, "CVE-2021-44228", "CVE-2021-44228", true},
+		{store.WatchCVE, "CVE-2024-123", "", false},
+		{store.WatchCVE, "TEMP-0000000-1A2B3C", "", false},
+		{store.WatchPackage, "php8.2", "php8.2", true},
+		{store.WatchPackage, "php*", "php*", true},
+		{store.WatchPackage, "libssl3t64", "libssl3t64", true},
+		{store.WatchPackage, "g++-12", "g++-12", true},
+		{store.WatchPackage, "PHP8.2", "", false},
+		{store.WatchPackage, "php 8.2", "", false},
+		{store.WatchPackage, "*", "", false},
+		{store.WatchPackage, "a*", "", false},
+		{store.WatchPackage, "-php", "", false},
+		{store.WatchImage, "php:*", "php:*", true},
+		{store.WatchImage, "docker.io/library/nginx:1.27", "docker.io/library/nginx:1.27", true},
+		{store.WatchImage, "ghcr.io/org/app@sha256:abc", "ghcr.io/org/app@sha256:abc", true},
+		{store.WatchImage, "*:*", "", false},
+		{store.WatchImage, "php:8.2 fpm", "", false},
+		{"host", "web-01", "", false},
+	}
+	for _, tt := range tests {
+		got, err := NormalizeWatch(tt.kind, tt.value)
+		if tt.ok && (err != nil || got != tt.want) {
+			t.Errorf("NormalizeWatch(%s, %q) = %q, %v; want %q", tt.kind, tt.value, got, err, tt.want)
+		}
+		if !tt.ok && !errors.Is(err, ErrWatchValue) {
+			t.Errorf("NormalizeWatch(%s, %q) = %q, %v; want ErrWatchValue", tt.kind, tt.value, got, err)
+		}
+	}
+}
+
+func watchEntries() []store.WatchEntry {
+	return []store.WatchEntry{
+		{ID: 1, Kind: store.WatchPackage, Value: "php8.2"},
+		{ID: 2, Kind: store.WatchCVE, Value: "CVE-2099-0002"},
+		{ID: 3, Kind: store.WatchPackage, Value: "libssl*"},
+		{ID: 4, Kind: store.WatchImage, Value: "php:*"},
+		{ID: 5, Kind: store.WatchCVE, Value: "CVE-2099-9999"},
+	}
+}
+
+func TestWatchlistMatch(t *testing.T) {
+	w := NewWatchlist(watchEntries())
+	ids := func(f store.Finding) []int64 {
+		var out []int64
+		for _, e := range w.Match(f) {
+			out = append(out, e.ID)
+		}
+		return out
+	}
+	php := finding(1, "h", "php8.2", "CVE-2099-0002", store.FindingFixAvailable, inUse)
+	if got := ids(php); !reflect.DeepEqual(got, []int64{1, 2}) {
+		t.Errorf("php8.2 with a watched CVE: %v, want [1 2] (list order)", got)
+	}
+	// A binary package name matches: openssl builds libssl3.
+	openssl := finding(2, "h", "openssl", "CVE-2099-0001", store.FindingFixAvailable, inUse)
+	openssl.Binaries = []store.FindingBinary{{Name: "openssl"}, {Name: "libssl3"}}
+	if got := ids(openssl); !reflect.DeepEqual(got, []int64{3}) {
+		t.Errorf("openssl with libssl3: %v, want [3]", got)
+	}
+	// "php8.2" is the name, not a prefix; image entries match no finding yet.
+	other := finding(3, "h", "php8.2-extra", "CVE-2099-0001", store.FindingAffected, inUse)
+	if got := ids(other); got != nil {
+		t.Errorf("php8.2-extra: %v, want none", got)
+	}
+	var none *Watchlist
+	if none.Match(php) != nil || none.Entries() != nil || NewWatchlist(nil) != nil {
+		t.Error("an empty watchlist matches nothing")
+	}
+}
+
+// TestRateWatched: a watched finding is at least P1 and never lowered by
+// use; KEV stays P0 (ADR 0015).
+func TestRateWatched(t *testing.T) {
+	d := testData()
+	d.Watch = NewWatchlist(watchEntries())
+	const pkg = "on the watchlist: package php8.2"
+	tests := []struct {
+		name     string
+		src, adv string
+		urgency  string
+		usage    store.Usage
+		want     int
+		brief    []string
+		use      string
+		shown    string
+	}{
+		{"in use", "php8.2", "CVE-2099-0001", "medium", inUse, P1, []string{pkg}, "used by nginx.service", "used by nginx.service"},
+		{"not in use: not lowered", "php8.2", "CVE-2099-0001", "medium", notInUse, P1, []string{pkg},
+			"not in use by a running process (watched: stays P1)", ""},
+		{"use unknown", "php8.2", "CVE-2099-0001", "low", useUnknown, P1, []string{pkg},
+			"use unknown (procmaps failed): not lowered", "use unknown (procmaps failed)"},
+		{"Debian unimportant", "php8.2", "CVE-2099-0001", "unimportant", inUse, P1, []string{pkg}, "used by nginx.service", "used by nginx.service"},
+		{"watched CVE", "zlib", "CVE-2099-0002", "low", notInUse, P1, []string{"on the watchlist: CVE-2099-0002"},
+			"not in use by a running process (watched: stays P1)", ""},
+		{"both", "php8.2", "CVE-2099-0002", "low", inUse, P1, []string{"on the watchlist: package php8.2, CVE-2099-0002"},
+			"used by nginx.service", "used by nginx.service"},
+		// Already an alert: the reason is added, the priority stays.
+		{"KEV", "php8.2", "CVE-2021-4034", "high", notInUse, P0, nil, "not in use by a running process (KEV: stays P0)", ""},
+		{"EPSS above the threshold", "php8.2", "CVE-2099-0062", "medium", inUse, P1, nil, "used by nginx.service", "used by nginx.service"},
+		{"not watched", "zlib", "CVE-2099-0001", "medium", notInUse, P3, nil, "not in use by a running process (P2 → P3)",
+			"not in use by a running process (P2 → P3)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := finding(1, "h", tt.src, tt.adv, store.FindingFixAvailable, tt.usage)
+			f.Urgency = tt.urgency
+			r := rate(f, d)
+			if r.p != tt.want || !reflect.DeepEqual(r.brief, tt.brief) || r.use != tt.use || r.shown != tt.shown {
+				t.Errorf("rate = P%d brief %q use %q shown %q; want P%d %q %q %q", r.p, r.brief, r.use, r.shown,
+					tt.want, tt.brief, tt.use, tt.shown)
+			}
+			watched := slices.ContainsFunc(r.basis, func(b string) bool { return len(b) > 17 && b[:17] == "on the watchlist:" })
+			if watched != (tt.name != "not watched") {
+				t.Errorf("basis %q: watch reason present = %v", r.basis, watched)
+			}
+		})
+	}
+}
+
+// TestBuildWatched: the upgrade of a watched package is an alert, its
+// reason the watchlist entry for all its advisories.
+func TestBuildWatched(t *testing.T) {
+	hosts := map[string]store.Host{"id-a": {ID: "id-a", Name: "a"}, "id-b": {ID: "id-b", Name: "b"}}
+	in := Input{Now: now, Hosts: hosts, Data: testData(), Findings: []store.Finding{
+		finding(1, "id-a", "php8.2", "CVE-2099-0001", store.FindingFixAvailable, inUse),
+		finding(2, "id-a", "php8.2", "CVE-2099-0033", store.FindingFixAvailable, inUse),
+		finding(3, "id-b", "php8.2", "CVE-2099-0001", store.FindingFixAvailable, notInUse),
+	}}
+	key := UpgradeKey(store.Group{Ecosystem: bookworm, Source: "php8.2"})
+	if a := byKey(Build(in))[key]; a.Priority != P2 {
+		t.Fatalf("without the watchlist: P%d, want P2", a.Priority)
+	}
+	in.Data.Watch = NewWatchlist(watchEntries())
+	a := byKey(Build(in))[key]
+	if a.Priority != P1 {
+		t.Fatalf("watched: P%d, want P1", a.Priority)
+	}
+	for _, tg := range a.Targets {
+		if tg.Priority != P1 {
+			t.Errorf("target %s: P%d, want P1 (not in use does not lower a watched package)", tg.HostID, tg.Priority)
+		}
+	}
+	want := []string{"2 CVEs: on the watchlist: package php8.2 (1 to 2 of 2 hosts)", "used by nginx.service"}
+	if !reflect.DeepEqual(a.Reasons, want) {
+		t.Errorf("reasons = %q, want %q", a.Reasons, want)
+	}
+}
+
+// TestSummariseWatched: every entry says where its open findings stand,
+// those without an action included; unmatched hosts are counted apart.
+func TestSummariseWatched(t *testing.T) {
+	hosts := map[string]store.Host{}
+	states := map[string]store.MatchState{}
+	for _, n := range []string{"a", "b", "c", "new"} {
+		hosts["id-"+n] = store.Host{ID: "id-" + n, Name: n}
+		if n != "new" {
+			states["id-"+n] = store.MatchState{HostID: "id-" + n, Status: store.MatchMatched}
+		}
+	}
+	unconfirmed := finding(4, "id-c", "zlib", "CVE-2099-0002", store.FindingAffected, inUse)
+	unconfirmed.Unconfirmed = "tracker status undetermined"
+	notInstallable := finding(5, "id-b", "php8.2", "CVE-2099-0033", store.FindingFixPublished, inUse)
+	notInstallable.Reasons = []string{"package lists 9 days old"}
+	container := finding(6, "id-a", "php8.2", "CVE-2099-0002", store.FindingAffected, inUse)
+	container.Scope = 3
+	data := testData()
+	data.Watch = NewWatchlist(watchEntries())
+	in := Input{Now: now, Hosts: hosts, States: states, Data: data, Findings: []store.Finding{
+		finding(1, "id-a", "php8.2", "CVE-2099-0001", store.FindingFixAvailable, inUse),
+		finding(2, "id-b", "php8.2", "CVE-2099-0001", store.FindingFixAvailable, inUse),
+		finding(3, "id-a", "zlib", "CVE-2099-0002", store.FindingAffected, inUse),
+		unconfirmed, notInstallable, container,
+		finding(7, "id-gone", "php8.2", "CVE-2099-0001", store.FindingFixAvailable, inUse), // archived
+	}}
+	o := Summarise(in, Causes{Fix: testCause, Unconfirmed: testCause})
+	want := []WatchedItem{
+		{Entry: watchEntries()[0], Hosts: 2, Action: 2, NotInstallable: 1, Advisories: 2, Sources: []string{"php8.2 (Debian bookworm)"}},
+		{Entry: watchEntries()[1], Hosts: 2, NoFix: 1, Unconfirmed: 1, Advisories: 1, Sources: []string{"zlib (Debian bookworm)"}},
+		{Entry: watchEntries()[2]},
+		{Entry: watchEntries()[3]},
+		{Entry: watchEntries()[4]},
+	}
+	if !reflect.DeepEqual(o.Watched, want) {
+		t.Errorf("watched:\n got %+v\nwant %+v", o.Watched, want)
+	}
+	if o.WatchUnmatched != 1 {
+		t.Errorf("unmatched hosts = %d, want 1 (new)", o.WatchUnmatched)
+	}
+	if !o.Watched[0].WithoutAction() || !o.Watched[1].WithoutAction() || o.Watched[2].WithoutAction() {
+		t.Error("WithoutAction: php8.2 (not installable) and the CVE (no fix, unconfirmed) have findings no action fixes")
+	}
+	in.Data.Watch = nil
+	if o := Summarise(in, Causes{Fix: testCause, Unconfirmed: testCause}); o.Watched != nil || o.WatchUnmatched != 0 {
+		t.Errorf("without a watchlist: %+v, %d", o.Watched, o.WatchUnmatched)
+	}
+}

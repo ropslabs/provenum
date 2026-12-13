@@ -26,6 +26,9 @@ type SummaryResponse struct {
 	Sentence   string     `json:"sentence"`
 	Hosts      int        `json:"hosts"` // active hosts
 	Alerts     AlertCount `json:"alerts"`
+	// Watched counts the operator's watchlist, and the entries with open
+	// findings no action fixes (ADR 0015).
+	Watched WatchedCount `json:"watched"`
 	// Routine sums up the routine updates: everything outside the alert
 	// classes (ADR 0015); the line per host is GET /api/v1/routine.
 	Routine RoutineSummary `json:"routine"`
@@ -371,6 +374,7 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 	c := stored.Actions
 	resp.Alerts = AlertCount{Open: c.ByPriority[0] + c.ByPriority[1], P0: c.ByPriority[0], P1: c.ByPriority[1], Hosts: c.AlertHosts}
 	resp.Routine = routineSummary(stored.RoutineCounts)
+	resp.Watched = watchedCount(o.Watched)
 
 	for _, c := range o.NotInstallable.Causes {
 		resp.NotInstallable.Causes = append(resp.NotInstallable.Causes, CauseInfo(c))
@@ -563,6 +567,9 @@ func summarySentence(s SummaryResponse) string {
 			strings.Join(ps, ", "), s.Alerts.Hosts, plural(s.Alerts.Hosts, "host", "hosts"))
 	}
 	parts = append(parts, head)
+	if n := s.Watched.WithoutAction; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d watched %s without an action", n, plural(n, "item", "items")))
+	}
 	if s.Routine.Hosts > 0 {
 		parts = append(parts, fmt.Sprintf("routine updates on %d %s", s.Routine.Hosts, plural(s.Routine.Hosts, "host", "hosts")))
 	}

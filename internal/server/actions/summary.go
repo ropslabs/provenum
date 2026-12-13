@@ -35,6 +35,34 @@ type Overview struct {
 	// Unconfirmed: findings Provenum cannot decide reliably; they create
 	// no actions and are counted on the summary for review (ADR 0010).
 	Unconfirmed Unconfirmed
+	// Watched: where the open findings of each watchlist entry stand, in
+	// list order (ADR 0015); WatchUnmatched counts the active hosts not
+	// matched against advisory data, where they are unknown.
+	Watched        []WatchedItem `json:",omitempty"`
+	WatchUnmatched int           `json:",omitempty"`
+}
+
+// WatchedItem is one watchlist entry with the hosts of its open findings,
+// by where they stand: an action fixes them (an alert, P1 or P0), no fix
+// in the distribution yet, a published fix not installable, or
+// unconfirmed. A host with findings in several states counts in each;
+// Hosts counts each once.
+type WatchedItem struct {
+	Entry          store.WatchEntry
+	Hosts          int
+	Action         int
+	NoFix          int
+	NotInstallable int
+	Unconfirmed    int
+	Advisories     int      // distinct open advisories
+	KEV            int      // of them in CISA KEV
+	Sources        []string // "php8.2 (Debian bookworm)", sorted
+}
+
+// WithoutAction reports whether the entry has open findings that no action
+// fixes: an alert to look at although the queue has none for it.
+func (w WatchedItem) WithoutAction() bool {
+	return w.NoFix+w.NotInstallable+w.Unconfirmed > 0
 }
 
 // Unconfirmed counts the unconfirmed findings and groups them for review.

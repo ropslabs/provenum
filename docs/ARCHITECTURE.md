@@ -350,7 +350,9 @@ priority of the findings it resolves:
 > step 2.2), EPSS ≥ `alerts.epss_min` (default 0.5) on packages in use, privileged or of unknown
 > use (P1), OS support ended (P1). Debian urgency `high` is a reason only. Everything else is a
 > routine update, one line per host and one for the fleet; its P2 and P3 actions are still
-> computed and order the routine detail. Done in step 2.1 (2026-12-13) except the watchlist class.
+> computed and order the routine detail. Done in step 2.1 (2026-12-13); the watchlist class in
+> step 2.2 (2026-12-13): a watched CVE or package with an open finding is at least P1, never
+> lowered by use.
 
 - **P0**: a vulnerability in CISA KEV — always, in use or not, fix or not (decided 2026-12-07:
   flaws in sudo, pkexec, cron jobs or other programs that do not run all the time are exploited

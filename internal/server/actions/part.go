@@ -33,6 +33,24 @@ type part struct {
 
 	// support: support limit key -> advisory -> in CISA KEV.
 	support map[string]map[string]bool
+
+	watched map[int64]*watchedPart // watchlist entry ID
+}
+
+// Where a watched finding stands (WatchedItem).
+const (
+	watchAction = iota
+	watchNoFix
+	watchNotInstallable
+	watchUnconfirmed
+	watchStates
+)
+
+type watchedPart struct {
+	hosts   [watchStates]map[string]bool
+	advs    map[string]bool
+	kev     map[string]bool
+	sources []string
 }
 
 type kevPart struct {
@@ -67,7 +85,8 @@ type uncPart struct {
 func newPart() *part {
 	return &part{kev: map[string]*kevPart{}, niHosts: map[string]bool{}, niCauses: map[string]*causePart{},
 		watch: map[string]*watchPart{}, uncHosts: map[string]bool{}, uncKEV: map[string]bool{},
-		uncCauses: map[string]*causePart{}, uncItems: map[string]*uncPart{}, support: map[string]map[string]bool{}}
+		uncCauses: map[string]*causePart{}, uncItems: map[string]*uncPart{}, support: map[string]map[string]bool{},
+		watched: map[int64]*watchedPart{}}
 }
 
 func (c *causePart) add(hostID string) {
@@ -99,11 +118,24 @@ func (p *part) add(in Input, f store.Finding, causes Causes) {
 	if _, ok := in.Hosts[f.HostID]; !ok {
 		return
 	}
-	if reason := unconfirmedReason(f, in.Data); reason != "" {
+	reason := unconfirmedReason(f, in.Data)
+	st := in.States[f.HostID]
+	if watched := in.Data.Watch.Match(f); len(watched) > 0 {
+		state := watchAction
+		switch {
+		case reason != "":
+			state = watchUnconfirmed
+		case f.State == store.FindingAffected:
+			state = watchNoFix
+		case f.State == store.FindingFixPublished && len(st.Pending.AptSources) == 0:
+			state = watchNotInstallable
+		}
+		p.addWatched(in, f, watched, state)
+	}
+	if reason != "" {
 		p.addUnconfirmed(in, f, reason, causes.Unconfirmed)
 		return
 	}
-	st := in.States[f.HostID]
 	if l, ok := SupportOf(st, f.Source); ok && shownLimit(l, in.Now) {
 		key := supportLimitKey(st.Ecosystem, l)
 		if p.support[key] == nil {
@@ -179,6 +211,26 @@ func (p *part) add(in Input, f store.Finding, causes Causes) {
 	}
 }
 
+func (p *part) addWatched(in Input, f store.Finding, watched []store.WatchEntry, state int) {
+	_, inKEV := in.Data.KEV[f.Advisory]
+	for _, e := range watched {
+		w := p.watched[e.ID]
+		if w == nil {
+			w = &watchedPart{advs: map[string]bool{}, kev: map[string]bool{}}
+			for i := range w.hosts {
+				w.hosts[i] = map[string]bool{}
+			}
+			p.watched[e.ID] = w
+		}
+		w.hosts[state][f.HostID] = true
+		w.advs[f.Advisory] = true
+		if inKEV {
+			w.kev[f.Advisory] = true
+		}
+		w.sources = appendUnique(w.sources, f.Source+" ("+ecosystemLabel(f.Ecosystem)+")")
+	}
+}
+
 func (p *part) addUnconfirmed(in Input, f store.Finding, reason string, cause func(string) string) {
 	p.uncFindings++
 	p.uncHosts[f.HostID] = true
@@ -241,6 +293,7 @@ func merge(in Input, parts map[store.Group]*part) Overview {
 		return out
 	}
 
+	watched := map[int64]*watchedPart{}
 	kev := map[string]*kevPart{}
 	niHosts := map[string]bool{}
 	niCauses := map[string]*causePart{}
@@ -262,6 +315,24 @@ func merge(in Input, parts map[store.Group]*part) Overview {
 			}
 			for _, w := range e.why {
 				m.why = appendUnique(m.why, w)
+			}
+		}
+		for id, w := range p.watched {
+			m := watched[id]
+			if m == nil {
+				m = &watchedPart{advs: map[string]bool{}, kev: map[string]bool{}}
+				for i := range m.hosts {
+					m.hosts[i] = map[string]bool{}
+				}
+				watched[id] = m
+			}
+			for i := range w.hosts {
+				maps.Copy(m.hosts[i], w.hosts[i])
+			}
+			maps.Copy(m.advs, w.advs)
+			maps.Copy(m.kev, w.kev)
+			for _, s := range w.sources {
+				m.sources = appendUnique(m.sources, s)
 			}
 		}
 		o.NotInstallable.Findings += p.niFindings
@@ -305,6 +376,10 @@ func merge(in Input, parts map[store.Group]*part) Overview {
 			strings.Compare(a.Entry.CVE, b.Entry.CVE))
 	})
 
+	o.Watched = watchedItems(in, watched)
+	if o.Watched != nil {
+		o.WatchUnmatched = unmatchedHosts(in)
+	}
 	o.NoFixKEV = len(watchKEV)
 	o.NotInstallable.Hosts = len(niHosts)
 	o.NotInstallable.Causes = causeCounts(niCauses)
@@ -345,4 +420,45 @@ func causeCounts(m map[string]*causePart) []CauseCount {
 		return cmp.Or(cmp.Compare(b.Findings, a.Findings), strings.Compare(a.Cause, b.Cause))
 	})
 	return out
+}
+
+// watchedItems says for every watchlist entry where its open findings
+// stand, in list order; an entry without any is listed as well.
+func watchedItems(in Input, watched map[int64]*watchedPart) []WatchedItem {
+	entries := in.Data.Watch.Entries()
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]WatchedItem, 0, len(entries))
+	for _, e := range entries {
+		it := WatchedItem{Entry: e}
+		if w := watched[e.ID]; w != nil {
+			all := map[string]bool{}
+			for i := range w.hosts {
+				maps.Copy(all, w.hosts[i])
+			}
+			it.Hosts = len(all)
+			it.Action = len(w.hosts[watchAction])
+			it.NoFix = len(w.hosts[watchNoFix])
+			it.NotInstallable = len(w.hosts[watchNotInstallable])
+			it.Unconfirmed = len(w.hosts[watchUnconfirmed])
+			it.Advisories, it.KEV = len(w.advs), len(w.kev)
+			it.Sources = slices.Sorted(slices.Values(w.sources))
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+// unmatchedHosts counts the active hosts whose packages were not matched
+// against advisory data (no inventory or no data for their release): a
+// watched item's findings there are unknown, not absent.
+func unmatchedHosts(in Input) int {
+	n := 0
+	for id := range in.Hosts {
+		if st, ok := in.States[id]; !ok || st.Status != store.MatchMatched {
+			n++
+		}
+	}
+	return n
 }
