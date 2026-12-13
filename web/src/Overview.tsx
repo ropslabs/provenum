@@ -1,16 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ActionDetailPanel } from "./ActionDetail";
-import { ActionQueue } from "./ActionQueue";
+import { ActionQueue, isUrgent } from "./ActionQueue";
 import { api } from "./api";
 import { Problem } from "./App";
-import { Sidebar } from "./Sidebar";
+import { DataCredits, Sidebar } from "./Sidebar";
 import { ago, names, plural, today } from "./format";
 import type { Action, HostInfo, Summary } from "./types";
 
 // The overview answers "what do I do today and why?" without a click:
-// level 0 (headline, counts, what needs attention) and level 1 (the
-// action queue), with level 2 of the selected action below the queue.
+// level 0 (headline, counts, then what needs attention, coverage gaps,
+// watchlist and feeds in one row) and level 1 (the action queue), with
+// level 2 of the selected action next to the queue on wide screens, where
+// it stays in view while the queue scrolls, and below it on narrow ones.
 // Counts only at levels 0 and 1; single advisories come at level 3
 // (ADR 0014).
 export function Overview() {
@@ -18,30 +20,45 @@ export function Overview() {
   const actions = useQuery({ queryKey: ["actions"], queryFn: () => api<{ actions: Action[] }>("/api/v1/actions") });
   const hosts = useQuery({ queryKey: ["hosts"], queryFn: () => api<{ hosts: HostInfo[] }>("/api/v1/hosts"), refetchInterval: 60_000 });
   const [picked, setPicked] = useState<string>();
+  const detail = useRef<HTMLDivElement>(null);
 
   if (summary.isPending) return <p className="text-sm text-muted">Loading the summary…</p>;
   if (summary.isError) return <Problem message={`The summary could not be loaded: ${summary.error.message}`} />;
   const s = summary.data;
   const list = actions.data?.actions;
   // The first action is shown until another is picked, and again when the
-  // picked one is closed.
-  const selected = list?.find((a) => a.id === picked) ?? list?.[0];
+  // picked one is closed: the first urgent one, as the planned ones start
+  // folded.
+  const selected = list?.find((a) => a.id === picked) ?? list?.find((a) => isUrgent(a.priority)) ?? list?.[0];
+  const pick = (id: string) => {
+    setPicked(id);
+    // Below the queue the panel may be out of view; next to it, it is not.
+    if (!window.matchMedia(sideBySide).matches) {
+      detail.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   return (
     <div className="space-y-8">
       <Headline s={s} actions={list} hosts={hosts.data?.hosts} />
       <KEVWithoutFix s={s} />
       <Counts s={s} />
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18.75rem]">
-        <div className="min-w-0 space-y-6">
-          <ActionQueue query={actions} selected={selected?.id} onSelect={setPicked} />
-          {selected && <ActionDetailPanel id={selected.id} hosts={hosts.data?.hosts} />}
-        </div>
-        <Sidebar s={s} />
+      <Sidebar s={s} />
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <ActionQueue query={actions} selected={selected?.id} onSelect={pick} />
+        {selected && (
+          <div ref={detail} className="min-w-0 scroll-mt-4 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto xl:rounded-xl">
+            <ActionDetailPanel id={selected.id} hosts={hosts.data?.hosts} />
+          </div>
+        )}
       </div>
+      <DataCredits />
     </div>
   );
 }
+
+// Queue and level 2 panel side by side from Tailwind's xl breakpoint on.
+const sideBySide = "(min-width: 80rem)";
 
 function Headline({ s, actions, hosts }: { s: Summary; actions?: Action[]; hosts?: HostInfo[] }) {
   const meta = [today(), plural(s.hosts, "host")];

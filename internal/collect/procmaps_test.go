@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -78,6 +79,15 @@ func fakeProc() fstest.MapFS {
 		"4000/exe":    link("/usr/bin/bash"),
 		"4000/cgroup": file("0::/\n"),
 		"4000/maps":   {Data: mapsLines("5600ee000000-5600ee100000 r-xp 00000000 08:30 5001 /usr/bin/bash")},
+		// PID 4001, 4002: nginx without a unit (host without systemd), grouped by name
+		"4001/exe":    link("/usr/sbin/nginx"),
+		"4001/comm":   file("nginx\n"),
+		"4001/cgroup": file("0::/\n"),
+		"4001/maps":   {Data: mapsLines("5600ff000000-5600ff100000 r-xp 00000000 08:30 6001 /usr/sbin/nginx")},
+		"4002/exe":    link("/usr/sbin/nginx"),
+		"4002/comm":   file("nginx\n"),
+		"4002/cgroup": file("0::/\n"),
+		"4002/maps":   {Data: mapsLines("5600ff000000-5600ff100000 r-xp 00000000 08:30 6001 /usr/sbin/nginx")},
 		// PID 2: kernel thread (no exe link)
 		"2/comm":   file("kthreadd\n"),
 		"2/cgroup": file("0::/\n"),
@@ -96,11 +106,12 @@ func hostIndex(t *testing.T) *FileIndex {
 		"var/lib/dpkg/info/cron.list":        {Data: []byte("/usr/sbin/cron\n")},
 		"var/lib/dpkg/info/libssl3.list":     {Data: []byte("/usr/lib/x86_64-linux-gnu/libssl.so.3\n")},
 		"var/lib/dpkg/info/bash.list":        {Data: []byte("/usr/bin/bash\n")},
+		"var/lib/dpkg/info/nginx.list":       {Data: []byte("/usr/sbin/nginx\n")},
 	}
 	pkgs := []model.Package{
 		{Name: "systemd", Arch: "amd64", Status: "installed"}, {Name: "libc6", Arch: "amd64", Status: "installed"},
 		{Name: "cron", Arch: "amd64", Status: "installed"}, {Name: "libssl3", Arch: "amd64", Status: "installed"},
-		{Name: "bash", Arch: "amd64", Status: "installed"},
+		{Name: "bash", Arch: "amd64", Status: "installed"}, {Name: "nginx", Arch: "amd64", Status: "installed"},
 	}
 	ix, err := BuildFileIndex(fsys, pkgs, nil)
 	if err != nil {
@@ -125,14 +136,14 @@ func TestProcMaps(t *testing.T) {
 	groups := map[string]model.ProcessGroup{}
 	var order []string
 	for _, g := range s.Processes {
-		k := g.Kind + ":" + g.Unit + g.ContainerID
+		k := g.Kind + ":" + g.Unit + g.ContainerID + g.Command
 		groups[k] = g
 		order = append(order, g.Kind)
 	}
-	if len(groups) != 6 {
+	if len(groups) != 7 {
 		t.Fatalf("groups: %+v", s.Processes)
 	}
-	if strings.Join(order, ",") != "unit,unit,unit,container,container,other" {
+	if strings.Join(order, ",") != "unit,unit,unit,container,container,other,other" {
 		t.Errorf("order: %v", order)
 	}
 
@@ -174,10 +185,48 @@ func TestProcMaps(t *testing.T) {
 		t.Errorf("unknown container: %+v", unknown)
 	}
 	if other := groups["other:"]; other.Processes != 1 || other.InUse[0].Package != "bash:amd64" {
-		t.Errorf("other: %+v", other)
+		t.Errorf("other without a process name: %+v", other)
+	}
+	if nginx := groups["other:nginx"]; nginx.Processes != 2 || len(nginx.InUse) != 1 || nginx.InUse[0].Package != "nginx:amd64" {
+		t.Errorf("other processes named nginx: %+v", nginx)
 	}
 	if len(run.warnings()) != 0 {
 		t.Errorf("warnings %v", run.warnings())
+	}
+}
+
+func TestCommName(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"nginx\n", "nginx"},
+		{"php-fpm8.2\n", "php-fpm8.2"},
+		{"evil\x1b[31m\n", "evil?[31m"},
+		{"bad\xffutf8\n", "bad?utf8"},
+		{"\n", ""},
+		{strings.Repeat("x", 100), strings.Repeat("x", maxCommLen)},
+	} {
+		if got := commName([]byte(tc.in)); got != tc.want {
+			t.Errorf("commName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// Beyond maxOtherNames, other processes share one unnamed group.
+func TestGroupOtherNamesCapped(t *testing.T) {
+	var infos []*procInfo
+	for i := range maxOtherNames + 2 {
+		infos = append(infos, &procInfo{pid: i + 1, comm: "p" + strconv.Itoa(i), kind: model.WorkloadOther, files: map[string]bool{}})
+	}
+	groups := groupProcesses(infos, hostIndex(t), nil)
+	named, unnamed := 0, 0
+	for _, g := range groups {
+		if g.Command != "" {
+			named++
+		} else {
+			unnamed += g.Processes
+		}
+	}
+	if named != maxOtherNames || unnamed != 2 {
+		t.Errorf("named %d, unnamed processes %d", named, unnamed)
 	}
 }
 
@@ -199,7 +248,7 @@ func (d deniedFS) Lstat(name string) (fs.FileInfo, error) {
 func TestProcMapsPermissionDeniedFails(t *testing.T) {
 	run := &Run{results: map[string]Result{"dpkgfiles": &DpkgFilesResult{Index: hostIndex(t)}}}
 	_, err := ProcMapsCollector{Proc: deniedFS{fakeProc()}}.Collect(context.Background(), run)
-	if err == nil || !strings.Contains(err.Error(), "permission denied") || !strings.Contains(err.Error(), "1 of 8") {
+	if err == nil || !strings.Contains(err.Error(), "permission denied") || !strings.Contains(err.Error(), "1 of 10") {
 		t.Fatalf("partial data must fail the collector: %v", err)
 	}
 }

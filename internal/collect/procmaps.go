@@ -37,6 +37,10 @@ const (
 	procmapsWorkers = 8
 	maxUnowned      = 50
 	maxMapsSize     = 64 << 20
+	// maxOtherNames caps the groups of other processes named after their
+	// process; further names fall into one unnamed group.
+	maxOtherNames = 32
+	maxCommLen    = 64
 )
 
 // ProcMapsCollector reports files in use and processes needing a restart.
@@ -149,7 +153,7 @@ func (c ProcMapsCollector) readProcess(pid int) *procInfo {
 		return p
 	}
 	if comm, err := rootfs.ReadFile(c.Proc, dir+"/comm", 4096); err == nil {
-		p.comm = strings.TrimSpace(string(comm))
+		p.comm = commName(comm)
 	}
 	p.kind, p.unit, p.ctID = attribute(cgroupPath(cg))
 
@@ -249,6 +253,23 @@ func attribute(path string) (kind, unit, containerID string) {
 	return model.WorkloadOther, "", ""
 }
 
+// commName is the process name from /proc/<pid>/comm. Any process can set
+// its own name, so control characters and invalid UTF-8 become "?", and the
+// name is capped (the kernel keeps 15 bytes, TASK_COMM_LEN).
+func commName(b []byte) string {
+	s := strings.TrimSpace(strings.ToValidUTF8(string(b), "?"))
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return '?'
+		}
+		return r
+	}, s)
+	if len(s) > maxCommLen {
+		s = strings.ToValidUTF8(s[:maxCommLen], "")
+	}
+	return s
+}
+
 type groupAcc struct {
 	g       model.ProcessGroup
 	inUse   map[string]map[string]bool
@@ -257,11 +278,18 @@ type groupAcc struct {
 
 func groupProcesses(infos []*procInfo, hostIx *FileIndex, ctIx map[string]*FileIndex) []model.ProcessGroup {
 	groups := map[string]*groupAcc{}
+	names := map[string]bool{} // process names of other processes with a group
 	for _, p := range infos {
 		if p == nil || p.vanished || p.denied {
 			continue
 		}
-		key := p.kind + "\x00" + p.unit + p.ctID
+		// Other processes are grouped by process name, so that a package's
+		// use names the program (nginx) on hosts without systemd units.
+		command := ""
+		if p.kind == model.WorkloadOther && p.comm != "" && (names[p.comm] || len(names) < maxOtherNames) {
+			command, names[p.comm] = p.comm, true
+		}
+		key := p.kind + "\x00" + p.unit + p.ctID + "\x00" + command
 		acc := groups[key]
 		ix := hostIx
 		if p.kind == model.WorkloadContainer {
@@ -269,7 +297,7 @@ func groupProcesses(infos []*procInfo, hostIx *FileIndex, ctIx map[string]*FileI
 		}
 		if acc == nil {
 			acc = &groupAcc{
-				g:       model.ProcessGroup{Kind: p.kind, Unit: p.unit, ContainerID: p.ctID, PackageIndex: "ok"},
+				g:       model.ProcessGroup{Kind: p.kind, Unit: p.unit, ContainerID: p.ctID, Command: command, PackageIndex: "ok"},
 				inUse:   map[string]map[string]bool{},
 				unowned: map[string]bool{},
 			}

@@ -58,7 +58,7 @@ const (
 // may lower a priority only when both are known to be "no" (ADR 0010).
 type Usage struct {
 	InUse string   `json:"in_use,omitempty"`
-	By    []string `json:"by,omitempty"` // units, or "other processes", using them
+	By    []string `json:"by,omitempty"` // units, process names or "other processes" using them
 	// Privileged: setuid/setgid or file capabilities; Files names them.
 	Privileged string   `json:"privileged,omitempty"`
 	Files      []string `json:"files,omitempty"`
