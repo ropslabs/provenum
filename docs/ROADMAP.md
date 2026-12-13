@@ -184,6 +184,10 @@ needed" for upgrades before the first scan.
 Started on 2026-12-10, before the M3a acceptance on the VMs ([ADR 0012](adr/0012-web-ui-before-ubuntu.md),
 amendment). The first visible stage comes first; everything else follows it.
 
+Proposed on 2026-12-13, decision pending: [ADR 0015](adr/0015-inventory-first.md) (inventory first,
+alerts only for important vulnerabilities, "where does it run?" search). If accepted, it adds an
+M4 step 2 before the remaining M4 items and changes the order and acceptance criteria below.
+
 **Step 1 (first visible stage):**
 
 - [x] React app per ADR 0003 in `web/`, embedded in `provenum`; the server still starts without it and says so *2026-12-10: Vite, React, TypeScript, Tailwind, TanStack Query and nothing else; `make web` builds only when its inputs changed and is skipped with a note without npm; CI builds it with Node 22 and runs `npm audit --omit=dev`; files outside `/api/` are public (they hold no data), with a strict CSP and hashed assets cached for a year*
