@@ -61,6 +61,7 @@ type Config struct {
 	// directory on a host; "" is the SSH user's home (/tmp is often noexec).
 	SSHTempDir string `yaml:"ssh_temp_dir"`
 	Feeds      Feeds  `yaml:"feeds"`
+	Alerts     Alerts `yaml:"alerts"`
 	Log        Log    `yaml:"log"`
 }
 
@@ -86,6 +87,14 @@ type FeedSource struct {
 	Releases []string `yaml:"releases"`
 }
 
+// Alerts configures the alert classes (ADR 0015).
+type Alerts struct {
+	// EPSSMin: a finding with an EPSS score at least this high on a package
+	// in use (or privileged, or of unknown use) is an alert (P1); 1 turns
+	// the class off.
+	EPSSMin float64 `yaml:"epss_min"`
+}
+
 // Log configures logging to stderr.
 type Log struct {
 	Level  string `yaml:"level"`  // debug, info, warn, error
@@ -107,6 +116,7 @@ func Default() Config {
 		ClockSkewTolerance: 5 * time.Minute,
 		AptListsMaxAge:     48 * time.Hour,
 		CollectorsDir:      "/usr/lib/provenum/collectors",
+		Alerts:             Alerts{EPSSMin: 0.5},
 		Log:                Log{Level: "info", Format: "text"},
 	}
 }
@@ -175,6 +185,13 @@ func (c *Config) applyEnv(env func(string) string) error {
 			}
 			*dst = d
 		}
+	}
+	if v := env("PROVENUM_ALERTS_EPSS_MIN"); v != "" {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return fmt.Errorf("PROVENUM_ALERTS_EPSS_MIN: %w", err)
+		}
+		c.Alerts.EPSSMin = f
 	}
 	if v := env("PROVENUM_STALE_AFTER_RUNS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -252,6 +269,9 @@ func (c Config) Validate() error {
 	}
 	if c.AptListsMaxAge < time.Hour {
 		return fmt.Errorf("apt_lists_max_age %s: at least 1h", c.AptListsMaxAge)
+	}
+	if !(c.Alerts.EPSSMin > 0 && c.Alerts.EPSSMin <= 1) {
+		return fmt.Errorf("alerts.epss_min %v: want more than 0 and at most 1 (1 turns the EPSS alert off)", c.Alerts.EPSSMin)
 	}
 	if c.ScanWorkers < 1 || c.ScanWorkers > 1024 {
 		return fmt.Errorf("scan_workers %d: want 1 to 1024", c.ScanWorkers)

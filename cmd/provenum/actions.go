@@ -13,18 +13,20 @@ import (
 )
 
 func newActionsCmd() *cobra.Command {
-	var asJSON, closed, all, summary, watchlist, unconfirmed, raw bool
+	var asJSON, closed, all, summary, noFix, unconfirmed, raw bool
 	var f client.ActionFilter
 	cmd := &cobra.Command{
 		Use:   "actions",
-		Short: "Show what to do: the action queue, most urgent first",
-		Long: "Lists the open actions, most urgent first: what to do, on which hosts, how urgent\n" +
-			"(P0 to P3) and why. `provenum actions show ID` shows an action's hosts, and\n" +
-			"`--raw` the evidence it is based on.\n\n" +
+		Short: "Show what to do: alerts first, then routine updates",
+		Long: "Lists the open alerts, most urgent first: what to do, on which hosts, how urgent\n" +
+			"(P0 or P1) and why, then the routine updates, one line per host (apt upgrade and\n" +
+			"what follows). `provenum actions show ID` shows an action's hosts, and `--raw` the\n" +
+			"evidence it is based on. --priority P2,P3 (or all) lists the actions behind the\n" +
+			"routine updates.\n\n" +
 			"--summary says in one sentence where the fleet stands, and lists what no action\n" +
 			"covers: known exploited vulnerabilities without a fix (with what CISA says to do),\n" +
 			"published fixes that are not installable, coverage gaps, OS support ending soon and\n" +
-			"stale feeds. --watchlist counts the advisories without a fix per package (--raw adds\n" +
+			"stale feeds. --no-fix counts the advisories without a fix per package (--raw adds\n" +
 			"their IDs and what CISA says about known exploited ones), --unconfirmed lists the\n" +
 			"findings Provenum cannot decide reliably (no actions; to review). See docs/actions.md.",
 		Args: cobra.NoArgs,
@@ -32,15 +34,15 @@ func newActionsCmd() *cobra.Command {
 			if closed && all {
 				return fmt.Errorf("--closed and --all: use one")
 			}
-			if raw && !watchlist {
-				return fmt.Errorf("--raw goes with --watchlist (for an action: provenum actions show ID --raw)")
+			if raw && !noFix {
+				return fmt.Errorf("--raw goes with --no-fix (for an action: provenum actions show ID --raw)")
 			}
-			if views := countTrue(summary, watchlist, unconfirmed); views > 0 {
+			if views := countTrue(summary, noFix, unconfirmed); views > 0 {
 				filtered := closed || all || len(f.Priorities) > 0 || len(f.Kinds) > 0 || f.Host != ""
 				if views > 1 || filtered {
-					return fmt.Errorf("--summary, --watchlist and --unconfirmed: use one, with no other option but --json (and --raw for --watchlist)")
+					return fmt.Errorf("--summary, --no-fix and --unconfirmed: use one, with no other option but --json (and --raw for --no-fix)")
 				}
-				return showView(cmd, summary, watchlist, raw, asJSON)
+				return showView(cmd, summary, noFix, raw, asJSON)
 			}
 			switch {
 			case closed:
@@ -56,20 +58,37 @@ func newActionsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if asJSON {
-				return writeJSONTo(cmd.OutOrStdout(), resp)
+			// The queue (no priority or kind chosen, open actions) ends with
+			// the routine updates (ADR 0015).
+			q := queue{Actions: resp.Actions, alerts: len(f.Priorities) == 0}
+			if q.alerts && len(f.Kinds) == 0 && f.Status == "" {
+				r, err := c.Routine(cmd.Context())
+				if err != nil {
+					return err
+				}
+				q.Routine = []api.RoutineHostInfo{}
+				for _, h := range r.Hosts {
+					if f.Host == "" || h.Host == f.Host {
+						q.Routine = append(q.Routine, h)
+					}
+				}
 			}
-			return printActions(cmd.OutOrStdout(), resp.Actions, f.Status)
+			if asJSON {
+				return writeJSONTo(cmd.OutOrStdout(), q)
+			}
+			return printActions(cmd.OutOrStdout(), q, f.Status)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	cmd.Flags().BoolVar(&closed, "closed", false, "list closed actions instead")
 	cmd.Flags().BoolVar(&all, "all", false, "list open and closed actions")
 	cmd.Flags().BoolVar(&summary, "summary", false, "show the summary: where the fleet stands, and what no action covers")
-	cmd.Flags().BoolVar(&watchlist, "watchlist", false, "count the advisories without a fix per package")
-	cmd.Flags().BoolVar(&raw, "raw", false, "with --watchlist: add the advisory IDs and the known exploited ones with what CISA says")
+	cmd.Flags().BoolVar(&noFix, "no-fix", false, "count the advisories without a fix yet per package")
+	cmd.Flags().BoolVar(&noFix, "watchlist", false, "old name of --no-fix")
+	_ = cmd.Flags().MarkDeprecated("watchlist", "use --no-fix (ADR 0015: the watchlist becomes the list of what you watch)")
+	cmd.Flags().BoolVar(&raw, "raw", false, "with --no-fix: add the advisory IDs and the known exploited ones with what CISA says")
 	cmd.Flags().BoolVar(&unconfirmed, "unconfirmed", false, "list the findings Provenum cannot decide reliably, for review")
-	cmd.Flags().StringSliceVar(&f.Priorities, "priority", nil, "only these priorities, e.g. P0,P1")
+	cmd.Flags().StringSliceVar(&f.Priorities, "priority", nil, "only these priorities, e.g. P2,P3, or all (default: the alerts, P0 and P1)")
 	cmd.Flags().StringSliceVar(&f.Kinds, "kind", nil, "only these kinds, e.g. package-upgrade")
 	cmd.Flags().StringVar(&f.Host, "host", "", "only actions on this host")
 	cmd.AddCommand(newActionsShowCmd())
@@ -86,8 +105,8 @@ func countTrue(bs ...bool) int {
 	return n
 }
 
-// showView prints the summary, the watchlist or the unconfirmed findings.
-func showView(cmd *cobra.Command, summary, watchlist, raw, asJSON bool) error {
+// showView prints the summary, "No fix yet" or the unconfirmed findings.
+func showView(cmd *cobra.Command, summary, noFix, raw, asJSON bool) error {
 	c, err := loadClient(cmd)
 	if err != nil {
 		return err
@@ -103,15 +122,15 @@ func showView(cmd *cobra.Command, summary, watchlist, raw, asJSON bool) error {
 			return writeJSONTo(out, s)
 		}
 		return printSummary(out, s)
-	case watchlist:
-		w, err := c.Watchlist(cmd.Context(), raw)
+	case noFix:
+		w, err := c.NoFix(cmd.Context(), raw)
 		if err != nil {
 			return err
 		}
 		if asJSON {
 			return writeJSONTo(out, w)
 		}
-		return printWatchlist(out, w, raw)
+		return printNoFix(out, w, raw)
 	}
 	u, err := c.Unconfirmed(cmd.Context())
 	if err != nil {
@@ -125,15 +144,29 @@ func showView(cmd *cobra.Command, summary, watchlist, raw, asJSON bool) error {
 
 func priority(p int) string { return fmt.Sprintf("P%d", p) }
 
-func printActions(out io.Writer, as []api.ActionInfo, status string) error {
+// queue is what `provenum actions` shows: the actions (by default the
+// alerts) and, for the queue, the routine updates per host.
+type queue struct {
+	Actions []api.ActionInfo      `json:"actions"`
+	Routine []api.RoutineHostInfo `json:"routine,omitempty"`
+	alerts  bool                  // no priority chosen: the actions are the alerts
+}
+
+func printActions(out io.Writer, q queue, status string) error {
+	as := q.Actions
+	noun := func(n int) string { return plural(n, "action", "actions") }
+	if q.alerts {
+		noun = func(n int) string { return plural(n, "alert", "alerts") }
+	}
 	if len(as) == 0 {
-		switch status {
-		case store.ActionClosed, "all":
-			fmt.Fprintln(out, "No actions.")
+		switch {
+		case status == store.ActionClosed || status == "all":
+			fmt.Fprintf(out, "No %s.\n", noun(2))
+		case q.alerts && q.Routine != nil:
+			fmt.Fprintln(out, "No alerts.")
 		default:
-			fmt.Fprintln(out, "No open actions: nothing to do. What no action covers (coverage gaps, data freshness): provenum actions --summary")
+			fmt.Fprintf(out, "No open %s. What no action covers (coverage gaps, data freshness): provenum actions --summary\n", noun(2))
 		}
-		return nil
 	}
 	counts := [4]int{}
 	for _, a := range as {
@@ -161,10 +194,29 @@ func printActions(out io.Writer, as []api.ActionInfo, status string) error {
 		}
 	}
 	if len(parts) > 0 {
-		fmt.Fprintf(out, "%d open %s: %s. Details: provenum actions show ID\n", sum(counts[:]), plural(sum(counts[:]), "action", "actions"),
+		fmt.Fprintf(out, "%d open %s: %s. Details: provenum actions show ID\n", sum(counts[:]), noun(sum(counts[:])),
 			strings.Join(parts, ", "))
 	}
+	if q.Routine != nil {
+		printRoutine(out, q.Routine, len(as) > 0)
+	}
 	return nil
+}
+
+// printRoutine prints the routine updates, one line per host (ADR 0015).
+func printRoutine(out io.Writer, hosts []api.RoutineHostInfo, gap bool) {
+	if gap {
+		fmt.Fprintln(out)
+	}
+	if len(hosts) == 0 {
+		fmt.Fprintln(out, "Routine updates: none pending.")
+		return
+	}
+	fmt.Fprintf(out, "Routine updates (apt upgrade), %d %s:\n", len(hosts), plural(len(hosts), "host", "hosts"))
+	for _, h := range hosts {
+		fmt.Fprintf(out, "  %s\n", printable(h.Line))
+	}
+	fmt.Fprintln(out, "The actions behind them: provenum actions --priority P2,P3")
 }
 
 func kindLabel(kind, variant string) string {

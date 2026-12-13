@@ -16,7 +16,7 @@ func TestActionsSummaryCmd(t *testing.T) {
 	var st *store.SQLite
 	startAPIFull(t, tableKeys{}, nil, func(s *store.SQLite, _ *api.Options) { st = s })
 	out, err := cli(t, "", "actions", "--summary")
-	if err != nil || out != "0 hosts: no open actions.\n\nActions: none open.\n" {
+	if err != nil || out != "0 hosts: no alerts.\n\nAlerts: none open.\nRoutine: No pending updates\n" {
 		t.Fatalf("empty: %v\n%q", err, out)
 	}
 	if _, err := actiontest.Seed(t.Context(), st, time.Now().UTC().Truncate(time.Second)); err != nil {
@@ -27,24 +27,30 @@ func TestActionsSummaryCmd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"4 hosts: 3 open actions (2 P0, 1 P1) on 3 hosts; 2 known exploited vulnerabilities without a fix to install; " +
+		"4 hosts: 3 alerts (2 P0, 1 P1) on 3 hosts; routine updates on 3 hosts; 2 known exploited vulnerabilities without a fix to install; " +
 			"2 published fixes not installable; 8 findings unconfirmed (1 in CISA KEV), to review; 4 hosts with coverage gaps.\n",
 		"Unconfirmed: 8 findings on 4 hosts, 1 in CISA KEV, no actions: Debian has not determined yet whether the package is affected (4), " +
 			"KEV listed, Debian rates unimportant (likely not the affected configuration) (4). Review: provenum actions --unconfirmed\n",
-		"Actions: 2 P0, 1 P1 on 3 hosts. Queue: provenum actions\n",
+		"Alerts: 2 P0, 1 P1 on 3 hosts. Queue: provenum actions\n" +
+			"Routine: 3 hosts have pending updates → apt upgrade (1 host unknown). Per host: provenum actions\n" +
+			"  1 of them then needs a restart or reboot\n" +
+			"  1 of them: security repository not configured (no source for bookworm-security)\n",
 		"Known exploited (CISA KEV), no fix to install: 2 vulnerabilities on 4 hosts\n" +
 			"  1 in libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02 · no fix in Debian yet (Debian urgency: high) · 1 with known ransomware use\n" +
 			"  1 in policykit-1 (Debian bookworm) on app-01 · fix not installable: package lists unknown (aptsources failed)\n" +
-			"  What CISA says to do: provenum actions --watchlist --raw\n",
+			"  What CISA says to do: provenum actions --no-fix --raw\n",
 		"Not installable: 2 published fixes on 1 host: package lists unknown (aptsources failed) (2)\n",
 		"Coverage gaps on 4 hosts:\n  app-01: Package sources could not be read, collector needs root\n" +
 			"      Package sources unknown: fixes not checked against them\n",
 		"  Details: provenum hosts show HOST\n",
-		"Watchlist: 2 advisories without a fix on 4 hosts, 1 in CISA KEV. List: provenum actions --watchlist\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+	// No advisory counts without a fix on the summary (ADR 0015).
+	if strings.Contains(out, "Watchlist") || strings.Contains(out, "without a fix on") {
+		t.Errorf("no-fix counts on the summary:\n%s", out)
 	}
 	// Level 0 names no single advisory (ADR 0014), in the text and the JSON.
 	if strings.Contains(out, "CVE-") {
@@ -56,16 +62,21 @@ func TestActionsSummaryCmd(t *testing.T) {
 		t.Errorf("json: %v %s", err, out)
 	}
 
-	out, err = cli(t, "", "actions", "--watchlist")
+	out, err = cli(t, "", "actions", "--no-fix")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := "libxml2 (Debian bookworm) on app-01, db-01, web-01, web-02: 2 advisories without a fix, 1 in CISA KEV, 1 unimportant\n"; !strings.HasPrefix(out, want) ||
 		strings.Contains(out, "CVE-") {
-		t.Errorf("watchlist:\n%s", out)
+		t.Errorf("no-fix:\n%s", out)
+	}
+	// The old name still works, with a deprecation note (ADR 0015).
+	if old, err := cli(t, "", "actions", "--watchlist"); err != nil || !strings.HasPrefix(old, "Flag --watchlist has been deprecated, use --no-fix") ||
+		!strings.HasSuffix(old, out) {
+		t.Errorf("--watchlist: %v\n%s", err, old)
 	}
 	// --raw: the IDs, and the known exploited ones with what CISA says (level 3).
-	out, err = cli(t, "", "actions", "--watchlist", "--raw")
+	out, err = cli(t, "", "actions", "--no-fix", "--raw")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,10 +93,10 @@ func TestActionsSummaryCmd(t *testing.T) {
 			"    CVE-2099-0666, CVE-2099-0777\n",
 	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("watchlist --raw lacks %q:\n%s", want, out)
+			t.Errorf("no-fix --raw lacks %q:\n%s", want, out)
 		}
 	}
-	if _, err := cli(t, "", "actions", "--raw"); err == nil || !strings.Contains(err.Error(), "--raw goes with --watchlist") {
+	if _, err := cli(t, "", "actions", "--raw"); err == nil || !strings.Contains(err.Error(), "--raw goes with --no-fix") {
 		t.Errorf("--raw alone: %v", err)
 	}
 	// In KEV, Debian rates it unimportant, no fix: for review with the
@@ -99,7 +110,7 @@ func TestActionsSummaryCmd(t *testing.T) {
 		!strings.Contains(out, "\n"+actions.KEVUnimportant+": CISA lists the vulnerability") {
 		t.Errorf("unconfirmed: %v\n%s", err, out)
 	}
-	for _, args := range [][]string{{"--summary", "--watchlist"}, {"--summary", "--host", "web-01"}, {"--watchlist", "--all"},
+	for _, args := range [][]string{{"--summary", "--no-fix"}, {"--summary", "--host", "web-01"}, {"--no-fix", "--all"},
 		{"--unconfirmed", "--summary"}, {"--unconfirmed", "--priority", "P0"}} {
 		if _, err := cli(t, "", append([]string{"actions"}, args...)...); err == nil || !strings.Contains(err.Error(), "use one, with no other option") {
 			t.Errorf("%v: %v", args, err)
@@ -107,19 +118,19 @@ func TestActionsSummaryCmd(t *testing.T) {
 	}
 }
 
-func TestPrintWatchlistKernel(t *testing.T) {
+func TestPrintNoFixKernel(t *testing.T) {
 	var b strings.Builder
 	advs := make([]string, 312)
 	for i := range advs {
 		advs[i] = "CVE-2099-" + strings.Repeat("1", 4)
 	}
-	w := api.WatchlistResponse{Items: []api.WatchItemInfo{
+	w := api.NoFixResponse{Items: []api.NoFixItemInfo{
 		{Ecosystem: "Debian:bookworm", Source: "linux", Kernel: true, Host: "web-01", Installed: "6.1.158-1", Hosts: []string{"web-01"},
 			Advisories: len(advs), AdvisoryIDs: advs, KEV: 1, Unimportant: 40},
 		{Ecosystem: "Debian:bookworm", Source: "tiff", Hosts: []string{"web-01"}, Advisories: 7,
 			AdvisoryIDs: []string{"CVE-2099-0001", "CVE-2099-0002", "CVE-2099-0003", "CVE-2099-0004", "CVE-2099-0005", "CVE-2099-0006", "CVE-2099-0007"}},
 	}}
-	if err := printWatchlist(&b, w, true); err != nil {
+	if err := printNoFix(&b, w, true); err != nil {
 		t.Fatal(err)
 	}
 	want := "linux on web-01 (running kernel, source version 6.1.158-1, Debian bookworm): 312 advisories without a fix, 1 in CISA KEV, 40 unimportant\n" +
@@ -145,7 +156,7 @@ func TestPrintSecuritySupport(t *testing.T) {
 	if err := printSummary(&b, s); err != nil {
 		t.Fatal(err)
 	}
-	want := "4 hosts: no open actions.\n\nActions: none open.\n\n" +
+	want := "4 hosts: no open actions.\n\nAlerts: none open.\n\n" +
 		"Debian security support ended, no further fixes (debian-security-support):\n" +
 		"  libxml2 (Debian bookworm) on web-01, web-02 · 2 open advisories, 1 in CISA KEV\n" +
 		"      date not stated · Unsuitable\n" +

@@ -178,6 +178,40 @@ type HostPending struct {
 	// SecuritySupport: installed source packages whose security support
 	// Debian limits or ends before the release's (debian-security-support).
 	SecuritySupport []SupportLimit `json:"security_support,omitempty"`
+	// Updates: what apt upgrade would install (ADR 0015, routine
+	// updates); nil when not computed (no package inventory yet, or not a
+	// Debian host).
+	Updates *HostUpdates `json:"updates,omitempty"`
+}
+
+// HostUpdates sums up a host's pending updates: every installed package
+// whose apt candidate is newer, whatever its findings (ADR 0015).
+type HostUpdates struct {
+	// Packages counts them; the list is computed on request from the
+	// latest snapshot (level 2), so that match states stay small.
+	Packages int `json:"packages"`
+	// Unknown says why the candidates are unknown (aptsources failed):
+	// such a host is never "up to date" (principle 8).
+	Unknown string `json:"unknown,omitempty"`
+	// Incomplete says which lists apt upgrades from could not be read: a
+	// newer version may be in them.
+	Incomplete string `json:"incomplete,omitempty"`
+	// Restart: what uses packages that upgrade (units, process names,
+	// "other processes"), sorted; RestartUnknown says why use is not known.
+	Restart        []string `json:"restart,omitempty"`
+	RestartUnknown string   `json:"restart_unknown,omitempty"`
+	// Reboot: a kernel image upgrades.
+	Reboot bool `json:"reboot,omitempty"`
+}
+
+// PendingUpdate is one installed binary package with a newer apt
+// candidate.
+type PendingUpdate struct {
+	Name      string `json:"name"`
+	Arch      string `json:"arch"`
+	Installed string `json:"installed"`
+	Candidate string `json:"candidate"`
+	Source    string `json:"source"`
 }
 
 // Security support of an installed source package (SupportLimit.Status).
@@ -466,7 +500,7 @@ func eachFinding(ctx context.Context, q querier, query string, args []any, fn fu
 }
 
 // Group is one source package of an ecosystem: what a package-upgrade
-// action and a line of the watchlist are about.
+// action and a line of "No fix yet" are about.
 type Group struct {
 	Ecosystem string `json:"e"`
 	Source    string `json:"s"`

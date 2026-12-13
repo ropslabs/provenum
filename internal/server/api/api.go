@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/auth"
 	"github.com/ropslabs/provenum/internal/server/ingest"
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -62,6 +63,9 @@ type Options struct {
 	// RequestTimeout answers other requests with 503 when they are not
 	// done in time; default just below the server's write timeout.
 	RequestTimeout time.Duration
+	// Alerts: the alert threshold and feed staleness limits the priorities
+	// in the evidence are computed with, as by the action service.
+	Alerts actions.Policy
 	// UI holds the web UI's built files (index.html at its root); nil: the
 	// server has no web UI and says so on its pages.
 	UI fs.FS
@@ -90,13 +94,14 @@ type Server struct {
 	requestTimeout  time.Duration
 	logins          logins
 	ui              http.Handler
+	alerts          actions.Policy
 }
 
 // New returns the API server.
 func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux(),
 		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, clockSkew: o.ClockSkewTolerance, ingest: o.Ingest, scanHistory: o.ScanHistory, feeds: o.Feeds,
-		hostChanged: o.HostChanged, hostsChanged: o.HostsChanged}
+		hostChanged: o.HostChanged, hostsChanged: o.HostsChanged, alerts: o.Alerts}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -154,7 +159,9 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("GET /api/v1/actions", s.require(auth.ScopeRead, s.listActions))
 	s.mux.Handle("GET /api/v1/actions/{id}", s.require(auth.ScopeRead, s.getAction))
 	s.mux.Handle("GET /api/v1/summary", s.require(auth.ScopeRead, s.getSummary))
-	s.mux.Handle("GET /api/v1/watchlist", s.require(auth.ScopeRead, s.getWatchlist))
+	s.mux.Handle("GET /api/v1/no-fix", s.require(auth.ScopeRead, s.getNoFix))
+	s.mux.Handle("GET /api/v1/watchlist", s.require(auth.ScopeRead, s.getWatchlist)) // deprecated (ADR 0015)
+	s.mux.Handle("GET /api/v1/routine", s.require(auth.ScopeRead, s.getRoutine))
 	s.mux.Handle("GET /api/v1/unconfirmed", s.require(auth.ScopeRead, s.getUnconfirmed))
 	s.mux.Handle("POST /api/v1/feeds/sync", s.require(auth.ScopeAdmin, s.syncFeeds))
 	s.mux.Handle("GET /api/v1/feeds/export", s.require(auth.ScopeAdmin, s.exportFeeds))

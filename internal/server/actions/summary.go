@@ -8,7 +8,7 @@ import (
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
-// Overview is what the summary (level 0) and the watchlist show of the
+// Overview is what the summary (level 0) and "No fix yet" show of the
 // open findings besides the actions (ARCHITECTURE §6, ADR 0010). Findings
 // of archived hosts are not in Input; unconfirmed findings are only in
 // Unconfirmed.
@@ -21,12 +21,12 @@ type Overview struct {
 	// on hosts without a host-wide cause (no apt-sources action covers
 	// them), by cause (decided 2026-12-08).
 	NotInstallable NotInstallable
-	// Watchlist: advisories without a fix in the distribution, except
+	// NoFix: advisories without a fix in the distribution ("No fix yet"), except
 	// those of packages whose security support ended (SupportEnded).
-	Watchlist []WatchItem
-	// WatchlistKEV counts the distinct advisories of the watchlist in
+	NoFix []NoFixItem
+	// NoFixKEV counts the distinct advisories of NoFix in
 	// CISA KEV.
-	WatchlistKEV int
+	NoFixKEV int
 	// SupportEnded: installed packages whose Debian security support
 	// ended: no further fixes, whatever the advisories (decided
 	// 2026-12-09). SupportEnding: support ends within SupportEndingWithin.
@@ -127,10 +127,10 @@ type CauseCount struct {
 	Hosts    int
 }
 
-// WatchItem is one line of the watchlist: the advisories without a fix of
+// NoFixItem is one line of "No fix yet": the advisories without a fix of
 // one source package, or for the running kernel one line per host and
 // kernel (ADR 0010), since a kernel has hundreds.
-type WatchItem struct {
+type NoFixItem struct {
 	Ecosystem string
 	Source    string
 	// Kernel lines: the host and the installed kernel source version.

@@ -98,7 +98,7 @@ func TestSummarise(t *testing.T) {
 		t.Errorf("not installable\n got %+v\nwant %+v", o.NotInstallable, wantNI)
 	}
 
-	wantWatch := []WatchItem{
+	wantWatch := []NoFixItem{
 		{Ecosystem: bookworm, Source: "openssl", Hosts: []string{"web-01", "web-02"},
 			Advisories: []string{"CVE-2099-0003", "CVE-2099-0666"}, KEV: 1, Unimportant: 1},
 		{Ecosystem: bookworm, Source: "linux", Kernel: true, Host: "web-01", Installed: "6.1.158-1", Hosts: []string{"web-01"},
@@ -106,8 +106,8 @@ func TestSummarise(t *testing.T) {
 		{Ecosystem: bookworm, Source: "linux", Kernel: true, Host: "db-01", Installed: "6.1.153-1", Hosts: []string{"db-01"},
 			Advisories: []string{"CVE-2099-1001"}},
 	}
-	if !reflect.DeepEqual(o.Watchlist, wantWatch) {
-		t.Errorf("watchlist\n got %+v\nwant %+v", o.Watchlist, wantWatch)
+	if !reflect.DeepEqual(o.NoFix, wantWatch) {
+		t.Errorf("watchlist\n got %+v\nwant %+v", o.NoFix, wantWatch)
 	}
 
 	// Unconfirmed: counted and grouped for review, KEV first; never in
@@ -132,7 +132,7 @@ func TestSummarise(t *testing.T) {
 
 func TestSummariseEmpty(t *testing.T) {
 	o := Summarise(Input{Now: now}, Causes{Fix: testCause, Unconfirmed: testCause})
-	if o.KEV != nil || o.Watchlist != nil || o.NotInstallable.Findings != 0 || o.NotInstallable.Causes != nil ||
+	if o.KEV != nil || o.NoFix != nil || o.NotInstallable.Findings != 0 || o.NotInstallable.Causes != nil ||
 		o.Unconfirmed.Findings != 0 || o.Unconfirmed.Items != nil {
 		t.Errorf("%+v", o)
 	}

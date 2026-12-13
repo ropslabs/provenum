@@ -53,8 +53,9 @@ func TestSecuritySupport(t *testing.T) {
 		!slices.Equal(s.KEV.Packages[0].Why, []string{"no fix in Debian: its security support for libxml2 ended"}) {
 		t.Errorf("KEV %+v", s.KEV)
 	}
-	if s.Watchlist.Lines != 0 {
-		t.Errorf("libxml2 still on the watchlist: %+v", s.Watchlist)
+	var nf NoFixResponse
+	if code := f.get(t, "/api/v1/no-fix", &nf); code != http.StatusOK || len(nf.Items) != 0 {
+		t.Errorf("libxml2 still on No fix yet: %d %+v", code, nf)
 	}
 
 	var h HostInfo

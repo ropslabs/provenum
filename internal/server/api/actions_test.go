@@ -119,7 +119,7 @@ func TestGetAction(t *testing.T) {
 		!slices.Equal(web.Packages, []store.PackageUpgrade{{Name: "libssl3", Arch: "amd64", From: actiontest.OpenSSLOld, To: actiontest.OpenSSLFix}}) {
 		t.Errorf("web-01 %+v", web)
 	}
-	if t2 := d.Targets[1]; t2.Host != "web-02" || t2.Priority != 2 || t2.Use != store.UsageNo || t2.UsedBy != nil {
+	if t2 := d.Targets[1]; t2.Host != "web-02" || t2.Priority != 3 || t2.Use != store.UsageNo || t2.UsedBy != nil {
 		t.Errorf("web-02 %+v", t2)
 	}
 
@@ -128,8 +128,8 @@ func TestGetAction(t *testing.T) {
 	}
 	ev := d.Evidence[0]
 	if ev.Host != "web-01" || ev.Advisory != actiontest.OpenSSLCVE || ev.Priority != 1 || ev.Installed != actiontest.OpenSSLOld ||
-		ev.Fixed != actiontest.OpenSSLFix || ev.EPSS == nil || ev.EPSS.Score != 0.42 || ev.EPSS.Date != actiontest.EPSSDate || ev.KEV != nil ||
-		!slices.Equal(ev.Basis, []string{"EPSS 0.42 (2026-12-07)", "Debian urgency: medium", "used by nginx.service"}) ||
+		ev.Fixed != actiontest.OpenSSLFix || ev.EPSS == nil || ev.EPSS.Score != 0.62 || ev.EPSS.Date != actiontest.EPSSDate || ev.KEV != nil ||
+		!slices.Equal(ev.Basis, []string{"EPSS 0.62 (2026-12-07), alert threshold 0.50", "Debian urgency: medium", "used by nginx.service"}) ||
 		!slices.Contains(ev.Links, "https://security-tracker.debian.org/tracker/CVE-2099-0042") ||
 		len(ev.Events) != 1 || ev.Events[0].To != store.FindingFixAvailable {
 		t.Errorf("evidence %+v", ev)
@@ -137,8 +137,8 @@ func TestGetAction(t *testing.T) {
 	if len(d.Sources) != 2 || !strings.HasPrefix(d.Sources[0], "Debian Security Tracker") || !strings.Contains(d.Sources[1], "FIRST") {
 		t.Errorf("sources %q", d.Sources)
 	}
-	if ev := d.Evidence[1]; ev.Host != "web-02" || ev.Priority != 2 ||
-		!slices.Contains(ev.Basis, "not in use by a running process (P1 → P2)") {
+	if ev := d.Evidence[1]; ev.Host != "web-02" || ev.Priority != 3 ||
+		!slices.Contains(ev.Basis, "not in use by a running process (P2 → P3)") {
 		t.Errorf("evidence web-02 %+v", ev)
 	}
 
