@@ -59,12 +59,19 @@ func (c *Client) Summary(ctx context.Context) (api.SummaryResponse, error) {
 	return r, err
 }
 
-// Watchlist returns the advisories without a fix in the distribution, as
-// counts; raw adds the advisory IDs and the known exploited
+// Routine returns the routine updates, one line per host (ADR 0015).
+func (c *Client) Routine(ctx context.Context) (api.RoutineResponse, error) {
+	var r api.RoutineResponse
+	err := c.Do(ctx, http.MethodGet, "/api/v1/routine", nil, &r)
+	return r, err
+}
+
+// NoFix returns the advisories without a fix in the distribution ("No fix
+// yet"), as counts; raw adds the advisory IDs and the known exploited
 // vulnerabilities no action fixes, with CISA's texts (level 3).
-func (c *Client) Watchlist(ctx context.Context, raw bool) (api.WatchlistResponse, error) {
-	var r api.WatchlistResponse
-	path := "/api/v1/watchlist"
+func (c *Client) NoFix(ctx context.Context, raw bool) (api.NoFixResponse, error) {
+	var r api.NoFixResponse
+	path := "/api/v1/no-fix"
 	if raw {
 		path += "?raw=true"
 	}

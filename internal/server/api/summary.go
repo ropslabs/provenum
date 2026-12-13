@@ -22,10 +22,13 @@ type SummaryResponse struct {
 	// OverviewAt is when the action service last computed the actions and
 	// the overview of the findings; nil before it has (ADR 0013). Hosts,
 	// coverage gaps and feed freshness are read at GeneratedAt.
-	OverviewAt *time.Time     `json:"overview_at,omitempty"`
-	Sentence   string         `json:"sentence"`
-	Hosts      int            `json:"hosts"` // active hosts
-	Actions    SummaryActions `json:"actions"`
+	OverviewAt *time.Time `json:"overview_at,omitempty"`
+	Sentence   string     `json:"sentence"`
+	Hosts      int        `json:"hosts"` // active hosts
+	Alerts     AlertCount `json:"alerts"`
+	// Routine sums up the routine updates: everything outside the alert
+	// classes (ADR 0015); the line per host is GET /api/v1/routine.
+	Routine RoutineSummary `json:"routine"`
 	// KEV counts the known exploited vulnerabilities no action fixes, per
 	// source package: "no fix" is not "no urgency" (ARCHITECTURE §5.3).
 	KEV            KEVWithoutFixInfo   `json:"kev_without_fix"`
@@ -39,8 +42,7 @@ type SummaryResponse struct {
 	SecuritySupportEnding []PackageSupportInfo `json:"security_support_ending"`
 	// Feeds is every feed's freshness; nil when the server does not sync
 	// feeds.
-	Feeds     []FeedFreshness `json:"feeds"`
-	Watchlist WatchlistCounts `json:"watchlist"`
+	Feeds []FeedFreshness `json:"feeds"`
 	// Unconfirmed counts the findings Provenum cannot decide reliably:
 	// they create no actions and need a review (ADR 0010).
 	Unconfirmed UnconfirmedCounts `json:"unconfirmed"`
@@ -76,19 +78,88 @@ type UnconfirmedItemInfo struct {
 	Links []string `json:"links,omitempty"`
 }
 
-// SummaryActions counts the open actions.
-type SummaryActions struct {
+// AlertCount counts the open alerts: actions with priority P0 or P1 (ADR
+// 0015). P2 and P3 are routine updates.
+type AlertCount struct {
 	Open  int `json:"open"`
 	P0    int `json:"p0"`
 	P1    int `json:"p1"`
-	P2    int `json:"p2"`
-	P3    int `json:"p3"`
-	Hosts int `json:"hosts"` // active hosts with an open action
+	Hosts int `json:"hosts"` // active hosts where an alert is P0 or P1
+}
+
+// RoutineSummary is the routine updates at level 0: "12 hosts have
+// pending updates → apt upgrade", how many then need a restart or reboot,
+// and how many their package sources keep back.
+type RoutineSummary struct {
+	Line     string `json:"line"`
+	Hosts    int    `json:"hosts"`
+	Packages int    `json:"packages"`
+	// After: of Hosts, those that need a restart or reboot afterwards.
+	After   int `json:"after"`
+	Restart int `json:"restart"`
+	Reboot  int `json:"reboot"`
+	// Sources: of Hosts, those whose package sources keep updates back,
+	// by cause ("apt lists 9 days old").
+	Sources []CauseHosts `json:"sources"`
+	// Unknown: hosts whose pending updates are unknown (aptsources
+	// failed), never counted as up to date.
+	Unknown int `json:"unknown"`
+}
+
+// CauseHosts is one cause with its number of hosts.
+type CauseHosts struct {
+	Cause string `json:"cause"`
+	Hosts int    `json:"hosts"`
+}
+
+// routineSummary turns the stored counts into level 0.
+func routineSummary(c actions.RoutineCounts) RoutineSummary {
+	r := RoutineSummary{Hosts: c.Hosts, Packages: c.Packages, After: c.After, Restart: c.Restart, Reboot: c.Reboot,
+		Unknown: c.Unknown, Sources: []CauseHosts{}}
+	for _, s := range c.Sources {
+		r.Sources = append(r.Sources, CauseHosts{Cause: s.Cause, Hosts: s.Hosts})
+	}
+	switch c.Hosts {
+	case 0:
+		r.Line = "No pending updates"
+	case 1:
+		r.Line = "1 host has pending updates → apt upgrade"
+	default:
+		r.Line = fmt.Sprintf("%d hosts have pending updates → apt upgrade", c.Hosts)
+	}
+	if c.Unknown > 0 {
+		r.Line += fmt.Sprintf(" (%d %s unknown)", c.Unknown, plural(c.Unknown, "host", "hosts"))
+	}
+	return r
+}
+
+// RoutineResponse is the routine updates at level 1: one line per host
+// (ADR 0015).
+type RoutineResponse struct {
+	Hosts []RoutineHostInfo `json:"hosts"`
+}
+
+// RoutineHostInfo is one host's routine updates.
+type RoutineHostInfo struct {
+	Host string `json:"host"`
+	// Line: "web-03 · 41 packages pending · then restart nginx.service".
+	Line       string `json:"line"`
+	Packages   int    `json:"packages"`
+	Unknown    string `json:"unknown,omitempty"`
+	Incomplete string `json:"incomplete,omitempty"`
+	// First: what to do before apt upgrade ("refresh package lists"),
+	// Sources why ("apt lists 9 days old").
+	First   []string `json:"first,omitempty"`
+	Sources []string `json:"sources,omitempty"`
+	// Restart and Reboot: what follows.
+	Restart        []string `json:"restart,omitempty"`
+	RestartUnknown string   `json:"restart_unknown,omitempty"`
+	Reboot         string   `json:"reboot,omitempty"`
 }
 
 // KEVWithoutFixInfo counts the known exploited vulnerabilities no action
 // fixes, per source package. Level 0 names no single CVE (ADR 0014): the
-// CVEs with CISA's texts are evidence (GET /api/v1/watchlist?raw=true).
+// CVEs with CISA's texts are evidence (GET /api/v1/no-fix?raw=true).
 type KEVWithoutFixInfo struct {
 	Advisories int `json:"advisories"` // distinct CVEs
 	Hosts      int `json:"hosts"`
@@ -154,7 +225,7 @@ func kevWithoutFix(ks []actions.KEVOpen) KEVWithoutFixInfo {
 }
 
 // KEVEvidence is a known exploited vulnerability no action fixes, with
-// CISA's texts (what to do about it): level 3, in the raw watchlist.
+// CISA's texts (what to do about it): level 3, in the raw "No fix yet".
 type KEVEvidence struct {
 	CVE     string   `json:"cve"`
 	KEV     KEVInfo  `json:"kev"`
@@ -228,26 +299,18 @@ type FeedFreshness struct {
 	LastError string `json:"last_error,omitempty"`
 }
 
-// WatchlistCounts counts the watchlist: advisories without a fix.
-type WatchlistCounts struct {
-	Lines      int `json:"lines"`
-	Advisories int `json:"advisories"` // distinct advisories
-	Hosts      int `json:"hosts"`
-	KEV        int `json:"kev"` // distinct advisories in CISA KEV
-}
-
-// WatchlistResponse lists the advisories without a fix in the
+// NoFixResponse lists the advisories without a fix in the
 // distribution: one line per source package, and for the running kernel
 // one line per host and kernel (ADR 0010). Counts by default; with
 // ?raw=true also the advisory IDs and the known exploited vulnerabilities
 // no action fixes, with CISA's texts (level 3, ADR 0014).
-type WatchlistResponse struct {
-	Items []WatchItemInfo `json:"items"`
+type NoFixResponse struct {
+	Items []NoFixItemInfo `json:"items"`
 	KEV   []KEVEvidence   `json:"kev_without_fix,omitempty"`
 }
 
-// WatchItemInfo is one line of the watchlist.
-type WatchItemInfo struct {
+// NoFixItemInfo is one line of "No fix yet".
+type NoFixItemInfo struct {
 	Ecosystem string `json:"ecosystem"`
 	Source    string `json:"source"`
 	Kernel    bool   `json:"kernel,omitempty"`
@@ -306,7 +369,8 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		resp.OverviewAt = &at
 	}
 	c := stored.Actions
-	resp.Actions = SummaryActions{Open: c.Open, P0: c.ByPriority[0], P1: c.ByPriority[1], P2: c.ByPriority[2], P3: c.ByPriority[3], Hosts: c.Hosts}
+	resp.Alerts = AlertCount{Open: c.ByPriority[0] + c.ByPriority[1], P0: c.ByPriority[0], P1: c.ByPriority[1], Hosts: c.AlertHosts}
+	resp.Routine = routineSummary(stored.RoutineCounts)
 
 	for _, c := range o.NotInstallable.Causes {
 		resp.NotInstallable.Causes = append(resp.NotInstallable.Causes, CauseInfo(c))
@@ -325,7 +389,6 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		}
 		resp.Feeds = feedFreshness(sts)
 	}
-	resp.Watchlist = WatchlistCounts(stored.Watch)
 	resp.Unconfirmed = UnconfirmedCounts{Findings: o.Unconfirmed.Findings, Hosts: o.Unconfirmed.Hosts, KEV: o.Unconfirmed.KEV, Causes: []CauseInfo{}}
 	for _, c := range o.Unconfirmed.Causes {
 		resp.Unconfirmed.Causes = append(resp.Unconfirmed.Causes, CauseInfo(c))
@@ -334,17 +397,28 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// getWatchlist is GET /api/v1/watchlist, the old name of "No fix yet":
+// kept for one release with a deprecation note (ADR 0015); then it
+// returns the operator's watchlist.
 func (s *Server) getWatchlist(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Deprecation", "true")
+	w.Header().Set("Link", `</api/v1/no-fix>; rel="successor-version"`)
+	s.getNoFix(w, r)
+}
+
+// getNoFix lists the advisories without a fix in the distribution ("No
+// fix yet", ADR 0015).
+func (s *Server) getNoFix(w http.ResponseWriter, r *http.Request) {
 	stored, _, _, err := actions.LoadOverview(r.Context(), s.store, true)
 	o := stored.Overview
 	if err != nil {
-		s.internalError(w, "watchlist failed", err)
+		s.internalError(w, "no-fix list failed", err)
 		return
 	}
 	raw := r.URL.Query().Get("raw") == "true"
-	resp := WatchlistResponse{Items: make([]WatchItemInfo, 0, len(o.Watchlist))}
-	for _, wi := range o.Watchlist {
-		it := WatchItemInfo{Ecosystem: wi.Ecosystem, Source: wi.Source, Kernel: wi.Kernel, Host: wi.Host, Installed: wi.Installed,
+	resp := NoFixResponse{Items: make([]NoFixItemInfo, 0, len(o.NoFix))}
+	for _, wi := range o.NoFix {
+		it := NoFixItemInfo{Ecosystem: wi.Ecosystem, Source: wi.Source, Kernel: wi.Kernel, Host: wi.Host, Installed: wi.Installed,
 			Hosts: wi.Hosts, Advisories: len(wi.Advisories), KEV: wi.KEV, Unimportant: wi.Unimportant}
 		if raw {
 			it.AdvisoryIDs = wi.Advisories
@@ -356,6 +430,22 @@ func (s *Server) getWatchlist(w http.ResponseWriter, r *http.Request) {
 		for _, k := range o.KEV {
 			resp.KEV = append(resp.KEV, KEVEvidence{CVE: k.Entry.CVE, KEV: *kevInfo(k.Entry), Hosts: k.Hosts, Sources: k.Sources, Why: k.Why})
 		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// getRoutine lists the routine updates, one line per host (level 1).
+func (s *Server) getRoutine(w http.ResponseWriter, r *http.Request) {
+	stored, _, _, err := actions.LoadOverview(r.Context(), s.store, true)
+	if err != nil {
+		s.internalError(w, "routine updates failed", err)
+		return
+	}
+	resp := RoutineResponse{Hosts: make([]RoutineHostInfo, 0, len(stored.Routine))}
+	for _, h := range stored.Routine {
+		resp.Hosts = append(resp.Hosts, RoutineHostInfo{Host: h.Host, Line: actions.RoutineLine(h), Packages: h.Packages,
+			Unknown: h.Unknown, Incomplete: h.Incomplete, First: h.First, Sources: h.Sources, Restart: h.Restart,
+			RestartUnknown: h.RestartUnknown, Reboot: h.Reboot})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -454,24 +544,28 @@ func feedFreshness(sts []feeds.Status) []FeedFreshness {
 }
 
 // summarySentence says in one sentence what the summary shows, e.g.
-// "3 hosts: 2 open actions (1 P0, 1 P1) on 2 hosts; 1 known exploited
-// vulnerability without a fix to install; feed data current."
+// "3 hosts: 2 alerts (1 P0, 1 P1) on 2 hosts; routine updates on 3 hosts;
+// 1 known exploited vulnerability without a fix to install; feed data
+// current."
 func summarySentence(s SummaryResponse) string {
 	var parts []string
 	head := fmt.Sprintf("%d %s: ", s.Hosts, plural(s.Hosts, "host", "hosts"))
-	if s.Actions.Open == 0 {
-		head += "no open actions"
+	if s.Alerts.Open == 0 {
+		head += "no alerts"
 	} else {
 		var ps []string
-		for i, n := range []int{s.Actions.P0, s.Actions.P1, s.Actions.P2, s.Actions.P3} {
+		for i, n := range []int{s.Alerts.P0, s.Alerts.P1} {
 			if n > 0 {
 				ps = append(ps, fmt.Sprintf("%d P%d", n, i))
 			}
 		}
-		head += fmt.Sprintf("%d open %s (%s) on %d %s", s.Actions.Open, plural(s.Actions.Open, "action", "actions"),
-			strings.Join(ps, ", "), s.Actions.Hosts, plural(s.Actions.Hosts, "host", "hosts"))
+		head += fmt.Sprintf("%d %s (%s) on %d %s", s.Alerts.Open, plural(s.Alerts.Open, "alert", "alerts"),
+			strings.Join(ps, ", "), s.Alerts.Hosts, plural(s.Alerts.Hosts, "host", "hosts"))
 	}
 	parts = append(parts, head)
+	if s.Routine.Hosts > 0 {
+		parts = append(parts, fmt.Sprintf("routine updates on %d %s", s.Routine.Hosts, plural(s.Routine.Hosts, "host", "hosts")))
+	}
 	if n := s.KEV.Advisories; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d known exploited %s without a fix to install", n, plural(n, "vulnerability", "vulnerabilities")))
 	}

@@ -14,7 +14,7 @@ func TestActionsCmd(t *testing.T) {
 	var st *store.SQLite
 	startAPIFull(t, tableKeys{}, nil, func(s *store.SQLite, _ *api.Options) { st = s })
 	out, err := cli(t, "", "actions")
-	if err != nil || !strings.Contains(out, "No open actions") {
+	if err != nil || out != "No alerts.\nRoutine updates: none pending.\n" {
 		t.Fatalf("empty: %v\n%s", err, out)
 	}
 	if _, err := actiontest.Seed(t.Context(), st, time.Now().UTC().Truncate(time.Second)); err != nil {
@@ -31,11 +31,29 @@ func TestActionsCmd(t *testing.T) {
 		"apt-sources (add-security) · db-01\n",
 		"P1  Upgrade openssl · 2 Debian bookworm hosts\n    closes 1 CVE\n",
 		"    impact: restart after the upgrade: nginx.service\n",
-		"3 open actions: 2 P0, 1 P1. Details: provenum actions show ID\n",
+		"3 open alerts: 2 P0, 1 P1. Details: provenum actions show ID\n",
+		// Routine updates after the alerts (ADR 0015).
+		"\nRoutine updates (apt upgrade), 4 hosts:\n" +
+			"  db-01 · add security repository bookworm-security, then apt upgrade\n" +
+			"  web-01 · 2 packages pending · then restart nginx.service\n" +
+			"  web-02 · 2 packages pending\n" +
+			"  app-01 · pending updates unknown: package lists unknown (aptsources failed)\n" +
+			"The actions behind them: provenum actions --priority P2,P3\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+	// The actions behind the routine updates, on request; no routine lines
+	// then.
+	out, err = cli(t, "", "actions", "--priority", "all")
+	if err != nil || strings.Contains(out, "Routine updates") || !strings.HasSuffix(out, "\n3 open actions: 2 P0, 1 P1. Details: provenum actions show ID\n") {
+		t.Errorf("all priorities: %v\n%s", err, out)
+	}
+	out, err = cli(t, "", "actions", "--host", "web-02")
+	if err != nil || !strings.HasSuffix(out, "Routine updates (apt upgrade), 1 host:\n  web-02 · 2 packages pending\n"+
+		"The actions behind them: provenum actions --priority P2,P3\n") {
+		t.Errorf("host: %v\n%s", err, out)
 	}
 	out, err = cli(t, "", "actions", "--priority", "P1", "--host", "web-02")
 	if err != nil || strings.Count(out, "\nP") != 0 || !strings.HasPrefix(out, "P1  Upgrade openssl") {
@@ -49,7 +67,7 @@ func TestActionsCmd(t *testing.T) {
 	}
 	for _, want := range []string{
 		"2 hosts:\n  P1  web-01  used by nginx.service\n        libssl3 " + actiontest.OpenSSLOld + " → " + actiontest.OpenSSLFix + "\n",
-		"  P2  web-02  not in use by a running process\n",
+		"  P3  web-02  not in use by a running process\n",
 		"Evidence: provenum actions show " + id + " --raw\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -66,10 +84,10 @@ func TestActionsCmd(t *testing.T) {
 		"  P1  CVE-2099-0042 · openssl on web-01 · fix_available\n",
 		"      Debian:bookworm: installed " + actiontest.OpenSSLOld + ", fixed in " + actiontest.OpenSSLFix + "\n",
 		"      libssl3:amd64 " + actiontest.OpenSSLOld + ", apt candidate " + actiontest.OpenSSLFix + "\n",
-		"      priority: EPSS 0.42 (2026-12-07)\n                Debian urgency: medium\n                used by nginx.service\n",
-		"      data: EPSS 0.42 (percentile 0.97, 2026-12-07)\n",
+		"      priority: EPSS 0.62 (2026-12-07), alert threshold 0.50\n                Debian urgency: medium\n                used by nginx.service\n",
+		"      data: EPSS 0.62 (percentile 0.97, 2026-12-07)\n",
 		"      links: https://security-tracker.debian.org/tracker/CVE-2099-0042\n",
-		"not in use by a running process (P1 → P2)",
+		"not in use by a running process (P2 → P3)",
 		"Data sources:\n  Debian Security Tracker",
 		"FIRST Exploit Prediction Scoring System (EPSS), www.first.org/epss",
 	} {

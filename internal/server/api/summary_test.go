@@ -20,7 +20,7 @@ func TestSummary(t *testing.T) {
 	f := setup(t)
 	var empty SummaryResponse
 	if code := f.get(t, "/api/v1/summary", &empty); code != http.StatusOK ||
-		empty.Sentence != "0 hosts: no open actions; feed data current." || empty.KEV.Packages == nil || empty.Gaps == nil {
+		empty.Sentence != "0 hosts: no alerts; feed data current." || empty.KEV.Packages == nil || empty.Gaps == nil {
 		t.Fatalf("empty: %d %+v", code, empty)
 	}
 	f.seed(t)
@@ -29,13 +29,13 @@ func TestSummary(t *testing.T) {
 	if code := f.get(t, "/api/v1/summary", &s); code != http.StatusOK {
 		t.Fatalf("summary: %d", code)
 	}
-	want := "4 hosts: 3 open actions (2 P0, 1 P1) on 3 hosts; 2 known exploited vulnerabilities without a fix to install; " +
+	want := "4 hosts: 3 alerts (2 P0, 1 P1) on 3 hosts; routine updates on 3 hosts; 2 known exploited vulnerabilities without a fix to install; " +
 		"2 published fixes not installable; 8 findings unconfirmed (1 in CISA KEV), to review; 4 hosts with coverage gaps; feed data current."
 	if s.Sentence != want {
 		t.Errorf("sentence\n got %q\nwant %q", s.Sentence, want)
 	}
-	if s.Hosts != 4 || s.Actions != (SummaryActions{Open: 3, P0: 2, P1: 1, Hosts: 3}) {
-		t.Errorf("counts %d %+v", s.Hosts, s.Actions)
+	if s.Hosts != 4 || s.Alerts != (AlertCount{Open: 3, P0: 2, P1: 1, Hosts: 3}) {
+		t.Errorf("counts %d %+v", s.Hosts, s.Alerts)
 	}
 
 	// libxml2: no fix in Debian, on every host; polkit: published, but
@@ -79,11 +79,13 @@ func TestSummary(t *testing.T) {
 	if len(s.Feeds) != 1 || s.Feeds[0].State != feeds.StateOK || s.Feeds[0].LastError != "" {
 		t.Errorf("feeds %+v", s.Feeds)
 	}
-	if s.Watchlist != (WatchlistCounts{Lines: 1, Advisories: 2, Hosts: 4, KEV: 1}) {
-		t.Errorf("watchlist %+v", s.Watchlist)
+	// No counts of advisories without a fix on the home screen (ADR 0015):
+	// GET /api/v1/no-fix lists them.
+	if strings.Contains(string(raw), `"watchlist"`) || strings.Contains(string(raw), `"no_fix"`) {
+		t.Errorf("no-fix counts in the summary: %s", raw)
 	}
 	// LibxmlKEVMinor (in KEV, Debian: unimportant, no fix) is unconfirmed,
-	// not on the KEV list, nor on the watchlist (decided 2026-12-08).
+	// not on the KEV list, nor on "No fix yet" (decided 2026-12-08).
 	wantU := UnconfirmedCounts{Findings: 8, Hosts: 4, KEV: 1, Causes: []CauseInfo{
 		{Cause: match.UnconfirmedUndetermined, Findings: 4, Hosts: 4}, {Cause: actions.KEVUnimportant, Findings: 4, Hosts: 4}}}
 	if !reflect.DeepEqual(s.Unconfirmed, wantU) {
@@ -100,17 +102,17 @@ func TestSummary(t *testing.T) {
 	}
 }
 
-func TestWatchlist(t *testing.T) {
+func TestNoFix(t *testing.T) {
 	f := setup(t)
-	var w WatchlistResponse
-	if code := f.get(t, "/api/v1/watchlist", &w); code != http.StatusOK || w.Items == nil || len(w.Items) != 0 {
+	var w NoFixResponse
+	if code := f.get(t, "/api/v1/no-fix", &w); code != http.StatusOK || w.Items == nil || len(w.Items) != 0 {
 		t.Fatalf("empty: %d %+v", code, w)
 	}
 	f.seed(t)
-	if code := f.get(t, "/api/v1/watchlist", &w); code != http.StatusOK {
-		t.Fatalf("watchlist: %d", code)
+	if code := f.get(t, "/api/v1/no-fix", &w); code != http.StatusOK {
+		t.Fatalf("no-fix: %d", code)
 	}
-	want := []WatchItemInfo{{Ecosystem: "Debian:bookworm", Source: "libxml2", Hosts: []string{"app-01", "db-01", "web-01", "web-02"},
+	want := []NoFixItemInfo{{Ecosystem: "Debian:bookworm", Source: "libxml2", Hosts: []string{"app-01", "db-01", "web-01", "web-02"},
 		Advisories: 2, KEV: 1, Unimportant: 1}}
 	if !reflect.DeepEqual(w.Items, want) || w.KEV != nil {
 		t.Errorf("got %+v\nwant %+v", w, want)
@@ -118,7 +120,7 @@ func TestWatchlist(t *testing.T) {
 
 	// raw (level 3): the IDs, and the KEV entries no action fixes with
 	// CISA's texts.
-	if code := f.get(t, "/api/v1/watchlist?raw=true", &w); code != http.StatusOK {
+	if code := f.get(t, "/api/v1/no-fix?raw=true", &w); code != http.StatusOK {
 		t.Fatalf("raw: %d", code)
 	}
 	want[0].AdvisoryIDs = []string{actiontest.LibxmlKEV, actiontest.LibxmlMinor}
@@ -134,6 +136,52 @@ func TestWatchlist(t *testing.T) {
 	if pk := w.KEV[1]; pk.CVE != actiontest.PolkitCVE || !slices.Equal(pk.Hosts, []string{"app-01"}) ||
 		!slices.Equal(pk.Why, []string{"fix not installable: " + match.AptUnknown}) {
 		t.Errorf("polkit %+v", pk)
+	}
+}
+
+// Routine updates (ADR 0015): one line for the fleet at level 0, one per
+// host at level 1; app-01's are unknown (aptsources failed), not "up to
+// date".
+func TestRoutine(t *testing.T) {
+	f := setup(t)
+	var empty RoutineResponse
+	if code := f.get(t, "/api/v1/routine", &empty); code != http.StatusOK || empty.Hosts == nil || len(empty.Hosts) != 0 {
+		t.Fatalf("empty: %d %+v", code, empty)
+	}
+	f.seed(t)
+	var s SummaryResponse
+	f.get(t, "/api/v1/summary", &s)
+	want := RoutineSummary{Line: "3 hosts have pending updates → apt upgrade (1 host unknown)", Hosts: 3, Packages: 4, After: 1, Restart: 1,
+		Unknown: 1, Sources: []CauseHosts{{Cause: "security repository not configured (no source for bookworm-security)", Hosts: 1}}}
+	if !reflect.DeepEqual(s.Routine, want) {
+		t.Errorf("summary\n got %+v\nwant %+v", s.Routine, want)
+	}
+	var r RoutineResponse
+	if code := f.get(t, "/api/v1/routine", &r); code != http.StatusOK {
+		t.Fatalf("routine: %d", code)
+	}
+	var lines []string
+	for _, h := range r.Hosts {
+		lines = append(lines, h.Line)
+	}
+	wantLines := []string{
+		"db-01 · add security repository bookworm-security, then apt upgrade",
+		"web-01 · 2 packages pending · then restart nginx.service",
+		"web-02 · 2 packages pending",
+		"app-01 · pending updates unknown: " + match.AptUnknown,
+	}
+	if !slices.Equal(lines, wantLines) {
+		t.Errorf("lines\n%q\nwant\n%q", lines, wantLines)
+	}
+}
+
+// The old name answers for one release, with a deprecation note (ADR 0015).
+func TestWatchlistDeprecated(t *testing.T) {
+	f := setup(t)
+	code, body, h := f.do(t, http.MethodGet, "/api/v1/watchlist", f.admin, nil)
+	if code != http.StatusOK || h.Get("Deprecation") != "true" || h.Get("Link") != `</api/v1/no-fix>; rel="successor-version"` ||
+		body["items"] == nil {
+		t.Errorf("%d %v %v", code, h, body)
 	}
 }
 
@@ -182,12 +230,12 @@ func TestSummarySentence(t *testing.T) {
 		s    SummaryResponse
 		want string
 	}{
-		{SummaryResponse{Hosts: 1}, "1 host: no open actions."},
-		{SummaryResponse{Hosts: 2, Actions: SummaryActions{Open: 1, P2: 1, Hosts: 1},
+		{SummaryResponse{Hosts: 1}, "1 host: no alerts."},
+		{SummaryResponse{Hosts: 2, Alerts: AlertCount{Open: 1, P1: 1, Hosts: 1}, Routine: RoutineSummary{Hosts: 2},
 			SupportEnding: []SupportEndingInfo{{OS: "Debian 12", Ends: "2026-06-10", Hosts: []string{"a"}}},
 			Feeds: []FeedFreshness{{Title: "CISA KEV", State: feeds.StateOK, LastSuccess: &ok}, {Title: "EPSS", State: feeds.StateStale},
 				{Title: "endoflife.date", State: feeds.StateOK, LastError: "HTTP 502"}, {Title: "Debian Security Tracker", State: feeds.StateNoData}}},
-			"2 hosts: 1 open action (1 P2) on 1 host; support for Debian 12 ends 2026-06-10 (1 host); " +
+			"2 hosts: 1 alert (1 P1) on 1 host; routine updates on 2 hosts; support for Debian 12 ends 2026-06-10 (1 host); " +
 				"feed data: EPSS stale, endoflife.date failing, Debian Security Tracker not imported yet."},
 	} {
 		if got := summarySentence(tc.s); got != tc.want {

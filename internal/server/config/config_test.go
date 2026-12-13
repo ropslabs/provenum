@@ -61,6 +61,16 @@ func TestFileAndEnv(t *testing.T) {
 	if _, err := Load(write(t, ""), true, env(nil)); err != nil {
 		t.Errorf("empty file: %v", err)
 	}
+	// The EPSS alert threshold (ADR 0015): 0.5 by default, 1 turns it off.
+	if c.Alerts.EPSSMin != 0.5 {
+		t.Errorf("alerts.epss_min default %v", c.Alerts.EPSSMin)
+	}
+	if c, err := Load(write(t, "alerts:\n  epss_min: 1\n"), true, env(nil)); err != nil || c.Alerts.EPSSMin != 1 {
+		t.Errorf("alerts.epss_min 1: %v %v", c.Alerts.EPSSMin, err)
+	}
+	if c, err := Load(write(t, ""), true, env(map[string]string{"PROVENUM_ALERTS_EPSS_MIN": "0.3"})); err != nil || c.Alerts.EPSSMin != 0.3 {
+		t.Errorf("PROVENUM_ALERTS_EPSS_MIN: %v %v", c.Alerts.EPSSMin, err)
+	}
 	c, err = Load(write(t, "feeds:\n  contact: ops@example.org\n  sources:\n    kev:\n      interval: 1h\n      max_size_mib: 16\n    debian-tracker:\n      releases: [bookworm, trixie]\n"), true,
 		env(map[string]string{"PROVENUM_FEEDS_OFFLINE": "true"}))
 	if err != nil || !c.Feeds.Offline || c.Feeds.Contact != "ops@example.org" ||
@@ -106,6 +116,9 @@ func TestRejects(t *testing.T) {
 		"negative feed size":  {"feeds:\n  sources:\n    kev:\n      max_size_mib: -1\n", nil, "negative"},
 		"invalid release":     {"feeds:\n  sources:\n    debian-tracker:\n      releases: [Bookworm]\n", nil, "not a release codename"},
 		"unknown feed key":    {"feeds:\n  sources:\n    kev:\n      url: http://x\n", nil, "field url not found"},
+		"epss_min zero":       {"alerts:\n  epss_min: 0\n", nil, "alerts.epss_min"},
+		"epss_min above 1":    {"alerts:\n  epss_min: 1.5\n", nil, "alerts.epss_min"},
+		"bad epss_min env":    {"", map[string]string{"PROVENUM_ALERTS_EPSS_MIN": "high"}, "PROVENUM_ALERTS_EPSS_MIN"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(write(t, tt.file), true, env(tt.env))

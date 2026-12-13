@@ -379,9 +379,10 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 		return nil, err
 	}
 	var limits []store.SupportLimit
+	var updates *store.HostUpdates
 	defer func() {
 		ch.State.Pending = store.HostPending{Restarts: in.Restart.pending(), RestartUnknown: in.Restart.Unknown, Reboot: in.Reboot,
-			AptSources: aptIssues(in), SecuritySupport: limits}
+			AptSources: aptIssues(in), SecuritySupport: limits, Updates: updates}
 		ch.State.OSSupport = sup
 		if g, ok := supportGap(sup, s.eolMap.Products[sup.Product].ExtendedName); ok {
 			ch.State.Gaps = append(ch.State.Gaps, g)
@@ -412,6 +413,16 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 			Detail: "no advisory data for " + osName(asset) + ": Provenum matches Debian hosts so far"}}
 		return ch, nil
 	}
+	components, err := v.Components(0)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]store.Component, 0, len(components))
+	for _, c := range components {
+		list = append(list, c)
+	}
+	// What apt upgrade would install does not need advisory data.
+	updates = hostUpdates(list, in)
 	feed, err := v.FeedState(TrackerFeed)
 	if err != nil {
 		return nil, err
@@ -435,14 +446,6 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 	ch.State.Status, ch.State.Ecosystem, ch.State.FeedGen = store.MatchMatched, Ecosystem(release), feed.Gen
 	frozenSince, frozen := feed.Frozen(release)
 
-	components, err := v.Components(0)
-	if err != nil {
-		return nil, err
-	}
-	list := make([]store.Component, 0, len(components))
-	for _, c := range components {
-		list = append(list, c)
-	}
 	existing, err := v.Findings(0)
 	if err != nil {
 		return nil, err

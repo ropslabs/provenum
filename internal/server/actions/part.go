@@ -48,7 +48,7 @@ type causePart struct {
 }
 
 type watchPart struct {
-	item  WatchItem // Host is the host ID, Hosts unused
+	item  NoFixItem // Host is the host ID, Hosts unused
 	hosts []string  // IDs, in order of first finding
 	seen  map[string]bool
 	advs  map[string]bool
@@ -89,7 +89,7 @@ func causeOf(m map[string]*causePart, cause string) *causePart {
 //   - a published fix that no apt-sources action covers as not
 //     installable;
 //   - KEV advisories that no action fixes on the summary;
-//   - advisories without a fix on the watchlist, except those of packages
+//   - advisories without a fix on "No fix yet", except those of packages
 //     whose security support ended;
 //   - the advisories of packages with limited support for SupportItem.
 func (p *part) add(in Input, f store.Finding, causes Causes) {
@@ -155,7 +155,7 @@ func (p *part) add(in Input, f store.Finding, causes Causes) {
 	}
 	w := p.watch[key]
 	if w == nil {
-		w = &watchPart{item: WatchItem{Ecosystem: f.Ecosystem, Source: f.Source, Kernel: kernel},
+		w = &watchPart{item: NoFixItem{Ecosystem: f.Ecosystem, Source: f.Source, Kernel: kernel},
 			seen: map[string]bool{}, advs: map[string]bool{}, kev: map[string]bool{}}
 		if kernel {
 			w.item.Host, w.item.Installed = f.HostID, f.Installed
@@ -274,7 +274,7 @@ func merge(in Input, parts map[store.Group]*part) Overview {
 			}
 			item.Hosts = names(w.hosts)
 			item.Advisories = slices.Sorted(slices.Values(item.Advisories))
-			o.Watchlist = append(o.Watchlist, item)
+			o.NoFix = append(o.NoFix, item)
 			maps.Copy(watchKEV, w.kev)
 		}
 		o.Unconfirmed.Findings += p.uncFindings
@@ -305,12 +305,12 @@ func merge(in Input, parts map[store.Group]*part) Overview {
 			strings.Compare(a.Entry.CVE, b.Entry.CVE))
 	})
 
-	o.WatchlistKEV = len(watchKEV)
+	o.NoFixKEV = len(watchKEV)
 	o.NotInstallable.Hosts = len(niHosts)
 	o.NotInstallable.Causes = causeCounts(niCauses)
 
 	// KEV first, then the most advisories that matter (not unimportant).
-	slices.SortFunc(o.Watchlist, func(a, b WatchItem) int {
+	slices.SortFunc(o.NoFix, func(a, b NoFixItem) int {
 		return cmp.Or(cmp.Compare(b.KEV, a.KEV),
 			cmp.Compare(len(b.Advisories)-b.Unimportant, len(a.Advisories)-a.Unimportant),
 			cmp.Compare(len(b.Hosts), len(a.Hosts)),

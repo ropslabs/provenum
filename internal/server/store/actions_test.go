@@ -12,7 +12,7 @@ func TestApplyActions(t *testing.T) {
 	ctx := t.Context()
 	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	up := Action{Key: "package-upgrade:Debian:bookworm:openssl", Kind: ActionPackageUpgrade, Title: "Upgrade openssl · web-01",
-		Effect: "closes 1 of 2 CVEs", Priority: 1, Reasons: []string{"CVE-2099-0042: EPSS 0.42 (2026-12-07)"}, Closes: 1, Advisories: 2, InUse: 1,
+		Effect: "closes 1 of 2 CVEs", Priority: 1, Reasons: []string{"CVE-2099-0042: EPSS 0.62 (2026-12-07)"}, Closes: 1, Advisories: 2, InUse: 1,
 		Targets: []ActionTarget{{HostID: "id-web-01", Priority: 1, Findings: []int64{10}, Detail: []string{"libssl3 1.0 → 1.1"},
 			Packages: []PackageUpgrade{{Name: "libssl3", Arch: "amd64", From: "1.0", To: "1.1"}}}}}
 	mig := Action{Key: "os-migration:debian:11", Kind: ActionOSMigration, Title: "Migrate old-01", Priority: 1,
@@ -115,7 +115,7 @@ func TestApplyActionsInScope(t *testing.T) {
 		}
 	}
 	ssl := Action{Key: "package-upgrade:Debian:bookworm:openssl", Kind: ActionPackageUpgrade, Title: "openssl", Priority: 0,
-		Targets: []ActionTarget{{HostID: "id-web-01"}, {HostID: "id-db-01"}}}
+		Targets: []ActionTarget{{HostID: "id-web-01"}, {HostID: "id-db-01", Priority: 2}}} // an alert on web-01 only
 	vim := Action{Key: "package-upgrade:Debian:bookworm:vim", Kind: ActionPackageUpgrade, Title: "vim", Priority: 2,
 		Targets: []ActionTarget{{HostID: "id-db-01"}}}
 	restart := Action{Key: "service-restart:id-db-01", Kind: ActionServiceRestart, Title: "restart", Priority: 3,
@@ -124,7 +124,7 @@ func TestApplyActionsInScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err := s.ActionCounts(ctx)
-	if err != nil || c != (ActionCounts{Open: 3, ByPriority: [4]int{1, 0, 1, 1}, Hosts: 2}) {
+	if err != nil || c != (ActionCounts{Open: 3, ByPriority: [4]int{1, 0, 1, 1}, Hosts: 2, AlertHosts: 1}) {
 		t.Fatalf("counts %+v %v", c, err)
 	}
 

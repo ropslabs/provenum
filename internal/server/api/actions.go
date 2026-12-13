@@ -195,10 +195,20 @@ func parseActionQuery(q url.Values, hostID func(string) (string, error)) (action
 	default:
 		return aq, fmt.Errorf("status %q: want open, closed or all", aq.status)
 	}
-	for _, p := range splitList(q["priority"]) {
+	// Without a priority the queue is the alerts, P0 and P1 (ADR 0015):
+	// P2 and P3 are routine updates (GET /api/v1/routine), still listed
+	// with priority=P2,P3 or priority=all.
+	ps := splitList(q["priority"])
+	if len(ps) == 0 {
+		aq.priorities = map[int]bool{0: true, 1: true}
+	}
+	if slices.Equal(ps, []string{"all"}) {
+		ps = nil
+	}
+	for _, p := range ps {
 		n, err := strconv.Atoi(strings.TrimPrefix(strings.ToUpper(p), "P"))
 		if err != nil || n < 0 || n > 3 {
-			return aq, fmt.Errorf("priority %q: want P0 to P3", p)
+			return aq, fmt.Errorf("priority %q: want P0 to P3, or all", p)
 		}
 		if aq.priorities == nil {
 			aq.priorities = map[int]bool{}
@@ -369,7 +379,7 @@ func (s *Server) getAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[string]string) ([]FindingEvidence, error) {
-	data, err := actions.LoadData(r.Context(), s.store, findings)
+	data, err := actions.LoadData(r.Context(), s.store, s.alerts, s.now(), findings)
 	if err != nil {
 		return nil, err
 	}

@@ -198,6 +198,9 @@ type ActionCounts struct {
 	Open       int    `json:"open"`
 	ByPriority [4]int `json:"by_priority"`
 	Hosts      int    `json:"hosts"` // active hosts with at least one open action
+	// AlertHosts: active hosts where an open action is P0 or P1 (an
+	// alert, ADR 0015).
+	AlertHosts int `json:"alert_hosts"`
 }
 
 // ActionCounts implements Store.
@@ -225,6 +228,11 @@ func (s *SQLite) ActionCounts(ctx context.Context) (ActionCounts, error) {
 	}
 	err = s.r.QueryRowContext(ctx, `SELECT COUNT(DISTINCT t.value ->> '$.host_id') FROM actions a JOIN `+active+`
 		WHERE a.status = 'open'`).Scan(&c.Hosts)
+	if err != nil {
+		return c, fmt.Errorf("action counts: %w", err)
+	}
+	err = s.r.QueryRowContext(ctx, `SELECT COUNT(DISTINCT t.value ->> '$.host_id') FROM actions a JOIN `+active+`
+		WHERE a.status = 'open' AND a.priority <= 1 AND t.value ->> '$.priority' <= 1`).Scan(&c.AlertHosts)
 	if err != nil {
 		return c, fmt.Errorf("action counts: %w", err)
 	}

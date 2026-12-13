@@ -27,8 +27,9 @@ type Options struct {
 	Now func() time.Time
 	// Interval is the least time between two recomputes (DefaultInterval).
 	Interval time.Duration
-	// StaleAfter is the staleness limit per feed (kev, epss).
-	StaleAfter map[string]time.Duration
+	// Policy: the alert threshold and the staleness limits of the feeds
+	// priorities depend on.
+	Policy Policy
 	// Causes sort the reasons of findings for the overview; nil: each
 	// reason is its own cause.
 	Causes Causes
@@ -50,6 +51,8 @@ type Service struct {
 
 	mu    sync.Mutex            // one recompute at a time
 	parts map[store.Group]*part // nil until the first full recompute
+	// routine: the routine line per host (routineHost), set with parts.
+	routine map[string]RoutineHost
 }
 
 // scope is what a recompute covers.
@@ -220,7 +223,7 @@ func (s *Service) input(ctx context.Context) (Input, error) {
 	if err != nil {
 		return in, fmt.Errorf("feed states: %w", err)
 	}
-	in.Notes = feedNotes(feeds, s.o.StaleAfter, in.Now)
+	in.Notes = feedNotes(feeds, s.o.Policy.StaleAfter, in.Now)
 	return in, nil
 }
 
@@ -249,17 +252,18 @@ func LoadInput(ctx context.Context, st store.Store, now time.Time) (Input, error
 
 // LoadData reads the KEV entries and EPSS scores of the findings'
 // advisories.
-func LoadData(ctx context.Context, st store.Store, findings []store.Finding) (Data, error) {
+func LoadData(ctx context.Context, st store.Store, p Policy, now time.Time, findings []store.Finding) (Data, error) {
 	advs := make([]string, 0, len(findings))
 	for _, f := range findings {
 		advs = append(advs, f.Advisory)
 	}
-	return LoadDataFor(ctx, st, advs)
+	return LoadDataFor(ctx, st, p, now, advs)
 }
 
-// LoadDataFor reads the KEV entries and EPSS scores of advisories.
-func LoadDataFor(ctx context.Context, st store.Store, advisories []string) (Data, error) {
-	var d Data
+// LoadDataFor reads the KEV entries and EPSS scores of advisories, with
+// the policy's threshold and whether the EPSS data is stale at now.
+func LoadDataFor(ctx context.Context, st store.Store, p Policy, now time.Time, advisories []string) (Data, error) {
+	d := Data{EPSSMin: p.EPSSMin}
 	var cves []string
 	seen := map[string]bool{}
 	for _, a := range advisories {
@@ -279,10 +283,18 @@ func LoadDataFor(ctx context.Context, st store.Store, advisories []string) (Data
 	if err != nil {
 		return d, fmt.Errorf("feed states: %w", err)
 	}
-	if e := feeds[epssFeed]; len(e.DataDate) >= len(time.DateOnly) {
+	e := feeds[epssFeed]
+	if len(e.DataDate) >= len(time.DateOnly) {
 		d.EPSSDate = e.DataDate[:len(time.DateOnly)]
 	}
+	d.EPSSStale = stale(e, p.StaleAfter[epssFeed], now)
 	return d, nil
+}
+
+// stale: the feed was imported, but not checked within limit (0: never
+// stale).
+func stale(st store.FeedState, limit time.Duration, now time.Time) bool {
+	return st.Gen != 0 && limit > 0 && now.Sub(st.LastSuccess) > limit
 }
 
 // feedNotes say what priorities cannot be based on: KEV or EPSS data
@@ -294,7 +306,7 @@ func feedNotes(feeds map[string]store.FeedState, staleAfter map[string]time.Dura
 		switch {
 		case st.Gen == 0:
 			out = append(out, "no "+f.title+" data yet: priority without it")
-		case staleAfter[f.name] > 0 && now.Sub(st.LastSuccess) > staleAfter[f.name]:
+		case stale(st, staleAfter[f.name], now):
 			out = append(out, f.title+" data is stale (last checked "+st.LastSuccess.UTC().Format(time.DateTime)+" UTC)")
 		}
 	}

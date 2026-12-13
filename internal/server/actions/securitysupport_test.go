@@ -60,7 +60,7 @@ func TestSummariseSupport(t *testing.T) {
 		t.Errorf("ending:\n got %+v\nwant %+v", o.SupportEnding, wantEnding)
 	}
 	var watch []string
-	for _, w := range o.Watchlist {
+	for _, w := range o.NoFix {
 		watch = append(watch, w.Source+":"+w.Hosts[0])
 	}
 	if want := []string{"mupdf:db-01", "nodejs:web-01"}; !slices.Equal(watch, want) {

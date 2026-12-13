@@ -20,18 +20,19 @@ const (
 func printSummary(out io.Writer, s api.SummaryResponse) error {
 	fmt.Fprintf(out, "%s\n\n", printable(s.Sentence))
 
-	if s.Actions.Open > 0 {
+	if s.Alerts.Open > 0 {
 		var ps []string
-		for i, n := range []int{s.Actions.P0, s.Actions.P1, s.Actions.P2, s.Actions.P3} {
+		for i, n := range []int{s.Alerts.P0, s.Alerts.P1} {
 			if n > 0 {
 				ps = append(ps, fmt.Sprintf("%d %s", n, priority(i)))
 			}
 		}
-		fmt.Fprintf(out, "Actions: %s on %d %s. Queue: provenum actions\n", strings.Join(ps, ", "), s.Actions.Hosts,
-			plural(s.Actions.Hosts, "host", "hosts"))
+		fmt.Fprintf(out, "Alerts: %s on %d %s. Queue: provenum actions\n", strings.Join(ps, ", "), s.Alerts.Hosts,
+			plural(s.Alerts.Hosts, "host", "hosts"))
 	} else {
-		fmt.Fprintln(out, "Actions: none open.")
+		fmt.Fprintln(out, "Alerts: none open.")
 	}
+	printRoutineSummary(out, s.Routine)
 
 	if k := s.KEV; k.Advisories > 0 {
 		fmt.Fprintf(out, "\nKnown exploited (CISA KEV), no fix to install: %d %s on %d %s\n", k.Advisories,
@@ -43,7 +44,7 @@ func printSummary(out io.Writer, s api.SummaryResponse) error {
 			}
 			fmt.Fprintln(out, line)
 		}
-		fmt.Fprintln(out, "  What CISA says to do: provenum actions --watchlist --raw")
+		fmt.Fprintln(out, "  What CISA says to do: provenum actions --no-fix --raw")
 	}
 
 	if ni := s.NotInstallable; ni.Findings > 0 {
@@ -158,21 +159,32 @@ func printSummary(out io.Writer, s api.SummaryResponse) error {
 		}
 	}
 
-	if w := s.Watchlist; w.Advisories > 0 {
-		line := fmt.Sprintf("\nWatchlist: %d %s without a fix on %d %s", w.Advisories, plural(w.Advisories, "advisory", "advisories"),
-			w.Hosts, plural(w.Hosts, "host", "hosts"))
-		if w.KEV > 0 {
-			line += fmt.Sprintf(", %d in CISA KEV", w.KEV)
-		}
-		fmt.Fprintln(out, line+". List: provenum actions --watchlist")
-	}
 	return nil
 }
 
-// printWatchlist prints the watchlist: counts per package, and with raw
-// the advisory IDs and the known exploited vulnerabilities no action fixes
+// printRoutineSummary prints the routine updates in one line, with what
+// follows them and what keeps them back (ADR 0015, level 0).
+func printRoutineSummary(out io.Writer, r api.RoutineSummary) {
+	if r.Line == "" {
+		return // a server before ADR 0015
+	}
+	line := "Routine: " + r.Line
+	if r.Hosts > 0 {
+		line += ". Per host: provenum actions"
+	}
+	fmt.Fprintln(out, printable(line))
+	if r.After > 0 {
+		fmt.Fprintf(out, "  %d of them then %s a restart or reboot\n", r.After, plural(r.After, "needs", "need"))
+	}
+	for _, s := range r.Sources {
+		fmt.Fprintf(out, "  %d of them: %s\n", s.Hosts, printable(s.Cause))
+	}
+}
+
+// printNoFix prints "No fix yet": counts per package, and with raw the
+// advisory IDs and the known exploited vulnerabilities no action fixes
 // with CISA's texts (level 3, ADR 0014).
-func printWatchlist(out io.Writer, w api.WatchlistResponse, raw bool) error {
+func printNoFix(out io.Writer, w api.NoFixResponse, raw bool) error {
 	if raw && len(w.KEV) > 0 {
 		fmt.Fprintf(out, "Known exploited (CISA KEV), no fix to install:\n")
 		for _, k := range w.KEV {
@@ -229,7 +241,7 @@ func printWatchlist(out io.Writer, w api.WatchlistResponse, raw bool) error {
 	}
 	fmt.Fprintln(out, "\nNo fix in the distribution yet: no action until there is one. KEV entries among them are counted on the summary.")
 	if !raw {
-		fmt.Fprintln(out, "Advisory IDs, and what CISA says about known exploited ones: provenum actions --watchlist --raw")
+		fmt.Fprintln(out, "Advisory IDs, and what CISA says about known exploited ones: provenum actions --no-fix --raw")
 	}
 	fmt.Fprintln(out, "Unimportant: Debian rates the issue as minor or not reachable in the package (never an action without a fix).")
 	return nil

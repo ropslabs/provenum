@@ -304,7 +304,7 @@ releases and data licences: [ADR 0009](adr/0009-advisory-sources.md). Operation:
   `fixed_version`, state `fix_available` only when the `aptsources` candidate is ≥ the fix,
   otherwise `fix_published` with its reason ([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
   When Provenum cannot decide reliably, the finding is flagged `unconfirmed` with a reason and
-  creates no action. The kernel is compared by its **running** version (ADR 0010). No fix in the distro → state `affected`, which goes to the **watchlist**, not the
+  creates no action. The kernel is compared by its **running** version (ADR 0010). No fix in the distro → state `affected`, which goes to **No fix yet** (until ADR 0015: the watchlist), not the
   action queue — **except** when it is in KEV: then it is also shown prominently on the summary
   (level 0), because "no fix" does not mean "no urgency". On level 0 it is a count per package
   and its hosts; the CVEs and CISA's mitigation hints are evidence (level 3, §6,
@@ -346,23 +346,25 @@ Priority (simple, explainable, deterministic; tune later via ADR). An action has
 priority of the findings it resolves:
 
 > **Changed by [ADR 0015](adr/0015-inventory-first.md) (2026-12-13, made in M4 step 2):** only
-> alerts are actions of their own: KEV (P0), the operator's watchlist (P1), EPSS ≥ 0.5 on packages
-> in use, privileged or of unknown use (P1, configurable), OS support ended (P1). Debian urgency
-> `high` is a reason only. Everything else is a routine update, one line per host. The rules
-> below stay the basis and order the routine detail.
+> alerts (P0, P1) are shown as actions at levels 0 and 1: KEV (P0), the operator's watchlist (P1,
+> step 2.2), EPSS ≥ `alerts.epss_min` (default 0.5) on packages in use, privileged or of unknown
+> use (P1), OS support ended (P1). Debian urgency `high` is a reason only. Everything else is a
+> routine update, one line per host and one for the fleet; its P2 and P3 actions are still
+> computed and order the routine detail. Done in step 2.1 (2026-12-13) except the watchlist class.
 
 - **P0**: a vulnerability in CISA KEV — always, in use or not, fix or not (decided 2026-12-07:
   flaws in sudo, pkexec, cron jobs or other programs that do not run all the time are exploited
   exactly when they are started; procmaps only sees what runs at scan time).
-- **P1**: EPSS ≥ 0.1, Ubuntu priority critical/high or Debian urgency high; distribution support
-  already ended (`os-migration`) — serious, but not the same urgency as active exploitation. No
+- **P1**: EPSS ≥ `alerts.epss_min` (default 0.5) on a package in use, privileged or of unknown use
+  (until ADR 0015: EPSS ≥ 0.1, Ubuntu priority critical/high or Debian urgency high); distribution
+  support already ended (`os-migration`) — serious, but not the same urgency as active exploitation. No
   NVD/CVSS feed for now; Debian `unimportant` and Ubuntu `negligible` cap at P3 unless in KEV
   ([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
 - **P2**: other fixable vulnerabilities; support ending within 90 days; `image-version-bump` for
   upstream EOL.
 - **P3**: everything else (minor/patch outdated; restarts and reboots no finding waits for).
 
-"Not in use" lowers a finding by one level (P1 → P2, P2 → P3) only when it is not in KEV, its
+"Not in use" lowers a finding by one level (P2 → P3; P1 needs use since ADR 0015) only when it is not in KEV, its
 packages are known not to be loaded by a running process (`procmaps`) **and** known to hold no
 privileged program (setuid, setgid or file capabilities; collector `privileged`). When either is
 unknown, nothing is lowered. Only one level: not in use is not "not exploitable".
@@ -402,7 +404,7 @@ UI principles: the default screen answers "what do I do today?" within 3 seconds
 "where does it run, am I affected?" ([ADR 0015](adr/0015-inventory-first.md)), leading to levels 2 and 3; details only on
 demand; no CVE tables on the home screen; every number is clickable down to evidence; dark mode;
 keyboard navigation. Additional views: Assets (host → units/containers → components), Journal
-(what changed), Watchlist (no fix available), Feeds (freshness), Settings.
+(what changed), No fix yet (no fix available; until ADR 0015 the watchlist), Feeds (freshness), Settings.
 
 ## 7. Public API
 

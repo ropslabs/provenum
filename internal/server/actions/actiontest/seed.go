@@ -21,7 +21,7 @@ import (
 
 // Advisories of the fleet.
 const (
-	OpenSSLCVE  = "CVE-2099-0042" // openssl, EPSS 0.42
+	OpenSSLCVE  = "CVE-2099-0042" // openssl, EPSS 0.62
 	PolkitCVE   = "CVE-2021-4034" // policykit-1, in CISA KEV
 	EPSSDate    = "2026-12-07"
 	OpenSSLFix  = "3.0.23-1~deb12u1"
@@ -30,7 +30,7 @@ const (
 	PolkitOld   = "122-3"
 	PolkitSetID = "/usr/bin/pkexec"
 	// libxml2 has no fix in Debian: LibxmlKEV is in CISA KEV (on the
-	// summary), LibxmlMinor is unimportant (watchlist only).
+	// summary), LibxmlMinor is unimportant ("No fix yet" only).
 	LibxmlKEV   = "CVE-2099-0666"
 	LibxmlMinor = "CVE-2099-0777"
 	// LibxmlUndetermined: Debian has not determined whether libxml2 is
@@ -62,7 +62,7 @@ type Fleet struct {
 //     the polkit CVE as known exploited without a fix, a coverage gap).
 //
 // Every host has libxml2, with two advisories Debian has no fix for: one in
-// KEV (on the summary), one unimportant (watchlist); one Debian has not
+// KEV (on the summary), one unimportant ("No fix yet"); one Debian has not
 // determined yet, and one in KEV that Debian rates unimportant (both
 // unconfirmed).
 func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
@@ -91,7 +91,7 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 		return fl, err
 	}
 	if err := feed(ctx, st, now, "epss", func(gen int64) error {
-		return st.InsertEPSS(ctx, gen, []store.EPSSScore{{CVE: OpenSSLCVE, EPSS: 0.42, Percentile: 0.97}, {CVE: PolkitCVE, EPSS: 0.85, Percentile: 0.99}})
+		return st.InsertEPSS(ctx, gen, []store.EPSSScore{{CVE: OpenSSLCVE, EPSS: 0.62, Percentile: 0.97}, {CVE: PolkitCVE, EPSS: 0.85, Percentile: 0.99}})
 	}, EPSSDate+"T00:00:00Z"); err != nil {
 		return fl, err
 	}

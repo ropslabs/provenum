@@ -3,6 +3,7 @@ package actions
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -15,8 +16,9 @@ const (
 	P3 = 3
 )
 
-// EPSSThreshold lifts a finding on an in-use component to P1.
-const EPSSThreshold = 0.1
+// DefaultEPSSMin is the EPSS score from which a finding on a package in
+// use is an alert (P1): the top 1 % of scored CVEs on 2026-12-13 (ADR 0015).
+const DefaultEPSSMin = 0.5
 
 // Data is the exploitation data priorities are based on.
 type Data struct {
@@ -24,8 +26,30 @@ type Data struct {
 	EPSS map[string]store.EPSSScore
 	// EPSSDate is the score date of the EPSS data (YYYY-MM-DD).
 	EPSSDate string
+	// EPSSMin is the alert threshold (Policy.EPSSMin); 0: DefaultEPSSMin.
+	EPSSMin float64
+	// EPSSStale: the EPSS data is stale. Its scores are shown, but raise
+	// nothing (ADR 0015: no alert from stale scores).
+	EPSSStale bool
 	// intern shares repeated strings during a recompute; nil: none.
 	intern interner
+}
+
+func (d Data) epssMin() float64 {
+	if d.EPSSMin <= 0 {
+		return DefaultEPSSMin
+	}
+	return d.EPSSMin
+}
+
+// Policy is what the operator configures of the alert classes (ADR 0015).
+type Policy struct {
+	// EPSSMin: a score at or above it on a package in use, privileged or
+	// of unknown use is P1 (alerts.epss_min); 1 turns the class off;
+	// 0: DefaultEPSSMin.
+	EPSSMin float64
+	// StaleAfter is the staleness limit per feed (kev, epss).
+	StaleAfter map[string]time.Duration
 }
 
 // rated is a finding with its priority and the reasons for it.
@@ -52,18 +76,25 @@ type rated struct {
 // rates unimportant: P1 instead of P0 (ADR 0010, decided 2026-12-08).
 const KEVUnimportantBasis = "Debian urgency: unimportant, likely not the affected configuration (KEV: P1 instead of P0)"
 
-// rate decides a finding's priority (ADR 0010, decided 2026-12-07):
+// rate decides a finding's priority (ADR 0010, decided 2026-12-07; the
+// alert classes of ADR 0015, decided 2026-12-13):
 //   - in CISA KEV: P0, whatever its use; P1 when Debian rates it
 //     unimportant (decided 2026-12-08: KEV lists a vulnerability, Debian's
 //     urgency says whether its package is the affected configuration);
-//   - Debian urgency unimportant: P3 (watchlist only without a fix);
-//   - EPSS ≥ 0.1 or Debian urgency high: P1;
-//   - otherwise P2;
-//   - not in use by a running process lowers a finding that is not in KEV
-//     by one level (P1 → P2, P2 → P3), unless its packages hold privileged
-//     programs (setuid, setgid, file capabilities), or either is unknown.
-//     Not in use is not "not exploitable": an attacker or a cron job can
-//     start the program after the scan (decided 2026-12-08).
+//   - Debian urgency unimportant: P3 (no fix: "No fix yet" only);
+//   - EPSS at or above the threshold (Data.EPSSMin) on a package in use,
+//     holding a privileged program, or of unknown use: P1. A probability
+//     together with "not in use" is routine. Stale EPSS data raises
+//     nothing;
+//   - otherwise P2. Debian urgency high is a reason, it no longer raises a
+//     finding on its own (ADR 0015);
+//   - not in use by a running process lowers P2 to P3, unless its packages
+//     hold privileged programs (setuid, setgid, file capabilities), or
+//     either is unknown. Not in use is not "not exploitable": an attacker
+//     or a cron job can start the program after the scan (decided
+//     2026-12-08).
+//
+// P0 and P1 are alerts; P2 and P3 order the routine updates (ADR 0015).
 func rate(f store.Finding, d Data) rated {
 	r := rated{f: f, p: P2}
 	urgency := strings.TrimRight(f.Urgency, "*")
@@ -95,25 +126,28 @@ func rate(f store.Finding, d Data) rated {
 		r.basis = append(r.basis, "Debian urgency: unimportant (capped at P3)")
 		return r
 	}
+	r.use, r.inUse = useReason(f.Usage)
 	if hasEPSS {
 		r.weight = e.EPSS
-		r.basis = append(r.basis, epssReason(e.EPSS, d.EPSSDate))
-		if e.EPSS >= EPSSThreshold {
+		why := epssReason(e.EPSS, d.EPSSDate)
+		above := d.epssMin() < 1 && e.EPSS >= d.epssMin()
+		switch {
+		case above && d.EPSSStale:
+			why += ", stale data: not used for the priority"
+		case above && r.inUse:
 			r.p = P1
+			why += fmt.Sprintf(", alert threshold %.2f", d.epssMin())
 		}
+		r.basis = append(r.basis, why)
 	} else if strings.HasPrefix(f.Advisory, "CVE-") {
 		r.basis = append(r.basis, "no EPSS score")
 	}
 	switch urgency {
-	case "high":
-		r.p = P1
-		r.basis = append(r.basis, "Debian urgency: high")
 	case "", "not yet assigned":
 		r.basis = append(r.basis, "no severity from Debian (urgency not yet assigned)")
 	default:
 		r.basis = append(r.basis, "Debian urgency: "+urgency)
 	}
-	r.use, r.inUse = useReason(f.Usage)
 	switch {
 	case !r.inUse && r.p < P3:
 		r.use = fmt.Sprintf("%s (P%d → P%d)", r.use, r.p, r.p+1)
@@ -121,6 +155,9 @@ func rate(f store.Finding, d Data) rated {
 		r.shown = r.use
 	case f.Usage.InUse == store.UsageYes:
 		r.shown = r.use
+	case r.p == P1:
+		// Raised because privileged or of unknown use: say so at level 2.
+		r.shown = useFact(f.Usage)
 	}
 	return r
 }
@@ -161,6 +198,18 @@ func useReason(u store.Usage) (string, bool) {
 		return strings.Join(u.Unknown, "; ") + ": not lowered", true
 	}
 	return "use unknown: not lowered", true
+}
+
+// useFact says, without the consequence, why a finding counts as in use:
+// a privileged program, or use unknown.
+func useFact(u store.Usage) string {
+	switch {
+	case u.Privileged == store.UsageYes:
+		return "privileged program " + list(u.Files) + " (setuid, setgid or capabilities)"
+	case len(u.Unknown) > 0:
+		return strings.Join(u.Unknown, "; ")
+	}
+	return "use unknown"
 }
 
 // list names up to three items and counts the rest.

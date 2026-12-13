@@ -15,26 +15,30 @@ import (
 )
 
 // Stored is the overview as the service stores it with the actions: what
-// the summary (level 0), the watchlist and the unconfirmed list read
+// the summary (level 0), "No fix yet" and the unconfirmed list read
 // without touching the findings (ADR 0013).
 type Stored struct {
 	Overview Overview
 	Actions  store.ActionCounts
-	Watch    WatchCounts
+	NoFix    NoFixCounts
+	// Routine: the routine line per host (level 1; not in the summary's
+	// copy), RoutineCounts their sums (level 0). ADR 0015.
+	Routine       []RoutineHost `json:",omitempty"`
+	RoutineCounts RoutineCounts
 }
 
-// WatchCounts counts the watchlist.
-type WatchCounts struct {
+// NoFixCounts counts "No fix yet".
+type NoFixCounts struct {
 	Lines      int
 	Advisories int // distinct
 	Hosts      int // distinct
 	KEV        int // distinct advisories in CISA KEV
 }
 
-func watchCounts(o Overview) WatchCounts {
-	c := WatchCounts{Lines: len(o.Watchlist), KEV: o.WatchlistKEV}
+func noFixCounts(o Overview) NoFixCounts {
+	c := NoFixCounts{Lines: len(o.NoFix), KEV: o.NoFixKEV}
 	advs, hosts := map[string]bool{}, map[string]bool{}
-	for _, w := range o.Watchlist {
+	for _, w := range o.NoFix {
 		for _, a := range w.Advisories {
 			advs[a] = true
 		}
@@ -47,9 +51,9 @@ func watchCounts(o Overview) WatchCounts {
 }
 
 // LoadOverview returns the stored overview and when it was computed; ok
-// is false before the first recompute. Without full, the watchlist and
+// is false before the first recompute. Without full, "No fix yet" and
 // the unconfirmed items are left out (the summary needs their counts
-// only, in Watch and Overview.Unconfirmed).
+// only, in NoFix and Overview.Unconfirmed).
 func LoadOverview(ctx context.Context, st store.Store, full bool) (Stored, time.Time, bool, error) {
 	var o Stored
 	data, at, err := st.Overview(ctx, full)
@@ -99,7 +103,7 @@ func (s *Service) recompute(ctx context.Context, sc scope) (store.ActionChanges,
 			return store.ActionChanges{}, err
 		}
 	}
-	if in.Data, err = LoadDataFor(ctx, s.st, append(advs, hostAdvs...)); err != nil {
+	if in.Data, err = LoadDataFor(ctx, s.st, s.o.Policy, in.Now, append(advs, hostAdvs...)); err != nil {
 		return store.ActionChanges{}, err
 	}
 	in.Data.intern = newInterner()
@@ -124,6 +128,22 @@ func (s *Service) recompute(ctx context.Context, sc scope) (store.ActionChanges,
 	if err != nil {
 		return ch, fmt.Errorf("store actions: %w", err)
 	}
+	byHost := map[string][]store.Action{}
+	for _, a := range hostActs {
+		for _, t := range a.Targets {
+			byHost[t.HostID] = append(byHost[t.HostID], a)
+		}
+	}
+	if sc.all {
+		s.routine = map[string]RoutineHost{}
+	}
+	for _, id := range hostIDs {
+		if r, ok := routineHost(in, id, byHost[id]); ok {
+			s.routine[id] = r
+		} else {
+			delete(s.routine, id)
+		}
+	}
 	if sc.all {
 		s.parts = parts
 	} else {
@@ -140,13 +160,14 @@ func (s *Service) recompute(ctx context.Context, sc scope) (store.ActionChanges,
 		return ch, err
 	}
 	o := merge(in, s.parts)
-	full := Stored{Overview: o, Actions: counts, Watch: watchCounts(o)}
+	routine := routineHosts(s.routine)
+	full := Stored{Overview: o, Actions: counts, NoFix: noFixCounts(o), Routine: routine, RoutineCounts: routineCounts(routine)}
 	data, err := json.Marshal(full)
 	if err != nil {
 		return ch, fmt.Errorf("overview: %w", err)
 	}
 	brief := full
-	brief.Overview.Watchlist, brief.Overview.Unconfirmed.Items = nil, nil
+	brief.Overview.NoFix, brief.Overview.Unconfirmed.Items, brief.Routine = nil, nil, nil
 	summary, err := json.Marshal(brief)
 	if err != nil {
 		return ch, fmt.Errorf("overview: %w", err)

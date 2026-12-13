@@ -35,10 +35,20 @@ func NewApt(lists []model.AptList, available []model.AvailablePackage) *Apt {
 // upgrades to by default (ADR 0010): lists with NotAutomatic count only with
 // ButAutomaticUpgrades. Pins are not evaluated.
 func (a *Apt) candidate(name, arch string) string {
+	return a.candidates()(name, arch)
+}
+
+// candidates returns candidate with the lists apt upgrades to by default
+// worked out once, for many packages.
+func (a *Apt) candidates() func(name, arch string) string {
 	auto := make(map[string]bool, len(a.Lists))
 	for _, l := range a.Lists {
 		auto[l.ID] = l.Error == "" && (!l.NotAutomatic || l.ButAutomaticUpgrades)
 	}
+	return func(name, arch string) string { return a.best(auto, name, arch) }
+}
+
+func (a *Apt) best(auto map[string]bool, name, arch string) string {
 	var best *Version
 	for _, v := range a.Available[name+":"+arch] {
 		if !slices.ContainsFunc(v.Lists, func(id string) bool { return auto[id] }) {

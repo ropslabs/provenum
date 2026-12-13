@@ -97,7 +97,7 @@ func TestBuild(t *testing.T) {
 	want := []string{
 		"package-upgrade:Debian:bookworm:policykit-1", // P0: KEV, not running, privileged
 		"package-upgrade:Debian:bookworm:openssl",     // P1 on web-01; 2 hosts
-		"host-reboot:id-db-01",                        // P1: kernel fix installed, EPSS 0.42
+		"host-reboot:id-db-01",                        // P1: kernel fix installed, EPSS 0.62
 		"os-migration:debian:11",                      // P1: support ended
 		"service-restart:id-web-01",                   // P2: libxml2 fix not restarted
 		"os-migration:debian:12",                      // P2: support ends within 90 days
@@ -118,7 +118,7 @@ func TestBuild(t *testing.T) {
 		t.Errorf("title %q, effect %q", up.Title, up.Effect)
 	}
 	wantReasons := []string{
-		"EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)",
+		"EPSS 0.62 (2026-12-07), alert threshold 0.50; Debian urgency: medium (1 of 2 hosts)",
 		"used by nginx.service",
 	}
 	if !slices.Equal(up.Reasons, wantReasons) {
@@ -132,7 +132,7 @@ func TestBuild(t *testing.T) {
 	if !slices.Equal(up.NotClosed, wantNotClosed) {
 		t.Errorf("not closed\n%q\nwant\n%q", up.NotClosed, wantNotClosed)
 	}
-	if up.Targets[0].HostID != "id-web-01" || up.Targets[0].Priority != P1 || up.Targets[1].Priority != P2 ||
+	if up.Targets[0].HostID != "id-web-01" || up.Targets[0].Priority != P1 || up.Targets[1].Priority != P3 ||
 		!slices.Equal(up.Targets[0].Detail, []string{"openssl-bin 1.0 → 1.1"}) || !slices.Equal(up.Targets[0].Findings, []int64{10}) ||
 		!slices.Equal(up.Targets[0].Packages, []store.PackageUpgrade{{Name: "openssl-bin", Arch: "amd64", From: "1.0", To: "1.1"}}) {
 		t.Errorf("targets %+v", up.Targets)
@@ -317,9 +317,9 @@ func TestAptSources(t *testing.T) {
 		{"KEV, Debian unimportant: P1, also when the fix is not installable", []store.AptIssue{security}, []store.Finding{
 			kevMinor, published(9, "openssl", "CVE-2099-0002", inUse),
 		}, map[string]int{"apt-sources:add-security:id-web-01": P1}},
-		{"not in use: lowered by one level", []store.AptIssue{refresh}, []store.Finding{
+		{"high EPSS, not in use: routine, lowered to P3 (ADR 0015)", []store.AptIssue{refresh}, []store.Finding{
 			published(3, "openssl", "CVE-2099-0042", notInUse),
-		}, map[string]int{"apt-sources:refresh:id-web-01": P2}},
+		}, map[string]int{"apt-sources:refresh:id-web-01": P3}},
 		{"no fix_published finding: nothing missing", []store.AptIssue{refresh, security}, []store.Finding{
 			finding(5, "id-web-01", "openssl", "CVE-2099-0042", store.FindingFixAvailable, inUse),
 			finding(6, "id-web-01", "openssl", "TEMP-0000000-1A2B3C", store.FindingAffected, inUse),

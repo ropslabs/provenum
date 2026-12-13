@@ -43,7 +43,7 @@ func newE2E(t *testing.T) *e2e {
 	e := &e2e{t: t, st: st, now: now}
 	clock := func() time.Time { return e.now }
 	e.in = ingest.New(st, quiet, ingest.Options{Now: clock})
-	e.a = New(st, quiet, Options{Now: clock, StaleAfter: map[string]time.Duration{kevFeed: 48 * time.Hour, epssFeed: 72 * time.Hour}})
+	e.a = New(st, quiet, Options{Now: clock, Policy: Policy{StaleAfter: map[string]time.Duration{kevFeed: 48 * time.Hour, epssFeed: 72 * time.Hour}}})
 	matched := func(hostID string, groups []store.Group) { e.matched = groups; e.a.Matched(hostID, groups) }
 	if e.m, err = match.New(st, quiet, match.Options{Now: clock, Matched: matched}); err != nil {
 		t.Fatal(err)
@@ -175,18 +175,19 @@ func TestServiceEndToEnd(t *testing.T) {
 	}
 	id := a.ID
 
-	// EPSS arrives: P1 because nginx uses it on web-01; not in use on db-01: P2.
+	// EPSS arrives: P1 because nginx uses it on web-01; not in use on db-01:
+	// routine, lowered to P3 (ADR 0015).
 	e.feed(epssFeed, func(gen int64) error {
-		return e.st.InsertEPSS(ctx, gen, []store.EPSSScore{{CVE: "CVE-2099-0042", EPSS: 0.42, Percentile: 0.97}})
+		return e.st.InsertEPSS(ctx, gen, []store.EPSSScore{{CVE: "CVE-2099-0042", EPSS: 0.62, Percentile: 0.97}})
 	}, 1, "2026-12-07T12:00:35Z")
 	if ch := e.recompute(); ch.Changed != 1 {
 		t.Fatalf("after EPSS: %+v", ch)
 	}
 	a = e.actions()[key]
-	if a.ID != id || a.Priority != P1 || a.Targets[0].HostID != web || a.Targets[0].Priority != P1 || a.Targets[1].Priority != P2 {
+	if a.ID != id || a.Priority != P1 || a.Targets[0].HostID != web || a.Targets[0].Priority != P1 || a.Targets[1].Priority != P3 {
 		t.Fatalf("after EPSS: %+v", a)
 	}
-	if a.Reasons[0] != "EPSS 0.42 (2026-12-07); Debian urgency: medium (1 of 2 hosts)" {
+	if a.Reasons[0] != "EPSS 0.62 (2026-12-07), alert threshold 0.50; Debian urgency: medium (1 of 2 hosts)" {
 		t.Errorf("reasons %q", a.Reasons)
 	}
 
@@ -249,7 +250,8 @@ func TestServiceAptSources(t *testing.T) {
 	}
 	key := "apt-sources:add-security:" + web
 	a, ok := e.actions()[key]
-	if !ok || a.Kind != store.ActionAptSources || a.Variant != store.AptAddSecurity || a.Priority != P1 ||
+	// Debian urgency high alone no longer raises to P1 (ADR 0015): routine.
+	if !ok || a.Kind != store.ActionAptSources || a.Variant != store.AptAddSecurity || a.Priority != P2 ||
 		a.Title != "Add security repository bookworm-security · web-01" || a.Effect != "1 fix waiting" {
 		t.Fatalf("apt-sources: %+v", a)
 	}
@@ -271,7 +273,7 @@ func TestServiceAptSources(t *testing.T) {
 	if _, ok := as[key]; ok {
 		t.Errorf("apt-sources still open")
 	}
-	if u := as["package-upgrade:Debian:bookworm:openssl"]; u.Priority != P1 {
+	if u := as["package-upgrade:Debian:bookworm:openssl"]; u.Priority != P2 {
 		t.Errorf("upgrade %+v", u)
 	}
 }
@@ -378,7 +380,7 @@ func TestServiceIncremental(t *testing.T) {
 		t.Errorf("restarted and upgraded: %+v", ch)
 	}
 	o, _, ok, err := LoadOverview(ctx, e.st, true)
-	if err != nil || !ok || len(o.Overview.Watchlist) != 1 || len(o.Overview.Watchlist[0].Hosts) != 2 || o.Actions.Open != 0 {
+	if err != nil || !ok || len(o.Overview.NoFix) != 1 || len(o.Overview.NoFix[0].Hosts) != 2 || o.Actions.Open != 0 {
 		t.Errorf("overview %+v %v %v", o, ok, err)
 	}
 }
