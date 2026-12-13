@@ -37,6 +37,12 @@ run "snapshot_only" {
     condition     = strcontains(hcloud_server.machine["provenum-snapshot12"].user_data, "snapshot.debian.org/archive/debian/20260601T000000Z")
     error_message = "snapshot sources missing"
   }
+  # cloud-init's packages module runs with the snapshot pin in place and
+  # refuses the downgrade; the prepare script installs these packages.
+  assert {
+    condition     = !strcontains(hcloud_server.machine["provenum-snapshot12"].user_data, "package_update:") && strcontains(hcloud_server.machine["provenum-snapshot12"].user_data, "ca-certificates curl sudo rsync time ")
+    error_message = "snapshot host: base packages must come from the prepare script, not the packages module"
+  }
   assert {
     condition     = length(hcloud_firewall.targets.rule) == 2
     error_message = "targets firewall rules"
@@ -68,6 +74,10 @@ run "defaults_no_snapshot" {
   assert {
     condition     = !strcontains(hcloud_server.machine["provenum-debian12"].user_data, "snapshot") && !strcontains(hcloud_server.machine["provenum-server"].user_data, "snapshot")
     error_message = "snapshot content without snapshot"
+  }
+  assert {
+    condition     = strcontains(hcloud_server.machine["provenum-debian12"].user_data, "package_update: true") && strcontains(hcloud_server.machine["provenum-server"].user_data, "  - time")
+    error_message = "VMs without a snapshot install the base packages with cloud-init"
   }
   assert {
     condition     = strcontains(output.ansible_inventory, "ansible_host=10.42.1.20") && strcontains(output.ansible_inventory, "ProxyCommand")

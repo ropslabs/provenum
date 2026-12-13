@@ -233,7 +233,7 @@ targets = {
 cloud-init does the rest:
 - The image's apt sources are renamed to `*.disabled`. Only `snapshot.debian.org` at that date remains (bookworm, bookworm-updates and bookworm-security), pinned at 1001.
 - unattended-upgrades and the apt timers are switched off.
-- The image is downgraded to the snapshot (`/usr/local/sbin/provenum-snapshot-prepare`), and the packages of a typical server are installed from it.
+- The image is downgraded to the snapshot (`/usr/local/sbin/provenum-snapshot-prepare`), and the packages of a typical server are installed from it, the base packages of every VM (`ca-certificates`, `curl`, `rsync`, `sudo`, `time`) included: cloud-init's `packages` module is left out on this host, as it runs with the snapshot pin in place and fails on the downgrade it would need.
 - Kernel images newer than the snapshot's are removed, and the VM reboots into the snapshot's kernel.
 
 The user runs `terraform apply`, as always.
