@@ -33,7 +33,9 @@ export interface Summary {
   overview_at?: string;
   sentence: string;
   hosts: number;
-  actions: { open: number; p0: number; p1: number; p2: number; p3: number; hosts: number };
+  // Alerts: actions with priority P0 or P1 (ADR 0015); the rest is routine.
+  alerts: { open: number; p0: number; p1: number; hosts: number };
+  routine: RoutineSummary;
   // Counts per source package: level 0 names no single CVE (ADR 0014).
   kev_without_fix: {
     advisories: number;
@@ -47,8 +49,33 @@ export interface Summary {
   security_support_ended: PackageSupport[];
   security_support_ending: PackageSupport[];
   feeds: FeedFreshness[] | null;
-  watchlist: { lines: number; advisories: number; hosts: number; kev: number };
   unconfirmed: { findings: number; hosts: number; kev: number; causes: CauseInfo[] };
+}
+
+// Routine updates at level 0: "3 hosts have pending updates → apt upgrade".
+export interface RoutineSummary {
+  line: string;
+  hosts: number;
+  packages: number;
+  after: number; // of hosts, those that then need a restart or reboot
+  restart: number;
+  reboot: number;
+  sources: { cause: string; hosts: number }[]; // what keeps updates back
+  unknown: number; // hosts whose pending updates are unknown
+}
+
+// One host's routine updates (level 1).
+export interface RoutineHost {
+  host: string;
+  line: string; // "web-03 · 41 packages pending · then restart nginx.service"
+  packages: number;
+  unknown?: string;
+  incomplete?: string;
+  first?: string[]; // what to do before apt upgrade: "refresh package lists"
+  sources?: string[];
+  restart?: string[];
+  restart_unknown?: string;
+  reboot?: string;
 }
 
 export interface PackageSupport {

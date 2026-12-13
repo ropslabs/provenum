@@ -7,15 +7,15 @@ import type { Feeds, FeedInfo, Summary } from "./types";
 // At most this many hosts with coverage gaps; the CLI lists all.
 const maxGapHosts = 5;
 
-// The row below the counts: what needs attention besides the actions, what
-// Provenum does not know, the watchlist as counts and how fresh the data
-// is. Side by side on wide screens, as many columns as fit otherwise.
+// The row below the counts: what needs attention besides the alerts, what
+// Provenum does not know and how fresh the data is. Side by side on wide
+// screens, as many columns as fit otherwise. Advisories without a fix are
+// not on the home screen (ADR 0015): `provenum actions --no-fix`.
 export function Sidebar({ s }: { s: Summary }) {
   return (
     <aside aria-label="Status" className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(16rem,1fr))]">
       <Attention s={s} />
       <CoverageGaps s={s} />
-      <Watchlist s={s} />
       <FeedFreshness />
     </aside>
   );
@@ -92,32 +92,6 @@ function CoverageGaps({ s }: { s: Summary }) {
           )}
         </Rows>
       )}
-    </Card>
-  );
-}
-
-function Watchlist({ s }: { s: Summary }) {
-  const w = s.watchlist;
-  const rows: [string, number][] = [
-    ["Vulnerabilities without a fix", w.advisories],
-    ["Hosts concerned", w.hosts],
-  ];
-  if (w.kev > 0) rows.push(["Of them in CISA KEV", w.kev]);
-  rows.push(["Unconfirmed findings, please review", s.unconfirmed.findings]);
-  return (
-    <Card title="Watchlist">
-      <p className="px-5 pb-3 text-sm text-muted">Known issues without a fix yet. Tracked: an action opens when a fix arrives.</p>
-      <Rows>
-        {rows.map(([label, n]) => (
-          <li key={label} className="flex justify-between gap-4 py-2 text-sm">
-            <span>{label}</span>
-            <span className="font-semibold tabular-nums">{n.toLocaleString("en")}</span>
-          </li>
-        ))}
-      </Rows>
-      <p className="px-5 pb-4 text-xs text-muted">
-        Details: <code className="font-mono">provenum actions --watchlist</code>
-      </p>
     </Card>
   );
 }

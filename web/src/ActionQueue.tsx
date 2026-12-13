@@ -4,11 +4,12 @@ import { Card, Problem } from "./App";
 import { plural, priorityLabel, priorityStyle } from "./format";
 import type { Action } from "./types";
 
-// Level 1: the open actions, most urgent first (the server's order). A row
-// says what to do and where, what it achieves and how many hosts; the
-// reasons are level 2, in the panel next to the queue (below it on narrow
-// screens). P0 and P1 are always shown; P2 and P3 are folded behind one row
-// while there is anything more urgent, so a long queue stays short.
+// Level 1: the open alerts (P0 and P1, ADR 0015), most urgent first (the
+// server's order). A row says what to do and where, what it achieves and
+// how many hosts; the reasons are level 2, in the panel next to the queue
+// (below it on narrow screens). The server lists P2 and P3 only on
+// request (they are routine updates); should a list hold them, they are
+// folded behind one row while there is anything more urgent.
 export function ActionQueue({
   query,
   selected,
@@ -19,14 +20,16 @@ export function ActionQueue({
   onSelect: (id: string) => void;
 }) {
   return (
-    <Card title="Action queue" aside="sorted by priority" className="overflow-hidden">
+    <Card title="Alerts" aside="P0 act today · P1 this week" className="overflow-hidden">
       {query.isPending && <p className="px-5 pb-5 text-sm text-muted">Loading the actions…</p>}
       {query.isError && (
         <div className="px-5 pb-5">
           <Problem message={`The actions could not be loaded: ${query.error.message}`} />
         </div>
       )}
-      {query.isSuccess && query.data.actions.length === 0 && <p className="px-5 pb-5 text-sm text-muted">No open actions.</p>}
+      {query.isSuccess && query.data.actions.length === 0 && (
+        <p className="px-5 pb-5 text-sm text-muted">No alerts: nothing known exploited or likely exploited in use. Routine updates below.</p>
+      )}
       {query.isSuccess && query.data.actions.length > 0 && <Rows actions={query.data.actions} selected={selected} onSelect={onSelect} />}
     </Card>
   );

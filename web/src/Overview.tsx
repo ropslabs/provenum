@@ -6,18 +6,21 @@ import { api } from "./api";
 import { Problem } from "./App";
 import { DataCredits, Sidebar } from "./Sidebar";
 import { ago, names, plural, today } from "./format";
-import type { Action, HostInfo, Summary } from "./types";
+import { RoutineCard, RoutineLine } from "./Routine";
+import type { Action, HostInfo, RoutineHost, Summary } from "./types";
 
 // The overview answers "what do I do today and why?" without a click:
-// level 0 (headline, counts, then what needs attention, coverage gaps,
-// watchlist and feeds in one row) and level 1 (the action queue), with
-// level 2 of the selected action next to the queue on wide screens, where
-// it stays in view while the queue scrolls, and below it on narrow ones.
-// Counts only at levels 0 and 1; single advisories come at level 3
-// (ADR 0014).
+// level 0 (headline, counts, the routine line, then what needs attention,
+// coverage gaps and feeds in one row) and level 1 (the alerts, then the
+// routine updates per host), with level 2 of the selected alert next to
+// the queue on wide screens, where it stays in view while the queue
+// scrolls, and below it on narrow ones. Alerts are P0 and P1; everything
+// else is routine updates (ADR 0015). Counts only at levels 0 and 1;
+// single advisories come at level 3 (ADR 0014).
 export function Overview() {
   const summary = useQuery({ queryKey: ["summary"], queryFn: () => api<Summary>("/api/v1/summary") });
   const actions = useQuery({ queryKey: ["actions"], queryFn: () => api<{ actions: Action[] }>("/api/v1/actions") });
+  const routine = useQuery({ queryKey: ["routine"], queryFn: () => api<{ hosts: RoutineHost[] }>("/api/v1/routine") });
   const hosts = useQuery({ queryKey: ["hosts"], queryFn: () => api<{ hosts: HostInfo[] }>("/api/v1/hosts"), refetchInterval: 60_000 });
   const [picked, setPicked] = useState<string>();
   const detail = useRef<HTMLDivElement>(null);
@@ -43,9 +46,13 @@ export function Overview() {
       <Headline s={s} actions={list} hosts={hosts.data?.hosts} />
       <KEVWithoutFix s={s} />
       <Counts s={s} />
+      <RoutineLine r={s.routine} />
       <Sidebar s={s} />
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <ActionQueue query={actions} selected={selected?.id} onSelect={pick} />
+        <div className="min-w-0 space-y-6">
+          <ActionQueue query={actions} selected={selected?.id} onSelect={pick} />
+          <RoutineCard query={routine} />
+        </div>
         {selected && (
           <div ref={detail} className="min-w-0 scroll-mt-4 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto xl:rounded-xl">
             <ActionDetailPanel id={selected.id} hosts={hosts.data?.hosts} />
@@ -78,24 +85,24 @@ function Headline({ s, actions, hosts }: { s: Summary; actions?: Action[]; hosts
   );
 }
 
-// "2 urgent actions today, 4 hosts affected": the P0 actions and their
-// hosts. Without P0, what comes next.
+// "2 urgent actions today, 4 hosts affected": the P0 alerts and their
+// hosts. Without P0, the P1 alerts; without alerts, the routine updates.
 function headline(s: Summary, actions?: Action[]): string {
-  const a = s.actions;
+  const a = s.alerts;
   if (a.p0 > 0) {
     const head = `${plural(a.p0, "urgent action")} today`;
     if (!actions) return head;
     const hosts = new Set(actions.filter((x) => x.priority === 0).flatMap((x) => x.hosts));
     return `${head}, ${plural(hosts.size, "host")} affected`;
   }
-  if (a.p1 > 0) return `No urgent actions today, ${plural(a.p1, "action")} for this week`;
-  if (a.open > 0) return `No urgent actions today, ${plural(a.open, "planned action")}`;
-  return "No open actions";
+  if (a.p1 > 0) return `Nothing urgent today, ${plural(a.p1, "alert")} for this week`;
+  if (s.routine.hosts > 0) return "No alerts, only routine updates";
+  return "No alerts";
 }
 
 // Known exploited vulnerabilities no action fixes: no fix is not no
 // urgency (ARCHITECTURE §5.3), so this stays above the counts. Counted per
-// source package; the CVEs are in `provenum actions --watchlist --raw`.
+// source package; the CVEs are in `provenum actions --no-fix --raw`.
 function KEVWithoutFix({ s }: { s: Summary }) {
   const k = s.kev_without_fix;
   if (k.advisories === 0) return null;
@@ -116,7 +123,7 @@ function KEVWithoutFix({ s }: { s: Summary }) {
         {k.packages.length > 5 && <li>and {plural(k.packages.length - 5, "more package")}</li>}
       </ul>
       <p className="mt-2 text-xs text-muted">
-        What CISA says to do: <code className="font-mono">provenum actions --watchlist --raw</code>
+        What CISA says to do: <code className="font-mono">provenum actions --no-fix --raw</code>
       </p>
     </section>
   );
@@ -124,14 +131,13 @@ function KEVWithoutFix({ s }: { s: Summary }) {
 
 function Counts({ s }: { s: Summary }) {
   const cards = [
-    { label: "P0 · act today", n: s.actions.p0, tone: s.actions.p0 > 0 ? "text-p0-ink" : "" },
-    { label: "P1 · this week", n: s.actions.p1, tone: s.actions.p1 > 0 ? "text-p1-ink" : "" },
-    { label: "P2–P3 · planned", n: s.actions.p2 + s.actions.p3, tone: "" },
-    { label: "Watchlist · no fix yet", n: s.watchlist.advisories, tone: "" },
+    { label: "P0 · act today", n: s.alerts.p0, tone: s.alerts.p0 > 0 ? "text-p0-ink" : "" },
+    { label: "P1 · this week", n: s.alerts.p1, tone: s.alerts.p1 > 0 ? "text-p1-ink" : "" },
+    { label: "Routine · hosts with updates", n: s.routine.hosts, tone: "" },
     { label: "Unconfirmed · review", n: s.unconfirmed.findings, tone: "" },
   ];
   return (
-    <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" aria-label="Counts">
+    <ul className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Counts">
       {cards.map((c) => (
         <li key={c.label} className="rounded-xl border border-line bg-white px-4 py-4">
           <p className="text-xs text-muted">{c.label}</p>
