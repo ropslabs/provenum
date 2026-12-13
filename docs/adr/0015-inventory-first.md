@@ -1,6 +1,6 @@
 # ADR 0015: inventory first, alerts only for important vulnerabilities
 
-- Status: proposed (2026-12-13)
+- Status: accepted (2026-12-13), with the additions under "Decisions taken on acceptance"
 - Date: 2026-12-13
 - Amends: ARCHITECTURE §1 (goals), §5.4 (priority), §6 (levels and UI); ADR 0012 (milestone
   order); ADR 0014 (what levels 0 and 1 show and how it is measured)
@@ -92,18 +92,57 @@ use"; or "unknown" with the reason), and whether a fix is available.
 | not affected per Debian | the tracker lists the release as not affected, or the package as not vulnerable |
 | unconfirmed | as ADR 0010 (undetermined, `unimportant` but in KEV, …), with the reason |
 | package not installed | none of the CVE's source packages is installed (summarised in one line) |
+| version known, not confirmed by the distributor | software that is not a package (section 2a): its version comes from the image's metadata; whether that version is affected is not assessed by Debian's data |
+| not from Debian | a package from another repository (PGDG, nginx.org, …): Debian's fixed versions do not apply to it, not assessed |
 | unknown | no advisory data for the release, inventory failed or stale, container not assessed. **Never shown as "not affected"** (principle 8) |
 
 Hosts that do not have the package are summarised in one line ("not installed on 812 hosts"), so
 the answer stays short.
 
 **Limits, stated in the answer and in the docs.** Provenum sees what the package manager
-installed, images by reference and digest, and processes by name. It does **not** see software
-built from source or copied into an image (the official `php` images compile PHP; a
-`log4j-core-*.jar` inside an application). For those the search finds the image or the process
-by name, but cannot decide whether they are affected: "php-fpm runs in 3 containers of image
-`php:8.2-fpm`; not a Debian package, not assessed". Whether a file name inventory for well-known
-libraries should follow is a separate decision (not part of this ADR).
+installed, images by reference and digest, processes by name, and the versions an image declares
+in its metadata (section 2a). It does **not** see libraries copied into an application (a
+`log4j-core-*.jar`): for those the search finds the image or the process by name only. An
+inventory of the archives Java processes have open is proposed separately
+([ADR 0016](0016-java-archive-inventory.md), decided after M4 step 2).
+
+**Packages not from Debian.** Official images and many hosts install packages from other
+repositories (PostgreSQL from PGDG, nginx from nginx.org, Docker from Docker's repository).
+Their versions are not Debian's: comparing them with the tracker's fixed versions can say "fixed"
+where Debian's data simply does not apply. Such a package gets the state "not from Debian, not
+assessed" and no finding. On hosts the apt lists tell which repository offers the installed
+version; in containers (lists usually deleted) known version markers of other repositories
+(`pgdg`, `~bookworm`-style suffixes) are used, and a package whose origin cannot be told is
+`unconfirmed`, never "fixed". This is required before container findings are shown, and applies
+to hosts as well (today the matcher does not check the origin).
+
+### 2a. Versions from image metadata
+
+Software that an image builds from source or copies in (the official `php`, `node`, `python`,
+`eclipse-temurin`, `golang`, `ruby`, `nginx`, `httpd`, `redis`, `postgres`, `tomcat` images)
+usually declares its version in the image configuration:
+
+- **Environment variables of the image** (not of the container): an allowlist of names such as
+  `PHP_VERSION`, `NODE_VERSION`, `PYTHON_VERSION`, `JAVA_VERSION`, `GOLANG_VERSION`,
+  `RUBY_VERSION`, `NGINX_VERSION`, `HTTPD_VERSION`, `REDIS_VERSION`, `PG_VERSION`,
+  `TOMCAT_VERSION`, each mapped to a product name (`PHP_VERSION` → `php`). The list and the
+  mapping are checked against the official images' Dockerfiles before implementing, and kept in
+  one file with a test.
+- **OCI labels**: `org.opencontainers.image.version` with `org.opencontainers.image.title` (or the
+  repository name) as the product. It describes the image, which is often but not always the
+  software inside, and is shown as "image version (label)".
+
+Read from the image inspection the containers collector already makes (`GET /images/{id}/json`,
+`Config.Env` and `Config.Labels`). **Only allowlisted variable names are kept**, values capped
+and sanitised; no other variable of an image or container is stored or logged (environment
+variables hold secrets; CLAUDE.md). The container's own environment is not read, so values set
+at `docker run` are not seen. **Nothing is executed in a container** (no `exec`, no `php -v`):
+the collector keeps using only the list and inspect endpoints.
+
+`provenum where php` then shows, next to Debian's `php8.2` packages, the containers of image
+`php:8.2-fpm` with "PHP 8.2.29 (image metadata) · version known, not confirmed by the
+distributor". These versions also feed the operator's watchlist (`--image`, `--package php`) and
+the Assets view, and are the basis for upstream EOL of images later (ROADMAP M5).
 
 **Containers:** package and image search works on today's inventory. The CVE state in containers
 needs container package matching (today in M3b); without it a container's state is "unknown:
@@ -208,8 +247,11 @@ The measure of ADR 0014 becomes "open findings → alerts + hosts with routine u
    3. Assets view with host and container detail (needs the router of M4).
    4. `where` search: API, CLI, UI search field; MCP tool with M6.
    5. Container package matching for Debian-based images (moved from M3b), so that the CVE
-      search answers for containers. The container action kinds (`image-refresh`,
-      `image-rebuild`) stay in M3b.
+      search answers for containers, with packages not from Debian recognised (section 2), on
+      hosts too. The container action kinds (`image-refresh`, `image-rebuild`) stay in M3b.
+   6. Versions from image metadata (section 2a), in the search, the watchlist and the Assets view.
+
+   Then the separate decision on an inventory of Java archives ([ADR 0016](0016-java-archive-inventory.md)).
 3. The **remaining M4 items** (login details, frontend lint and tests, evidence panels, dark mode,
    keyboard navigation). The router comes before step 2.3.
 4. **ADR 0013 step 2b**: before step 2.4 only if the search misses its response time without it;
@@ -231,6 +273,13 @@ Replacing "a sample of any 25 findings" (M3b) and extending M4:
 - **Search response time:** p95 < 500 ms for package, version, image and CVE queries at 1,000
   hosts with real package lists and their containers (loadgen), on the reference VM, with server
   RSS < 500 MB (the ADR 0013 limit).
+- **Image metadata:** on a test host with official `php`, `node` and `postgres` images,
+  `provenum where php` (and `node`) shows each container with the version the image declares and
+  "version known, not confirmed by the distributor"; the snapshot holds no environment variable
+  outside the allowlist (tested with an image that sets a secret-looking variable); the collector
+  calls no endpoint other than list and inspect (tested).
+- **Packages not from Debian:** PGDG's `postgresql-*` in the `postgres` image and nginx.org's
+  `nginx` in the `nginx` image are "not from Debian, not assessed", without findings.
 - **Routine:** on a test host the pending updates equal `apt list --upgradable`; levels 0 and 1
   show no advisory counts outside alerts (UI, CLI, API JSON); the home screen shows no watchlist
   in the old meaning.
@@ -255,7 +304,24 @@ by the KEV and backport cases above.
 
 ### Not decided here
 
-- A file name inventory for libraries outside the package manager (Log4Shell-style jars).
-- Upstream version and EOL data for software in images that is not a package (ROADMAP M5).
+- An inventory of the Java archives that running processes have open (Log4Shell-style cases):
+  [ADR 0016](0016-java-archive-inventory.md), proposed, decided after M4 step 2.
+- Vulnerability data for software that is not a package (upstream advisories for PHP, Node.js,
+  …): the search shows the version, but does not assess it.
+- Upstream EOL data for software in images (ROADMAP M5).
 - Whether "pending updates" should distinguish security updates at level 0 ("12 hosts, 9 with
   security fixes"). Proposed: no, to keep level 0 to one line; level 2 says it per package.
+
+## Decisions taken on acceptance (2026-12-13)
+
+- Thresholds as proposed: KEV P0; the operator's watchlist P1; EPSS ≥ 0.5 on packages in use,
+  including privileged programs and unknown use, P1, configurable; Debian urgency `high` alone
+  no longer raises a finding to P1.
+- Container package matching for Debian-based images moves into M4 step 2.
+- Added to M4 step 2: versions of software that is not a package, from image metadata (section
+  2a), shown as "version known, not confirmed by the distributor"; nothing is executed in a
+  container.
+- Next separate decision, after M4 step 2: an inventory of the `.jar` files Java processes have
+  open (ADR 0016, proposal with effort and limits).
+- Added while writing the acceptance: packages not from Debian are recognised and not assessed
+  with Debian's data (section 2), for containers and hosts.
