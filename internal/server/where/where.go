@@ -1,0 +1,632 @@
+package where
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/server/match"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// What a match is.
+const (
+	WhatPackage = "package"
+	WhatImage   = "image"
+	WhatUnit    = "unit"
+	WhatProcess = "process"
+)
+
+// Use states.
+const (
+	UseYes     = "yes"
+	UseNo      = "no"
+	UseUnknown = "unknown"
+)
+
+// The state of a CVE on a host or in a container (ADR 0015, section 2).
+// "package not installed" is not a state of a match: those hosts are
+// counted in Result.NotInstalled.
+const (
+	StateFixInstallable    = "affected, fix installable"
+	StateFixNotInstallable = "affected, fix not installable"
+	StateNoFix             = "affected, no fix yet"
+	StateFixed             = "fixed"
+	StateRestartNeeded     = "fixed, restart needed"
+	StateRebootNeeded      = "fixed, reboot needed"
+	StateNotAffected       = "not affected per Debian"
+	StateUnconfirmed       = "unconfirmed"
+	StateUnknown           = "unknown"
+)
+
+// Result is the answer to a search.
+type Result struct {
+	Query   string   `json:"query"`
+	Kind    string   `json:"kind"` // cve, name, image
+	Version string   `json:"version,omitempty"`
+	CVE     *CVEInfo `json:"cve,omitempty"`
+	// Matches: per host, then its containers, in host name order.
+	Matches []Match `json:"matches"`
+	// Hosts is how many active hosts were searched.
+	Hosts int `json:"hosts"`
+	// NotInstalled counts the hosts whose current inventory has no match:
+	// for a CVE, none of its packages is installed.
+	NotInstalled int `json:"not_installed"`
+	// Unknown: hosts (and containers) where it cannot be told, by reason.
+	Unknown []UnknownGroup `json:"unknown"`
+	// Limits say what the search cannot see.
+	Limits []string `json:"limits"`
+}
+
+// Match is one thing found on a host or in one of its containers.
+type Match struct {
+	Host      string `json:"host"`
+	Container string `json:"container,omitempty"`
+	Image     string `json:"image,omitempty"` // the container's image
+	What      string `json:"what"`            // package, image, unit, process
+	// Name: the source package (its installed binary packages that
+	// matched are in Packages, and Version is its installed source
+	// version), the image reference, unit or process name.
+	Name     string    `json:"name"`
+	Version  string    `json:"version,omitempty"`
+	Source   string    `json:"source,omitempty"`
+	Packages []Package `json:"packages,omitempty"`
+	// Compare is the installed version against the searched one: <, =, >.
+	Compare string `json:"compare,omitempty"`
+	// InUse: yes, no or unknown; UsedBy who uses it, UseNote why unknown or
+	// what "in use" means here.
+	InUse   string   `json:"in_use"`
+	UsedBy  []string `json:"used_by,omitempty"`
+	UseNote string   `json:"use_note,omitempty"`
+	// Fix: the open advisories of a package's source and whether a fix
+	// is installable ("2 open advisories (1 in CISA KEV): fix installable
+	// for 2").
+	Fix string `json:"fix,omitempty"`
+	// State and Detail: for a CVE, its state here and why.
+	State  string `json:"state,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// Package is an installed binary package.
+type Package struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// UnknownGroup is a reason, and the hosts (or "host/container") it
+// applies to.
+type UnknownGroup struct {
+	Reason string   `json:"reason"`
+	Where  []string `json:"where"`
+}
+
+// CVEInfo is what the feeds say about a searched CVE.
+type CVEInfo struct {
+	ID   string    `json:"id"`
+	KEV  *KEVInfo  `json:"kev,omitempty"`
+	EPSS *EPSSInfo `json:"epss,omitempty"`
+	// Debian: the tracker's rows for it; none when the tracker does not
+	// list the CVE.
+	Debian []DebianRow `json:"debian"`
+}
+
+// KEVInfo is the CVE's CISA KEV entry.
+type KEVInfo struct {
+	DateAdded  string `json:"date_added"`
+	Ransomware bool   `json:"ransomware"`
+	Name       string `json:"name,omitempty"`
+}
+
+// EPSSInfo is the CVE's EPSS score.
+type EPSSInfo struct {
+	Score      float64 `json:"score"`
+	Percentile float64 `json:"percentile"`
+}
+
+// DebianRow is one tracker row of the CVE.
+type DebianRow struct {
+	Release      string `json:"release"`
+	Source       string `json:"source"`
+	Status       string `json:"status"` // resolved, open, undetermined
+	FixedVersion string `json:"fixed_version,omitempty"`
+	Urgency      string `json:"urgency,omitempty"`
+}
+
+// Limits of every search (ADR 0015, section 2).
+var (
+	limitCopied = "Libraries copied into an application (a log4j-core-*.jar) are not seen: the search finds the image or the process by name only."
+	limitOrigin = "Packages from other repositories (PGDG, nginx.org, packages.sury.org) are not told apart yet (ROADMAP M4 step 2.5): " +
+		"their versions are compared with Debian's data."
+	limitContainers = "Container packages are listed, not yet matched against advisories (ROADMAP M4 step 2.5); " +
+		"their use inside the container is not recorded."
+)
+
+// Reasons for unknown.
+const (
+	reasonNeverScanned   = "never scanned"
+	reasonNoPackages     = "no package list yet (dpkg has not succeeded)"
+	reasonContainerPkgs  = "container packages not collected"
+	reasonNotMatchedYet  = "container packages are not matched yet (ROADMAP M4 step 2.5)"
+	reasonContainerUsage = "use inside containers is not recorded"
+	noteNotInUse         = "not in use by a running process"
+)
+
+// host is what the search knows about one active host.
+type host struct {
+	store.Host
+	asset   *store.Asset
+	state   *store.MatchState
+	dpkg    store.Coverage
+	known   bool   // its package list can be searched
+	unknown string // why not, or why "not installed" cannot be said
+	stale   string // the package list is from an earlier scan
+}
+
+// Search runs q over the active hosts.
+func Search(ctx context.Context, st store.Store, q Query, text string) (Result, error) {
+	hosts, err := loadHosts(ctx, st)
+	if err != nil {
+		return Result{}, err
+	}
+	r := Result{Query: strings.TrimSpace(text), Kind: q.Kind, Version: q.Version, Hosts: len(hosts), Matches: []Match{},
+		Unknown: []UnknownGroup{}}
+	s := &search{st: st, q: q, hosts: hosts, res: &r, unknown: map[string][]string{}}
+	switch q.Kind {
+	case KindCVE:
+		err = s.cve(ctx)
+		r.Limits = []string{limitOrigin, limitContainers, limitCopied}
+	default:
+		err = s.names(ctx)
+		r.Limits = []string{limitContainers, limitCopied}
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	byName := map[string]int{}
+	for i, h := range hosts {
+		byName[h.Name] = i
+	}
+	slices.SortStableFunc(r.Matches, func(a, b Match) int {
+		return cmp.Or(cmp.Compare(byName[a.Host], byName[b.Host]), cmp.Compare(a.Container, b.Container))
+	})
+	for _, reason := range slices.Sorted(maps.Keys(s.unknown)) {
+		r.Unknown = append(r.Unknown, UnknownGroup{Reason: reason, Where: s.unknown[reason]})
+	}
+	return r, nil
+}
+
+func loadHosts(ctx context.Context, st store.Store) ([]*host, error) {
+	all, err := st.ListHosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	assets, err := st.ListAssets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	states, err := st.MatchStatesBrief(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cov, err := st.ListCoverage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []*host
+	for _, h := range all {
+		if !h.ArchivedAt.IsZero() {
+			continue
+		}
+		x := &host{Host: h}
+		if a, ok := assets[h.ID]; ok {
+			x.asset = &a
+		}
+		if m, ok := states[h.ID]; ok {
+			x.state = &m
+		}
+		for _, c := range cov[h.ID] {
+			if c.Collector == "dpkg" {
+				x.dpkg = c
+			}
+		}
+		switch {
+		case x.asset == nil:
+			x.unknown = reasonNeverScanned
+		case x.dpkg.LastSuccess.IsZero():
+			x.unknown = reasonNoPackages
+		case x.state != nil && x.state.Status == store.MatchNoInventory && len(x.state.Gaps) > 0:
+			x.unknown = x.state.Gaps[0].Detail // package list of an earlier OS release
+		default:
+			x.known = true
+			if x.dpkg.Status != "ok" {
+				x.stale = "package list from " + x.dpkg.LastSuccess.UTC().Format(time.DateTime) + " UTC (dpkg failed since)"
+			}
+		}
+		out = append(out, x)
+	}
+	slices.SortFunc(out, func(a, b *host) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+type search struct {
+	st      store.Store
+	q       Query
+	hosts   []*host
+	res     *Result
+	unknown map[string][]string // reason -> hosts or host/container
+}
+
+func (s *search) addUnknown(reason, where string) {
+	if !slices.Contains(s.unknown[reason], where) {
+		s.unknown[reason] = append(s.unknown[reason], where)
+	}
+}
+
+// containers returns the containers of the active hosts by workload ID.
+func (s *search) containers(ctx context.Context) (map[int64]store.HostWorkload, error) {
+	ws, err := s.st.WhereWorkloads(ctx, store.WorkloadContainer, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]store.HostWorkload, len(ws))
+	for _, w := range ws {
+		out[w.ID] = w
+	}
+	return out, nil
+}
+
+func (s *search) hostByID() map[string]*host {
+	out := make(map[string]*host, len(s.hosts))
+	for _, h := range s.hosts {
+		out[h.ID] = h
+	}
+	return out
+}
+
+// names searches packages, images, units and processes by name, or
+// images by reference (KindImage).
+func (s *search) names(ctx context.Context) error {
+	byID := s.hostByID()
+	containers, err := s.containers(ctx)
+	if err != nil {
+		return err
+	}
+	found := map[string]bool{} // host IDs with a match
+	if s.q.Kind == KindName {
+		if err := s.packages(ctx, byID, containers, found); err != nil {
+			return err
+		}
+		if err := s.units(ctx, byID, found); err != nil {
+			return err
+		}
+		if err := s.processes(ctx, byID, found); err != nil {
+			return err
+		}
+	}
+	s.images(byID, containers, found)
+
+	for _, h := range s.hosts {
+		switch {
+		case found[h.ID]:
+		case !h.known:
+			s.addUnknown(h.unknown, h.Name)
+		case h.stale != "":
+			s.addUnknown(h.stale, h.Name)
+		default:
+			s.res.NotInstalled++
+		}
+	}
+	// Containers whose packages are unknown could hold the package.
+	if s.q.Kind == KindName {
+		for _, c := range containers {
+			h := byID[c.HostID]
+			if h == nil || c.InventoryStatus == "ok" {
+				continue
+			}
+			reason := reasonContainerPkgs
+			if c.InventoryError != "" {
+				reason += ": " + c.InventoryError
+			}
+			s.addUnknown(reason, h.Name+"/"+c.Name)
+		}
+	}
+	return nil
+}
+
+func (s *search) packages(ctx context.Context, byID map[string]*host, containers map[int64]store.HostWorkload, found map[string]bool) error {
+	term := strings.ToLower(s.q.Term)
+	all, err := s.st.WhereComponents(ctx, store.ComponentQuery{Name: term, Glob: s.q.Glob, Versioned: !s.q.Glob})
+	if err != nil {
+		return err
+	}
+	pm := packageMatcher(term, s.q.Glob)
+	var comps []store.HostComponent
+	var names, sources []string
+	for _, c := range all {
+		if !match.InstalledState(c.Status) || !pm(c.Name) && !pm(c.SourceName) {
+			continue
+		}
+		comps = append(comps, c)
+		names = append(names, c.Name)
+		sources = append(sources, match.AdvisorySource(c.SourceName))
+	}
+	slices.Sort(names)
+	slices.Sort(sources)
+	users, err := s.st.WherePackageUsers(ctx, slices.Compact(names))
+	if err != nil {
+		return err
+	}
+	open, err := s.st.WhereOpenFindings(ctx, slices.Compact(sources), "")
+	if err != nil {
+		return err
+	}
+	kev, err := s.kevOf(ctx, open)
+	if err != nil {
+		return err
+	}
+	fixes := fixSummaries(open, kev)
+	// One match per host or container and source package, naming the
+	// binary packages that matched.
+	type groupKey struct {
+		host   string
+		scope  int64
+		source string
+	}
+	groups := map[groupKey][]store.HostComponent{}
+	var keys []groupKey
+	for _, c := range comps {
+		k := groupKey{c.HostID, c.Scope, c.SourceName}
+		if groups[k] == nil {
+			keys = append(keys, k)
+		}
+		groups[k] = append(groups[k], c)
+	}
+	for _, k := range keys {
+		cs := groups[k]
+		h := byID[k.host]
+		if h == nil {
+			continue
+		}
+		m := Match{Host: h.Name, What: WhatPackage, Name: k.source, Source: k.source, Version: sourceVersions(cs)}
+		var bins []string
+		for _, c := range cs {
+			bins = append(bins, c.Name)
+			m.Packages = append(m.Packages, Package{Name: c.Name, Version: c.Version})
+		}
+		m.Compare = compareVersion(cs[0].SourceVersion, s.q.Version)
+		if k.scope == 0 {
+			if !h.known {
+				continue // a package list of an earlier OS release
+			}
+			var us []store.PackageUser
+			for _, b := range bins {
+				us = append(us, users[h.ID][b]...)
+			}
+			s.hostUse(&m, h, dedupUsers(us))
+			m.Fix = hostFix(h, fixes[h.ID+"\x00"+match.AdvisorySource(k.source)])
+			if h.stale != "" {
+				m.Detail = h.stale
+			}
+		} else {
+			w, ok := containers[k.scope]
+			if !ok {
+				continue
+			}
+			m.Container, m.Image = w.Name, w.Image
+			m.InUse, m.UseNote = UseUnknown, reasonContainerUsage+" (container "+orUnknown(w.State)+")"
+			m.Fix = "not assessed: " + reasonNotMatchedYet
+		}
+		found[h.ID] = true
+		s.res.Matches = append(s.res.Matches, m)
+	}
+	return nil
+}
+
+// packageMatcher matches package names: a pattern, or a name exactly or
+// followed by a version (php: php8.2; postgresql: postgresql-16).
+func packageMatcher(term string, glob bool) func(string) bool {
+	if glob {
+		return newMatcher(term, true).match
+	}
+	re := regexp.MustCompile("^" + regexp.QuoteMeta(term) + "(-?[0-9][0-9.]*)?$")
+	return re.MatchString
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "state unknown"
+	}
+	return s
+}
+
+// hostUse sets whether a host's package is in use.
+func (s *search) hostUse(m *Match, h *host, users []store.PackageUser) {
+	switch {
+	case h.state == nil:
+		m.InUse, m.UseNote = UseUnknown, "use not recorded yet"
+	case h.state.UsageUnknown != "":
+		m.InUse, m.UseNote = UseUnknown, h.state.UsageUnknown
+	case len(users) == 0:
+		m.InUse, m.UseNote = UseNo, noteNotInUse
+	default:
+		m.InUse = UseYes
+		for _, u := range users {
+			m.UsedBy = append(m.UsedBy, u.Name)
+		}
+	}
+}
+
+func (s *search) units(ctx context.Context, byID map[string]*host, found map[string]bool) error {
+	// "nginx" finds nginx.service; a pattern also matches without the
+	// suffix ("ngin*").
+	names := []string{s.q.Term, s.q.Term + ".service"}
+	if strings.HasSuffix(s.q.Term, ".service") {
+		names = names[:1]
+	}
+	units, err := s.st.WhereWorkloads(ctx, store.WorkloadUnit, names, s.q.Glob)
+	if err != nil {
+		return err
+	}
+	mt := newMatcher(s.q.Term, s.q.Glob)
+	for _, u := range units {
+		h := byID[u.HostID]
+		base := strings.TrimSuffix(u.Name, ".service")
+		if h == nil || !mt.match(u.Name) && !mt.match(base) {
+			continue
+		}
+		m := Match{Host: h.Name, What: WhatUnit, Name: u.Name, InUse: UseNo, UseNote: strings.TrimSpace(u.State + " " + u.SubState)}
+		if u.State == "active" {
+			m.InUse = UseYes
+		}
+		if u.Package != "" {
+			name, _, _ := strings.Cut(u.Package, ":")
+			m.Detail = "from package " + name
+		}
+		found[h.ID] = true
+		s.res.Matches = append(s.res.Matches, m)
+	}
+	return nil
+}
+
+func (s *search) processes(ctx context.Context, byID map[string]*host, found map[string]bool) error {
+	used, err := s.st.WhereUsedBy(ctx, s.q.Term, s.q.Glob)
+	if err != nil {
+		return err
+	}
+	for _, hostID := range slices.Sorted(maps.Keys(used)) {
+		h := byID[hostID]
+		if h == nil {
+			continue
+		}
+		procs := map[string][]string{} // process -> packages it maps
+		for pkg, us := range used[hostID] {
+			for _, u := range us {
+				if u.Kind == store.UserProcess {
+					procs[u.Name] = append(procs[u.Name], pkg)
+				}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(procs)) {
+			pkgs := procs[name]
+			slices.Sort(pkgs)
+			found[h.ID] = true
+			s.res.Matches = append(s.res.Matches, Match{Host: h.Name, What: WhatProcess, Name: name, InUse: UseYes,
+				UseNote: "running outside a systemd unit", Detail: "maps files of " + listNames(pkgs, 5)})
+		}
+	}
+	return nil
+}
+
+// listNames lists up to n names and counts the rest.
+func listNames(names []string, n int) string {
+	if len(names) <= n {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:n], ", ") + fmt.Sprintf(" and %d more", len(names)-n)
+}
+
+var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{1,64}$`)
+
+func (s *search) images(byID map[string]*host, containers map[int64]store.HostWorkload, found map[string]bool) {
+	ids := slices.Sorted(maps.Keys(containers))
+	for _, id := range ids {
+		c := containers[id]
+		h := byID[c.HostID]
+		if h == nil || !s.imageMatches(c.Workload) {
+			continue
+		}
+		m := Match{Host: h.Name, Container: c.Name, Image: c.Image, What: WhatImage, Name: c.Image, InUse: UseNo,
+			UseNote: "container " + orUnknown(c.State)}
+		if c.State == "running" {
+			m.InUse = UseYes
+		}
+		var detail []string
+		if c.ComposeProject != "" {
+			detail = append(detail, "compose "+c.ComposeProject+"/"+c.ComposeService)
+		}
+		if c.OSID != "" {
+			detail = append(detail, "base "+strings.TrimSpace(c.OSID+" "+c.OSVersionID))
+		}
+		if c.ImageID != "" {
+			detail = append(detail, "image "+shortDigest(c.ImageID))
+		}
+		m.Detail = strings.Join(detail, " · ")
+		found[h.ID] = true
+		s.res.Matches = append(s.res.Matches, m)
+	}
+}
+
+func shortDigest(id string) string {
+	if len(id) > 19 && strings.HasPrefix(id, "sha256:") {
+		return id[:19]
+	}
+	return id
+}
+
+// imageMatches reports whether a container's image is the searched one:
+// by repository name for a name ("nginx" matches docker.io/library/nginx:
+// 1.27), by reference or tag pattern, or by digest.
+func (s *search) imageMatches(c store.Workload) bool {
+	term := s.q.Term
+	if s.q.Kind == KindName {
+		return newMatcher(strings.ToLower(term), s.q.Glob).match(repoName(c.Image))
+	}
+	if digestRE.MatchString(term) {
+		if strings.HasPrefix(c.ImageID, term) {
+			return true
+		}
+		for _, d := range c.RepoDigests {
+			if _, dg, ok := strings.Cut(d, "@"); ok && strings.HasPrefix(dg, term) {
+				return true
+			}
+		}
+		return false
+	}
+	t := normalizeRef(term)
+	ref := normalizeRef(c.Image)
+	refs := []string{ref}
+	if repo, tag := splitRef(ref); tag == "" {
+		refs = append(refs, repo+":latest")
+	}
+	mt := newMatcher(t, s.q.Glob)
+	if _, tag := splitRef(t); tag == "" {
+		// No tag searched: any tag of the repository.
+		repo, _ := splitRef(ref)
+		return mt.match(repo)
+	}
+	return slices.ContainsFunc(refs, mt.match)
+}
+
+// normalizeRef drops Docker Hub's implicit parts: docker.io/library/nginx
+// is nginx.
+func normalizeRef(ref string) string {
+	r := strings.TrimPrefix(ref, "docker.io/")
+	return strings.TrimPrefix(r, "library/")
+}
+
+// splitRef splits a reference into repository and tag or digest
+// (":1.27", "@sha256:…"); the tag is "" when there is none.
+func splitRef(ref string) (repo, tag string) {
+	if i := strings.Index(ref, "@"); i >= 0 {
+		return ref[:i], ref[i:]
+	}
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		return ref[:i], ref[i:]
+	}
+	return ref, ""
+}
+
+// repoName is the last path element of a reference's repository: "nginx"
+// for docker.io/library/nginx:1.27.
+func repoName(ref string) string {
+	repo, _ := splitRef(ref)
+	if i := strings.LastIndex(repo, "/"); i >= 0 {
+		repo = repo[i+1:]
+	}
+	return strings.ToLower(repo)
+}

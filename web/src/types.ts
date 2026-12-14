@@ -179,3 +179,39 @@ export interface Watchlist {
   entries: WatchEntry[];
   unmatched_hosts: number;
 }
+
+// GET /api/v1/where (ADR 0015, section 2).
+export interface WhereMatch {
+  host: string;
+  container?: string;
+  image?: string;
+  what: "package" | "image" | "unit" | "process";
+  name: string;
+  version?: string;
+  source?: string;
+  packages?: { name: string; version: string }[];
+  compare?: "<" | "=" | ">";
+  in_use: "yes" | "no" | "unknown";
+  used_by?: string[];
+  use_note?: string;
+  fix?: string;
+  state?: string; // for a CVE: "affected, fix installable", "fixed", …
+  detail?: string;
+}
+
+export interface WhereResult {
+  query: string;
+  kind: "cve" | "name" | "image";
+  version?: string;
+  cve?: {
+    id: string;
+    kev?: { date_added: string; ransomware: boolean; name?: string };
+    epss?: { score: number; percentile: number };
+    debian: { release: string; source: string; status: string; fixed_version?: string; urgency?: string }[];
+  };
+  matches: WhereMatch[];
+  hosts: number;
+  not_installed: number;
+  unknown: { reason: string; where: string[] }[];
+  limits: string[];
+}

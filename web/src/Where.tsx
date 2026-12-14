@@ -1,0 +1,217 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { api } from "./api";
+import { Card, Problem } from "./App";
+import { plural } from "./format";
+import type { WhereMatch, WhereResult } from "./types";
+
+// "Where does it run, am I affected?" (ADR 0015, section 2): one search
+// over hosts and containers by package, image, unit or process name, image
+// reference or CVE. The search is in the URL (?where=…), so a result can be
+// shared and the browser's back button works, until the router comes
+// (ROADMAP M4).
+
+const param = "where";
+
+function current(): string {
+  return new URLSearchParams(window.location.search).get(param) ?? "";
+}
+
+// useWhereQuery is the searched text, kept in the URL.
+export function useWhereQuery(): [string, (q: string) => void] {
+  const [q, setQ] = useState(current);
+  useEffect(() => {
+    const onPop = () => setQ(current());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const set = (next: string) => {
+    const url = new URL(window.location.href);
+    if (next.trim() === "") {
+      url.searchParams.delete(param);
+    } else {
+      url.searchParams.set(param, next.trim());
+    }
+    window.history.pushState(null, "", url);
+    setQ(next.trim());
+  };
+  return [q, set];
+}
+
+export function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <form
+      role="search"
+      className="min-w-0 flex-1"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        onSearch(text);
+      }}
+    >
+      <label htmlFor="where" className="sr-only">
+        Where does it run? Search a package, image, unit, process or CVE
+      </label>
+      <input
+        id="where"
+        type="search"
+        value={text}
+        onChange={(ev) => setText(ev.target.value)}
+        placeholder="Where does it run?  php · openssl 3.0.15 · nginx:1.27* · CVE-2024-4577"
+        className="w-full max-w-xl rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-sm text-white placeholder:text-white/50 focus:bg-white/15 focus:outline-2 focus:outline-brand-mark"
+      />
+    </form>
+  );
+}
+
+export function WhereResults({ q, onBack }: { q: string; onBack: () => void }) {
+  const r = useQuery({
+    queryKey: ["where", q],
+    queryFn: () => api<WhereResult>(`/api/v1/where?q=${encodeURIComponent(q)}`),
+    refetchInterval: false,
+  });
+  return (
+    <div className="space-y-5">
+      <button type="button" onClick={onBack} className="text-sm text-muted hover:text-ink">
+        ← Overview
+      </button>
+      {r.isPending && <p className="text-sm text-muted">Searching for {q} …</p>}
+      {r.isError && <Problem message={r.error.message} />}
+      {r.data && <Answer r={r.data} />}
+    </div>
+  );
+}
+
+function Answer({ r }: { r: WhereResult }) {
+  const hosts = new Set(r.matches.map((m) => m.host)).size;
+  const unknown = r.unknown.reduce((n, u) => n + u.where.length, 0);
+  // Group by host, then container.
+  const groups: { where: string; image?: string; matches: WhereMatch[] }[] = [];
+  for (const m of r.matches) {
+    const where = m.container ? `${m.host} / ${m.container}` : m.host;
+    const last = groups[groups.length - 1];
+    if (last && last.where === where) {
+      last.matches.push(m);
+    } else {
+      groups.push({ where, image: m.container ? m.image : undefined, matches: [m] });
+    }
+  }
+  return (
+    <>
+      <div>
+        <h1 className="font-display text-2xl font-bold tracking-tight">{r.cve ? r.cve.id : r.query}</h1>
+        {r.cve && <CVEHead r={r} />}
+        <p className="mt-2 text-sm text-muted">
+          {plural(r.matches.length, "match", "matches")} on {plural(hosts, "host")} · not installed on {plural(r.not_installed, "host")}
+          {unknown > 0 && <span className="text-warn"> · unknown on {unknown}</span>}
+          {" · "}
+          {plural(r.hosts, "host")} searched
+        </p>
+      </div>
+      {groups.length > 0 && (
+        <div className="space-y-3">
+          {groups.map((g) => (
+            <Card key={g.where} title={g.where} aside={g.image}>
+              <ul className="divide-y divide-line border-t border-line">
+                {g.matches.map((m, i) => (
+                  <MatchRow key={i} m={m} />
+                ))}
+              </ul>
+            </Card>
+          ))}
+        </div>
+      )}
+      {r.unknown.length > 0 && (
+        <Card title="Unknown" aside="never counted as not installed or not affected">
+          <ul className="space-y-1 px-5 pb-4 text-sm">
+            {r.unknown.map((u) => (
+              <li key={u.reason}>
+                <span className="text-warn">{u.reason}:</span> {u.where.join(", ")}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      <div className="text-xs text-muted">
+        <p className="font-medium">What the search cannot see</p>
+        <ul className="mt-1 list-disc space-y-0.5 pl-5">
+          {r.limits.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      </div>
+    </>
+  );
+}
+
+function CVEHead({ r }: { r: WhereResult }) {
+  const c = r.cve!;
+  return (
+    <div className="mt-2 space-y-2 text-sm">
+      <div className="flex flex-wrap gap-2">
+        {c.kev && (
+          <span className="rounded-md bg-p0-soft px-2 py-0.5 font-medium text-p0-ink">
+            In CISA KEV since {c.kev.date_added}
+            {c.kev.ransomware && " · used by ransomware"}
+          </span>
+        )}
+        {c.epss && (
+          <span className="rounded-md bg-p3-soft px-2 py-0.5 text-p3-ink">
+            EPSS {c.epss.score.toFixed(2)} ({Math.round(c.epss.percentile * 100)}th percentile)
+          </span>
+        )}
+        {c.debian.length === 0 && <span className="rounded-md bg-p1-soft px-2 py-0.5 text-p1-ink">Debian's tracker does not list it</span>}
+      </div>
+      {c.debian.length > 0 && (
+        <details className="text-muted">
+          <summary className="cursor-pointer">Debian: {plural(c.debian.length, "entry", "entries")}</summary>
+          <ul className="mt-1 font-mono text-xs">
+            {c.debian.map((d) => (
+              <li key={`${d.release} ${d.source}`}>
+                {d.release} {d.source}: {d.status}
+                {d.status === "resolved" && d.fixed_version === "0" ? " (never affected)" : d.fixed_version ? `, fixed in ${d.fixed_version}` : ""}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+// stateTone colours a CVE state: affected red or amber, fixed green,
+// unconfirmed and unknown amber, not affected grey.
+function stateTone(state: string): string {
+  if (state.startsWith("affected, fix installable")) return "bg-p0-soft text-p0-ink";
+  if (state.startsWith("affected")) return "bg-p1-soft text-p1-ink";
+  if (state.startsWith("fixed,")) return "bg-p1-soft text-p1-ink";
+  if (state === "fixed") return "bg-brand-soft text-ok";
+  if (state === "not affected per Debian") return "bg-p3-soft text-p3-ink";
+  return "bg-p1-soft text-warn";
+}
+
+function MatchRow({ m }: { m: WhereMatch }) {
+  const bins = (m.packages ?? []).map((p) => p.name).filter((n) => n !== m.name);
+  return (
+    <li className="grid gap-1 px-5 py-3 text-sm sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-4">
+      <div className="min-w-0">
+        <p className="break-all">
+          <span className="text-xs tracking-wide text-muted uppercase">{m.what}</span>{" "}
+          <span className="font-mono font-medium">{m.name}</span> {m.version && <span className="font-mono text-muted">{m.version}</span>}
+          {m.compare && <span className="ml-1 text-xs text-muted">({m.compare} searched version)</span>}
+        </p>
+        {bins.length > 0 && <p className="text-xs break-all text-muted">{bins.join(", ")}</p>}
+      </div>
+      <div className="min-w-0 space-y-0.5">
+        {m.state && <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${stateTone(m.state)}`}>{m.state}</span>}
+        {m.state && m.detail && <p className="text-muted">{m.detail}</p>}
+        <p className={m.in_use === "unknown" ? "text-warn" : "text-muted"}>
+          {m.in_use === "yes" ? `In use: ${m.used_by?.length ? m.used_by.join(", ") : m.use_note}` : m.in_use === "no" ? m.use_note : `Use unknown: ${m.use_note}`}
+        </p>
+        {m.fix && <p>{m.fix}</p>}
+        {!m.state && m.detail && <p className="text-muted">{m.detail}</p>}
+      </div>
+    </li>
+  );
+}

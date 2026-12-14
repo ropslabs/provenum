@@ -1,0 +1,359 @@
+package where
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
+	"github.com/ropslabs/provenum/internal/server/ingest"
+	"github.com/ropslabs/provenum/internal/server/match"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+func TestParse(t *testing.T) {
+	tests := []struct {
+		text string
+		want Query
+		err  string
+	}{
+		{"php", Query{Kind: KindName, Term: "php"}, ""},
+		{" openssl  3.0.15 ", Query{Kind: KindName, Term: "openssl", Version: "3.0.15"}, ""},
+		{"php*", Query{Kind: KindName, Term: "php*", Glob: true}, ""},
+		{"nginx.service", Query{Kind: KindName, Term: "nginx.service"}, ""},
+		{"cve-2024-4577", Query{Kind: KindCVE, Term: "CVE-2024-4577"}, ""},
+		{"nginx:1.27*", Query{Kind: KindImage, Term: "nginx:1.27*", Glob: true}, ""},
+		{"ghcr.io/org/app", Query{Kind: KindImage, Term: "ghcr.io/org/app"}, ""},
+		{"sha256:abc123", Query{Kind: KindImage, Term: "sha256:abc123"}, ""},
+		{"", Query{}, "search for a package"},
+		{"a b c", Query{}, "one name"},
+		{"*", Query{}, "nearly everything"},
+		{"p*", Query{}, "nearly everything"},
+		{"CVE-2024-4577 1.0", Query{}, "without a version"},
+		{"openssl 3.0;rm", Query{}, "not a version"},
+		{"php$", Query{}, "not a package"},
+	}
+	for _, tt := range tests {
+		got, err := Parse(tt.text)
+		if tt.err != "" {
+			if !errors.Is(err, ErrQuery) || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("Parse(%q) = %v, want error with %q", tt.text, err, tt.err)
+			}
+			continue
+		}
+		if err != nil || got != tt.want {
+			t.Errorf("Parse(%q) = %+v, %v; want %+v", tt.text, got, err, tt.want)
+		}
+	}
+}
+
+func TestCompareVersion(t *testing.T) {
+	tests := []struct{ installed, searched, want string }{
+		{"3.0.15-1~deb12u1", "3.0.15", "="},
+		{"3.0.16-1~deb12u1", "3.0.15", ">"},
+		{"3.0.13-0ubuntu3.16", "3.0.15", "<"},
+		{"3.0.15-1~deb12u1", "3.0.15-1~deb12u2", "<"},
+		{"1:2.38.1-5+deb12u3", "2.38.1", "="},
+		{"1:2.38.1-5+deb12u3", "1:2.38", ">"},
+		{"3.0.15", "", ""},
+	}
+	for _, tt := range tests {
+		if got := compareVersion(tt.installed, tt.searched); got != tt.want {
+			t.Errorf("compareVersion(%s, %s) = %q, want %q", tt.installed, tt.searched, got, tt.want)
+		}
+	}
+}
+
+func TestImageRefs(t *testing.T) {
+	tests := []struct {
+		image, query string
+		want         bool
+	}{
+		{"docker.io/library/nginx:1.27-bookworm", "nginx:1.27*", true},
+		{"nginx:1.27-bookworm", "docker.io/library/nginx:1.27*", true},
+		{"nginx:1.26", "nginx:1.27*", false},
+		{"nginx", "nginx:latest", true},
+		{"ghcr.io/org/app:2", "ghcr.io/org/app", true},
+		{"ghcr.io/org/app:2", "ghcr.io/org/app:3", false},
+		{"ghcr.io/org/nginx:2", "nginx:2", false},
+	}
+	for _, tt := range tests {
+		q, err := Parse(tt.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &search{q: q}
+		if got := s.imageMatches(store.Workload{Image: tt.image}); got != tt.want {
+			t.Errorf("%s matches %s = %v, want %v", tt.query, tt.image, got, tt.want)
+		}
+	}
+	if repoName("ghcr.io/Org/App:2") != "app" || repoName("nginx@sha256:abc") != "nginx" {
+		t.Error("repoName")
+	}
+}
+
+// fleet is the actiontest fleet (four bookworm hosts), an Ubuntu host with
+// two containers, and a host never scanned.
+func fleet(t *testing.T) store.Store {
+	t.Helper()
+	ctx := t.Context()
+	st, err := store.OpenSQLite(ctx, filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	if _, err := actiontest.Seed(ctx, st, now); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	clock := func() time.Time { return now }
+	in := ingest.New(st, log, ingest.Options{Now: clock})
+	m, err := match.New(st, log, match.Options{Now: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ubuntu-01", "new-01"} {
+		h := store.Host{ID: "id-" + name, Name: name, Address: name + ".example.test", Port: 22, User: "provenum",
+			Mode: store.ModeSSHInstalled, KeyStatus: store.KeyPending, CreatedAt: now, UpdatedAt: now}
+		if err := st.CreateHost(ctx, h, store.AuditEntry{Actor: "test", Action: "host.create", At: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ok := func(n string) model.CollectorRun { return model.CollectorRun{Name: n, Status: model.StatusOK} }
+	pkg := func(name, src, version string) model.Package {
+		return model.Package{Name: name, Arch: "amd64", Version: version, SourceName: src, SourceVersion: version, Status: "installed"}
+	}
+	snap := model.Snapshot{Schema: model.SnapshotSchemaVersion, CollectedAt: now,
+		Agent:      model.Agent{Name: "provenum-collect", Version: "test", Root: true},
+		Collectors: []model.CollectorRun{ok("osrelease"), ok("dpkg"), ok("systemd"), ok("procmaps"), ok("containers.docker"), ok("containerpkgs")},
+		Host: &model.Host{Hostname: "ubuntu-01", OS: &model.OSRelease{ID: "ubuntu", VersionID: "24.04", VersionCodename: "noble",
+			PrettyName: "Ubuntu 24.04.1 LTS"}},
+		Packages: []model.Package{pkg("libssl3t64", "openssl", "3.0.13-0ubuntu3.4"), pkg("php8.3-cli", "php8.3", "8.3.6-0ubuntu0.24.04.2")},
+		Units: []model.Unit{{Name: "nginx.service", Type: "service", LoadState: "loaded", ActiveState: "active", SubState: "running",
+			Package: "nginx:amd64"}},
+		Containers: []model.Container{
+			{ID: "c1", Name: "web", Runtime: "docker", Image: "docker.io/library/nginx:1.27-bookworm", ImageID: "sha256:1111aaaa",
+				State: "running", Compose: &model.Compose{Project: "shop", Service: "web"},
+				Inventory: &model.ContainerInventory{Status: model.StatusOK,
+					OS:       &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm"},
+					Packages: []model.Package{pkg("libssl3", "openssl", "3.0.15-1~deb12u1"), pkg("nginx", "nginx", "1.27.3-1~bookworm")}}},
+			{ID: "c2", Name: "cache", Runtime: "docker", Image: "redis:7", ImageID: "sha256:2222bbbb", State: "running",
+				Inventory: &model.ContainerInventory{Status: model.StatusFailed, Error: "no package database"}},
+		},
+		Processes: []model.ProcessGroup{
+			{Kind: model.WorkloadOther, Command: "php-fpm8.3", Processes: 3, PackageIndex: "ok",
+				InUse: []model.InUsePackage{{Package: "php8.3-cli:amd64"}, {Package: "libssl3t64:amd64"}}},
+		},
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Ingest(ctx, "id-ubuntu-01", raw, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordScan(ctx, store.ScanRun{HostID: "id-ubuntu-01", Trigger: "manual", StartedAt: now, FinishedAt: now, Status: "ok"},
+		&store.Snapshot{HostID: "id-ubuntu-01", CollectedAt: now, ReceivedAt: now, JSON: raw}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Host(ctx, "id-ubuntu-01"); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func run(t *testing.T, st store.Store, text string) Result {
+	t.Helper()
+	q, err := Parse(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Search(context.Background(), st, q, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// lines renders matches as "host[/container] what name: state" for
+// comparison.
+func lines(r Result) []string {
+	var out []string
+	for _, m := range r.Matches {
+		l := m.Host
+		if m.Container != "" {
+			l += "/" + m.Container
+		}
+		l += " " + m.What + " " + m.Name
+		if m.State != "" {
+			l += ": " + m.State
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+func unknown(r Result) map[string][]string {
+	out := map[string][]string{}
+	for _, u := range r.Unknown {
+		out[u.Reason] = u.Where
+	}
+	return out
+}
+
+func TestSearchPackage(t *testing.T) {
+	st := fleet(t)
+	r := run(t, st, "libssl3 3.0.15")
+	want := []string{"app-01 package openssl", "db-01 package openssl", "ubuntu-01/web package openssl", "web-01 package openssl",
+		"web-02 package openssl"}
+	if got := lines(r); !slices.Equal(got, want) {
+		t.Fatalf("matches:\n got %q\nwant %q", got, want)
+	}
+	if r.Hosts != 6 || r.NotInstalled != 0 { // ubuntu-01: libssl3t64 only, but libssl3 in a container
+		t.Errorf("hosts %d, not installed %d", r.Hosts, r.NotInstalled)
+	}
+	if u := unknown(r); !slices.Equal(u[reasonNeverScanned], []string{"new-01"}) ||
+		!slices.Equal(u[reasonContainerPkgs+": no package database"], []string{"ubuntu-01/cache"}) {
+		t.Errorf("unknown: %+v", r.Unknown)
+	}
+	byHost := map[string]Match{}
+	for _, m := range r.Matches {
+		byHost[m.Host+"/"+m.Container] = m
+	}
+	web := byHost["web-01/"]
+	if web.InUse != UseYes || !slices.Equal(web.UsedBy, []string{"nginx.service"}) || web.Compare != ">" ||
+		web.Version != actiontest.OpenSSLOld || len(web.Packages) != 1 || web.Packages[0].Name != "libssl3" ||
+		web.Fix != "1 open advisory: fix installable for 1" {
+		t.Errorf("web-01: %+v", web)
+	}
+	if m := byHost["web-02/"]; m.InUse != UseNo || m.UseNote != noteNotInUse {
+		t.Errorf("web-02: %+v", m)
+	}
+	if m := byHost["db-01/"]; m.Fix != "1 open advisory: fix not installable for 1" {
+		t.Errorf("db-01: %+v", m)
+	}
+	if m := byHost["ubuntu-01/web"]; m.Image != "docker.io/library/nginx:1.27-bookworm" || m.InUse != UseUnknown || m.Compare != "=" ||
+		m.Fix != "not assessed: "+reasonNotMatchedYet {
+		t.Errorf("container: %+v", m)
+	}
+
+	// A plain name also finds versioned names; Ubuntu is not assessed.
+	r = run(t, st, "php")
+	if got := lines(r); !slices.Equal(got, []string{"ubuntu-01 package php8.3"}) {
+		t.Fatalf("php: %q", got)
+	}
+	if m := r.Matches[0]; m.InUse != UseYes || !slices.Equal(m.UsedBy, []string{"php-fpm8.3"}) ||
+		m.Fix != "not assessed: no vulnerability data for Ubuntu 24.04.1 LTS yet" {
+		t.Errorf("php8.3: %+v", m)
+	}
+	if r.NotInstalled != 4 {
+		t.Errorf("php not installed: %d", r.NotInstalled)
+	}
+	// Processes outside units, by name.
+	r = run(t, st, "php-fpm*")
+	if got := lines(r); !slices.Equal(got, []string{"ubuntu-01 process php-fpm8.3"}) || r.Matches[0].Detail != "maps files of libssl3t64, php8.3-cli" {
+		t.Fatalf("php-fpm*: %q %+v", got, r.Matches)
+	}
+}
+
+func TestSearchImageAndUnit(t *testing.T) {
+	st := fleet(t)
+	r := run(t, st, "nginx")
+	want := []string{"ubuntu-01 unit nginx.service", "ubuntu-01/web package nginx",
+		"ubuntu-01/web image docker.io/library/nginx:1.27-bookworm"}
+	if got := lines(r); !slices.Equal(got, want) {
+		t.Fatalf("nginx:\n got %q\nwant %q", got, want)
+	}
+	if m := r.Matches[2]; m.InUse != UseYes || m.Detail != "compose shop/web · base debian 12 · image sha256:1111aaaa" {
+		t.Errorf("image: %+v", m)
+	}
+	for _, q := range []string{"nginx:1.27*", "sha256:1111", "docker.io/library/nginx"} {
+		if got := lines(run(t, st, q)); !slices.Equal(got, want[2:]) {
+			t.Errorf("%s: %q", q, got)
+		}
+	}
+	if got := lines(run(t, st, "redis:6")); got != nil {
+		t.Errorf("redis:6: %q", got)
+	}
+}
+
+func TestSearchCVE(t *testing.T) {
+	st := fleet(t)
+	tests := []struct {
+		cve   string
+		want  []string
+		check func(t *testing.T, r Result)
+	}{
+		{actiontest.OpenSSLCVE, []string{"app-01 package openssl: " + StateFixNotInstallable, "db-01 package openssl: " + StateFixNotInstallable,
+			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateUnknown, "web-01 package openssl: " + StateFixInstallable,
+			"web-02 package openssl: " + StateFixInstallable}, func(t *testing.T, r Result) {
+			if r.CVE.EPSS == nil || r.CVE.EPSS.Score != 0.62 || r.CVE.KEV != nil || len(r.CVE.Debian) != 1 {
+				t.Errorf("cve: %+v", r.CVE)
+			}
+			if m := r.Matches[4]; m.Detail != "installed "+actiontest.OpenSSLOld+", fixed in "+actiontest.OpenSSLFix+"; apt offers "+actiontest.OpenSSLFix ||
+				m.InUse != UseYes {
+				t.Errorf("web-01: %+v", m)
+			}
+			if m := r.Matches[2]; m.Detail != "no advisory data for Ubuntu 24.04.1 LTS: Provenum matches Debian hosts so far" {
+				t.Errorf("ubuntu-01: %+v", m)
+			}
+			if r.NotInstalled != 0 {
+				t.Errorf("not installed %d", r.NotInstalled)
+			}
+		}},
+		{actiontest.OpenSSLBackport, []string{"app-01 package openssl: " + StateFixed, "db-01 package openssl: " + StateFixed,
+			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateUnknown, "web-01 package openssl: " + StateFixed, "web-02 package openssl: " + StateFixed},
+			func(t *testing.T, r Result) {
+				if d := r.Matches[0].Detail; d != "fixed in "+actiontest.OpenSSLBackportFix+" (Debian backport to bookworm); installed "+actiontest.OpenSSLOld {
+					t.Errorf("detail %q", d)
+				}
+			}},
+		{actiontest.OpenSSLNotAffected, []string{"app-01 package openssl: " + StateNotAffected, "db-01 package openssl: " + StateNotAffected,
+			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateUnknown, "web-01 package openssl: " + StateNotAffected,
+			"web-02 package openssl: " + StateNotAffected}, nil},
+		{actiontest.LibxmlUndetermined, []string{"app-01 package libxml2: " + StateUnconfirmed, "db-01 package libxml2: " + StateUnconfirmed,
+			"web-01 package libxml2: " + StateUnconfirmed, "web-02 package libxml2: " + StateUnconfirmed}, func(t *testing.T, r Result) {
+			// Ubuntu without libxml2: Debian's data does not say which of its
+			// packages hold the CVE, so never "not installed".
+			if r.NotInstalled != 0 || !slices.Equal(unknown(r)["no vulnerability data for Ubuntu 24.04.1 LTS yet"], []string{"ubuntu-01"}) {
+				t.Errorf("not installed %d, unknown %+v", r.NotInstalled, r.Unknown)
+			}
+		}},
+		{actiontest.LibxmlKEV, []string{"app-01 package libxml2: " + StateNoFix, "db-01 package libxml2: " + StateNoFix,
+			"web-01 package libxml2: " + StateNoFix, "web-02 package libxml2: " + StateNoFix}, func(t *testing.T, r Result) {
+			if r.CVE.KEV == nil || r.CVE.KEV.DateAdded != "2099-01-15" || !r.CVE.KEV.Ransomware {
+				t.Errorf("kev: %+v", r.CVE.KEV)
+			}
+		}},
+		{"CVE-2099-9999", nil, func(t *testing.T, r Result) {
+			if len(r.CVE.Debian) != 0 || len(unknown(r)["Debian's tracker does not list CVE-2099-9999"]) != 6 {
+				t.Errorf("untracked: %+v", r.Unknown)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cve, func(t *testing.T) {
+			r := run(t, st, strings.ToLower(tt.cve))
+			if got := lines(r); !slices.Equal(got, tt.want) {
+				t.Fatalf("matches:\n got %q\nwant %q", got, tt.want)
+			}
+			for _, m := range r.Matches {
+				if m.State == "" || m.Detail == "" {
+					t.Errorf("blank state: %+v", m)
+				}
+			}
+			if tt.check != nil {
+				tt.check(t, r)
+			}
+		})
+	}
+}

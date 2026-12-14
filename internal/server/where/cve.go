@@ -1,0 +1,264 @@
+package where
+
+import (
+	"context"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
+	debversion "github.com/knqyf263/go-deb-version"
+
+	"github.com/ropslabs/provenum/internal/server/match"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// cve answers a CVE search: per host and container one state, never blank
+// (ADR 0015, section 2).
+func (s *search) cve(ctx context.Context) error {
+	id := s.q.Term
+	rows, err := s.st.DebianAdvisoryRows(ctx, id)
+	if err != nil {
+		return err
+	}
+	info := &CVEInfo{ID: id, Debian: []DebianRow{}}
+	tracker := map[string]store.DebianAdvisory{} // release\x00source
+	var sources []string
+	kernel := false
+	for _, r := range rows {
+		info.Debian = append(info.Debian, DebianRow{Release: r.Release, Source: r.Source, Status: r.Status,
+			FixedVersion: r.FixedVersion, Urgency: r.Urgency})
+		tracker[r.Release+"\x00"+r.Source] = r
+		sources = append(sources, r.Source)
+		kernel = kernel || match.KernelSource(r.Source)
+	}
+	slices.Sort(sources)
+	sources = slices.Compact(sources)
+	kev, err := s.st.KEV(ctx, []string{id})
+	if err != nil {
+		return err
+	}
+	if k, ok := kev[id]; ok {
+		info.KEV = &KEVInfo{DateAdded: k.DateAdded, Ransomware: k.Ransomware, Name: k.Name}
+	}
+	epss, err := s.st.EPSS(ctx, []string{id})
+	if err != nil {
+		return err
+	}
+	if e, ok := epss[id]; ok {
+		info.EPSS = &EPSSInfo{Score: e.EPSS, Percentile: e.Percentile}
+	}
+	s.res.CVE = info
+
+	if len(sources) == 0 {
+		// Debian does not track it: nothing can be said about any host.
+		for _, h := range s.hosts {
+			s.addUnknown("Debian's tracker does not list "+id, h.Name)
+		}
+		return nil
+	}
+
+	comps, err := s.st.WhereComponents(ctx, store.ComponentQuery{Sources: sources})
+	if err != nil {
+		return err
+	}
+	if kernel {
+		signed, err := s.st.WhereComponents(ctx, store.ComponentQuery{Name: "linux-signed*", Glob: true})
+		if err != nil {
+			return err
+		}
+		comps = append(comps, signed...)
+	}
+	want := map[string]bool{}
+	for _, src := range sources {
+		want[src] = true
+	}
+	byHost := map[string][]store.HostComponent{} // hostID -> host packages of the CVE's sources
+	byContainer := map[int64][]store.HostComponent{}
+	var names []string
+	for _, c := range comps {
+		if !want[match.AdvisorySource(c.SourceName)] || !match.InstalledState(c.Status) {
+			continue
+		}
+		if c.Scope == 0 {
+			byHost[c.HostID] = append(byHost[c.HostID], c)
+			names = append(names, c.Name)
+		} else {
+			byContainer[c.Scope] = append(byContainer[c.Scope], c)
+		}
+	}
+	slices.Sort(names)
+	users, err := s.st.WherePackageUsers(ctx, slices.Compact(names))
+	if err != nil {
+		return err
+	}
+	open, err := s.st.WhereOpenFindings(ctx, nil, id)
+	if err != nil {
+		return err
+	}
+	findings := map[string]store.Finding{} // hostID\x00source
+	for _, f := range open {
+		if f.Scope == 0 {
+			findings[f.HostID+"\x00"+f.Source] = f
+		}
+	}
+	containers, err := s.containers(ctx)
+	if err != nil {
+		return err
+	}
+	byID := s.hostByID()
+	inContainers := map[string][]int64{} // hostID -> containers with the packages
+	for _, cid := range slices.Sorted(maps.Keys(byContainer)) {
+		if w, ok := containers[cid]; ok {
+			inContainers[w.HostID] = append(inContainers[w.HostID], cid)
+		}
+	}
+
+	for _, h := range s.hosts {
+		inst := installedSources(byHost[h.ID])
+		found := false
+		switch {
+		case !h.known:
+			s.addUnknown(h.unknown, h.Name)
+		case len(inst) == 0 && h.stale != "":
+			s.addUnknown(h.stale, h.Name)
+		case len(inst) == 0 && (h.state == nil || h.state.Status != store.MatchMatched):
+			// Which packages hold the CVE on this release is Debian's
+			// answer for Debian only: "not installed" would be a guess.
+			s.addUnknown(notAssessed(h), h.Name)
+		default:
+			for _, src := range slices.Sorted(maps.Keys(inst)) {
+				found = true
+				s.res.Matches = append(s.res.Matches, s.cveOnHost(h, src, inst[src], tracker, findings, users[h.ID]))
+			}
+		}
+		for _, cid := range inContainers[h.ID] {
+			w := containers[cid]
+			cinst := installedSources(byContainer[cid])
+			for _, src := range slices.Sorted(maps.Keys(cinst)) {
+				found = true
+				s.res.Matches = append(s.res.Matches, Match{Host: h.Name, Container: w.Name, Image: w.Image, What: WhatPackage,
+					Name: src, Version: sourceVersions(cinst[src]), Source: src, Packages: packagesOf(cinst[src]),
+					InUse: UseUnknown, UseNote: reasonContainerUsage,
+					State: StateUnknown, Detail: reasonNotMatchedYet})
+			}
+		}
+		if !found && h.known && h.stale == "" && h.state != nil && h.state.Status == store.MatchMatched {
+			s.res.NotInstalled++
+		}
+	}
+	for _, c := range containers {
+		if h := byID[c.HostID]; h != nil && c.InventoryStatus != "ok" {
+			s.addUnknown(reasonContainerPkgs, h.Name+"/"+c.Name)
+		}
+	}
+	return nil
+}
+
+// cveOnHost is the state of a CVE in one source package on a host.
+func (s *search) cveOnHost(h *host, src string, cs []store.HostComponent, tracker map[string]store.DebianAdvisory,
+	findings map[string]store.Finding, users store.PackageUsers) Match {
+	m := Match{Host: h.Name, What: WhatPackage, Name: src, Source: src, Version: sourceVersions(cs), Packages: packagesOf(cs)}
+	var us []store.PackageUser
+	for _, c := range cs {
+		us = append(us, users[c.Name]...)
+	}
+	s.hostUse(&m, h, dedupUsers(us))
+	if f, ok := findings[h.ID+"\x00"+src]; ok {
+		m.State, m.Detail = findingState(f)
+		useOfFinding(&m, f.Usage)
+		return m
+	}
+	switch {
+	case h.state == nil:
+		m.State, m.Detail = StateUnknown, "not matched yet"
+		return m
+	case h.state.Status != store.MatchMatched:
+		m.State, m.Detail = StateUnknown, "not assessed"
+		if len(h.state.Gaps) > 0 {
+			m.Detail = h.state.Gaps[0].Detail
+		}
+		return m
+	}
+	release := strings.TrimPrefix(h.state.Ecosystem, "Debian:")
+	r, ok := tracker[release+"\x00"+src]
+	switch {
+	case !ok:
+		m.State, m.Detail = StateUnknown, "Debian's tracker lists "+src+" for this CVE, but not in "+release
+	case r.Status == "resolved" && r.FixedVersion == "0":
+		m.State, m.Detail = StateNotAffected, "Debian: "+src+" in "+release+" was never affected"
+	case r.Status == "resolved" && allAtLeast(cs, r.FixedVersion):
+		m.State, m.Detail = StateFixed, fixedDetail(r.FixedVersion, release)+"; installed "+m.Version
+	case r.Status == "resolved" && match.KernelSource(src):
+		m.State, m.Detail = StateUnknown, "only the running kernel is matched; an installed kernel package is older than the fix ("+
+			r.FixedVersion+")"
+	case r.Status == "resolved":
+		m.State, m.Detail = StateUnknown, "not matched yet (fixed in "+r.FixedVersion+", installed "+m.Version+")"
+	case match.KernelSource(src):
+		m.State, m.Detail = StateUnknown, "the running kernel was not matched (see the host's coverage gaps)"
+	default:
+		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
+	}
+	return m
+}
+
+// notAssessed says why a host's CVE state cannot be told from Debian's data.
+func notAssessed(h *host) string {
+	if h.state != nil && len(h.state.Gaps) > 0 {
+		return lowerFirst(h.state.Gaps[0].Short)
+	}
+	return "not matched yet"
+}
+
+func dedupUsers(us []store.PackageUser) []store.PackageUser {
+	slices.SortFunc(us, func(a, b store.PackageUser) int { return strings.Compare(a.Name, b.Name) })
+	return slices.CompactFunc(us, func(a, b store.PackageUser) bool { return a.Name == b.Name })
+}
+
+func packagesOf(cs []store.HostComponent) []Package {
+	out := make([]Package, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, Package{Name: c.Name, Version: c.Version})
+	}
+	return out
+}
+
+// sourceVersions lists the distinct installed source versions.
+func sourceVersions(cs []store.HostComponent) string {
+	var vs []string
+	for _, c := range cs {
+		vs = append(vs, c.SourceVersion)
+	}
+	slices.Sort(vs)
+	return strings.Join(slices.Compact(vs), ", ")
+}
+
+// allAtLeast reports whether every installed source version has the fix.
+func allAtLeast(cs []store.HostComponent, fixed string) bool {
+	fv, err := debversion.NewVersion(fixed)
+	if err != nil {
+		return false
+	}
+	for _, c := range cs {
+		v, err := debversion.NewVersion(c.SourceVersion)
+		if err != nil || v.LessThan(fv) {
+			return false
+		}
+	}
+	return len(cs) > 0
+}
+
+// stableUpdate is the version suffix of a Debian update to a released
+// distribution (+deb12u5, ~deb12u1): the fix was backported to the
+// release's version line.
+var stableUpdate = regexp.MustCompile(`[+~]deb[0-9]+u[0-9]+`)
+
+// fixedDetail names the fixed version, and when it is a Debian update of
+// the release, that it is a backport: compare with Debian's version, not
+// upstream's.
+func fixedDetail(fixed, release string) string {
+	if stableUpdate.MatchString(fixed) {
+		return "fixed in " + fixed + " (Debian backport to " + release + ")"
+	}
+	return "fixed in " + fixed
+}

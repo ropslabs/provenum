@@ -403,7 +403,8 @@ condense the findings is measured ("N open findings → M actions", `docs/benchm
 | 3 Evidence | Advisories, exact versions, changelog links, raw snapshot excerpt, journal | Expandable panels | `--raw` | `explain_finding` |
 
 UI principles: the default screen answers "what do I do today?" within 3 seconds, and the search
-"where does it run, am I affected?" ([ADR 0015](adr/0015-inventory-first.md)), leading to levels 2 and 3; details only on
+"where does it run, am I affected?" ([ADR 0015](adr/0015-inventory-first.md); `provenum where`, `GET /api/v1/where`,
+the search field in the header: [where.md](where.md)), leading to levels 2 and 3; details only on
 demand; no CVE tables on the home screen; every number is clickable down to evidence; dark mode;
 keyboard navigation. Additional views: Assets (host → units/containers → components), Journal
 (what changed), No fix yet (no fix available; until ADR 0015 the watchlist), Feeds (freshness), Settings.

@@ -259,3 +259,7 @@ func kernelFixState(in DebianInput, rk runningKernel, comps []store.Component, f
 	}
 	return store.FindingFixPublished, reasons, false, nil
 }
+
+// KernelSource reports whether an advisory source is the kernel's (linux,
+// linux-6.12): only the running kernel's source is matched.
+func KernelSource(src string) bool { return kernelSource(src) }

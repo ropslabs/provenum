@@ -1,0 +1,148 @@
+# Where does it run? (`provenum where`)
+
+One search over every host and its containers: by package, image, unit or process name, by
+image reference or digest, or by CVE ([ADR 0015](adr/0015-inventory-first.md), section 2).
+It answers "where does openssl run, in which version, is it in use, is there a fix?" and, on the
+day a vulnerability matters, "which hosts are affected by CVE-…, and where is it already fixed?"
+
+```sh
+provenum where php                  # package (binary or source), image, unit or process name
+provenum where openssl 3.0.15       # with a version: installed versions compared with it
+provenum where 'nginx:1.27*'        # image reference, tag pattern or digest (sha256:…)
+provenum where CVE-2023-44487       # per host and container: affected, fixed, … never blank
+provenum where --json php           # the same answer as JSON
+```
+
+In the web UI the search field is in the header; a search is kept in the address
+(`/?where=openssl`), so a result can be shared. The API is
+`GET /api/v1/where?q=…` (scope `read`; `version=` may be given apart), answering the JSON below.
+
+## What is searched
+
+| Query | Matches |
+|---|---|
+| a name (`php`, `openssl`, `nginx`) | installed packages whose binary or source name is the name, or the name followed by a version (`php` finds `php8.2` and `php8.4`, `postgresql` finds `postgresql-16`); systemd units with the name (`nginx` finds `nginx.service`); processes outside units with the name; images whose repository is the name (`nginx` finds `docker.io/library/nginx:1.27`) |
+| a pattern (`php*`, `libssl?`) | the same, with `*` for any characters and `?` for one (at least two other characters) |
+| a name and a version | as a name; each package says how its installed version compares with the version (`<`, `=`, `>`). A version without a Debian revision (`3.0.15`) is compared with the upstream part, so `3.0.15-1~deb12u1` is `=` |
+| an image (`nginx:1.27*`, `ghcr.io/org/app`, `sha256:…`) | containers by image reference (Docker Hub's `docker.io/library/` is implied; no tag searched means any tag) or by image ID or repository digest |
+| a CVE | the packages Debian's tracker names for it, on every host and in every container |
+
+Packages are grouped per host or container and source package: `openssl 3.0.16-1~deb12u1
+(libssl3, openssl)`.
+
+## What each match says
+
+```
+$ provenum where openssl 3.0.15
+openssl 3.0.15: 2 matches on 2 hosts · not installed on 0 hosts · unknown on 1
+
+web-01
+  openssl 3.0.16-1~deb12u1 (libssl3, openssl)  [> searched version]
+      in use: nginx.service, sshd
+      19 open advisories (1 in CISA KEV): fix installable for 12, no fix yet for 7
+
+web-02
+  openssl 3.0.16-1~deb12u1 (libssl3)  [> searched version]
+      not in use by a running process
+      19 open advisories: fix installable for 12, no fix yet for 7
+
+Unknown (never counted as not installed or not affected):
+  no package list yet (dpkg has not succeeded): db-03
+```
+
+- **Where**: the host, or the host and the container (with its image).
+- **What and version**: the source package and its installed version, with the binary packages;
+  the image reference, unit or process name.
+- **In use**: the units and processes outside containers that map the package's files
+  (collector procmaps), "not in use by a running process", or "use unknown" with the reason
+  (procmaps failed, or did not run as root). Inside containers the use is not recorded. A unit is in
+  use when it is active, an image when its container runs.
+- **Fix**: the open advisories of the package's source on that host and where they stand (fix
+  installable, not installable, no fix yet, fix installed but a restart needed, unconfirmed), or
+  "not assessed" with the reason (no vulnerability data for the release, container packages not
+  matched yet).
+
+Hosts without a match are counted ("not installed on 812 hosts"); hosts that cannot be told are
+named under **Unknown** with the reason: never scanned, no package list yet, a package list of
+an earlier release, a package list from an earlier scan (dpkg failed since), container packages
+not collected.
+
+## A CVE
+
+```
+$ provenum where CVE-2023-44487
+CVE-2023-44487 · in CISA KEV since 2023-10-10 · EPSS 1.00
+  Debian bookworm nghttp2: resolved, fixed in 1.52.0-1+deb12u1
+  Debian bookworm nginx: resolved, fixed in 1.22.1-9+deb12u11
+  …
+
+web-01
+  nghttp2 1.52.0-1+deb12u3 (libnghttp2-14): fixed
+      fixed in 1.52.0-1+deb12u1 (Debian backport to bookworm); installed 1.52.0-1+deb12u3
+      not in use by a running process
+  nginx 1.22.1-9+deb12u9 (nginx, nginx-common): affected, fix installable
+      installed 1.22.1-9+deb12u9, fixed in 1.22.1-9+deb12u11; apt offers 1.22.1-9+deb12u12
+      in use: nginx.service
+```
+
+Per host and container, each of the CVE's packages that is installed gets one state:
+
+| State | Meaning |
+|---|---|
+| affected, fix installable | the installed version is below Debian's fixed version, and apt offers the fix |
+| affected, fix not installable | the fixed version is published, but not in the host's package sources (with the cause) |
+| affected, no fix yet | Debian lists the package as vulnerable without a fix |
+| fixed | every installed binary package has Debian's fixed version or newer. When the fix is a Debian update of the release (a version with `+deb12u5` or `~deb12u1`), it says "Debian backport to bookworm": the fix was applied to the release's version, so compare with Debian's version, never with upstream's |
+| fixed, restart needed | the fix is installed, but a running process still uses the old files |
+| fixed, reboot needed | the fixed kernel is installed, not running yet |
+| not affected per Debian | the tracker lists the release as never affected |
+| unconfirmed | Provenum cannot decide reliably (Debian has not determined it, unimportant but in KEV, …), with the reason ([findings.md](findings.md)) |
+| unknown | no advisory data for the release (Ubuntu, a release not imported), the running kernel not matched, not matched yet, container packages not matched yet: **never shown as not affected** |
+
+Hosts where none of the CVE's packages is installed are counted as "not installed". That count
+needs Debian's data for the host's release: a host without it (Ubuntu so far) is named as unknown
+instead. A CVE Debian's tracker does not list is unknown on every host.
+
+## What the search cannot see
+
+The answer names these limits each time:
+
+- Libraries copied into an application (a `log4j-core-*.jar`) are not seen: the search finds the
+  image or the process by name only (an inventory of the archives Java processes have open is
+  proposed in [ADR 0016](adr/0016-java-archive-inventory.md)).
+- Packages from other repositories (PGDG, nginx.org, packages.sury.org) are not told apart yet:
+  their versions are compared with Debian's data (ROADMAP M4 step 2.5).
+- Container packages are listed, not yet matched against advisories (ROADMAP M4 step 2.5);
+  their use inside the container is not recorded.
+- Versions of software that is not a package (the `php` image's PHP) come with image metadata
+  (ROADMAP M4 step 2.6).
+
+## How it works
+
+The search reads the stored inventory (packages, units, containers), the latest match of each host
+(findings, and what uses which package), and the current tracker, KEV and EPSS data; it collects
+nothing and runs nothing on the hosts. What uses a package comes from the latest snapshot's
+procmaps section: the matcher records it with each match (table `package_users`), and matches
+every host when the server starts. Archived hosts are left out.
+
+## JSON
+
+```json
+{
+  "query": "openssl 3.0.15", "kind": "name", "version": "3.0.15",
+  "matches": [{
+    "host": "web-01", "what": "package", "name": "openssl", "version": "3.0.16-1~deb12u1",
+    "source": "openssl", "packages": [{"name": "libssl3", "version": "3.0.16-1~deb12u1"}],
+    "compare": ">", "in_use": "yes", "used_by": ["nginx.service", "sshd"],
+    "fix": "19 open advisories (1 in CISA KEV): fix installable for 12, no fix yet for 7"
+  }],
+  "hosts": 3, "not_installed": 0,
+  "unknown": [{"reason": "no package list yet (dpkg has not succeeded)", "where": ["db-03"]}],
+  "limits": ["…"]
+}
+```
+
+A CVE search adds `"cve": {"id", "kev": {"date_added", "ransomware", "name"}, "epss": {"score",
+"percentile"}, "debian": [{"release", "source", "status", "fixed_version", "urgency"}]}`, and each
+match carries `state` and `detail`. A container match has `container` and `image`. `in_use` is
+`yes`, `no` or `unknown`, with `use_note` for the last two.

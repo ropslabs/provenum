@@ -151,6 +151,7 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("GET /api/v1/hosts/{name}/workloads", s.require(auth.ScopeRead, s.getWorkloads))
 	s.mux.Handle("GET /api/v1/hosts/{name}/packages", s.require(auth.ScopeRead, s.getPackages))
 	s.mux.Handle("GET /api/v1/journal", s.require(auth.ScopeRead, s.getJournal))
+	s.mux.Handle("GET /api/v1/where", s.require(auth.ScopeRead, s.getWhere))
 	s.mux.Handle("POST /api/v1/hosts/{name}/ingest-token", s.require(auth.ScopeAdmin, s.createIngestToken))
 	s.mux.Handle("POST /api/v1/snapshots", s.require(auth.ScopeIngest, s.postSnapshot))
 	s.mux.Handle("POST /api/v1/scans", s.require(auth.ScopeAdmin, s.startScan))

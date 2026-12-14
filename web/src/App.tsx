@@ -3,9 +3,11 @@ import { api, isUnauthenticated } from "./api";
 import { Login } from "./Login";
 import { Overview } from "./Overview";
 import type { WhoAmI } from "./types";
+import { SearchBox, useWhereQuery, WhereResults } from "./Where";
 
 export function App() {
   const who = useQuery({ queryKey: ["whoami"], queryFn: () => api<WhoAmI>("/api/v1/whoami"), refetchInterval: false });
+  const [where, setWhere] = useWhereQuery();
 
   if (who.isPending) {
     return <Shell />;
@@ -21,8 +23,8 @@ export function App() {
     );
   }
   return (
-    <Shell user={who.data.user?.name}>
-      <Overview />
+    <Shell user={who.data.user?.name} search={<SearchBox value={where} onSearch={setWhere} />}>
+      {where ? <WhereResults q={where} onBack={() => setWhere("")} /> : <Overview />}
     </Shell>
   );
 }
@@ -38,7 +40,7 @@ const pages = [
   { name: "Feeds", ready: false },
 ];
 
-function Shell({ user, children }: { user?: string; children?: React.ReactNode }) {
+function Shell({ user, search, children }: { user?: string; search?: React.ReactNode; children?: React.ReactNode }) {
   const queries = useQueryClient();
   const logout = useMutation({
     mutationFn: () => api<void>("/api/v1/session", { method: "DELETE" }),
@@ -72,8 +74,9 @@ function Shell({ user, children }: { user?: string; children?: React.ReactNode }
               )}
             </nav>
           )}
+          {search}
           {user && (
-            <div className="ml-auto flex items-center gap-4 text-sm">
+            <div className="ml-auto flex shrink-0 items-center gap-4 text-sm">
               <span className="text-white/90">{user}</span>
               <button
                 type="button"

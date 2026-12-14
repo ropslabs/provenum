@@ -17,6 +17,7 @@ type Usage struct {
 	procKnown   bool
 	procUnknown string
 	inUse       map[string][]string // package name -> units, process names or "other processes"
+	kinds       map[string]string   // unit, process name or "other processes" -> store.User…
 	privKnown   bool
 	privUnknown string
 	files       map[string][]string // package name -> privileged files
@@ -39,22 +40,23 @@ func usageUnknown() Usage {
 
 // setProcesses indexes procmaps data of a successful run.
 func (u *Usage) setProcesses(groups []model.ProcessGroup) {
-	u.procKnown, u.procUnknown, u.inUse = true, "", map[string][]string{}
+	u.procKnown, u.procUnknown, u.inUse, u.kinds = true, "", map[string][]string{}, map[string]string{}
 	for _, g := range groups {
 		if g.Kind == model.WorkloadContainer {
 			continue
 		}
 		if g.PackageIndex != "ok" {
-			u.procKnown, u.procUnknown, u.inUse = false, useProcmapsNoIndex, nil
+			u.procKnown, u.procUnknown, u.inUse, u.kinds = false, useProcmapsNoIndex, nil, nil
 			return
 		}
-		by := otherProcesses
+		by, kind := otherProcesses, store.UserOther
 		switch {
 		case g.Kind == model.WorkloadUnit && g.Unit != "":
-			by = g.Unit
+			by, kind = g.Unit, store.UserUnit
 		case g.Kind == model.WorkloadOther && g.Command != "":
-			by = g.Command
+			by, kind = g.Command, store.UserProcess
 		}
+		u.kinds[by] = kind
 		for _, p := range g.InUse {
 			name, _, _ := strings.Cut(p.Package, ":")
 			if name != "" && !slices.Contains(u.inUse[name], by) {
@@ -107,6 +109,22 @@ func (u Usage) of(bins []store.Component) store.Usage {
 		out.Unknown = append(out.Unknown, u.privUnknown)
 	}
 	return out
+}
+
+// users returns what uses each package, for the where search, and why
+// that is unknown ("" when known: then a package without users is not in
+// use by a running process outside containers).
+func (u Usage) users() (store.PackageUsers, string) {
+	if !u.procKnown {
+		return store.PackageUsers{}, u.procUnknown
+	}
+	out := make(store.PackageUsers, len(u.inUse))
+	for pkg, bys := range u.inUse {
+		for _, by := range bys {
+			out[pkg] = append(out[pkg], store.PackageUser{Name: by, Kind: u.kinds[by]})
+		}
+	}
+	return out, ""
 }
 
 // kernelUsage: the running kernel is always in use.

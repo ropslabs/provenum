@@ -132,6 +132,9 @@ type MatchState struct {
 	Gaps       []Gap
 	OSSupport  OSSupport
 	Pending    HostPending
+	// UsageUnknown says why the use of the host's packages is unknown, ""
+	// when package_users holds it (the where search).
+	UsageUnknown string
 }
 
 // Gap is something Provenum does not know about a host (CLAUDE.md,
@@ -295,6 +298,26 @@ type FindingChanges struct {
 	// Findings are inserted (ID 0) or updated (by ID). A new finding and
 	// every state change is recorded as an event at UpdatedAt.
 	Findings []Finding
+	// Users replaces the host's package users when not nil; State's
+	// UsageUnknown is written with them.
+	Users *PackageUsers
+}
+
+// PackageUsers is what uses a host's packages outside containers: binary
+// package name -> its users, from procmaps.
+type PackageUsers map[string][]PackageUser
+
+// PackageUser kinds.
+const (
+	UserUnit    = "unit"
+	UserProcess = "process"
+	UserOther   = "other" // "other processes"
+)
+
+// PackageUser is a unit or process that maps a package's files.
+type PackageUser struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
 }
 
 type txMatch struct {
@@ -355,13 +378,16 @@ func (s *SQLite) MatchHost(ctx context.Context, hostID string, fn func(MatchView
 		if err != nil {
 			return fmt.Errorf("match state: %w", err)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO match_state (asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, pending)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (asset_id) DO UPDATE SET computed_at = excluded.computed_at,
+		_, err = tx.ExecContext(ctx, `INSERT INTO match_state (asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, pending,
+			usage_unknown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (asset_id) DO UPDATE SET computed_at = excluded.computed_at,
 			status = excluded.status, ecosystem = excluded.ecosystem, feed_gen = excluded.feed_gen, gaps = excluded.gaps,
-			os_support = excluded.os_support, pending = excluded.pending`,
-			hostID, st.ComputedAt.Unix(), st.Status, st.Ecosystem, st.FeedGen, gaps, string(support), string(pending))
+			os_support = excluded.os_support, pending = excluded.pending, usage_unknown = excluded.usage_unknown`,
+			hostID, st.ComputedAt.Unix(), st.Status, st.Ecosystem, st.FeedGen, gaps, string(support), string(pending), st.UsageUnknown)
 		if err != nil {
 			return fmt.Errorf("match state: %w", err)
+		}
+		if ch.Users != nil {
+			return writePackageUsers(ctx, tx, hostID, *ch.Users)
 		}
 		return nil
 	})
@@ -752,7 +778,7 @@ func (s *SQLite) MatchStatesBrief(ctx context.Context) (map[string]MatchState, e
 
 // selectMatchStates reads match states; pending is the column (or '{}').
 func selectMatchStates(ctx context.Context, q querier, pending, where string, args ...any) ([]MatchState, error) {
-	rows, err := q.QueryContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, "+pending+" FROM match_state "+
+	rows, err := q.QueryContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, usage_unknown, "+pending+" FROM match_state "+
 		where+" ORDER BY asset_id", args...)
 	if err != nil {
 		return nil, fmt.Errorf("match state: %w", err)
@@ -763,7 +789,7 @@ func selectMatchStates(ctx context.Context, q querier, pending, where string, ar
 		var m MatchState
 		var at int64
 		var gaps, support, pending string
-		if err := rows.Scan(&m.HostID, &at, &m.Status, &m.Ecosystem, &m.FeedGen, &gaps, &support, &pending); err != nil {
+		if err := rows.Scan(&m.HostID, &at, &m.Status, &m.Ecosystem, &m.FeedGen, &gaps, &support, &m.UsageUnknown, &pending); err != nil {
 			return nil, fmt.Errorf("match state: %w", err)
 		}
 		if err := json.Unmarshal([]byte(gaps), &m.Gaps); err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -474,24 +475,34 @@ func queryWorkloads(ctx context.Context, q querier, hostID, kind string) ([]Work
 	defer func() { _ = rows.Close() }()
 	var out []Workload
 	for rows.Next() {
-		var w Workload
-		var digests string
-		var first int64
-		if err := rows.Scan(&w.ID, &w.Kind, &w.Key, &w.Name, &w.UnitType, &w.State, &w.SubState, &w.Package, &w.Runtime,
-			&w.Image, &w.ImageID, &digests, &w.ComposeProject, &w.ComposeService, &w.OSID, &w.OSVersionID,
-			&w.InventoryStatus, &w.InventoryError, &first); err != nil {
-			return nil, fmt.Errorf("workloads: %w", err)
+		w, err := scanWorkload(rows)
+		if err != nil {
+			return nil, err
 		}
-		if err := json.Unmarshal([]byte(digests), &w.RepoDigests); err != nil {
-			return nil, fmt.Errorf("workload %s digests: %w", w.Name, err)
-		}
-		w.FirstSeen = time.Unix(first, 0).UTC()
 		out = append(out, w)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("workloads: %w", err)
 	}
 	return out, nil
+}
+
+// scanWorkload scans prefix, then the workloadCols.
+func scanWorkload(row scanner, prefix ...any) (Workload, error) {
+	var w Workload
+	var digests string
+	var first int64
+	dest := slices.Concat(prefix, []any{&w.ID, &w.Kind, &w.Key, &w.Name, &w.UnitType, &w.State, &w.SubState, &w.Package, &w.Runtime,
+		&w.Image, &w.ImageID, &digests, &w.ComposeProject, &w.ComposeService, &w.OSID, &w.OSVersionID,
+		&w.InventoryStatus, &w.InventoryError, &first})
+	if err := row.Scan(dest...); err != nil {
+		return Workload{}, fmt.Errorf("workloads: %w", err)
+	}
+	if err := json.Unmarshal([]byte(digests), &w.RepoDigests); err != nil {
+		return Workload{}, fmt.Errorf("workload %s digests: %w", w.Name, err)
+	}
+	w.FirstSeen = time.Unix(first, 0).UTC()
+	return w, nil
 }
 
 func queryComponents(ctx context.Context, q querier, hostID string, scope int64) ([]Component, error) {
