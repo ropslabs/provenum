@@ -2,15 +2,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionDetailPanel } from "./ActionDetail";
 import { api, isUnauthenticated } from "./api";
 import { Login } from "./Login";
-import { href, navigate, onLink, usePage } from "./nav";
 import { Overview } from "./Overview";
+import { Link, navigate, path, type Route, useRoute } from "./router";
+import { safePath } from "./safePath";
 import type { HostInfo, WhoAmI } from "./types";
 import { SearchBox, WhereResults } from "./Where";
 
 export function App() {
   const who = useQuery({ queryKey: ["whoami"], queryFn: () => api<WhoAmI>("/api/v1/whoami"), refetchInterval: false });
-  const page = usePage();
-  const where = page.where ?? "";
+  const { route, from } = useRoute();
 
   if (who.isPending) {
     return <Shell />;
@@ -25,29 +25,52 @@ export function App() {
       </Shell>
     );
   }
+  const where = route.page === "where" ? route.q : "";
+  const back = <BackLink from={from} />;
+  let page: React.ReactNode;
+  switch (route.page) {
+    case "overview":
+      page = <Overview />;
+      break;
+    case "where":
+      page = where ? <WhereResults q={where} back={back} /> : <Overview />;
+      break;
+    case "action":
+      page = <ActionPage id={route.id} back={back} />;
+      break;
+    case "not-found":
+      page = (
+        <div className="space-y-5">
+          {back}
+          <Problem message={`There is no page at ${route.path}.`} />
+        </div>
+      );
+  }
   return (
-    <Shell user={who.data.user?.name} search={<SearchBox value={where} onSearch={(q) => navigate({ where: q })} />}>
-      {page.action ? (
-        <ActionPage id={page.action} from={page.where} />
-      ) : where ? (
-        <WhereResults q={where} onBack={() => navigate({})} />
-      ) : (
-        <Overview />
-      )}
+    <Shell user={who.data.user?.name} route={route} search={<SearchBox value={where} onSearch={(q) => navigate(path({ page: "where", q }))} />}>
+      {page}
     </Shell>
   );
 }
 
-// ActionPage is one action on its own page, opened from a search result
-// (?action=…); back leads to that search.
-function ActionPage({ id, from }: { id: string; from?: string }) {
+// BackLink leads to the page this one was opened from, or to the overview
+// when it was opened directly (a shared link).
+function BackLink({ from }: { from?: string }) {
+  const to = safePath(from);
+  const label = to === "/" ? "Overview" : to.startsWith("/where?") ? `Where: ${new URLSearchParams(to.split("?")[1]).get("q") ?? ""}` : "Back";
+  return (
+    <Link to={to} className="inline-block text-sm text-muted hover:text-ink">
+      ← {label}
+    </Link>
+  );
+}
+
+// ActionPage is one action on its own page (/actions/{id}).
+function ActionPage({ id, back }: { id: string; back: React.ReactNode }) {
   const hosts = useQuery({ queryKey: ["hosts"], queryFn: () => api<{ hosts: HostInfo[] }>("/api/v1/hosts"), refetchInterval: 60_000 });
-  const back = { where: from };
   return (
     <div className="space-y-5">
-      <a href={href(back)} onClick={onLink(back)} className="inline-block text-sm text-muted hover:text-ink">
-        {from ? `← Where: ${from}` : "← Overview"}
-      </a>
+      {back}
       <ActionDetailPanel id={id} hosts={hosts.data?.hosts} />
     </div>
   );
@@ -57,14 +80,14 @@ function ActionPage({ id, from }: { id: string; from?: string }) {
 // are shown so the layout is the final one, and say when they come
 // (docs/ROADMAP.md, M4).
 const pages = [
-  { name: "Overview", ready: true },
-  { name: "Actions", ready: false },
-  { name: "Assets", ready: false },
-  { name: "Journal", ready: false },
-  { name: "Feeds", ready: false },
+  { name: "Overview", to: "/" },
+  { name: "Actions" },
+  { name: "Assets" },
+  { name: "Journal" },
+  { name: "Feeds" },
 ];
 
-function Shell({ user, search, children }: { user?: string; search?: React.ReactNode; children?: React.ReactNode }) {
+function Shell({ user, route, search, children }: { user?: string; route?: Route; search?: React.ReactNode; children?: React.ReactNode }) {
   const queries = useQueryClient();
   const logout = useMutation({
     mutationFn: () => api<void>("/api/v1/session", { method: "DELETE" }),
@@ -81,10 +104,15 @@ function Shell({ user, search, children }: { user?: string; search?: React.React
           {user && (
             <nav aria-label="Main" className="flex items-center gap-1 text-sm">
               {pages.map((p) =>
-                p.ready ? (
-                  <a key={p.name} href="/" aria-current="page" className="rounded-md bg-white/10 px-3 py-2 font-medium">
+                p.to ? (
+                  <Link
+                    key={p.name}
+                    to={p.to}
+                    aria-current={route?.page === "overview" ? "page" : undefined}
+                    className={`rounded-md px-3 py-2 font-medium ${route?.page === "overview" ? "bg-white/10" : "text-white/80 hover:bg-white/10 hover:text-white"}`}
+                  >
                     {p.name}
-                  </a>
+                  </Link>
                 ) : (
                   <span
                     key={p.name}

@@ -18,7 +18,7 @@ const noUI = "this provenum binary was built without the web UI (build it with m
 	"the API is under /api/v1"
 
 // uiHandler serves the web UI's files from ui: a file that exists as
-// itself, the hashed build files under /assets/ for a year, and every other
+// itself, the hashed build files under /static/ for a year, and every other
 // path as index.html, where the app's router takes over. Without ui (nil, or
 // no index.html) it answers 404 with noUI.
 func uiHandler(ui fs.FS) http.Handler {
@@ -43,13 +43,13 @@ func uiHandler(ui fs.FS) http.Handler {
 			fi, err := fs.Stat(ui, name)
 			switch {
 			case err == nil && !fi.IsDir():
-				if strings.HasPrefix(name, "assets/") {
+				if strings.HasPrefix(name, "static/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}
 				//nolint:gosec // G703: name is a cleaned path inside the embedded fs.FS, which rejects ".." itself
 				http.ServeFileFS(w, r, ui, name)
 				return
-			case strings.HasPrefix(name, "assets/"), err != nil && !errors.Is(err, fs.ErrNotExist):
+			case strings.HasPrefix(name, "static/"), err != nil && !errors.Is(err, fs.ErrNotExist):
 				writeError(w, http.StatusNotFound, "not found")
 				return
 			}

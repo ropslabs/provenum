@@ -5,6 +5,7 @@
 /web/dist/*
 !/web/dist/.keep
 /web/node_modules/
+/web/test-build/
 *.test
 *.out
 coverage.*

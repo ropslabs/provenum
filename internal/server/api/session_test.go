@@ -187,10 +187,10 @@ func TestSecureCookie(t *testing.T) {
 func TestUI(t *testing.T) {
 	ui := fstest.MapFS{
 		"index.html":          {Data: []byte("<!doctype html><title>Provenum</title>")},
-		"assets/app-1a2b.js":  {Data: []byte("console.log(1)")},
+		"static/app-1a2b.js":  {Data: []byte("console.log(1)")},
 		"favicon.svg":         {Data: []byte("<svg/>")},
-		"assets/sub/.keep":    {Data: nil},
-		"assets/sub/deep.css": {Data: []byte("a{}")},
+		"static/sub/.keep":    {Data: nil},
+		"static/sub/deep.css": {Data: []byte("a{}")},
 	}
 	f := setup(t, func(o *Options) { o.UI = ui })
 	get := func(p string) (result, string) {
@@ -204,18 +204,19 @@ func TestUI(t *testing.T) {
 		raw, _ := io.ReadAll(resp.Body)
 		return result{StatusCode: resp.StatusCode, Header: resp.Header}, string(raw)
 	}
-	for _, p := range []string{"/", "/index.html", "/actions", "/actions/a1b2c3"} {
+	// Every other path is a page of the app's router.
+	for _, p := range []string{"/", "/index.html", "/actions", "/actions/a1b2c3", "/where", "/assets", "/assets/hosts/web-01"} {
 		resp, body := get(p)
 		if resp.StatusCode != http.StatusOK || !strings.Contains(body, "<title>Provenum</title>") ||
 			!strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self'") || resp.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("GET %s: %d %q %v", p, resp.StatusCode, body, resp.Header)
 		}
 	}
-	if resp, body := get("/assets/app-1a2b.js"); resp.StatusCode != http.StatusOK || body != "console.log(1)" ||
+	if resp, body := get("/static/app-1a2b.js"); resp.StatusCode != http.StatusOK || body != "console.log(1)" ||
 		!strings.Contains(resp.Header.Get("Cache-Control"), "immutable") {
 		t.Errorf("asset: %d %q %v", resp.StatusCode, body, resp.Header)
 	}
-	for _, p := range []string{"/assets/gone.js", "/assets/sub"} {
+	for _, p := range []string{"/static/gone.js", "/static/sub"} {
 		if resp, _ := get(p); resp.StatusCode != http.StatusNotFound {
 			t.Errorf("GET %s: %d", p, resp.StatusCode)
 		}

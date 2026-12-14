@@ -64,8 +64,17 @@ debs: web collectors $(NFPM) ## Build .deb packages (provenum, provenum-collect)
 	cd $(PACKAGES_DIR) && sha256sum *.deb > SHA256SUMS
 
 .PHONY: test
-test: ## Run all tests with the race detector
+test: ## Run all tests with the race detector, then the web UI's tests
 	CGO_ENABLED=1 go test -race ./...
+	@$(MAKE) --no-print-directory web-test
+
+.PHONY: web-test
+web-test: ## Run the web UI's tests (node:test; skipped with a note without npm or web/node_modules)
+	@if command -v npm >/dev/null 2>&1 && [ -d web/node_modules ]; then \
+		cd web && npm test --silent; \
+	else \
+		echo "web-test: npm or web/node_modules missing; skipped (make web installs them)"; \
+	fi
 
 # Tests that start and stop the server or one of its background loops (scan
 # schedule, matcher, feeds, HTTP shutdown). CI runs them five times, so that

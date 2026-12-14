@@ -6,7 +6,8 @@ import { defineConfig } from "vite";
 // server (make demo, http://127.0.0.1:8090).
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  build: { outDir: "dist", assetsDir: "assets", emptyOutDir: true },
+  // Build files under /static/: /assets/… are the Assets view's pages.
+  build: { outDir: "dist", assetsDir: "static", emptyOutDir: true },
   server: {
     proxy: { "/api": "http://127.0.0.1:8090" },
   },
