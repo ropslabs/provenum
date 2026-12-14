@@ -375,4 +375,8 @@ type Store interface {
 	// RemoveWatch removes an entry (ErrNotFound if there is none) and writes
 	// the audit entry audit returns for it.
 	RemoveWatch(ctx context.Context, id int64, audit func(WatchEntry) AuditEntry) (WatchEntry, error)
+	// PackageSources says whether name is an installed package's source
+	// package, and else which source packages build the installed binary
+	// packages called name.
+	PackageSources(ctx context.Context, name string) (isSource bool, sources []string, err error)
 }

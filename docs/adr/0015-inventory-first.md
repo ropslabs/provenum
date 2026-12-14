@@ -332,3 +332,14 @@ by the KEV and backport cases above.
   (`Origin`, `Label`) and checked against the live repositories when implementing; source URIs are
   still never reported (they can carry credentials, `docs/collect.md`), so the name shown is the
   repository's own, which may differ from the host name in the example.
+- Decided by the user on 2026-12-14, after step 2.2: the watchlist works with **source packages**
+  by default. A package entry is a source package with all its binary packages, so one entry holds
+  across releases (`libssl3` on bookworm, `libssl3t64` on trixie); the UI's "Watch" button watches
+  the source; a binary name given to the CLI or API is turned into its source with a note
+  ("libssl3 → watching source openssl"). Only an explicit option (`--binary`, kind `binary`) watches
+  a single binary package. Entries of step 2.2 that named only a binary package became binary
+  entries (migration 0026), so they match what they matched.
+- Decided by the user on 2026-12-14, the question for every further change: **"Does this help to
+  know what runs where, or to act quickly on an important vulnerability?"** If not, it goes into
+  the ROADMAP for later. Following it, the `where` search (step 2.4) comes before the rest of the
+  assets view (step 2.3): it is what the emergency drill of the step 2 acceptance rests on.

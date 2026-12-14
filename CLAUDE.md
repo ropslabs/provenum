@@ -22,6 +22,10 @@ containers — only measured numbers are ever published).
 Guiding sentence for every feature decision: Provenum is not the tool that finds the most
 vulnerabilities — it is the tool that best tells an operator what to do next.
 
+Question for every change (decided 2026-12-14, ADR 0015): **does it help to know what runs where,
+or to act quickly on an important vulnerability?** If not, note it in `docs/ROADMAP.md` for later
+instead of building it now.
+
 Provenum is a **clean rebuild** of the earlier project `x3f` (github.com/ropslabs/x3f).
 Do not port x3f wholesale. If x3f code is available, individual pieces may be reused after review.
 

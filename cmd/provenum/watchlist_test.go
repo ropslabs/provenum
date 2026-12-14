@@ -37,15 +37,20 @@ func TestWatchlistCmd(t *testing.T) {
 	if err != nil || out != "Watching "+actiontest.LibxmlUndetermined+" (entry 1). Where it stands: provenum watchlist list\n" {
 		t.Fatalf("add CVE: %v %q", err, out)
 	}
-	if out, err := cli(t, "", "watchlist", "add", "--package", "libssl3"); err != nil || !strings.HasPrefix(out, "Watching package libssl3 (entry 2).") {
+	// A binary package name watches its source.
+	if out, err := cli(t, "", "watchlist", "add", "--package", "libssl3"); err != nil ||
+		!strings.HasPrefix(out, "libssl3 → watching source openssl\nWatching package openssl (entry 2).") {
 		t.Fatalf("add package: %v %q", err, out)
+	}
+	if out, err := cli(t, "", "watchlist", "add", "--binary", "libssl3"); err != nil || !strings.HasPrefix(out, "Watching binary package libssl3 (entry 3).") {
+		t.Fatalf("add binary: %v %q", err, out)
 	}
 	for _, args := range [][]string{{"watchlist", "add"}, {"watchlist", "add", "CVE-2024-4577", "--package", "php8.2"}} {
 		if _, err := cli(t, "", args...); err == nil || !strings.Contains(err.Error(), "name exactly one item") {
 			t.Errorf("%q: %v", args, err)
 		}
 	}
-	if _, err := cli(t, "", "watchlist", "add", "--package", "libssl3"); err == nil || !strings.Contains(err.Error(), "already on the watchlist") {
+	if _, err := cli(t, "", "watchlist", "add", "--package", "libssl3"); err == nil || !strings.Contains(err.Error(), "package openssl is already on the watchlist (libssl3 is built from openssl)") {
 		t.Errorf("duplicate: %v", err)
 	}
 
@@ -54,9 +59,10 @@ func TestWatchlistCmd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"ID  WATCHING         STATUS ",
-		"1   " + actiontest.LibxmlUndetermined + "    open on 4 hosts: unconfirmed on 4 ",
-		"2   package libssl3  1 advisory open on 4 hosts: action on 3, fix not installable on 1 ",
+		"ID  WATCHING                STATUS ",
+		"1   " + actiontest.LibxmlUndetermined + "           open on 4 hosts: unconfirmed on 4 ",
+		"2   package openssl         1 advisory open on 4 hosts: action on 3, fix not installable on 1 ",
+		"3   binary package libssl3  1 advisory open on 4 hosts: action on 3, fix not installable on 1 ",
 		"token:",
 		"\nAlerts: provenum actions · no fix yet: provenum actions --no-fix · unconfirmed: provenum actions --unconfirmed\n",
 	} {
@@ -66,7 +72,7 @@ func TestWatchlistCmd(t *testing.T) {
 	}
 	// The summary points to entries whose findings no action fixes.
 	if out, _ := cli(t, "", "actions", "--summary"); !strings.Contains(out,
-		"Watched: 2 of 2 entries with findings no action fixes (no fix yet, not installable or unconfirmed). Where: provenum watchlist list\n") {
+		"Watched: 3 of 3 entries with findings no action fixes (no fix yet, not installable or unconfirmed). Where: provenum watchlist list\n") {
 		t.Errorf("summary:\n%s", out)
 	}
 	// openssl is an alert on web-02 as well, where nothing uses it.
@@ -74,7 +80,7 @@ func TestWatchlistCmd(t *testing.T) {
 		t.Errorf("web-02 queue:\n%s", out)
 	}
 
-	if out, err := cli(t, "", "watchlist", "remove", "2"); err != nil || out != "No longer watching package libssl3 (entry 2).\n" {
+	if out, err := cli(t, "", "watchlist", "remove", "2"); err != nil || out != "No longer watching package openssl (entry 2).\n" {
 		t.Errorf("remove: %v %q", err, out)
 	}
 	if _, err := cli(t, "", "watchlist", "remove", "2"); err == nil || !strings.Contains(err.Error(), "no watchlist entry 2") {

@@ -30,15 +30,21 @@ func newWatchlistCmd() *cobra.Command {
 }
 
 func newWatchlistAddCmd() *cobra.Command {
-	var pkg, image string
+	var pkg, binary, image string
 	cmd := &cobra.Command{
-		Use:   "add [CVE] [--package NAME | --image PATTERN]",
+		Use:   "add [CVE] [--package NAME | --binary NAME | --image PATTERN]",
 		Short: "Watch a CVE, a package or an image",
-		Long: "Watch one item: a CVE ID, a source or binary package (any version; * and ? as\n" +
-			"wildcards, as in php*) or an image reference pattern. Image entries are kept, but match\n" +
-			"nothing until container packages are matched (ROADMAP M4 step 2.5).",
+		Long: "Watch one item: a CVE ID, a package (any version) or an image reference pattern.\n\n" +
+			"A package is watched as its source package, with every binary package built from it, so\n" +
+			"one entry holds across releases that rename them (libssl3 on Debian 12, libssl3t64 on 13).\n" +
+			"A binary package name is turned into its source (libssl3 → openssl); --binary watches\n" +
+			"that one binary package only. * and ? are wildcards (php*); a pattern is not turned into\n" +
+			"a source. Image entries are kept, but match nothing until container packages are matched\n" +
+			"(ROADMAP M4 step 2.5).",
 		Example: "  provenum watchlist add CVE-2024-4577\n" +
-			"  provenum watchlist add --package php8.2\n" +
+			"  provenum watchlist add --package openssl\n" +
+			"  provenum watchlist add --package libssl3      # watches source openssl\n" +
+			"  provenum watchlist add --binary libssl3       # only the binary package libssl3\n" +
 			"  provenum watchlist add --image 'php:*'",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -50,11 +56,14 @@ func newWatchlistAddCmd() *cobra.Command {
 			if pkg != "" {
 				kind, value, n = "package", pkg, n+1
 			}
+			if binary != "" {
+				kind, value, n = "binary", binary, n+1
+			}
 			if image != "" {
 				kind, value, n = "image", image, n+1
 			}
 			if n != 1 {
-				return errors.New("name exactly one item: a CVE, --package NAME or --image PATTERN")
+				return errors.New("name exactly one item: a CVE, --package NAME, --binary NAME or --image PATTERN")
 			}
 			c, err := loadClient(cmd)
 			if err != nil {
@@ -64,11 +73,15 @@ func newWatchlistAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if e.Note != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), printable(e.Note))
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Watching %s (entry %d). Where it stands: provenum watchlist list\n", printable(e.Label), e.ID)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&pkg, "package", "", "a source or binary package name or pattern (php8.2, php*)")
+	cmd.Flags().StringVar(&pkg, "package", "", "a package, watched as its source package (openssl, libssl3, php*)")
+	cmd.Flags().StringVar(&binary, "binary", "", "one binary package name or pattern only (libssl3)")
 	cmd.Flags().StringVar(&image, "image", "", "an image reference pattern (php:*)")
 	return cmd
 }

@@ -406,7 +406,7 @@ func TestServiceWatchlist(t *testing.T) {
 	audit := func(store.WatchEntry) store.AuditEntry {
 		return store.AuditEntry{Actor: "t", Action: "watchlist.add"}
 	}
-	w, err := e.st.AddWatch(ctx, store.WatchEntry{Kind: store.WatchPackage, Value: "libssl3", AddedBy: "t", AddedAt: e.now}, audit)
+	w, err := e.st.AddWatch(ctx, store.WatchEntry{Kind: store.WatchBinary, Value: "libssl3", AddedBy: "t", AddedAt: e.now}, audit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestServiceWatchlist(t *testing.T) {
 		t.Fatalf("after watching: %+v", ch)
 	}
 	a := e.actions()[key]
-	if a.Priority != P1 || a.Reasons[0] != "on the watchlist: package libssl3" {
+	if a.Priority != P1 || a.Reasons[0] != "on the watchlist: binary package libssl3" {
 		t.Fatalf("watched: P%d %q", a.Priority, a.Reasons)
 	}
 	stored, _, _, err := LoadOverview(ctx, e.st, false)

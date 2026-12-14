@@ -81,8 +81,11 @@ API (scope `read`):
   the headers `Deprecation: true` and a `Link` to `/api/v1/no-fix`; then it returns the operator's
   watchlist.
 - `GET /api/v1/watchlist/entries`: the operator's [watchlist](#watchlist) with where each entry
-  stands; `POST` (`{"kind":"cve","value":"CVE-2024-4577"}`) adds an entry and `DELETE
-  /api/v1/watchlist/entries/{id}` removes one, both with the scope `plan`.
+  stands; `POST` (`{"kind":"cve","value":"CVE-2024-4577"}`; kinds `cve`, `package` for a source
+  package, `binary`, `image`) adds an entry and `DELETE /api/v1/watchlist/entries/{id}` removes
+  one, both with the scope `plan`. A `package` that names a binary package is stored as its source:
+  the answer then carries `resolved_from` (`"libssl3"`) and `note` (`"libssl3 → watching source
+  openssl"`); a name built from several sources is refused (400).
 - `GET /api/v1/unconfirmed`: the unconfirmed findings (below), every advisory listed.
 
 ## Summary
@@ -241,7 +244,9 @@ host, whether its package is in use or not ([ADR 0015](adr/0015-inventory-first.
 
 ```sh
 provenum watchlist add CVE-2024-4577        # a CVE
-provenum watchlist add --package php8.2     # a source or binary package, any version; php* for a pattern
+provenum watchlist add --package openssl    # a source package, any version; php* for a pattern
+provenum watchlist add --package libssl3    # libssl3 → watching source openssl
+provenum watchlist add --binary libssl3     # this one binary package only
 provenum watchlist add --image 'php:*'      # an image reference pattern
 provenum watchlist list
 provenum watchlist remove 3
@@ -255,13 +260,18 @@ ID  WATCHING        STATUS                                                      
 4   CVE-2021-44228  no open finding on the assessed hosts; unknown on 1 host (not assessed)  2026-12-13  token:5f1c…
 ```
 
-- **What matches**: a CVE entry the findings of that advisory; a package entry the findings of a
-  source package when the source or one of its installed binary packages has the name (`libssl3`
-  watches `openssl`); `*` stands for any characters and `?` for one (a pattern must name at least
-  two characters). Binary names differ between releases (`libssl3` on bookworm, `libssl3t64` on
-  trixie): to watch a library on every release, watch its source (`openssl`) or a pattern
-  (`libssl3*`). Image entries are kept, but match nothing until container packages are matched
-  (ROADMAP M4 step 2.5): their status says so.
+- **What matches**: a CVE entry the findings of that advisory. A package entry is a **source
+  package** and matches its findings with every binary package built from it, so one entry holds
+  across releases that rename them (`libssl3` on bookworm, `libssl3t64` on trixie, both from
+  `openssl`). Adding a binary package name watches its source instead and says so
+  (`libssl3 → watching source openssl`); a name built from different sources on different hosts is
+  refused with both sources named, and a name no host has is kept as a source name, with a note.
+  A **binary** entry (`--binary`, in the UI "Binary package only") watches that one binary package
+  only, on the releases that have it. `*` stands for any characters and `?` for one (a pattern must
+  name at least two characters); a package pattern matches source names (`php*`) and is never
+  turned into a source. Image entries are kept, but match nothing until container packages are
+  matched (ROADMAP M4 step 2.5): their status says so. The "Watch" button on a package upgrade
+  watches the upgrade's source package.
 - **Where it stands**: per entry the hosts where an action fixes its findings (the alert is in the
   queue, with the reason "on the watchlist: package php8.2"), where Debian has no fix yet, where a
   published fix is not installable, and where it is unconfirmed (a host with findings in several

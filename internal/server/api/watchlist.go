@@ -20,7 +20,9 @@ import (
 // GET /api/v1/watchlist keeps its old meaning ("No fix yet") for one
 // release; the operator's list is under /api/v1/watchlist/entries.
 
-// WatchRequest adds an entry: kind "cve", "package" or "image".
+// WatchRequest adds an entry: kind "cve", "package" (a source package;
+// a binary package name is turned into its source), "binary" (one binary
+// package only) or "image".
 type WatchRequest struct {
 	Kind  string `json:"kind"`
 	Value string `json:"value"`
@@ -60,6 +62,11 @@ type WatchEntryInfo struct {
 	Advisories     int      `json:"advisories"`
 	KEV            int      `json:"kev"`
 	Sources        []string `json:"sources"`
+	// Set only in the answer to adding an entry: the binary package name
+	// asked for when the entry watches its source instead, and a note for
+	// the operator ("libssl3 → watching source openssl").
+	ResolvedFrom string `json:"resolved_from,omitempty"`
+	Note         string `json:"note,omitempty"`
 }
 
 // WatchedCount is the watchlist at level 0.
@@ -156,13 +163,26 @@ func (s *Server) addWatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := callerFrom(r.Context()).principal.Actor()
-	e, err := s.store.AddWatch(r.Context(), store.WatchEntry{Kind: kind, Value: value, AddedBy: actor, AddedAt: s.now().UTC()},
+	res, err := actions.ResolveWatch(r.Context(), s.store, store.WatchEntry{Kind: kind, Value: value, AddedBy: actor, AddedAt: s.now().UTC()})
+	switch {
+	case errors.Is(err, actions.ErrWatchAmbiguous):
+		writeError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), actions.ErrWatchAmbiguous.Error()+": "))
+		return
+	case err != nil:
+		s.internalError(w, "add to watchlist failed", err)
+		return
+	}
+	e, err := s.store.AddWatch(r.Context(), res.Entry,
 		func(e store.WatchEntry) store.AuditEntry {
 			return s.audit(r, "watchlist.add", "watchlist:"+strconv.FormatInt(e.ID, 10), map[string]any{"kind": e.Kind, "value": e.Value})
 		})
 	switch {
 	case errors.Is(err, store.ErrExists):
-		writeError(w, http.StatusConflict, actions.WatchLabel(store.WatchEntry{Kind: kind, Value: value})+" is already on the watchlist")
+		msg := actions.WatchLabel(res.Entry) + " is already on the watchlist"
+		if res.From != "" {
+			msg += fmt.Sprintf(" (%s is built from %s)", res.From, res.Entry.Value)
+		}
+		writeError(w, http.StatusConflict, msg)
 		return
 	case err != nil:
 		s.internalError(w, "add to watchlist failed", err)
@@ -170,7 +190,9 @@ func (s *Server) addWatch(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("watchlist entry added", "entry", actions.WatchLabel(e), "by", actor)
 	s.watchlistChanged()
-	writeJSON(w, http.StatusCreated, watchEntryInfo(e, actions.WatchedItem{}, false, 0))
+	info := watchEntryInfo(e, actions.WatchedItem{}, false, 0)
+	info.ResolvedFrom, info.Note = res.From, res.Note
+	writeJSON(w, http.StatusCreated, info)
 }
 
 func (s *Server) removeWatch(w http.ResponseWriter, r *http.Request) {
