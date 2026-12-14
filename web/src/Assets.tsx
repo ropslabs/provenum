@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pill } from "./ActionQueue";
 import { api } from "./api";
 import { Card, Problem } from "./App";
 import { ago, names, plural } from "./format";
 import { Link, path } from "./router";
+import type { Show } from "./routes";
 import type { Action, HostInfo, PackageInfo, UpdateList, WorkloadInfo } from "./types";
 
 // The Assets view (ROADMAP M4 step 2.3, ADR 0015 section 4): what runs
@@ -46,7 +47,7 @@ export function AssetsPage() {
         <table className="w-full text-left text-sm">
           <thead className="bg-page text-xs font-semibold">
             <tr>
-              {["Host", "OS support", "Kernel", "Last scan", "Coverage", "Pending updates", "Open actions", "Containers · services"].map((c) => (
+              {["Host", "OS support", "Kernel", "Last scan", "Coverage", "Pending updates", "Open actions", "What runs"].map((c) => (
                 <th key={c} scope="col" className="px-4 py-2.5 whitespace-nowrap">
                   {c}
                 </th>
@@ -92,8 +93,8 @@ function HostRow({ h }: { h: HostInfo }) {
       <td className="px-4 py-3 whitespace-nowrap">
         <Actions h={h} />
       </td>
-      <td className="px-4 py-3 whitespace-nowrap">
-        {h.counts ? `${h.counts.running}/${h.counts.containers} running · ${h.counts.services}` : <span className="text-muted">—</span>}
+      <td className="px-4 py-3">
+        <Runs h={h} />
       </td>
     </tr>
   );
@@ -173,21 +174,45 @@ function Updates({ h }: { h: HostInfo }) {
   );
 }
 
+// Runs says what runs on a host: containers, service units, and processes
+// outside units that Provenum knows (procmaps; hosts without systemd run
+// nginx and sshd this way). "—" only when nothing was recorded.
+function Runs({ h }: { h: HostInfo }) {
+  const c = h.counts;
+  const parts: string[] = [];
+  if (c && c.containers > 0) parts.push(`${c.running}/${plural(c.containers, "container")} running`);
+  if (c && c.services > 0) parts.push(plural(c.services, "service"));
+  if (c?.processes && c.processes.length > 0) parts.push(names(c.processes, 3));
+  if (parts.length === 0) return <span className="text-muted">—</span>;
+  return <span>{parts.join(" · ")}</span>;
+}
+
+// Actions counts a host's open actions; each count filters the host's
+// action list (/assets/hosts/{name}?show=alerts).
 function Actions({ h }: { h: HostInfo }) {
   const a = h.actions;
   if (!a) return <span className="text-muted">—</span>;
   if (a.alerts + a.planned === 0) return <span className="text-ok">none</span>;
+  const to = (show: Show) => path({ page: "host", name: h.name, show });
   return (
-    <span className="flex items-center gap-2">
+    <span className="flex items-center gap-2 whitespace-nowrap">
       <Pill priority={a.top} />
-      {a.alerts > 0 && <span className="font-medium text-p0-ink">{plural(a.alerts, "alert")}</span>}
-      {a.planned > 0 && <span className="text-muted">{a.planned} planned</span>}
+      {a.alerts > 0 && (
+        <Link to={to("alerts")} className="font-medium text-p0-ink hover:underline">
+          {plural(a.alerts, "alert")}
+        </Link>
+      )}
+      {a.planned > 0 && (
+        <Link to={to("planned")} className="text-muted hover:text-ink hover:underline">
+          {a.planned} planned
+        </Link>
+      )}
     </span>
   );
 }
 
 // HostPage is one host (level 2 and 3).
-export function HostPage({ name, back }: { name: string; back: React.ReactNode }) {
+export function HostPage({ name, show, back }: { name: string; show?: Show; back: React.ReactNode }) {
   const enc = encodeURIComponent(name);
   const host = useQuery({ queryKey: ["host", name], queryFn: () => api<HostInfo>(`/api/v1/hosts/${enc}`) });
   return (
@@ -195,12 +220,12 @@ export function HostPage({ name, back }: { name: string; back: React.ReactNode }
       {back}
       {host.isPending && <p className="text-sm text-muted">Loading {name}…</p>}
       {host.isError && <Problem message={`The host could not be loaded: ${host.error.message}`} />}
-      {host.data && <Host h={host.data} />}
+      {host.data && <Host h={host.data} show={show} />}
     </div>
   );
 }
 
-function Host({ h }: { h: HostInfo }) {
+function Host({ h, show }: { h: HostInfo; show?: Show }) {
   const a = h.asset;
   return (
     <>
@@ -242,9 +267,9 @@ function Host({ h }: { h: HostInfo }) {
           </ul>
         </Card>
       )}
-      <HostActions name={h.name} />
+      <HostActions name={h.name} show={show} />
       <RoutineUpdates name={h.name} />
-      <Workloads name={h.name} />
+      <Workloads name={h.name} processes={h.counts?.processes ?? []} />
       <Packages name={h.name} />
       {h.security_support && h.security_support.length > 0 && (
         <Card title="Limited security support" aside="debian-security-support">
@@ -309,31 +334,49 @@ function Table({ head, children }: { head: string[]; children: React.ReactNode }
   );
 }
 
-// HostActions: the open actions with this host as a target, alerts first.
-function HostActions({ name }: { name: string }) {
+// HostActions: the open actions with this host as a target, alerts first;
+// show narrows them to the alerts (P0, P1) or the planned ones (P2, P3).
+// The host's name is left out of the titles: the page is the host's.
+function HostActions({ name, show }: { name: string; show?: Show }) {
   const q = useQuery({ queryKey: ["actions", "all"], queryFn: () => api<{ actions: Action[] }>("/api/v1/actions?priority=all") });
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (show) card.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [show, q.isSuccess]);
   if (!q.data) return null;
   const mine = q.data.actions.filter((a) => a.hosts.includes(name));
+  const shown = mine.filter((a) => (show === "alerts" ? a.priority <= 1 : show === "planned" ? a.priority >= 2 : true));
+  const suffix = ` · ${name}`;
+  const title = show === "alerts" ? "Alerts on this host (P0, P1)" : show === "planned" ? "Planned actions on this host (P2, P3)" : "Open actions on this host";
+  const aside = show ? (
+    <Link to={path({ page: "host", name })} className="text-brand hover:underline">
+      show all {mine.length}
+    </Link>
+  ) : mine.length > 0 ? (
+    plural(mine.length, "action")
+  ) : undefined;
   return (
-    <Card title="Open actions on this host" aside={mine.length > 0 ? plural(mine.length, "action") : undefined}>
-      {mine.length === 0 ? (
-        <p className="px-5 pb-4 text-sm text-muted">None.</p>
-      ) : (
-        <ul className="divide-y divide-line border-t border-line">
-          {mine.map((a) => (
-            <li key={a.id} className="flex items-start gap-3 px-5 py-2.5 text-sm">
-              <Pill priority={a.priority} />
-              <span>
-                <Link to={path({ page: "action", id: a.id })} className="font-medium text-brand hover:underline">
-                  {a.title}
-                </Link>
-                {a.effect && <span className="block text-xs text-muted">{a.effect}</span>}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
+    <div ref={card} className="scroll-mt-4">
+      <Card title={title} aside={aside}>
+        {shown.length === 0 ? (
+          <p className="px-5 pb-4 text-sm text-muted">None.</p>
+        ) : (
+          <ul className="divide-y divide-line border-t border-line">
+            {shown.map((a) => (
+              <li key={a.id} className="flex items-start gap-3 px-5 py-2.5 text-sm">
+                <Pill priority={a.priority} />
+                <span>
+                  <Link to={path({ page: "action", id: a.id })} className="font-medium text-brand hover:underline">
+                    {a.title.endsWith(suffix) ? a.title.slice(0, -suffix.length) : a.title}
+                  </Link>
+                  {a.effect && <span className="block text-xs text-muted">{a.effect}</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -404,7 +447,7 @@ function RoutineUpdates({ name }: { name: string }) {
   );
 }
 
-function Workloads({ name }: { name: string }) {
+function Workloads({ name, processes }: { name: string; processes: string[] }) {
   const q = useQuery({
     queryKey: ["workloads", name],
     queryFn: () => api<{ workloads: WorkloadInfo[] }>(`/api/v1/hosts/${encodeURIComponent(name)}/workloads`),
@@ -437,8 +480,14 @@ function Workloads({ name }: { name: string }) {
         )}
       </Card>
       <Card title="Services" aside={services.length > 0 ? plural(services.length, "service unit") : undefined}>
+        {processes.length > 0 && (
+          <p className="px-5 pb-3 text-sm">
+            Running outside units: <span className="font-mono text-xs">{processes.join(", ")}</span>
+            <span className="block text-xs text-muted">processes that use the host's packages (procmaps)</span>
+          </p>
+        )}
         {services.length === 0 ? (
-          <p className="px-5 pb-4 text-sm text-muted">None recorded (see the systemd collector below).</p>
+          processes.length === 0 && <p className="px-5 pb-4 text-sm text-muted">None recorded (see the systemd collector below).</p>
         ) : (
           <Table head={["Unit", "State", "Package"]}>
             {services.map((u) => (

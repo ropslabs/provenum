@@ -12,9 +12,14 @@ type HostCounts struct {
 	Containers int `json:"containers"`
 	Running    int `json:"running"`  // containers running
 	Services   int `json:"services"` // active service units
+	// Processes: running processes outside units that use the host's
+	// packages (procmaps, as the matcher recorded them; hosts without
+	// systemd run nginx and sshd this way), sorted.
+	Processes []string `json:"processes,omitempty"`
 }
 
-// HostCounts implements Store.
+// HostCounts implements Store. A host with neither workloads nor known
+// processes is absent: nothing recorded, not zero.
 func (s *SQLite) HostCounts(ctx context.Context) (map[string]HostCounts, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT asset_id,
 		SUM(kind = 'container'), SUM(kind = 'container' AND state = 'running'),
@@ -36,7 +41,29 @@ func (s *SQLite) HostCounts(ctx context.Context) (map[string]HostCounts, error) 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("workload counts: %w", err)
 	}
-	return out, nil
+	return out, s.addProcesses(ctx, out)
+}
+
+func (s *SQLite) addProcesses(ctx context.Context, out map[string]HostCounts) error {
+	rows, err := s.r.QueryContext(ctx, `SELECT DISTINCT asset_id, used_by FROM package_users WHERE kind = ?
+		ORDER BY asset_id, used_by`, UserProcess)
+	if err != nil {
+		return fmt.Errorf("processes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return fmt.Errorf("processes: %w", err)
+		}
+		c := out[id]
+		c.Processes = append(c.Processes, name)
+		out[id] = c
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("processes: %w", err)
+	}
+	return nil
 }
 
 // AllHostUpdates implements Store.

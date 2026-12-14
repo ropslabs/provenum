@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -29,11 +30,29 @@ func TestHostCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := got["id-web-01"]; c != (HostCounts{Containers: 2, Running: 1, Services: 1}) {
+	if c := got["id-web-01"]; c.Containers != 2 || c.Running != 1 || c.Services != 1 || c.Processes != nil {
 		t.Errorf("web-01: %+v", c)
 	}
 	if _, ok := got["id-db-01"]; ok {
 		t.Errorf("db-01 without workloads: %+v", got["id-db-01"])
+	}
+
+	// A host without systemd: its processes, from what the matcher
+	// recorded (units and "other processes" are not processes here).
+	addAsset(t, s, "nosd-01", "debian", "bookworm")
+	users := PackageUsers{"nginx": {{Name: "nginx", Kind: UserProcess}}, "libc6": {{Name: "nginx", Kind: UserProcess},
+		{Name: "sshd", Kind: UserProcess}, {Name: "cron.service", Kind: UserUnit}, {Name: "other processes", Kind: UserOther}}}
+	err = s.MatchHost(ctx, "id-nosd-01", func(MatchView) (*FindingChanges, error) {
+		return &FindingChanges{State: MatchState{HostID: "id-nosd-01", ComputedAt: t0, Status: MatchMatched}, Users: &users}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.HostCounts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := got["id-nosd-01"]; !ok || c.Containers != 0 || c.Services != 0 || !slices.Equal(c.Processes, []string{"nginx", "sshd"}) {
+		t.Errorf("nosd-01: %+v", c)
 	}
 }
 

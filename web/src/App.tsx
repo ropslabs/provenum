@@ -43,7 +43,7 @@ export function App() {
       page = <AssetsPage />;
       break;
     case "host":
-      page = <HostPage name={route.name} back={back} />;
+      page = <HostPage name={route.name} show={route.show} back={back} />;
       break;
     case "not-found":
       page = (

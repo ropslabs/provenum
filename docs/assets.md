@@ -16,8 +16,8 @@ One row per active host:
 | Last scan | when, and its outcome; "inventory stale" when the host has not been collected for longer than `asset_stale_after` |
 | Coverage | collectors ok, or how many failed or are stale |
 | Pending updates | how many packages `apt upgrade` would install, "then reboot" for a kernel, "unknown" when the package lists are unknown, "up to date" |
-| Open actions | the most urgent priority, alerts (P0, P1) and planned actions (P2, P3) |
-| Containers · services | running and all containers, active service units |
+| Open actions | the most urgent priority, alerts (P0, P1) and planned actions (P2, P3); each count links to the host's action list filtered to it |
+| What runs | running and all containers, active service units, and processes outside units that use the host's packages (procmaps, e.g. "nginx, sshd" on a host without systemd); "—" only when none of them was recorded |
 
 A value that was not collected is "—", never zero or "none": a host without vulnerability data
 (Ubuntu so far) has no "open actions: none", and a host whose systemd collector did not run has no
@@ -27,13 +27,15 @@ A value that was not collected is "—", never zero or "none": a host without vu
 
 - **Facts**: OS support with its reason, kernel, last scan, open actions.
 - **Not known about this host**: its gaps, in short and with the technical detail.
-- **Open actions on this host**, each linked to its page.
+- **Open actions on this host**, each linked to its page, without the host's name in the title
+  ("Upgrade nginx", not "Upgrade nginx · web-01"). `?show=alerts` narrows the list to P0 and P1,
+  `?show=planned` to P2 and P3; the address can be shared, and "show all N" removes the filter.
 - **Pending updates** (level 2 of the host's routine updates): each package with installed and
   candidate version, the open advisories of its source the upgrade closes (KEV marked), and what
   to restart or whether to reboot afterwards. "Only packages with security fixes" filters. On a
   host without advisory data the security column says "unknown", never "—".
 - **Containers** (image, state, compose project, base OS, whether its packages were collected) and
-  **service units** (state, owning package).
+  **service units** (state, owning package), and the processes running outside units.
 - **Packages**, loaded on request, filtered by package or source name.
 - **Limited security support** (debian-security-support) and **collectors** with their last run
   and success.
@@ -54,7 +56,8 @@ provenum hosts packages web-01           # packages (--container NAME for a cont
 `GET /api/v1/hosts` and `GET /api/v1/hosts/{name}` carry, for active hosts that were matched,
 `support` (`status`, `product`, `cycle`, `ends`, `reason`), `updates` (`packages`, `unknown`,
 `incomplete`, `restart`, `restart_unknown`, `reboot`), `counts` (`containers`, `running`,
-`services`; absent when no workload was recorded) and `actions` (`alerts`, `planned`, `top`: the
+`services`, `processes`: the processes outside units that use the host's packages; absent when
+neither a workload nor a process was recorded) and `actions` (`alerts`, `planned`, `top`: the
 most urgent priority, -1 for none; absent when the host was not assessed).
 
 `GET /api/v1/hosts/{name}/updates` (scope `read`) computes the pending updates from the host's
