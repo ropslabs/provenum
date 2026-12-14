@@ -14,10 +14,13 @@ import (
 
 // fixSum counts the open advisories of one source on one host.
 type fixSum struct {
+	ecosystem, source                               string
 	advisories                                      map[string]bool
 	kev                                             int
 	installable, notInstallable, noFix, unconfirmed int
 	restart                                         int
+	services, reboot                                bool    // what the restarts are
+	published                                       []int64 // the findings whose fix is not installable
 }
 
 // fixSummaries sums the open host findings by host and advisory source
@@ -31,7 +34,7 @@ func fixSummaries(open []store.Finding, kev map[string]bool) map[string]*fixSum 
 		key := f.HostID + "\x00" + f.Source
 		s := out[key]
 		if s == nil {
-			s = &fixSum{advisories: map[string]bool{}}
+			s = &fixSum{ecosystem: f.Ecosystem, source: f.Source, advisories: map[string]bool{}}
 			out[key] = s
 		}
 		if s.advisories[f.Advisory] {
@@ -46,10 +49,13 @@ func fixSummaries(open []store.Finding, kev map[string]bool) map[string]*fixSum 
 			s.unconfirmed++
 		case len(f.Restart) > 0 || f.Reboot:
 			s.restart++
+			s.services = s.services || len(f.Restart) > 0
+			s.reboot = s.reboot || f.Reboot
 		case f.State == store.FindingFixAvailable:
 			s.installable++
 		case f.State == store.FindingFixPublished:
 			s.notInstallable++
+			s.published = append(s.published, f.ID)
 		default:
 			s.noFix++
 		}
@@ -102,8 +108,8 @@ func hostFix(h *host, sum *fixSum) string {
 	for _, p := range []struct {
 		n    int
 		what string
-	}{{sum.installable, "fix installable for %d"}, {sum.notInstallable, "fix not installable for %d"},
-		{sum.noFix, "no fix yet for %d"}, {sum.restart, "fix installed, restart needed for %d"}, {sum.unconfirmed, "unconfirmed: %d"}} {
+	}{{sum.installable, fixInstallableFor}, {sum.notInstallable, fixNotInstallFor},
+		{sum.noFix, "no fix yet for %d"}, {sum.restart, restartNeededFor}, {sum.unconfirmed, "unconfirmed: %d"}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf(p.what, p.n))
 		}

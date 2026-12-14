@@ -3,40 +3,12 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { Card, Problem } from "./App";
 import { plural } from "./format";
-import type { WhereMatch, WhereResult } from "./types";
+import { href, onLink } from "./nav";
+import type { WhereActionLink, WhereMatch, WhereResult } from "./types";
 
 // "Where does it run, am I affected?" (ADR 0015, section 2): one search
 // over hosts and containers by package, image, unit or process name, image
-// reference or CVE. The search is in the URL (?where=…), so a result can be
-// shared and the browser's back button works, until the router comes
-// (ROADMAP M4).
-
-const param = "where";
-
-function current(): string {
-  return new URLSearchParams(window.location.search).get(param) ?? "";
-}
-
-// useWhereQuery is the searched text, kept in the URL.
-export function useWhereQuery(): [string, (q: string) => void] {
-  const [q, setQ] = useState(current);
-  useEffect(() => {
-    const onPop = () => setQ(current());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-  const set = (next: string) => {
-    const url = new URL(window.location.href);
-    if (next.trim() === "") {
-      url.searchParams.delete(param);
-    } else {
-      url.searchParams.set(param, next.trim());
-    }
-    window.history.pushState(null, "", url);
-    setQ(next.trim());
-  };
-  return [q, set];
-}
+// reference or CVE. The search is in the URL (?where=…, see nav.ts).
 
 export function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) => void }) {
   const [text, setText] = useState(value);
@@ -101,6 +73,7 @@ function Answer({ r }: { r: WhereResult }) {
     <>
       <div>
         <h1 className="font-display text-2xl font-bold tracking-tight">{r.cve ? r.cve.id : r.query}</h1>
+        {r.answer && <AnswerLine a={r.answer} />}
         {r.cve && <CVEHead r={r} />}
         <p className="mt-2 text-sm text-muted">
           {plural(r.matches.length, "match", "matches")} on {plural(hosts, "host")} · not installed on {plural(r.not_installed, "host")}
@@ -115,7 +88,7 @@ function Answer({ r }: { r: WhereResult }) {
             <Card key={g.where} title={g.where} aside={g.image}>
               <ul className="divide-y divide-line border-t border-line">
                 {g.matches.map((m, i) => (
-                  <MatchRow key={i} m={m} />
+                  <MatchRow key={i} m={m} q={r.query} />
                 ))}
               </ul>
             </Card>
@@ -143,6 +116,13 @@ function Answer({ r }: { r: WhereResult }) {
       </div>
     </>
   );
+}
+
+// AnswerLine says whether a CVE needs action, before any card: red when it
+// does, green when nothing does and nothing is unknown, amber otherwise.
+function AnswerLine({ a }: { a: NonNullable<WhereResult["answer"]> }) {
+  const tone = a.level === "action" ? "border-p0/30 bg-p0-soft text-p0-ink" : a.level === "none" ? "border-ok/20 bg-brand-soft text-ok" : "border-p1/30 bg-p1-soft text-warn";
+  return <p className={`mt-2 inline-block rounded-lg border px-3 py-1.5 text-[15px] font-medium ${tone}`}>{a.text}</p>;
 }
 
 function CVEHead({ r }: { r: WhereResult }) {
@@ -191,7 +171,39 @@ function stateTone(state: string): string {
   return "bg-p1-soft text-warn";
 }
 
-function MatchRow({ m }: { m: WhereMatch }) {
+// ActionLink opens the action a phrase of a match belongs to.
+function ActionLink({ a, q, children }: { a: WhereActionLink; q: string; children: React.ReactNode }) {
+  const to = { action: a.id, where: q };
+  return (
+    <a href={href(to)} onClick={onLink(to)} title={`P${a.priority} · ${a.title}`} className="text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand">
+      {children}
+    </a>
+  );
+}
+
+// withLinks links the phrases of a text that open actions name.
+function withLinks(text: string, links: WhereActionLink[], q: string): (string | React.ReactElement)[] {
+  let parts: (string | React.ReactElement)[] = [text];
+  for (const a of links) {
+    parts = parts.flatMap((p, i) => {
+      if (typeof p !== "string") return [p];
+      const at = p.indexOf(a.for);
+      if (at < 0) return [p];
+      return [
+        p.slice(0, at),
+        <ActionLink key={`${a.id}-${i}`} a={a} q={q}>
+          {a.for}
+        </ActionLink>,
+        p.slice(at + a.for.length),
+      ];
+    });
+  }
+  return parts;
+}
+
+function MatchRow({ m, q }: { m: WhereMatch; q: string }) {
+  const links = m.actions ?? [];
+  const stateLinks = links.filter((a) => a.for === m.state);
   const bins = (m.packages ?? []).map((p) => p.name).filter((n) => n !== m.name);
   return (
     <li className="grid gap-1 px-5 py-3 text-sm sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-4">
@@ -204,12 +216,21 @@ function MatchRow({ m }: { m: WhereMatch }) {
         {bins.length > 0 && <p className="text-xs break-all text-muted">{bins.join(", ")}</p>}
       </div>
       <div className="min-w-0 space-y-0.5">
-        {m.state && <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${stateTone(m.state)}`}>{m.state}</span>}
+        {m.state && (
+          <p className="flex flex-wrap items-baseline gap-2">
+            <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${stateTone(m.state)}`}>{m.state}</span>
+            {stateLinks.map((a) => (
+              <ActionLink key={a.id} a={a} q={q}>
+                P{a.priority} · {a.title}
+              </ActionLink>
+            ))}
+          </p>
+        )}
         {m.state && m.detail && <p className="text-muted">{m.detail}</p>}
         <p className={m.in_use === "unknown" ? "text-warn" : "text-muted"}>
           {m.in_use === "yes" ? `In use: ${m.used_by?.length ? m.used_by.join(", ") : m.use_note}` : m.in_use === "no" ? m.use_note : `Use unknown: ${m.use_note}`}
         </p>
-        {m.fix && <p>{m.fix}</p>}
+        {m.fix && <p>{withLinks(m.fix, links, q)}</p>}
         {!m.state && m.detail && <p className="text-muted">{m.detail}</p>}
       </div>
     </li>

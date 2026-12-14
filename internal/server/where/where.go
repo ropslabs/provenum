@@ -50,6 +50,9 @@ type Result struct {
 	Kind    string   `json:"kind"` // cve, name, image
 	Version string   `json:"version,omitempty"`
 	CVE     *CVEInfo `json:"cve,omitempty"`
+	// Answer: for a CVE, whether action is needed, counted per host and
+	// container.
+	Answer *Answer `json:"answer,omitempty"`
 	// Matches: per host, then its containers, in host name order.
 	Matches []Match `json:"matches"`
 	// Hosts is how many active hosts were searched.
@@ -90,6 +93,9 @@ type Match struct {
 	// State and Detail: for a CVE, its state here and why.
 	State  string `json:"state,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	// Actions: the open actions that do what Fix or State says can be
+	// done, each with the phrase it belongs to.
+	Actions []ActionLink `json:"actions,omitempty"`
 }
 
 // Package is an installed binary package.
@@ -197,6 +203,9 @@ func Search(ctx context.Context, st store.Store, q Query, text string) (Result, 
 	for _, reason := range slices.Sorted(maps.Keys(s.unknown)) {
 		r.Unknown = append(r.Unknown, UnknownGroup{Reason: reason, Where: s.unknown[reason]})
 	}
+	if q.Kind == KindCVE {
+		r.Answer = answer(&r)
+	}
 	return r, nil
 }
 
@@ -259,6 +268,7 @@ type search struct {
 	hosts   []*host
 	res     *Result
 	unknown map[string][]string // reason -> hosts or host/container
+	acts    *actionIndex        // loaded when a match can link an action
 }
 
 func (s *search) addUnknown(reason, where string) {
@@ -408,7 +418,13 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 				us = append(us, users[h.ID][b]...)
 			}
 			s.hostUse(&m, h, dedupUsers(us))
-			m.Fix = hostFix(h, fixes[h.ID+"\x00"+match.AdvisorySource(k.source)])
+			sum := fixes[h.ID+"\x00"+match.AdvisorySource(k.source)]
+			m.Fix = hostFix(h, sum)
+			if h.state != nil && h.state.Status == store.MatchMatched {
+				if m.Actions, err = s.fixLinks(ctx, h.ID, sum); err != nil {
+					return err
+				}
+			}
 			if h.stale != "" {
 				m.Detail = h.stale
 			}
