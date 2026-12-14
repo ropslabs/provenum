@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { parse, path, type Route } from "./routes";
 
 // The app's pages and their addresses (ROADMAP M4, ADR 0003 as amended
 // 2026-12-14): a few pages need no router library. The server answers every
@@ -7,39 +8,13 @@ import { useEffect, useState } from "react";
 //   /                  overview
 //   /where?q=…         "where does it run?"
 //   /actions/{id}      one action
+//   /assets            the hosts (Assets view)
+//   /assets/hosts/{n}  one host
 //
 // Links are plain <a href> elements, so they can be opened in a new tab and
 // shared; a plain left click navigates within the page.
 
-export type Route = { page: "overview" } | { page: "where"; q: string } | { page: "action"; id: string } | { page: "not-found"; path: string };
-
-export function parse(pathname: string, search: string): Route {
-  const q = new URLSearchParams(search);
-  const [first, second, ...rest] = pathname.split("/").filter((p) => p !== "");
-  if (first === undefined) return { page: "overview" };
-  if (first === "where" && second === undefined) return { page: "where", q: (q.get("q") ?? "").trim() };
-  if (first === "actions" && second !== undefined && rest.length === 0) {
-    try {
-      return { page: "action", id: decodeURIComponent(second) };
-    } catch {
-      // a malformed escape: not an action's address
-    }
-  }
-  return { page: "not-found", path: pathname };
-}
-
-export function path(r: Route): string {
-  switch (r.page) {
-    case "overview":
-      return "/";
-    case "where":
-      return r.q.trim() === "" ? "/" : `/where?${new URLSearchParams({ q: r.q.trim() })}`;
-    case "action":
-      return `/actions/${encodeURIComponent(r.id)}`;
-    case "not-found":
-      return r.path;
-  }
-}
+export { parse, path, type Route } from "./routes";
 
 // legacy maps the addresses of the query-only navigation (before the
 // router: /?where=…, /?action=…) to the pages, so shared links keep

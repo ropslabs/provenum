@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionDetailPanel } from "./ActionDetail";
+import { AssetsPage, HostPage } from "./Assets";
 import { api, isUnauthenticated } from "./api";
 import { Login } from "./Login";
 import { Overview } from "./Overview";
@@ -38,6 +39,12 @@ export function App() {
     case "action":
       page = <ActionPage id={route.id} back={back} />;
       break;
+    case "assets":
+      page = <AssetsPage />;
+      break;
+    case "host":
+      page = <HostPage name={route.name} back={back} />;
+      break;
     case "not-found":
       page = (
         <div className="space-y-5">
@@ -57,12 +64,29 @@ export function App() {
 // when it was opened directly (a shared link).
 function BackLink({ from }: { from?: string }) {
   const to = safePath(from);
-  const label = to === "/" ? "Overview" : to.startsWith("/where?") ? `Where: ${new URLSearchParams(to.split("?")[1]).get("q") ?? ""}` : "Back";
+  const label =
+    to === "/"
+      ? "Overview"
+      : to.startsWith("/where?")
+        ? `Where: ${new URLSearchParams(to.split("?")[1]).get("q") ?? ""}`
+        : to === "/assets"
+          ? "Assets"
+          : to.startsWith("/assets/hosts/")
+            ? decodeOr(to.slice("/assets/hosts/".length))
+            : "Back";
   return (
     <Link to={to} className="inline-block text-sm text-muted hover:text-ink">
       ← {label}
     </Link>
   );
+}
+
+function decodeOr(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 // ActionPage is one action on its own page (/actions/{id}).
@@ -79,10 +103,10 @@ function ActionPage({ id, back }: { id: string; back: React.ReactNode }) {
 // The pages of the navigation. Only the overview exists so far; the others
 // are shown so the layout is the final one, and say when they come
 // (docs/ROADMAP.md, M4).
-const pages = [
-  { name: "Overview", to: "/" },
+const pages: { name: string; to?: string; current?: Route["page"][] }[] = [
+  { name: "Overview", to: "/", current: ["overview"] },
   { name: "Actions" },
-  { name: "Assets" },
+  { name: "Assets", to: "/assets", current: ["assets", "host"] },
   { name: "Journal" },
   { name: "Feeds" },
 ];
@@ -108,8 +132,8 @@ function Shell({ user, route, search, children }: { user?: string; route?: Route
                   <Link
                     key={p.name}
                     to={p.to}
-                    aria-current={route?.page === "overview" ? "page" : undefined}
-                    className={`rounded-md px-3 py-2 font-medium ${route?.page === "overview" ? "bg-white/10" : "text-white/80 hover:bg-white/10 hover:text-white"}`}
+                    aria-current={route && p.current?.includes(route.page) ? "page" : undefined}
+                    className={`rounded-md px-3 py-2 font-medium ${route && p.current?.includes(route.page) ? "bg-white/10" : "text-white/80 hover:bg-white/10 hover:text-white"}`}
                   >
                     {p.name}
                   </Link>

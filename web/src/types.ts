@@ -129,8 +129,83 @@ export interface ActionDetail extends Action {
 
 export interface HostInfo {
   name: string;
-  last_scan?: { status: string; finished_at?: string };
-  asset?: { os?: string; os_id?: string; os_version_id?: string };
+  address?: string;
+  mode?: string;
+  labels?: string[];
+  last_scan?: { status: string; trigger?: string; finished_at?: string; error?: string };
+  asset?: {
+    hostname?: string;
+    arch?: string;
+    os?: string;
+    os_id?: string;
+    os_version_id?: string;
+    kernel_running?: string;
+    kernel_newest?: string;
+    running_is_newest?: boolean;
+    reboot_required?: boolean;
+    collector_version?: string;
+    last_seen?: string;
+    stale?: boolean;
+  };
+  coverage_summary?: { ok: number; failed: number; stale: number; other: number; clock_skew_seconds?: number };
+  coverage?: { collector: string; status: string; error?: string; last_run: string; last_success?: string; failures?: number }[];
+  gaps?: { short: string; detail: string }[];
+  security_support?: { source: string; status: string; ends?: string; last_version?: string; details?: string }[];
+  // The Assets view (absent until the host was matched).
+  support?: { status: string; product?: string; cycle?: string; ends?: string; reason?: string };
+  updates?: { packages: number; unknown?: string; incomplete?: string; restart?: string[]; restart_unknown?: string; reboot?: boolean };
+  counts?: { containers: number; running: number; services: number };
+  actions?: { alerts: number; planned: number; top: number };
+  archived_at?: string;
+}
+
+// A host's routine updates at level 2 (GET /api/v1/hosts/{name}/updates).
+export interface UpdateList {
+  updates: {
+    name: string;
+    arch: string;
+    installed: string;
+    candidate: string;
+    source: string;
+    advisories?: string[];
+    kev?: number;
+    used_by?: string[];
+    reboot?: boolean;
+  }[];
+  unknown?: string;
+  incomplete?: string;
+  restart_unknown?: string;
+  restart?: string[];
+  reboot?: boolean;
+  security: number;
+  security_unknown?: string;
+}
+
+export interface WorkloadInfo {
+  kind: "unit" | "container";
+  name: string;
+  id?: string;
+  state: string;
+  sub_state?: string;
+  unit_type?: string;
+  package?: string;
+  runtime?: string;
+  image?: string;
+  image_id?: string;
+  compose_project?: string;
+  compose_service?: string;
+  os?: string;
+  inventory_status?: string;
+  inventory_error?: string;
+}
+
+export interface PackageInfo {
+  name: string;
+  arch: string;
+  version: string;
+  source_name: string;
+  source_version: string;
+  status: string;
 }
 
 export interface FeedInfo {

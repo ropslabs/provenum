@@ -327,6 +327,12 @@ type Store interface {
 	MatchStateByHost(ctx context.Context, hostID string) (MatchState, error)
 	// MatchStates returns the latest match state of every active host.
 	MatchStates(ctx context.Context) (map[string]MatchState, error)
+	// AllHostUpdates returns the pending-update summary of every active
+	// host whose updates were computed (the Assets view).
+	AllHostUpdates(ctx context.Context) (map[string]*HostUpdates, error)
+	// HostCounts counts the workloads of every host: containers, running
+	// containers, active services.
+	HostCounts(ctx context.Context) (map[string]HostCounts, error)
 	// MatchStatesBrief is MatchStates without what the hosts need apart
 	// from their findings (Pending): what the summary reads.
 	MatchStatesBrief(ctx context.Context) (map[string]MatchState, error)
