@@ -4,6 +4,7 @@ import { api, isUnauthenticated } from "./api";
 import { Login } from "./Login";
 import { Overview } from "./Overview";
 import { Link, navigate, path, type Route, useRoute } from "./router";
+import { safePath } from "./safePath";
 import type { HostInfo, WhoAmI } from "./types";
 import { SearchBox, WhereResults } from "./Where";
 
@@ -55,8 +56,8 @@ export function App() {
 // BackLink leads to the page this one was opened from, or to the overview
 // when it was opened directly (a shared link).
 function BackLink({ from }: { from?: string }) {
-  const to = from ?? "/";
-  const label = !from || from === "/" ? "Overview" : from.startsWith("/where") ? `Where: ${new URLSearchParams(from.split("?")[1]).get("q") ?? ""}` : "Back";
+  const to = safePath(from);
+  const label = to === "/" ? "Overview" : to.startsWith("/where?") ? `Where: ${new URLSearchParams(to.split("?")[1]).get("q") ?? ""}` : "Back";
   return (
     <Link to={to} className="inline-block text-sm text-muted hover:text-ink">
       ← {label}

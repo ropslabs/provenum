@@ -45,5 +45,9 @@ dependency, as this ADR asks. Links are plain `<a href>` elements that navigate 
 plain left click, so they open in a new tab and can be shared; the server answers every path that is
 not a file with `index.html`. The build files moved from `/assets/` to `/static/`, so `/assets/…`
 can be the Assets view's pages. Shared links of the earlier query navigation (`/?where=…`,
-`/?action=…`) are redirected. Revisit when the pages need nested layouts, loaders or typed search
+`/?action=…`) are redirected. The way back is the address the page was opened from, kept in
+the history entry; before a link uses it, `safePath` (`web/src/safePath.ts`) accepts only a path on
+this site (one leading `/`, not `//`, no scheme, no backslash, no control characters, still this
+origin once resolved), anything else is the overview. The web UI's tests run with Node's own
+`node:test` after `tsc` (`npm test`, part of `make test`), no test framework. Revisit when the pages need nested layouts, loaders or typed search
 parameters beyond what this covers: then TanStack Router, as above.
