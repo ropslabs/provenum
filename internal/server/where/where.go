@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -93,6 +94,9 @@ type Match struct {
 	// State and Detail: for a CVE, its state here and why.
 	State  string `json:"state,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	// Mitigate: affected, no fix yet, and the CVE is in CISA KEV or the
+	// finding on the watchlist: act without a fix (Detail says why).
+	Mitigate bool `json:"mitigate,omitempty"`
 	// Actions: the open actions that do what Fix or State says can be
 	// done, each with the phrase it belongs to.
 	Actions []ActionLink `json:"actions,omitempty"`
@@ -269,6 +273,7 @@ type search struct {
 	res     *Result
 	unknown map[string][]string // reason -> hosts or host/container
 	acts    *actionIndex        // loaded when a match can link an action
+	watch   *actions.Watchlist  // for a CVE: the operator's watchlist
 }
 
 func (s *search) addUnknown(reason, where string) {

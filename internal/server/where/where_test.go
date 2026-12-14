@@ -363,7 +363,19 @@ func TestSearchCVE(t *testing.T) {
 			if r.CVE.KEV == nil || r.CVE.KEV.DateAdded != "2099-01-15" || !r.CVE.KEV.Ransomware {
 				t.Errorf("kev: %+v", r.CVE.KEV)
 			}
-			wantAnswer(t, r, AnswerAction, "Action needed on 4 hosts: no fix yet · unknown on 2 hosts and 1 container")
+			// In KEV: mitigate, though there is no fix.
+			wantAnswer(t, r, AnswerAction, "Action needed on 4 hosts: mitigate (no fix yet) · unknown on 2 hosts and 1 container")
+			if m := r.Matches[0]; !m.Mitigate || m.Detail != "Debian has no fix yet; mitigate: in CISA KEV" {
+				t.Errorf("app-01: %+v", m)
+			}
+		}},
+		// No fix, not in KEV, not watched: neither action needed nor not.
+		{actiontest.LibxmlMinor, []string{"app-01 package libxml2: " + StateNoFix, "db-01 package libxml2: " + StateNoFix,
+			"web-01 package libxml2: " + StateNoFix, "web-02 package libxml2: " + StateNoFix}, func(t *testing.T, r Result) {
+			wantAnswer(t, r, AnswerNoFix, "No fix yet on 4 hosts · unknown on 2 hosts and 1 container")
+			if m := r.Matches[0]; m.Mitigate || m.Detail != "Debian has no fix yet" {
+				t.Errorf("app-01: %+v", m)
+			}
 		}},
 		{"CVE-2099-9999", nil, func(t *testing.T, r Result) {
 			if len(r.CVE.Debian) != 0 || len(unknown(r)["Debian's tracker does not list CVE-2099-9999"]) != 6 {
@@ -387,6 +399,22 @@ func TestSearchCVE(t *testing.T) {
 				tt.check(t, r)
 			}
 		})
+	}
+}
+
+// A watched package without a fix: mitigate.
+func TestSearchCVEWatched(t *testing.T) {
+	st := fleet(t)
+	audit := func(e store.WatchEntry) store.AuditEntry {
+		return store.AuditEntry{Actor: "test", Action: "watch.add", Target: e.Value, At: time.Now()}
+	}
+	if _, err := st.AddWatch(t.Context(), store.WatchEntry{Kind: store.WatchPackage, Value: "libxml*", AddedBy: "test", AddedAt: time.Now()}, audit); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, st, actiontest.LibxmlMinor)
+	wantAnswer(t, r, AnswerAction, "Action needed on 4 hosts: mitigate (no fix yet) · unknown on 2 hosts and 1 container")
+	if m := r.Matches[0]; !m.Mitigate || m.Detail != "Debian has no fix yet; mitigate: on the watchlist (package libxml*)" {
+		t.Errorf("app-01: %+v", m)
 	}
 }
 
@@ -420,6 +448,12 @@ func TestAnswer(t *testing.T) {
 			AnswerAction, "Action needed on 2 hosts: reboot needed on 1, restart needed on 1 · unknown on 1 host and 1 container"},
 		{"containers", Result{Matches: []Match{m("a", "web", StateFixInstallable), m("a", "", StateFixed)}},
 			AnswerAction, "Action needed on 1 container: fix installable · fixed on 1"},
+		{"no fix", Result{Matches: []Match{m("a", "", StateNoFix), m("b", "", StateFixed)}, NotInstalled: 1},
+			AnswerNoFix, "No fix yet on 1 host · fixed on 1, not installed on 1"},
+		{"no fix and unknown", Result{Matches: []Match{m("a", "", StateNoFix), m("b", "", StateUnknown)}},
+			AnswerNoFix, "No fix yet on 1 host · unknown on 1"},
+		{"mitigate", Result{Matches: []Match{{Host: "a", State: StateNoFix, Mitigate: true}, m("b", "", StateNoFix), m("c", "", StateFixInstallable)}},
+			AnswerAction, "Action needed on 2 hosts: fix installable on 1, mitigate (no fix yet) on 1 · no fix yet on 1 host"},
 		{"new state", Result{Matches: []Match{m("a", "", "something new")}}, AnswerOpen, "Cannot tell yet: unknown on 1"},
 	}
 	for _, tt := range tests {
