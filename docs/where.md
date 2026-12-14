@@ -13,9 +13,9 @@ provenum where CVE-2023-44487       # per host and container: affected, fixed, â
 provenum where --json php           # the same answer as JSON
 ```
 
-In the web UI the search field is in the header; a search is kept in the address
-(`/?where=openssl`), so a result can be shared. An action opened from a result is kept there too
-(`/?where=openssl&action=a65d2f998b36`), with a link back to the search. The API is
+In the web UI the search field is in the header; a search has its own address
+(`/where?q=openssl`), so a result can be shared. An action opened from a result has its own page
+(`/actions/a65d2f998b36`), with a link back to the search. The API is
 `GET /api/v1/where?q=â€¦` (scope `read`; `version=` may be given apart), answering the JSON below.
 
 ## What is searched

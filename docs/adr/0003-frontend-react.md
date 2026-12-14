@@ -35,3 +35,15 @@ embedded with `go:embed`.
   without it (the server must start without an embedded UI and say so clearly).
 - `package-lock.json` is committed; CI runs `npm ci` and `npm audit --omit=dev`.
 - Revisit only if the UI becomes a maintenance burden; a switch requires a new ADR.
+
+## Amendment 2026-12-14: routing without a library
+
+The router came in M4, before the Assets view. The UI has a handful of pages with plain addresses
+(`/`, `/where?q=…`, `/actions/{id}`, the Assets view's pages), so `web/src/router.tsx` (about 100
+lines on the History API) does the routing instead of TanStack Router or React Router: no new
+dependency, as this ADR asks. Links are plain `<a href>` elements that navigate within the page on a
+plain left click, so they open in a new tab and can be shared; the server answers every path that is
+not a file with `index.html`. The build files moved from `/assets/` to `/static/`, so `/assets/…`
+can be the Assets view's pages. Shared links of the earlier query navigation (`/?where=…`,
+`/?action=…`) are redirected. Revisit when the pages need nested layouts, loaders or typed search
+parameters beyond what this covers: then TanStack Router, as above.

@@ -3,12 +3,12 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { Card, Problem } from "./App";
 import { plural } from "./format";
-import { href, onLink } from "./nav";
+import { Link, path } from "./router";
 import type { WhereActionLink, WhereMatch, WhereResult } from "./types";
 
 // "Where does it run, am I affected?" (ADR 0015, section 2): one search
 // over hosts and containers by package, image, unit or process name, image
-// reference or CVE. The search is in the URL (?where=…, see nav.ts).
+// reference or CVE, at /where?q=… (router.tsx).
 
 export function SearchBox({ value, onSearch }: { value: string; onSearch: (q: string) => void }) {
   const [text, setText] = useState(value);
@@ -37,7 +37,7 @@ export function SearchBox({ value, onSearch }: { value: string; onSearch: (q: st
   );
 }
 
-export function WhereResults({ q, onBack }: { q: string; onBack: () => void }) {
+export function WhereResults({ q, back }: { q: string; back: React.ReactNode }) {
   const r = useQuery({
     queryKey: ["where", q],
     queryFn: () => api<WhereResult>(`/api/v1/where?q=${encodeURIComponent(q)}`),
@@ -45,9 +45,7 @@ export function WhereResults({ q, onBack }: { q: string; onBack: () => void }) {
   });
   return (
     <div className="space-y-5">
-      <button type="button" onClick={onBack} className="text-sm text-muted hover:text-ink">
-        ← Overview
-      </button>
+      {back}
       {r.isPending && <p className="text-sm text-muted">Searching for {q} …</p>}
       {r.isError && <Problem message={r.error.message} />}
       {r.data && <Answer r={r.data} />}
@@ -88,7 +86,7 @@ function Answer({ r }: { r: WhereResult }) {
             <Card key={g.where} title={g.where} aside={g.image}>
               <ul className="divide-y divide-line border-t border-line">
                 {g.matches.map((m, i) => (
-                  <MatchRow key={i} m={m} q={r.query} />
+                  <MatchRow key={i} m={m} />
                 ))}
               </ul>
             </Card>
@@ -172,17 +170,20 @@ function stateTone(state: string): string {
 }
 
 // ActionLink opens the action a phrase of a match belongs to.
-function ActionLink({ a, q, children }: { a: WhereActionLink; q: string; children: React.ReactNode }) {
-  const to = { action: a.id, where: q };
+function ActionLink({ a, children }: { a: WhereActionLink; children: React.ReactNode }) {
   return (
-    <a href={href(to)} onClick={onLink(to)} title={`P${a.priority} · ${a.title}`} className="text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand">
+    <Link
+      to={path({ page: "action", id: a.id })}
+      title={`P${a.priority} · ${a.title}`}
+      className="text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand"
+    >
       {children}
-    </a>
+    </Link>
   );
 }
 
 // withLinks links the phrases of a text that open actions name.
-function withLinks(text: string, links: WhereActionLink[], q: string): (string | React.ReactElement)[] {
+function withLinks(text: string, links: WhereActionLink[]): (string | React.ReactElement)[] {
   let parts: (string | React.ReactElement)[] = [text];
   for (const a of links) {
     parts = parts.flatMap((p, i) => {
@@ -191,7 +192,7 @@ function withLinks(text: string, links: WhereActionLink[], q: string): (string |
       if (at < 0) return [p];
       return [
         p.slice(0, at),
-        <ActionLink key={`${a.id}-${i}`} a={a} q={q}>
+        <ActionLink key={`${a.id}-${i}`} a={a}>
           {a.for}
         </ActionLink>,
         p.slice(at + a.for.length),
@@ -201,7 +202,7 @@ function withLinks(text: string, links: WhereActionLink[], q: string): (string |
   return parts;
 }
 
-function MatchRow({ m, q }: { m: WhereMatch; q: string }) {
+function MatchRow({ m }: { m: WhereMatch }) {
   const links = m.actions ?? [];
   const stateLinks = links.filter((a) => a.for === m.state);
   const bins = (m.packages ?? []).map((p) => p.name).filter((n) => n !== m.name);
@@ -220,7 +221,7 @@ function MatchRow({ m, q }: { m: WhereMatch; q: string }) {
           <p className="flex flex-wrap items-baseline gap-2">
             <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${stateTone(m.state)}`}>{m.state}</span>
             {stateLinks.map((a) => (
-              <ActionLink key={a.id} a={a} q={q}>
+              <ActionLink key={a.id} a={a}>
                 P{a.priority} · {a.title}
               </ActionLink>
             ))}
@@ -230,7 +231,7 @@ function MatchRow({ m, q }: { m: WhereMatch; q: string }) {
         <p className={m.in_use === "unknown" ? "text-warn" : "text-muted"}>
           {m.in_use === "yes" ? `In use: ${m.used_by?.length ? m.used_by.join(", ") : m.use_note}` : m.in_use === "no" ? m.use_note : `Use unknown: ${m.use_note}`}
         </p>
-        {m.fix && <p>{withLinks(m.fix, links, q)}</p>}
+        {m.fix && <p>{withLinks(m.fix, links)}</p>}
         {!m.state && m.detail && <p className="text-muted">{m.detail}</p>}
       </div>
     </li>
