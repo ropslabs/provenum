@@ -197,6 +197,7 @@ export interface WhereMatch {
   fix?: string;
   state?: string; // for a CVE: "affected, fix installable", "fixed", …
   detail?: string;
+  mitigate?: boolean; // no fix yet, but in CISA KEV or watched
   actions?: WhereActionLink[]; // open actions for a phrase of fix or state
 }
 
@@ -218,7 +219,7 @@ export interface WhereResult {
     debian: { release: string; source: string; status: string; fixed_version?: string; urgency?: string }[];
   };
   // For a CVE: is action needed? Unknown never counts as no action needed.
-  answer?: { level: "action" | "none" | "open"; text: string };
+  answer?: { level: "action" | "no_fix" | "open" | "none"; text: string };
   matches: WhereMatch[];
   hosts: number;
   not_installed: number;

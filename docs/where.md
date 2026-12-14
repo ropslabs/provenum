@@ -101,7 +101,11 @@ counts as unknown:
 
 - **Action needed on N hosts**: some are affected, or fixed but need a restart or reboot. With one
   state it is named ("Action needed on 2 hosts: fix installable"), with several each is counted.
-  "No fix yet" needs action too: a mitigation, or a decision to wait.
+  Without a fix it needs action only when the CVE is in CISA KEV or the finding is on the
+  watchlist: "mitigate (no fix yet)", and the match says why ("mitigate: in CISA KEV").
+- **No fix yet on N hosts**: affected, without a fix, neither in KEV nor watched. It is neither
+  "action needed" nor "no action needed", so an old, unimportant CVE (nginx CVE-2009-4487) does not
+  turn the answer red: amber in the UI.
 - **No action needed**: the rest is not affected, fixed or not installed ("No action needed: not
   affected on 1, fixed on 1").
 - **Unknown and unconfirmed are always named on their own** ("· unknown on 1"), never counted as no
@@ -168,8 +172,10 @@ every host when the server starts. Archived hosts are left out.
 
 A CVE search adds `"cve": {"id", "kev": {"date_added", "ransomware", "name"}, "epss": {"score",
 "percentile"}, "debian": [{"release", "source", "status", "fixed_version", "urgency"}]}` and
-`"answer": {"level", "text"}` (level `action`, `none` or `open`: no action needed where known, but
-something is unknown or unconfirmed), and each match carries `state` and `detail`. A match with
+`"answer": {"level", "text"}` (level `action`; `no_fix`: no action needed, but no fix yet
+somewhere; `open`: no action needed where known, but something is unknown or unconfirmed; or
+`none`), and each match carries `state` and `detail`, and `"mitigate": true` when it has no fix but is in KEV or
+watched. A match with
 an open action for it has `"actions": [{"for", "id", "title", "priority"}]`, where `for` is the
 phrase of `fix` or the `state` it belongs to. A container match has `container` and `image`. `in_use` is
 `yes`, `no` or `unknown`, with `use_note` for the last two.
