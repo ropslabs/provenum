@@ -197,6 +197,14 @@ export interface WhereMatch {
   fix?: string;
   state?: string; // for a CVE: "affected, fix installable", "fixed", …
   detail?: string;
+  actions?: WhereActionLink[]; // open actions for a phrase of fix or state
+}
+
+export interface WhereActionLink {
+  for: string; // "fix installable for 2", "affected, fix installable"
+  id: string;
+  title: string;
+  priority: number;
 }
 
 export interface WhereResult {
@@ -209,6 +217,8 @@ export interface WhereResult {
     epss?: { score: number; percentile: number };
     debian: { release: string; source: string; status: string; fixed_version?: string; urgency?: string }[];
   };
+  // For a CVE: is action needed? Unknown never counts as no action needed.
+  answer?: { level: "action" | "none" | "open"; text: string };
   matches: WhereMatch[];
   hosts: number;
   not_installed: number;

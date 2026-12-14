@@ -238,8 +238,15 @@ func TestSearchPackage(t *testing.T) {
 	if m := byHost["web-02/"]; m.InUse != UseNo || m.UseNote != noteNotInUse {
 		t.Errorf("web-02: %+v", m)
 	}
-	if m := byHost["db-01/"]; m.Fix != "1 open advisory: fix not installable for 1" {
+	if m := byHost["db-01/"]; m.Fix != "1 open advisory: fix not installable for 1" || len(m.Actions) != 1 ||
+		m.Actions[0].For != "fix not installable for 1" || m.Actions[0].ID != store.ActionID("apt-sources:add-security:id-db-01") {
 		t.Errorf("db-01: %+v", m)
+	}
+	if !strings.Contains(web.Fix, web.Actions[0].For) || web.Actions[0].ID != store.ActionID("package-upgrade:Debian:bookworm:openssl") {
+		t.Errorf("web-01 action: %+v", web.Actions)
+	}
+	if r.Answer != nil {
+		t.Errorf("answer for a name: %+v", r.Answer)
 	}
 	if m := byHost["ubuntu-01/web"]; m.Image != "docker.io/library/nginx:1.27-bookworm" || m.InUse != UseUnknown || m.Compare != "=" ||
 		m.Fix != "not assessed: "+reasonNotMatchedYet {
@@ -309,6 +316,24 @@ func TestSearchCVE(t *testing.T) {
 			if r.NotInstalled != 0 {
 				t.Errorf("not installed %d", r.NotInstalled)
 			}
+			wantAnswer(t, r, AnswerAction, "Action needed on 4 hosts: fix installable on 2, fix not installable on 2 · "+
+				"unknown on 2 hosts and 2 containers")
+			// Linked to the action that installs the fix, and on db-01 to
+			// the one that makes it installable; app-01's cause is unknown
+			// (aptsources failed), so it has none.
+			upgrade := store.ActionID("package-upgrade:Debian:bookworm:openssl")
+			for i, want := range map[int]string{0: "", 1: store.ActionID("apt-sources:add-security:id-db-01"), 4: upgrade, 5: upgrade} {
+				m := r.Matches[i]
+				if want == "" {
+					if len(m.Actions) != 0 {
+						t.Errorf("%s: %+v", m.Host, m.Actions)
+					}
+					continue
+				}
+				if len(m.Actions) != 1 || m.Actions[0].ID != want || m.Actions[0].For != m.State || m.Actions[0].Title == "" {
+					t.Errorf("%s: %+v, want %s", m.Host, m.Actions, want)
+				}
+			}
 		}},
 		{actiontest.OpenSSLBackport, []string{"app-01 package openssl: " + StateFixed, "db-01 package openssl: " + StateFixed,
 			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateUnknown, "web-01 package openssl: " + StateFixed, "web-02 package openssl: " + StateFixed},
@@ -316,10 +341,14 @@ func TestSearchCVE(t *testing.T) {
 				if d := r.Matches[0].Detail; d != "fixed in "+actiontest.OpenSSLBackportFix+" (Debian backport to bookworm); installed "+actiontest.OpenSSLOld {
 					t.Errorf("detail %q", d)
 				}
+				// Unknown is never "no action needed".
+				wantAnswer(t, r, AnswerOpen, "No action needed: fixed on 4 · unknown on 2 hosts and 2 containers")
 			}},
 		{actiontest.OpenSSLNotAffected, []string{"app-01 package openssl: " + StateNotAffected, "db-01 package openssl: " + StateNotAffected,
 			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateUnknown, "web-01 package openssl: " + StateNotAffected,
-			"web-02 package openssl: " + StateNotAffected}, nil},
+			"web-02 package openssl: " + StateNotAffected}, func(t *testing.T, r Result) {
+			wantAnswer(t, r, AnswerOpen, "No action needed: not affected on 4 · unknown on 2 hosts and 2 containers")
+		}},
 		{actiontest.LibxmlUndetermined, []string{"app-01 package libxml2: " + StateUnconfirmed, "db-01 package libxml2: " + StateUnconfirmed,
 			"web-01 package libxml2: " + StateUnconfirmed, "web-02 package libxml2: " + StateUnconfirmed}, func(t *testing.T, r Result) {
 			// Ubuntu without libxml2: Debian's data does not say which of its
@@ -327,17 +356,20 @@ func TestSearchCVE(t *testing.T) {
 			if r.NotInstalled != 0 || !slices.Equal(unknown(r)["no vulnerability data for Ubuntu 24.04.1 LTS yet"], []string{"ubuntu-01"}) {
 				t.Errorf("not installed %d, unknown %+v", r.NotInstalled, r.Unknown)
 			}
+			wantAnswer(t, r, AnswerOpen, "Cannot tell yet: unconfirmed on 4, unknown on 2 hosts and 1 container")
 		}},
 		{actiontest.LibxmlKEV, []string{"app-01 package libxml2: " + StateNoFix, "db-01 package libxml2: " + StateNoFix,
 			"web-01 package libxml2: " + StateNoFix, "web-02 package libxml2: " + StateNoFix}, func(t *testing.T, r Result) {
 			if r.CVE.KEV == nil || r.CVE.KEV.DateAdded != "2099-01-15" || !r.CVE.KEV.Ransomware {
 				t.Errorf("kev: %+v", r.CVE.KEV)
 			}
+			wantAnswer(t, r, AnswerAction, "Action needed on 4 hosts: no fix yet · unknown on 2 hosts and 1 container")
 		}},
 		{"CVE-2099-9999", nil, func(t *testing.T, r Result) {
 			if len(r.CVE.Debian) != 0 || len(unknown(r)["Debian's tracker does not list CVE-2099-9999"]) != 6 {
 				t.Errorf("untracked: %+v", r.Unknown)
 			}
+			wantAnswer(t, r, AnswerOpen, "Cannot tell yet: unknown on 6")
 		}},
 	}
 	for _, tt := range tests {
@@ -355,5 +387,45 @@ func TestSearchCVE(t *testing.T) {
 				tt.check(t, r)
 			}
 		})
+	}
+}
+
+func wantAnswer(t *testing.T, r Result, level, text string) {
+	t.Helper()
+	if r.Answer == nil || r.Answer.Level != level || r.Answer.Text != text {
+		t.Errorf("answer %+v, want %s %q", r.Answer, level, text)
+	}
+}
+
+func TestAnswer(t *testing.T) {
+	m := func(host, container, state string) Match {
+		return Match{Host: host, Container: container, State: state}
+	}
+	tests := []struct {
+		name  string
+		r     Result
+		level string
+		text  string
+	}{
+		{"fine", Result{Matches: []Match{m("a", "", StateFixed), m("b", "", StateNotAffected)}, NotInstalled: 3},
+			AnswerNone, "No action needed: not affected on 1, fixed on 1, not installed on 3"},
+		{"not installed anywhere", Result{NotInstalled: 2}, AnswerNone, "No action needed: not installed on 2"},
+		{"no hosts", Result{}, AnswerNone, "No hosts to search"},
+		// A host counts with its most urgent state: one unknown package
+		// keeps it from "fixed".
+		{"worst per host", Result{Matches: []Match{m("a", "", StateFixed), m("a", "", StateUnknown), m("b", "", StateFixed)}},
+			AnswerOpen, "No action needed: fixed on 1 · unknown on 1"},
+		{"restart", Result{Matches: []Match{m("a", "", StateRestartNeeded), m("a", "", StateFixed), m("b", "", StateRebootNeeded)},
+			Unknown: []UnknownGroup{{Reason: "x", Where: []string{"c", "a/db"}}}},
+			AnswerAction, "Action needed on 2 hosts: reboot needed on 1, restart needed on 1 · unknown on 1 host and 1 container"},
+		{"containers", Result{Matches: []Match{m("a", "web", StateFixInstallable), m("a", "", StateFixed)}},
+			AnswerAction, "Action needed on 1 container: fix installable · fixed on 1"},
+		{"new state", Result{Matches: []Match{m("a", "", "something new")}}, AnswerOpen, "Cannot tell yet: unknown on 1"},
+	}
+	for _, tt := range tests {
+		got := answer(&tt.r)
+		if got.Level != tt.level || got.Text != tt.text {
+			t.Errorf("%s: %+v, want %s %q", tt.name, got, tt.level, tt.text)
+		}
 	}
 }

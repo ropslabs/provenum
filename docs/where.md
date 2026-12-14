@@ -14,7 +14,8 @@ provenum where --json php           # the same answer as JSON
 ```
 
 In the web UI the search field is in the header; a search is kept in the address
-(`/?where=openssl`), so a result can be shared. The API is
+(`/?where=openssl`), so a result can be shared. An action opened from a result is kept there too
+(`/?where=openssl&action=a65d2f998b36`), with a link back to the search. The API is
 `GET /api/v1/where?q=…` (scope `read`; `version=` may be given apart), answering the JSON below.
 
 ## What is searched
@@ -40,6 +41,7 @@ web-01
   openssl 3.0.16-1~deb12u1 (libssl3, openssl)  [> searched version]
       in use: nginx.service, sshd
       19 open advisories (1 in CISA KEV): fix installable for 12, no fix yet for 7
+      fix installable for 12 → P1 Upgrade openssl · 2 Debian bookworm hosts: provenum actions show a65d2f998b36
 
 web-02
   openssl 3.0.16-1~deb12u1 (libssl3)  [> searched version]
@@ -61,6 +63,12 @@ Unknown (never counted as not installed or not affected):
   installable, not installable, no fix yet, fix installed but a restart needed, unconfirmed), or
   "not assessed" with the reason (no vulnerability data for the release, container packages not
   matched yet).
+- **Action**: when an open action does what the fix summary or the CVE state says can be done,
+  the phrase links to it: "fix installable for 12" to the upgrade of the package, "fix not
+  installable for 1" to the host's package-source action, "restart needed" to the host's restart or
+  reboot. In the CLI it follows as `→ P1 Upgrade openssl · …: provenum actions show ID`. No link
+  means no open action does it: the cause is unknown (the apt sources collector failed), or the
+  fix is not there yet.
 
 Hosts without a match are counted ("not installed on 812 hosts"); hosts that cannot be told are
 named under **Unknown** with the reason: never scanned, no package list yet, a package list of
@@ -72,6 +80,7 @@ not collected.
 ```
 $ provenum where CVE-2023-44487
 CVE-2023-44487 · in CISA KEV since 2023-10-10 · EPSS 1.00
+Action needed on 1 host: fix installable · fixed on 1 · unknown on 1
   Debian bookworm nghttp2: resolved, fixed in 1.52.0-1+deb12u1
   Debian bookworm nginx: resolved, fixed in 1.22.1-9+deb12u11
   …
@@ -83,7 +92,22 @@ web-01
   nginx 1.22.1-9+deb12u9 (nginx, nginx-common): affected, fix installable
       installed 1.22.1-9+deb12u9, fixed in 1.22.1-9+deb12u11; apt offers 1.22.1-9+deb12u12
       in use: nginx.service
+      affected, fix installable → P0 Upgrade nginx · web-01: provenum actions show a6c40199a29b
 ```
+
+The line under the CVE answers "do I have to act?" without reading the hosts. Each host and each
+container counts once, with its most urgent state, so a host with one fixed and one unknown package
+counts as unknown:
+
+- **Action needed on N hosts**: some are affected, or fixed but need a restart or reboot. With one
+  state it is named ("Action needed on 2 hosts: fix installable"), with several each is counted.
+  "No fix yet" needs action too: a mitigation, or a decision to wait.
+- **No action needed**: the rest is not affected, fixed or not installed ("No action needed: not
+  affected on 1, fixed on 1").
+- **Unknown and unconfirmed are always named on their own** ("· unknown on 1"), never counted as no
+  action needed. When nothing else is known: "Cannot tell yet: unknown on 3". In the UI the line
+  is red when action is needed, green when no action is needed and nothing is unknown, amber
+  otherwise.
 
 Per host and container, each of the CVE's packages that is installed gets one state:
 
@@ -143,6 +167,9 @@ every host when the server starts. Archived hosts are left out.
 ```
 
 A CVE search adds `"cve": {"id", "kev": {"date_added", "ransomware", "name"}, "epss": {"score",
-"percentile"}, "debian": [{"release", "source", "status", "fixed_version", "urgency"}]}`, and each
-match carries `state` and `detail`. A container match has `container` and `image`. `in_use` is
+"percentile"}, "debian": [{"release", "source", "status", "fixed_version", "urgency"}]}` and
+`"answer": {"level", "text"}` (level `action`, `none` or `open`: no action needed where known, but
+something is unknown or unconfirmed), and each match carries `state` and `detail`. A match with
+an open action for it has `"actions": [{"for", "id", "title", "priority"}]`, where `for` is the
+phrase of `fix` or the `state` it belongs to. A container match has `container` and `image`. `in_use` is
 `yes`, `no` or `unknown`, with `use_note` for the last two.

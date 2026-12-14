@@ -129,7 +129,11 @@ func (s *search) cve(ctx context.Context) error {
 		default:
 			for _, src := range slices.Sorted(maps.Keys(inst)) {
 				found = true
-				s.res.Matches = append(s.res.Matches, s.cveOnHost(h, src, inst[src], tracker, findings, users[h.ID]))
+				m, err := s.cveOnHost(ctx, h, src, inst[src], tracker, findings, users[h.ID])
+				if err != nil {
+					return err
+				}
+				s.res.Matches = append(s.res.Matches, m)
 			}
 		}
 		for _, cid := range inContainers[h.ID] {
@@ -156,8 +160,8 @@ func (s *search) cve(ctx context.Context) error {
 }
 
 // cveOnHost is the state of a CVE in one source package on a host.
-func (s *search) cveOnHost(h *host, src string, cs []store.HostComponent, tracker map[string]store.DebianAdvisory,
-	findings map[string]store.Finding, users store.PackageUsers) Match {
+func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.HostComponent,
+	tracker map[string]store.DebianAdvisory, findings map[string]store.Finding, users store.PackageUsers) (Match, error) {
 	m := Match{Host: h.Name, What: WhatPackage, Name: src, Source: src, Version: sourceVersions(cs), Packages: packagesOf(cs)}
 	var us []store.PackageUser
 	for _, c := range cs {
@@ -167,18 +171,20 @@ func (s *search) cveOnHost(h *host, src string, cs []store.HostComponent, tracke
 	if f, ok := findings[h.ID+"\x00"+src]; ok {
 		m.State, m.Detail = findingState(f)
 		useOfFinding(&m, f.Usage)
-		return m
+		var err error
+		m.Actions, err = s.findingLinks(ctx, f, m.State)
+		return m, err
 	}
 	switch {
 	case h.state == nil:
 		m.State, m.Detail = StateUnknown, "not matched yet"
-		return m
+		return m, nil
 	case h.state.Status != store.MatchMatched:
 		m.State, m.Detail = StateUnknown, "not assessed"
 		if len(h.state.Gaps) > 0 {
 			m.Detail = h.state.Gaps[0].Detail
 		}
-		return m
+		return m, nil
 	}
 	release := strings.TrimPrefix(h.state.Ecosystem, "Debian:")
 	r, ok := tracker[release+"\x00"+src]
@@ -199,7 +205,7 @@ func (s *search) cveOnHost(h *host, src string, cs []store.HostComponent, tracke
 	default:
 		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
 	}
-	return m
+	return m, nil
 }
 
 // notAssessed says why a host's CVE state cannot be told from Debian's data.

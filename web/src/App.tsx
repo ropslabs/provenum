@@ -1,13 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ActionDetailPanel } from "./ActionDetail";
 import { api, isUnauthenticated } from "./api";
 import { Login } from "./Login";
+import { href, navigate, onLink, usePage } from "./nav";
 import { Overview } from "./Overview";
-import type { WhoAmI } from "./types";
-import { SearchBox, useWhereQuery, WhereResults } from "./Where";
+import type { HostInfo, WhoAmI } from "./types";
+import { SearchBox, WhereResults } from "./Where";
 
 export function App() {
   const who = useQuery({ queryKey: ["whoami"], queryFn: () => api<WhoAmI>("/api/v1/whoami"), refetchInterval: false });
-  const [where, setWhere] = useWhereQuery();
+  const page = usePage();
+  const where = page.where ?? "";
 
   if (who.isPending) {
     return <Shell />;
@@ -23,9 +26,30 @@ export function App() {
     );
   }
   return (
-    <Shell user={who.data.user?.name} search={<SearchBox value={where} onSearch={setWhere} />}>
-      {where ? <WhereResults q={where} onBack={() => setWhere("")} /> : <Overview />}
+    <Shell user={who.data.user?.name} search={<SearchBox value={where} onSearch={(q) => navigate({ where: q })} />}>
+      {page.action ? (
+        <ActionPage id={page.action} from={page.where} />
+      ) : where ? (
+        <WhereResults q={where} onBack={() => navigate({})} />
+      ) : (
+        <Overview />
+      )}
     </Shell>
+  );
+}
+
+// ActionPage is one action on its own page, opened from a search result
+// (?action=…); back leads to that search.
+function ActionPage({ id, from }: { id: string; from?: string }) {
+  const hosts = useQuery({ queryKey: ["hosts"], queryFn: () => api<{ hosts: HostInfo[] }>("/api/v1/hosts"), refetchInterval: 60_000 });
+  const back = { where: from };
+  return (
+    <div className="space-y-5">
+      <a href={href(back)} onClick={onLink(back)} className="inline-block text-sm text-muted hover:text-ink">
+        {from ? `← Where: ${from}` : "← Overview"}
+      </a>
+      <ActionDetailPanel id={id} hosts={hosts.data?.hosts} />
+    </div>
   );
 }
 

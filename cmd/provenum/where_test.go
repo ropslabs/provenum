@@ -21,7 +21,8 @@ func TestWhereCmd(t *testing.T) {
 	for _, want := range []string{
 		"libssl3 3.0.23: 4 matches on 4 hosts · not installed on 0 hosts · unknown on 0\n",
 		"\nweb-01\n  openssl " + actiontest.OpenSSLOld + " (libssl3)  [< searched version]\n      in use: nginx.service\n" +
-			"      1 open advisory: fix installable for 1\n",
+			"      1 open advisory: fix installable for 1\n      fix installable for 1 → P1 Upgrade openssl · 2 Debian bookworm hosts: " +
+			"provenum actions show " + store.ActionID("package-upgrade:Debian:bookworm:openssl") + "\n",
 		"\nweb-02\n  openssl " + actiontest.OpenSSLOld + " (libssl3)  [< searched version]\n      not in use by a running process\n",
 		"\nLimits:\n  - Container packages",
 	} {
@@ -35,7 +36,8 @@ func TestWhereCmd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		actiontest.LibxmlKEV + " · in CISA KEV since 2099-01-15 (used by ransomware)\n  Debian bookworm libxml2: open\n",
+		actiontest.LibxmlKEV + " · in CISA KEV since 2099-01-15 (used by ransomware)\nAction needed on 4 hosts: no fix yet\n" +
+			"  Debian bookworm libxml2: open\n",
 		"\ndb-01\n  libxml2 " + actiontest.LibxmlOld + ": affected, no fix yet\n      Debian has no fix yet\n",
 	} {
 		if !strings.Contains(out, want) {

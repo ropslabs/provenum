@@ -62,6 +62,9 @@ func printWhere(out io.Writer, r api.WhereResponse) {
 			head += fmt.Sprintf(" · EPSS %.2f", c.EPSS.Score)
 		}
 		p("%s\n", printable(head))
+		if r.Answer != nil {
+			p("%s\n", printable(r.Answer.Text))
+		}
 		if len(c.Debian) == 0 {
 			p("Debian's tracker does not list it.\n")
 		}
@@ -169,6 +172,9 @@ func whereDetails(m where.Match) []string {
 	}
 	if m.State == "" && m.Detail != "" {
 		out = append(out, m.Detail)
+	}
+	for _, a := range m.Actions {
+		out = append(out, fmt.Sprintf("%s → P%d %s: provenum actions show %s", a.For, a.Priority, a.Title, a.ID))
 	}
 	return out
 }
