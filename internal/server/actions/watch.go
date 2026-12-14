@@ -2,6 +2,7 @@ package actions
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -14,8 +15,13 @@ import (
 // The operator's watchlist (ADR 0015): a watched CVE, package or image
 // with an open finding is an alert, P1, and P0 when in CISA KEV.
 //
-// A package entry is a source or binary package name, or a pattern with
-// "*" (any characters) and "?" (one): "php8.2", "php*". An image entry is
+// A package entry is a source package name, or a pattern with "*" (any
+// characters) and "?" (one): "openssl", "php*". It covers every binary
+// package built from the source, so one entry holds across releases that
+// rename them (libssl3 on bookworm, libssl3t64 on trixie). A binary entry
+// watches one binary package (or a pattern of binary names) only; the API
+// turns a package entry that names a binary package into its source
+// (ResolveWatch), so a binary entry is always chosen explicitly. An image entry is
 // a reference pattern ("php:*"); container findings come with container
 // package matching (ROADMAP M4 step 2.5), so image entries match nothing
 // yet and say so.
@@ -40,7 +46,7 @@ func NormalizeWatch(kind, value string) (string, error) {
 		if !cveRE.MatchString(v) {
 			return "", fmt.Errorf("%w: %q is not a CVE ID (CVE-2024-4577)", ErrWatchValue, value)
 		}
-	case store.WatchPackage:
+	case store.WatchPackage, store.WatchBinary:
 		if !packageRE.MatchString(v) {
 			return "", fmt.Errorf("%w: %q is not a package name or pattern (php8.2, php*): lower case letters, digits, + . - and the wildcards * ?", ErrWatchValue, value)
 		}
@@ -49,7 +55,7 @@ func NormalizeWatch(kind, value string) (string, error) {
 			return "", fmt.Errorf("%w: %q is not an image reference or pattern (php:*, nginx:1.27)", ErrWatchValue, value)
 		}
 	default:
-		return "", fmt.Errorf("%w: unknown kind %q (cve, package or image)", ErrWatchValue, kind)
+		return "", fmt.Errorf("%w: unknown kind %q (cve, package, binary or image)", ErrWatchValue, kind)
 	}
 	if kind != store.WatchCVE && len(strings.Trim(v, "*?")) < 2 && strings.ContainsAny(v, "*?") {
 		return "", fmt.Errorf("%w: the pattern %q would watch nearly everything; name at least two characters", ErrWatchValue, value)
@@ -58,19 +64,72 @@ func NormalizeWatch(kind, value string) (string, error) {
 }
 
 // WatchLabel names an entry in reasons and lists: "CVE-2024-4577",
-// "package php8.2", "image php:*".
+// "package openssl", "binary package libssl3", "image php:*".
 func WatchLabel(e store.WatchEntry) string {
-	if e.Kind == store.WatchCVE {
+	switch e.Kind {
+	case store.WatchCVE:
 		return e.Value
+	case store.WatchBinary:
+		return "binary package " + e.Value
 	}
 	return e.Kind + " " + e.Value
+}
+
+// Resolution is how ResolveWatch turned a package entry into its stored
+// form.
+type Resolution struct {
+	Entry store.WatchEntry
+	// From is the binary package name asked for when the entry watches its
+	// source instead ("libssl3" for package openssl).
+	From string
+	// Note is said to the operator: "libssl3 → watching source openssl".
+	Note string
+}
+
+// ErrWatchAmbiguous is returned for a binary package name that is built
+// from more than one source package on the hosts.
+var ErrWatchAmbiguous = errors.New("ambiguous package name")
+
+// PackageSourcer looks up source packages (store.Store implements it).
+type PackageSourcer interface {
+	PackageSources(ctx context.Context, name string) (isSource bool, sources []string, err error)
+}
+
+// ResolveWatch turns a package entry that names a binary package into an
+// entry for its source package (decided 2026-12-14): watching libssl3
+// watches openssl, so the entry still holds on a release that renames the
+// binary package. A source name, a pattern and every other kind are kept.
+// A name no host has a package of is kept as a source name, and the note
+// says so.
+func ResolveWatch(ctx context.Context, src PackageSourcer, e store.WatchEntry) (Resolution, error) {
+	r := Resolution{Entry: e}
+	if e.Kind != store.WatchPackage || strings.ContainsAny(e.Value, "*?") {
+		return r, nil
+	}
+	isSource, sources, err := src.PackageSources(ctx, e.Value)
+	switch {
+	case err != nil:
+		return r, err
+	case isSource:
+		return r, nil
+	case len(sources) == 0:
+		r.Note = fmt.Sprintf("no host has a package called %s yet; watching it as a source package name", e.Value)
+	case len(sources) == 1:
+		r.From, r.Entry.Value = e.Value, sources[0]
+		r.Note = fmt.Sprintf("%s → watching source %s", e.Value, sources[0])
+	default:
+		return r, fmt.Errorf("%w: %s is built from %s on your hosts; watch one of these source packages, or this binary package only",
+			ErrWatchAmbiguous, e.Value, strings.Join(sources, " and "))
+	}
+	return r, nil
 }
 
 // Watchlist matches findings against the watchlist entries.
 type Watchlist struct {
 	entries []store.WatchEntry
 	cves    map[string][]int // CVE ID -> index into entries
-	pkgs    []watchPattern
+	pkgs    []watchPattern   // source packages
+	bins    []watchPattern   // binary packages
 }
 
 type watchPattern struct {
@@ -90,16 +149,19 @@ func NewWatchlist(entries []store.WatchEntry) *Watchlist {
 		case store.WatchCVE:
 			w.cves[e.Value] = append(w.cves[e.Value], i)
 		case store.WatchPackage:
-			p := watchPattern{i: i}
-			if strings.ContainsAny(e.Value, "*?") {
-				p.re = globRE(e.Value)
-			} else {
-				p.exact = e.Value
-			}
-			w.pkgs = append(w.pkgs, p)
+			w.pkgs = append(w.pkgs, newWatchPattern(i, e.Value))
+		case store.WatchBinary:
+			w.bins = append(w.bins, newWatchPattern(i, e.Value))
 		}
 	}
 	return w
+}
+
+func newWatchPattern(i int, value string) watchPattern {
+	if strings.ContainsAny(value, "*?") {
+		return watchPattern{i: i, re: globRE(value)}
+	}
+	return watchPattern{i: i, exact: value}
 }
 
 // globRE turns a pattern with * and ? into an anchored regular expression.
@@ -119,7 +181,7 @@ func (w *Watchlist) Entries() []store.WatchEntry {
 }
 
 // Match returns the entries a finding matches, in list order: its
-// advisory, or its source package or one of its binary packages.
+// advisory, its source package, or one of its binary packages.
 func (w *Watchlist) Match(f store.Finding) []store.WatchEntry {
 	if w == nil {
 		return nil
@@ -127,7 +189,12 @@ func (w *Watchlist) Match(f store.Finding) []store.WatchEntry {
 	var idx []int
 	idx = append(idx, w.cves[f.Advisory]...)
 	for _, p := range w.pkgs {
-		if p.matches(f.Source) || binaryMatches(p, f.Binaries) {
+		if p.matches(f.Source) {
+			idx = append(idx, p.i)
+		}
+	}
+	for _, p := range w.bins {
+		if binaryMatches(p, f.Binaries) {
 			idx = append(idx, p.i)
 		}
 	}

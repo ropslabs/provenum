@@ -11,7 +11,8 @@ import (
 // Kinds of watchlist entries (ADR 0015).
 const (
 	WatchCVE     = "cve"     // a CVE ID
-	WatchPackage = "package" // a source or binary package name, or a pattern
+	WatchPackage = "package" // a source package name, or a pattern of source names
+	WatchBinary  = "binary"  // one binary package name, or a pattern of binary names
 	WatchImage   = "image"   // an image reference pattern
 )
 
@@ -96,4 +97,34 @@ func (s *SQLite) RemoveWatch(ctx context.Context, id int64, audit func(WatchEntr
 		return WatchEntry{}, err
 	}
 	return e, nil
+}
+
+// PackageSources says whether name is the source package of an installed
+// package on any host or in any container, and else the source packages
+// of the installed binary packages called name (sorted; none when no
+// package is called so).
+func (s *SQLite) PackageSources(ctx context.Context, name string) (isSource bool, sources []string, err error) {
+	err = s.r.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM components WHERE kind = 'deb' AND source_name = ?)", name).Scan(&isSource)
+	if err != nil {
+		return false, nil, fmt.Errorf("package sources: %w", err)
+	}
+	if isSource {
+		return true, nil, nil
+	}
+	rows, err := s.r.QueryContext(ctx, "SELECT DISTINCT source_name FROM components WHERE kind = 'deb' AND name = ? ORDER BY source_name", name)
+	if err != nil {
+		return false, nil, fmt.Errorf("package sources: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var src string
+		if err := rows.Scan(&src); err != nil {
+			return false, nil, fmt.Errorf("package sources: %w", err)
+		}
+		sources = append(sources, src)
+	}
+	if err := rows.Err(); err != nil {
+		return false, nil, fmt.Errorf("package sources: %w", err)
+	}
+	return false, sources, nil
 }

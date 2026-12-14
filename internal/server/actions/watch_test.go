@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"slices"
@@ -27,6 +28,9 @@ func TestNormalizeWatch(t *testing.T) {
 		{store.WatchPackage, "*", "", false},
 		{store.WatchPackage, "a*", "", false},
 		{store.WatchPackage, "-php", "", false},
+		{store.WatchBinary, "libssl3", "libssl3", true},
+		{store.WatchBinary, "libssl3*", "libssl3*", true},
+		{store.WatchBinary, "*", "", false},
 		{store.WatchImage, "php:*", "php:*", true},
 		{store.WatchImage, "docker.io/library/nginx:1.27", "docker.io/library/nginx:1.27", true},
 		{store.WatchImage, "ghcr.io/org/app@sha256:abc", "ghcr.io/org/app@sha256:abc", true},
@@ -56,7 +60,9 @@ func watchEntries() []store.WatchEntry {
 }
 
 func TestWatchlistMatch(t *testing.T) {
-	w := NewWatchlist(watchEntries())
+	w := NewWatchlist(append(watchEntries(),
+		store.WatchEntry{ID: 6, Kind: store.WatchPackage, Value: "openssl"},
+		store.WatchEntry{ID: 7, Kind: store.WatchBinary, Value: "libssl3t64"}))
 	ids := func(f store.Finding) []int64 {
 		var out []int64
 		for _, e := range w.Match(f) {
@@ -68,11 +74,23 @@ func TestWatchlistMatch(t *testing.T) {
 	if got := ids(php); !reflect.DeepEqual(got, []int64{1, 2}) {
 		t.Errorf("php8.2 with a watched CVE: %v, want [1 2] (list order)", got)
 	}
-	// A binary package name matches: openssl builds libssl3.
-	openssl := finding(2, "h", "openssl", "CVE-2099-0001", store.FindingFixAvailable, inUse)
-	openssl.Binaries = []store.FindingBinary{{Name: "openssl"}, {Name: "libssl3"}}
-	if got := ids(openssl); !reflect.DeepEqual(got, []int64{3}) {
-		t.Errorf("openssl with libssl3: %v, want [3]", got)
+	// A package entry is a source name: "openssl" matches on every
+	// release, whatever its binary packages are called; "libssl*" names no
+	// source. A binary entry matches its binary package only.
+	bookworm := finding(2, "h", "openssl", "CVE-2099-0001", store.FindingFixAvailable, inUse)
+	bookworm.Binaries = []store.FindingBinary{{Name: "openssl"}, {Name: "libssl3"}}
+	if got := ids(bookworm); !reflect.DeepEqual(got, []int64{6}) {
+		t.Errorf("openssl with libssl3: %v, want [6]", got)
+	}
+	trixie := bookworm
+	trixie.Binaries = []store.FindingBinary{{Name: "openssl"}, {Name: "libssl3t64"}}
+	if got := ids(trixie); !reflect.DeepEqual(got, []int64{6, 7}) {
+		t.Errorf("openssl with libssl3t64: %v, want [6 7]", got)
+	}
+	// A source named like a watched binary package is not matched by it.
+	named := finding(4, "h", "libssl3t64", "CVE-2099-0001", store.FindingFixAvailable, inUse)
+	if got := ids(named); !reflect.DeepEqual(got, []int64{3}) {
+		t.Errorf("source libssl3t64: %v, want [3]", got)
 	}
 	// "php8.2" is the name, not a prefix; image entries match no finding yet.
 	other := finding(3, "h", "php8.2-extra", "CVE-2099-0001", store.FindingAffected, inUse)
@@ -209,5 +227,51 @@ func TestSummariseWatched(t *testing.T) {
 	in.Data.Watch = nil
 	if o := Summarise(in, Causes{Fix: testCause, Unconfirmed: testCause}); o.Watched != nil || o.WatchUnmatched != 0 {
 		t.Errorf("without a watchlist: %+v, %d", o.Watched, o.WatchUnmatched)
+	}
+}
+
+type fakeSources map[string][]string // name -> sources; a source maps to itself
+
+func (f fakeSources) PackageSources(_ context.Context, name string) (bool, []string, error) {
+	srcs := f[name]
+	if slices.Contains(srcs, name) {
+		return true, nil, nil
+	}
+	return false, srcs, nil
+}
+
+func TestResolveWatch(t *testing.T) {
+	src := fakeSources{"openssl": {"openssl"}, "libssl3": {"openssl"}, "libssl3t64": {"openssl"},
+		"libfoo1": {"foo", "foo-legacy"}}
+	tests := []struct {
+		kind, value string
+		want        string // the stored value
+		from, note  string
+		err         error
+	}{
+		{store.WatchPackage, "openssl", "openssl", "", "", nil},
+		{store.WatchPackage, "libssl3", "openssl", "libssl3", "libssl3 → watching source openssl", nil},
+		{store.WatchPackage, "libssl3t64", "openssl", "libssl3t64", "libssl3t64 → watching source openssl", nil},
+		{store.WatchPackage, "libssl*", "libssl*", "", "", nil},
+		{store.WatchPackage, "php8.4", "php8.4", "", "no host has a package called php8.4 yet; watching it as a source package name", nil},
+		{store.WatchPackage, "libfoo1", "", "", "", ErrWatchAmbiguous},
+		{store.WatchBinary, "libssl3", "libssl3", "", "", nil},
+		{store.WatchCVE, "CVE-2099-0001", "CVE-2099-0001", "", "", nil},
+	}
+	for _, tt := range tests {
+		r, err := ResolveWatch(context.Background(), src, store.WatchEntry{Kind: tt.kind, Value: tt.value})
+		if tt.err != nil {
+			if !errors.Is(err, tt.err) {
+				t.Errorf("%s %s: err %v, want %v", tt.kind, tt.value, err, tt.err)
+			}
+			continue
+		}
+		if err != nil || r.Entry.Kind != tt.kind || r.Entry.Value != tt.want || r.From != tt.from || r.Note != tt.note {
+			t.Errorf("%s %s = %+v, %v; want %q from %q note %q", tt.kind, tt.value, r, err, tt.want, tt.from, tt.note)
+		}
+	}
+	_, err := ResolveWatch(context.Background(), src, store.WatchEntry{Kind: store.WatchPackage, Value: "libfoo1"})
+	if err == nil || err.Error() != "ambiguous package name: libfoo1 is built from foo and foo-legacy on your hosts; watch one of these source packages, or this binary package only" {
+		t.Errorf("ambiguous: %v", err)
 	}
 }

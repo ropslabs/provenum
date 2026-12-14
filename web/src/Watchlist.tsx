@@ -47,6 +47,7 @@ export function WatchlistCard() {
   const { add, remove } = useWatchChange();
   const [kind, setKind] = useState("cve");
   const [value, setValue] = useState("");
+  const [note, setNote] = useState("");
   const entries = q.data?.entries ?? [];
   const open = entries.filter((e) => e.without_action).length;
   return (
@@ -87,7 +88,16 @@ export function WatchlistCard() {
         onSubmit={(ev) => {
           ev.preventDefault();
           if (value.trim() === "") return;
-          add.mutate({ kind, value }, { onSuccess: () => setValue("") });
+          setNote("");
+          add.mutate(
+            { kind, value },
+            {
+              onSuccess: (e) => {
+                setValue("");
+                setNote(e.note ?? "");
+              },
+            },
+          );
         }}
       >
         <label className="sr-only" htmlFor="watch-kind">
@@ -96,16 +106,17 @@ export function WatchlistCard() {
         <select id="watch-kind" value={kind} onChange={(ev) => setKind(ev.target.value)} className="rounded-lg border border-line bg-white px-2 py-1.5 text-sm">
           <option value="cve">CVE</option>
           <option value="package">Package</option>
+          <option value="binary">Binary package only</option>
           <option value="image">Image</option>
         </select>
         <label className="sr-only" htmlFor="watch-value">
-          {kind === "cve" ? "CVE ID" : kind === "package" ? "Package name or pattern" : "Image reference pattern"}
+          {kind === "cve" ? "CVE ID" : kind === "package" ? "Package name or pattern, watched as its source package" : kind === "binary" ? "Binary package name or pattern" : "Image reference pattern"}
         </label>
         <input
           id="watch-value"
           value={value}
           onChange={(ev) => setValue(ev.target.value)}
-          placeholder={kind === "cve" ? "CVE-2024-4577" : kind === "package" ? "php8.2 or php*" : "php:*"}
+          placeholder={kind === "cve" ? "CVE-2024-4577" : kind === "package" ? "openssl or php*" : kind === "binary" ? "libssl3" : "php:*"}
           className="min-w-0 flex-1 rounded-lg border border-line px-2.5 py-1.5 font-mono text-sm"
         />
         <button type="submit" disabled={add.isPending} className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
@@ -116,12 +127,24 @@ export function WatchlistCard() {
             {add.error.message}
           </p>
         )}
+        {note !== "" && !add.isError && (
+          <p role="status" className="w-full text-sm text-muted">
+            {note}
+          </p>
+        )}
+        {kind === "package" && (
+          <p className="w-full text-xs text-muted">
+            A package is watched as its source package with all its binary packages (libssl3 → openssl), so the entry holds across
+            releases.
+          </p>
+        )}
       </form>
     </Card>
   );
 }
 
-// WatchButton puts an action's source package on the watchlist.
+// WatchButton puts an action's source package on the watchlist: all its
+// binary packages, on every release.
 export function WatchButton({ source }: { source: string }) {
   const q = useWatchlist();
   const { add } = useWatchChange();
@@ -139,7 +162,7 @@ export function WatchButton({ source }: { source: string }) {
         type="button"
         onClick={() => add.mutate({ kind: "package", value: source })}
         disabled={add.isPending || !q.isSuccess}
-        title="Its open findings become alerts on every host, in use or not"
+        title={`Watches the source package ${source} with all its binary packages: its open findings become alerts on every host, in use or not`}
         className="rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-medium hover:border-ink/40 disabled:opacity-60"
       >
         Watch {source}

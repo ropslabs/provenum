@@ -154,12 +154,12 @@ export interface Feeds {
 // (ADR 0015).
 export interface WatchEntry {
   id: number;
-  kind: "cve" | "package" | "image";
+  kind: "cve" | "package" | "binary" | "image"; // package: a source package
   value: string;
-  label: string; // "CVE-2024-4577", "package php8.2"
+  label: string; // "CVE-2024-4577", "package openssl", "binary package libssl3"
   added_by: string;
   added_at: string;
-  status: string; // "action on 2 hosts, no fix yet on 1 host"
+  status: string; // "1 advisory open on 4 hosts: action on 3, fix not installable on 1"
   computed: boolean;
   without_action: boolean;
   hosts: number;
@@ -170,6 +170,9 @@ export interface WatchEntry {
   advisories: number;
   kev: number;
   sources: string[];
+  // Only in the answer to adding an entry.
+  resolved_from?: string; // the binary package asked for ("libssl3")
+  note?: string; // "libssl3 → watching source openssl"
 }
 
 export interface Watchlist {
