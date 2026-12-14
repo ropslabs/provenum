@@ -27,7 +27,7 @@ func newHostsCmd() *cobra.Command {
 			"known_hosts file (--known-hosts), or interactively. There is no trust on first use.",
 	}
 	cmd.AddCommand(newHostsAddCmd(), newHostsListCmd(), newHostsShowCmd(), newHostsRemoveCmd(), newHostsRestoreCmd(), newHostsPurgeCmd(),
-		newHostsConfirmKeyCmd(), newHostsImportCmd(), newHostsPackagesCmd(), newHostsWorkloadsCmd(), newHostsIngestTokenCmd())
+		newHostsConfirmKeyCmd(), newHostsImportCmd(), newHostsPackagesCmd(), newHostsWorkloadsCmd(), newHostsUpdatesCmd(), newHostsIngestTokenCmd())
 	return cmd
 }
 

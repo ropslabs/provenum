@@ -214,6 +214,14 @@ func (c *Client) Packages(ctx context.Context, host, container string) ([]api.Pa
 	return out.Packages, err
 }
 
+// Updates returns a host's pending updates (level 2 of its routine
+// updates).
+func (c *Client) Updates(ctx context.Context, host string) (api.UpdatesResponse, error) {
+	var out api.UpdatesResponse
+	err := c.Do(ctx, http.MethodGet, "/api/v1/hosts/"+url.PathEscape(host)+"/updates", nil, &out)
+	return out, err
+}
+
 // IngestToken creates a new ingest token for an upload host; the host's
 // previous ingest tokens stop working.
 func (c *Client) IngestToken(ctx context.Context, host string) (api.CreateTokenResponse, error) {

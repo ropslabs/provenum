@@ -297,12 +297,23 @@ const (
 	imagesUnknown = "installed kernels unknown (dpkg file index unavailable)"
 )
 
-// snapshot reads the host's package lists and kernel from its latest
-// snapshot: they are kept nowhere else.
+// SnapshotReader reads a host's latest snapshot (store.Store implements
+// it).
+type SnapshotReader interface {
+	LatestSnapshot(ctx context.Context, hostID string) (store.Snapshot, error)
+}
+
 func (s *Service) snapshot(ctx context.Context, hostID string) (DebianInput, error) {
+	return LoadInput(ctx, s.st, hostID)
+}
+
+// LoadInput reads the host's package lists, process use and kernel from its
+// latest snapshot: they are kept nowhere else. What is not in it, or did
+// not parse, is unknown, with the reason.
+func LoadInput(ctx context.Context, st SnapshotReader, hostID string) (DebianInput, error) {
 	in := DebianInput{AptUnknown: AptUnknown, KernelUnknown: KernelUnknown, Restart: Restart{Unknown: restartNotCollected},
 		Usage: usageUnknown()}
-	snap, err := s.st.LatestSnapshot(ctx, hostID)
+	snap, err := st.LatestSnapshot(ctx, hostID)
 	if errors.Is(err, store.ErrNotFound) {
 		return in, nil
 	}

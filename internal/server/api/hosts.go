@@ -53,6 +53,14 @@ type HostInfo struct {
 	// SecuritySupport: installed source packages whose Debian security
 	// support is limited, ends or ended (single host only; level 3).
 	SecuritySupport []store.SupportLimit `json:"security_support,omitempty"`
+	// Support: the OS release's support status and end (ADR 0009);
+	// Updates: its pending updates in short (ADR 0015, routine updates);
+	// Counts: containers and services; Actions: the open actions on it.
+	// Absent until the host was matched.
+	Support *store.OSSupport   `json:"support,omitempty"`
+	Updates *store.HostUpdates `json:"updates,omitempty"`
+	Counts  *store.HostCounts  `json:"counts,omitempty"`
+	Actions *HostActions       `json:"actions,omitempty"`
 	// Gaps: what is not known about the host, each in short (as in the
 	// summary) and with its technical detail (single host only).
 	Gaps      []store.Gap `json:"gaps,omitempty"`
@@ -61,6 +69,78 @@ type HostInfo struct {
 	// ArchivedAt is set for an archived host: not collected, no uploads,
 	// inventory and journal kept until it is purged.
 	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+}
+
+// HostActions counts the open actions on a host: Alerts are P0 and P1,
+// Planned P2 and P3; Top is the most urgent priority (0 to 3), -1 for none.
+type HostActions struct {
+	Alerts  int `json:"alerts"`
+	Planned int `json:"planned"`
+	Top     int `json:"top"`
+}
+
+// fleetView is what the Assets view adds to every host.
+type fleetView struct {
+	states  map[string]store.MatchState
+	updates map[string]*store.HostUpdates
+	counts  map[string]store.HostCounts
+	actions map[string]*HostActions
+}
+
+func (s *Server) loadFleetView(ctx context.Context) (fleetView, error) {
+	var v fleetView
+	var err error
+	if v.states, err = s.store.MatchStatesBrief(ctx); err != nil {
+		return v, err
+	}
+	if v.updates, err = s.store.AllHostUpdates(ctx); err != nil {
+		return v, err
+	}
+	if v.counts, err = s.store.HostCounts(ctx); err != nil {
+		return v, err
+	}
+	open, err := s.store.ActionsBrief(ctx, false)
+	if err != nil {
+		return v, err
+	}
+	v.actions = map[string]*HostActions{}
+	for _, a := range open {
+		for _, t := range a.Targets {
+			ha := v.actions[t.HostID]
+			if ha == nil {
+				ha = &HostActions{Top: -1}
+				v.actions[t.HostID] = ha
+			}
+			if a.Priority <= 1 {
+				ha.Alerts++
+			} else {
+				ha.Planned++
+			}
+			if ha.Top < 0 || a.Priority < ha.Top {
+				ha.Top = a.Priority
+			}
+		}
+	}
+	return v, nil
+}
+
+// add sets the Assets view's fields of a host.
+func (v fleetView) add(hostID string, hi *HostInfo) {
+	if st, ok := v.states[hostID]; ok && st.OSSupport.Status != "" {
+		sup := st.OSSupport
+		hi.Support = &sup
+	}
+	hi.Updates = v.updates[hostID]
+	if c, ok := v.counts[hostID]; ok {
+		hi.Counts = &c
+	}
+	// No action is "none" only where the host was assessed: on a host
+	// without advisory data it is unknown (principle 8).
+	if a := v.actions[hostID]; a != nil {
+		hi.Actions = a
+	} else if st, ok := v.states[hostID]; ok && st.Status == store.MatchMatched {
+		hi.Actions = &HostActions{Top: -1}
+	}
 }
 
 func keyInfo(s string) (HostKeyInfo, bool) {
@@ -223,6 +303,11 @@ func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "machine ids failed", err)
 		return
 	}
+	fleet, err := s.loadFleetView(r.Context())
+	if err != nil {
+		s.internalError(w, "host states failed", err)
+		return
+	}
 	out := make([]HostInfo, 0, len(all))
 	for _, h := range all {
 		if h.Archived() != archived {
@@ -237,6 +322,9 @@ func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
 			hi.Asset = s.assetInfo(a, hostNames(all, shared[h.ID]))
 		}
 		hi.CoverageSummary = s.coverageSummary(coverage[h.ID], a)
+		if !h.Archived() {
+			fleet.add(h.ID, &hi)
+		}
 		out = append(out, hi)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"hosts": out})
@@ -269,6 +357,12 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 	}
 	hi.SecuritySupport = st.Pending.SecuritySupport
 	if h.ArchivedAt.IsZero() {
+		fleet, err := s.loadFleetView(r.Context())
+		if err != nil {
+			s.internalError(w, "host states failed", err)
+			return
+		}
+		fleet.add(h.ID, &hi)
 		if hi.Gaps, err = s.hostGapsDetail(r, h, run, st); err != nil {
 			s.internalError(w, "host gaps failed", err)
 			return

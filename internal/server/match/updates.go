@@ -1,6 +1,9 @@
 package match
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -65,4 +68,121 @@ func hostUpdates(components []store.Component, in DebianInput) *store.HostUpdate
 		u.RestartUnknown = in.Usage.procUnknown
 	}
 	return u
+}
+
+// UpdateStore is what ListUpdates reads (store.Store implements it).
+type UpdateStore interface {
+	SnapshotReader
+	ComponentsByHost(ctx context.Context, hostID string, scope int64) ([]store.Component, error)
+	FindingsByHost(ctx context.Context, hostID string) ([]store.Finding, error)
+	KEV(ctx context.Context, ids []string) (map[string]store.KEVEntry, error)
+	MatchStateByHost(ctx context.Context, hostID string) (store.MatchState, error)
+}
+
+// UpdateList is a host's routine updates at level 2 (ADR 0015, section 4):
+// each package apt upgrade would install, whether it brings security
+// fixes, and the restarts and reboot that follow.
+type UpdateList struct {
+	Updates []Update `json:"updates"`
+	// Unknown says why the candidates are unknown (aptsources failed):
+	// the list is then empty, never "up to date".
+	Unknown string `json:"unknown,omitempty"`
+	// Incomplete names apt lists that could not be read.
+	Incomplete string `json:"incomplete,omitempty"`
+	// RestartUnknown says why what uses the packages is unknown.
+	RestartUnknown string `json:"restart_unknown,omitempty"`
+	// Restart: everything that uses an upgrading package; Reboot: a
+	// kernel image upgrades.
+	Restart []string `json:"restart,omitempty"`
+	Reboot  bool     `json:"reboot,omitempty"`
+	// Security counts the packages that bring security fixes;
+	// SecurityUnknown says why that cannot be told (no advisory data for
+	// the release, not matched yet): then Security is 0 and means nothing.
+	Security        int    `json:"security"`
+	SecurityUnknown string `json:"security_unknown,omitempty"`
+}
+
+// Update is one pending package.
+type Update struct {
+	store.PendingUpdate
+	// Advisories: the open advisories of its source the upgrade fixes
+	// (a fix installable), KEV how many of them are in CISA KEV.
+	Advisories []string `json:"advisories,omitempty"`
+	KEV        int      `json:"kev,omitempty"`
+	// UsedBy: units and processes to restart after the upgrade.
+	UsedBy []string `json:"used_by,omitempty"`
+	// Reboot: a kernel image, running after a reboot.
+	Reboot bool `json:"reboot,omitempty"`
+}
+
+// ListUpdates computes a host's pending updates from its latest snapshot.
+func ListUpdates(ctx context.Context, st UpdateStore, hostID string) (UpdateList, error) {
+	in, err := LoadInput(ctx, st, hostID)
+	if err != nil {
+		return UpdateList{}, err
+	}
+	out := UpdateList{Updates: []Update{}}
+	if in.Apt == nil {
+		out.Unknown = in.AptUnknown
+		return out, nil
+	}
+	out.Incomplete = in.Apt.Unreadable()
+	comps, err := st.ComponentsByHost(ctx, hostID, 0)
+	if err != nil {
+		return UpdateList{}, fmt.Errorf("packages: %w", err)
+	}
+	findings, err := st.FindingsByHost(ctx, hostID)
+	if err != nil {
+		return UpdateList{}, fmt.Errorf("findings: %w", err)
+	}
+	fixes := map[string][]string{} // advisory source -> advisories with a fix installable
+	var ids []string
+	for _, f := range findings {
+		if f.Scope != 0 || !store.FindingOpen(f.State) || f.State != store.FindingFixAvailable || f.Unconfirmed != "" ||
+			len(f.Restart) > 0 || f.Reboot {
+			continue // only what the upgrade itself fixes
+		}
+		if !slices.Contains(fixes[f.Source], f.Advisory) {
+			fixes[f.Source] = append(fixes[f.Source], f.Advisory)
+			ids = append(ids, f.Advisory)
+		}
+	}
+	kev, err := st.KEV(ctx, ids)
+	if err != nil {
+		return UpdateList{}, fmt.Errorf("kev: %w", err)
+	}
+	switch state, err := st.MatchStateByHost(ctx, hostID); {
+	case errors.Is(err, store.ErrNotFound):
+		out.SecurityUnknown = "not matched yet"
+	case err != nil:
+		return UpdateList{}, fmt.Errorf("match state: %w", err)
+	case state.Status != store.MatchMatched && len(state.Gaps) > 0:
+		out.SecurityUnknown = state.Gaps[0].Short
+	case state.Status != store.MatchMatched:
+		out.SecurityUnknown = "not matched"
+	}
+	for _, p := range PendingUpdates(comps, in.Apt) {
+		u := Update{PendingUpdate: p, Reboot: isImage(p.Name), UsedBy: in.Usage.inUse[p.Name]}
+		if advs := fixes[AdvisorySource(p.Source)]; len(advs) > 0 {
+			u.Advisories = slices.Sorted(slices.Values(advs))
+			for _, a := range advs {
+				if _, ok := kev[a]; ok {
+					u.KEV++
+				}
+			}
+			out.Security++
+		}
+		out.Reboot = out.Reboot || u.Reboot
+		for _, by := range u.UsedBy {
+			if !slices.Contains(out.Restart, by) {
+				out.Restart = append(out.Restart, by)
+			}
+		}
+		out.Updates = append(out.Updates, u)
+	}
+	slices.Sort(out.Restart)
+	if !in.Usage.procKnown && len(out.Updates) > 0 {
+		out.RestartUnknown = in.Usage.procUnknown
+	}
+	return out, nil
 }

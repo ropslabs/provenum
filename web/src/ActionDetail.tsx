@@ -4,6 +4,7 @@ import { api } from "./api";
 import { Problem } from "./App";
 import { names, plural } from "./format";
 import type { ActionDetail, ActionTarget, HostInfo } from "./types";
+import { Link, path } from "./router";
 import { WatchButton } from "./Watchlist";
 
 // At most this many hosts in the table; `provenum actions show` lists all.
@@ -132,7 +133,9 @@ function TargetRow({ t, os }: { t: ActionTarget; os?: string }) {
   return (
     <tr className="align-top">
       <td className="px-3 py-2.5">
-        <span className="block">{t.host}</span>
+        <Link to={path({ page: "host", name: t.host })} className="block text-brand hover:underline">
+          {t.host}
+        </Link>
         {os && <span className="block text-xs text-muted">{os}</span>}
         {t.archived && <span className="block text-xs text-muted">archived</span>}
       </td>
