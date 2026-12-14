@@ -83,7 +83,7 @@ before trusting a section ("unknown is not absent").
 | `systemd` | systemd over the system D-Bus | `units[]` | no |
 | `containers.docker` / `containers.podman` | Engine API on the unix socket | `containers[]` | socket access |
 | `containerpkgs` | `/proc/<pid>/root/…` of running containers | `containers[].inventory` | yes |
-| `procmaps` | `/proc/<pid>/{exe,maps,cgroup,comm}` | `processes[]` | yes |
+| `procmaps` | `/proc/<pid>/{exe,maps,cgroup,comm,stat}` | `processes[]` | yes |
 | `privileged` | `lstat` and the `security.capability` attribute of the files in `/var/lib/dpkg/info/*.list` | `privileged_files[]` | no |
 
 Notes:
@@ -104,6 +104,14 @@ Notes:
   firmware). A file whose mode cannot be checked fails the collector rather than being left out. A
   file whose capabilities cannot be read is listed with `capabilities_unknown` (the reason), since
   it may have any. Container images are not checked.
+- `processes[]` leaves out the scan's own processes: `provenum-collect` itself and its
+  ancestors that started at most 10 minutes before it, never PID 1. Over SSH these are `sudo`, the
+  shell and the session's `sshd-session` (on Debian 12 a per-connection `sshd`); they end with the
+  scan, and listing them would name them as users of their libraries and as restarts on every
+  host. The SSH listener, cron or an agent that started the collector run longer and stay. The
+  start time decides, not the parent: where `sshd` runs as PID 1 (a container), the session's
+  `sshd-session` is a child of PID 1 like a daemon on a systemd host. A daemon started less than
+  10 minutes before the scan that itself started the collector misses its own use in that scan.
 - `machine_id` is **not unique** across cloned VMs; never use it as the only identity.
 - `available[]` lists the versions present in apt's lists. It does not evaluate pinning or
   `NotAutomatic` archives (e.g. backports); `apt_lists[]` carries that metadata.

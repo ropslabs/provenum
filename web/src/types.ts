@@ -35,6 +35,8 @@ export interface Summary {
   hosts: number;
   // Alerts: actions with priority P0 or P1 (ADR 0015); the rest is routine.
   alerts: { open: number; p0: number; p1: number; hosts: number };
+  // The operator's watchlist: entries, and those with findings no action fixes.
+  watched: { entries: number; without_action: number };
   routine: RoutineSummary;
   // Counts per source package: level 0 names no single CVE (ADR 0014).
   kev_without_fix: {
@@ -92,6 +94,7 @@ export interface Action {
   kind: string;
   variant?: string;
   title: string; // what and where: "Upgrade openssl · 3 hosts"
+  source?: string; // package-upgrade: the source package
   effect?: string; // what it achieves: "closes 3 CVEs, 1 known exploited"
   priority: number; // 0 (P0, most urgent) to 3
   reasons: string[];
@@ -145,4 +148,31 @@ export interface FeedInfo {
 export interface Feeds {
   offline: boolean;
   feeds: FeedInfo[];
+}
+
+// One entry of the operator's watchlist and where its open findings stand
+// (ADR 0015).
+export interface WatchEntry {
+  id: number;
+  kind: "cve" | "package" | "image";
+  value: string;
+  label: string; // "CVE-2024-4577", "package php8.2"
+  added_by: string;
+  added_at: string;
+  status: string; // "action on 2 hosts, no fix yet on 1 host"
+  computed: boolean;
+  without_action: boolean;
+  hosts: number;
+  action: number;
+  no_fix: number;
+  not_installable: number;
+  unconfirmed: number;
+  advisories: number;
+  kev: number;
+  sources: string[];
+}
+
+export interface Watchlist {
+  entries: WatchEntry[];
+  unmatched_hosts: number;
 }

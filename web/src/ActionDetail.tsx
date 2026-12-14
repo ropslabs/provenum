@@ -4,6 +4,7 @@ import { api } from "./api";
 import { Problem } from "./App";
 import { names, plural } from "./format";
 import type { ActionDetail, ActionTarget, HostInfo } from "./types";
+import { WatchButton } from "./Watchlist";
 
 // At most this many hosts in the table; `provenum actions show` lists all.
 const maxTargets = 25;
@@ -88,6 +89,7 @@ function Detail({ a, hosts }: { a: ActionDetail; hosts?: HostInfo[] }) {
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
+        {a.source && <WatchButton source={a.source} />}
         <button
           type="button"
           disabled

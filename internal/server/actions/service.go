@@ -120,7 +120,8 @@ func New(st store.Store, log *slog.Logger, o Options) *Service {
 }
 
 // Changed schedules a recompute of everything: hosts were archived or
-// restored, or the data every priority depends on changed.
+// restored, the watchlist changed, or the data every priority depends on
+// changed.
 func (s *Service) Changed() {
 	s.pmu.Lock()
 	s.pending.all = true
@@ -261,7 +262,8 @@ func LoadData(ctx context.Context, st store.Store, p Policy, now time.Time, find
 }
 
 // LoadDataFor reads the KEV entries and EPSS scores of advisories, with
-// the policy's threshold and whether the EPSS data is stale at now.
+// the policy's threshold, whether the EPSS data is stale at now, and the
+// operator's watchlist.
 func LoadDataFor(ctx context.Context, st store.Store, p Policy, now time.Time, advisories []string) (Data, error) {
 	d := Data{EPSSMin: p.EPSSMin}
 	var cves []string
@@ -288,6 +290,11 @@ func LoadDataFor(ctx context.Context, st store.Store, p Policy, now time.Time, a
 		d.EPSSDate = e.DataDate[:len(time.DateOnly)]
 	}
 	d.EPSSStale = stale(e, p.StaleAfter[epssFeed], now)
+	watch, err := st.Watchlist(ctx)
+	if err != nil {
+		return d, err
+	}
+	d.Watch = NewWatchlist(watch)
 	return d, nil
 }
 

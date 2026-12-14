@@ -384,3 +384,54 @@ func TestServiceIncremental(t *testing.T) {
 		t.Errorf("overview %+v %v %v", o, ok, err)
 	}
 }
+
+// TestServiceWatchlist: watching a package makes its upgrade an alert on
+// every host, with the entry in the stored overview; removing it makes it
+// routine again (ADR 0015).
+func TestServiceWatchlist(t *testing.T) {
+	e := newE2E(t)
+	ctx := t.Context()
+	e.feed(match.TrackerFeed, func(gen int64) error {
+		return e.st.InsertDebianAdvisories(ctx, gen, []store.DebianAdvisory{{Release: "bookworm", Source: "openssl",
+			Advisory: "CVE-2099-0042", Status: "resolved", FixedVersion: "3.0.23-1~deb12u1", Urgency: "medium"}})
+	}, 1, "")
+	web := e.host("web-01")
+	e.scan(web, "3.0.22-1~deb12u2", nil)
+	e.recompute()
+	key := "package-upgrade:Debian:bookworm:openssl"
+	if a := e.actions()[key]; a.Priority != P3 {
+		t.Fatalf("not watched, not in use: P%d, want P3", a.Priority)
+	}
+
+	audit := func(store.WatchEntry) store.AuditEntry {
+		return store.AuditEntry{Actor: "t", Action: "watchlist.add"}
+	}
+	w, err := e.st.AddWatch(ctx, store.WatchEntry{Kind: store.WatchPackage, Value: "libssl3", AddedBy: "t", AddedAt: e.now}, audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.a.Changed()
+	if ch := e.flush(); ch.Changed != 1 {
+		t.Fatalf("after watching: %+v", ch)
+	}
+	a := e.actions()[key]
+	if a.Priority != P1 || a.Reasons[0] != "on the watchlist: package libssl3" {
+		t.Fatalf("watched: P%d %q", a.Priority, a.Reasons)
+	}
+	stored, _, _, err := LoadOverview(ctx, e.st, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws := stored.Overview.Watched; len(ws) != 1 || ws[0].Entry.ID != w.ID || ws[0].Action != 1 || ws[0].WithoutAction() {
+		t.Errorf("stored watched: %+v", ws)
+	}
+
+	if _, err := e.st.RemoveWatch(ctx, w.ID, audit); err != nil {
+		t.Fatal(err)
+	}
+	e.a.Changed()
+	e.flush()
+	if a := e.actions()[key]; a.Priority != P3 {
+		t.Errorf("after removing: P%d, want P3", a.Priority)
+	}
+}

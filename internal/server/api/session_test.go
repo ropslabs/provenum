@@ -111,12 +111,12 @@ func TestSessionLogin(t *testing.T) {
 		t.Fatalf("cookie %+v", ck)
 	}
 
-	// The session reads, and only reads.
+	// The session reads and may change the watchlist (plan), nothing else.
 	resp, who := b.do(t, http.MethodGet, "/api/v1/whoami", false, nil)
 	if resp.StatusCode != http.StatusOK || str(who, "user", "name") != "admin" || who["session"] == nil || who["token"] != nil {
 		t.Fatalf("whoami: %d %v", resp.StatusCode, who)
 	}
-	if sc, _ := who["scopes"].([]any); len(sc) != 1 || sc[0] != "read" {
+	if sc, _ := who["scopes"].([]any); len(sc) != 2 || sc[0] != "read" || sc[1] != "plan" {
 		t.Errorf("scopes %v", sc)
 	}
 	if resp, _ := b.do(t, http.MethodGet, "/api/v1/summary", false, nil); resp.StatusCode != http.StatusOK {
@@ -124,6 +124,13 @@ func TestSessionLogin(t *testing.T) {
 	}
 	if resp, _ := b.do(t, http.MethodGet, "/api/v1/tokens", false, nil); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("admin endpoint with a session: %d", resp.StatusCode)
+	}
+	if resp, body := b.do(t, http.MethodPost, "/api/v1/watchlist/entries", true, WatchRequest{Kind: "cve", Value: "CVE-2024-4577"}); resp.StatusCode != http.StatusCreated ||
+		!strings.HasPrefix(str(body, "added_by"), "session:") {
+		t.Errorf("watchlist with a session: %d %v", resp.StatusCode, body)
+	}
+	if resp, _ := b.do(t, http.MethodPost, "/api/v1/watchlist/entries", false, WatchRequest{Kind: "cve", Value: "CVE-2021-44228"}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("watchlist without the CSRF header: %d", resp.StatusCode)
 	}
 	// CSRF: a change without the header is refused before routing.
 	if resp, body := b.do(t, http.MethodDelete, "/api/v1/session", false, nil); resp.StatusCode != http.StatusForbidden ||

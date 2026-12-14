@@ -31,6 +31,8 @@ type Data struct {
 	// EPSSStale: the EPSS data is stale. Its scores are shown, but raise
 	// nothing (ADR 0015: no alert from stale scores).
 	EPSSStale bool
+	// Watch is the operator's watchlist; nil: empty.
+	Watch *Watchlist
 	// intern shares repeated strings during a recompute; nil: none.
 	intern interner
 }
@@ -59,6 +61,10 @@ type rated struct {
 	// basis: KEV, EPSS, Debian urgency; use: what usage did to it.
 	basis []string
 	use   string
+	// brief replaces basis in the action's reasons when the watchlist
+	// decides the priority: "on the watchlist: package php8.2" for all its
+	// advisories, whatever their EPSS scores (Explain keeps basis).
+	brief []string
 	// shown is use when it decides the priority (level 2): "used by …",
 	// or "not in use …" when that lowered it. "… not lowered" and "KEV:
 	// stays P0" are evidence only (level 3, Explain).
@@ -88,6 +94,8 @@ const KEVUnimportantBasis = "Debian urgency: unimportant, likely not the affecte
 //     nothing;
 //   - otherwise P2. Debian urgency high is a reason, it no longer raises a
 //     finding on its own (ADR 0015);
+//   - on the operator's watchlist (its CVE, source or binary package):
+//     at least P1, never lowered by use (ADR 0015);
 //   - not in use by a running process lowers P2 to P3, unless its packages
 //     hold privileged programs (setuid, setgid, file capabilities), or
 //     either is unknown. Not in use is not "not exploitable": an attacker
@@ -96,6 +104,37 @@ const KEVUnimportantBasis = "Debian urgency: unimportant, likely not the affecte
 //
 // P0 and P1 are alerts; P2 and P3 order the routine updates (ADR 0015).
 func rate(f store.Finding, d Data) rated {
+	r := rate1(f, d)
+	watched := d.Watch.Match(f)
+	if len(watched) == 0 {
+		return r
+	}
+	why := watchReason(watched)
+	r.basis = append(r.basis, why)
+	r.weight = max(r.weight, watchWeight)
+	if r.p <= P1 {
+		return r // KEV, or EPSS on a package in use: already an alert
+	}
+	r.p, r.inUse, r.brief = P1, true, []string{why}
+	switch {
+	case f.Usage.InUse == store.UsageYes:
+		r.use = "used by " + list(f.Usage.By)
+		r.shown = r.use
+	case f.Usage.InUse == store.UsageNo && f.Usage.Privileged == store.UsageNo:
+		r.use, r.shown = "not in use by a running process (watched: stays P1)", ""
+	default:
+		r.use, _ = useReason(f.Usage)
+		r.shown = useFact(f.Usage)
+	}
+	return r
+}
+
+// watchWeight orders a watched finding's reason between KEV (2, 3) and
+// EPSS scores (at most 1).
+const watchWeight = 1.5
+
+// rate1 is rate without the watchlist.
+func rate1(f store.Finding, d Data) rated {
 	r := rated{f: f, p: P2}
 	urgency := strings.TrimRight(f.Urgency, "*")
 	if k, ok := d.KEV[f.Advisory]; ok {

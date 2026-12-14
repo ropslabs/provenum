@@ -37,8 +37,10 @@ const (
 	loginWait     = 5 * time.Second
 )
 
-// sessionScopes are the scopes of a web UI session.
-var sessionScopes = []auth.Scope{auth.ScopeRead}
+// sessionScopes are the scopes of a web UI session: read, and plan for
+// the watchlist (M4 step 2.2). Never approve: that needs the approval flow
+// of M6, not only a session.
+var sessionScopes = []auth.Scope{auth.ScopeRead, auth.ScopePlan}
 
 // logins bounds the password checks running at once; dummyHash is checked
 // for an unknown user name, so that it takes as long as a wrong password.

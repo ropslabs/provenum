@@ -324,4 +324,11 @@ by the KEV and backport cases above.
 - Next separate decision, after M4 step 2: an inventory of the `.jar` files Java processes have
   open (ADR 0016, proposal with effort and limits).
 - Added while writing the acceptance: packages not from Debian are recognised and not assessed
-  with Debian's data (section 2), for containers and hosts.
+  with Debian's data (section 2), for containers and hosts. Confirmed by the user on 2026-12-13:
+  state "not from Debian, not assessed"; an origin that cannot be told is `unconfirmed`, never
+  "fixed". The inventory and `provenum where` show version and origin of such packages
+  ("php8.2 8.2.29-1+0~20250703.61 from packages.sury.org"), since PHP from packages.sury.org is
+  the most common case on Debian. The origin is read from the repository's `Release` file
+  (`Origin`, `Label`) and checked against the live repositories when implementing; source URIs are
+  still never reported (they can carry credentials, `docs/collect.md`), so the name shown is the
+  repository's own, which may differ from the host name in the example.

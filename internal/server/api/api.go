@@ -50,9 +50,9 @@ type Options struct {
 	// or the host was archived or restored (its findings are recomputed);
 	// may be nil.
 	HostChanged func(hostID string)
-	// HostsChanged is called after a host was archived or restored: every
-	// action and the overview are recomputed without it, or with it again;
-	// may be nil.
+	// HostsChanged is called after a host was archived or restored, or the
+	// watchlist changed: every action and the overview are recomputed; may
+	// be nil.
 	HostsChanged func()
 	// MaxIngests bounds the snapshot uploads ingested at once (default
 	// DefaultMaxIngests); IngestWait is how long an upload waits for a
@@ -161,6 +161,9 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("GET /api/v1/summary", s.require(auth.ScopeRead, s.getSummary))
 	s.mux.Handle("GET /api/v1/no-fix", s.require(auth.ScopeRead, s.getNoFix))
 	s.mux.Handle("GET /api/v1/watchlist", s.require(auth.ScopeRead, s.getWatchlist)) // deprecated (ADR 0015)
+	s.mux.Handle("GET /api/v1/watchlist/entries", s.require(auth.ScopeRead, s.listWatchlist))
+	s.mux.Handle("POST /api/v1/watchlist/entries", s.require(auth.ScopePlan, s.addWatch))
+	s.mux.Handle("DELETE /api/v1/watchlist/entries/{id}", s.require(auth.ScopePlan, s.removeWatch))
 	s.mux.Handle("GET /api/v1/routine", s.require(auth.ScopeRead, s.getRoutine))
 	s.mux.Handle("GET /api/v1/unconfirmed", s.require(auth.ScopeRead, s.getUnconfirmed))
 	s.mux.Handle("POST /api/v1/feeds/sync", s.require(auth.ScopeAdmin, s.syncFeeds))

@@ -32,6 +32,10 @@ func printSummary(out io.Writer, s api.SummaryResponse) error {
 	} else {
 		fmt.Fprintln(out, "Alerts: none open.")
 	}
+	if w := s.Watched; w.WithoutAction > 0 {
+		fmt.Fprintf(out, "Watched: %d of %d %s with findings no action fixes (no fix yet, not installable or unconfirmed). Where: provenum watchlist list\n",
+			w.WithoutAction, w.Entries, plural(w.Entries, "entry", "entries"))
+	}
 	printRoutineSummary(out, s.Routine)
 
 	if k := s.KEV; k.Advisories > 0 {
