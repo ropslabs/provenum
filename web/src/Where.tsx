@@ -117,7 +117,8 @@ function Answer({ r }: { r: WhereResult }) {
 }
 
 // AnswerLine says whether a CVE needs action, before any card: red when it
-// does, green when nothing does and nothing is unknown, amber otherwise.
+// does, green when nothing does and nothing is unknown, amber otherwise (no
+// fix yet, unknown, unconfirmed).
 function AnswerLine({ a }: { a: NonNullable<WhereResult["answer"]> }) {
   const tone = a.level === "action" ? "border-p0/30 bg-p0-soft text-p0-ink" : a.level === "none" ? "border-ok/20 bg-brand-soft text-ok" : "border-p1/30 bg-p1-soft text-warn";
   return <p className={`mt-2 inline-block rounded-lg border px-3 py-1.5 text-[15px] font-medium ${tone}`}>{a.text}</p>;
@@ -158,10 +159,11 @@ function CVEHead({ r }: { r: WhereResult }) {
   );
 }
 
-// stateTone colours a CVE state: affected red or amber, fixed green,
-// unconfirmed and unknown amber, not affected grey.
-function stateTone(state: string): string {
-  if (state.startsWith("affected, fix installable")) return "bg-p0-soft text-p0-ink";
+// stateTone colours a CVE state: affected red or amber (no fix yet red only
+// when it is to be mitigated: in KEV or watched), fixed green, unconfirmed
+// and unknown amber, not affected grey.
+function stateTone(state: string, mitigate?: boolean): string {
+  if (state.startsWith("affected, fix installable") || mitigate) return "bg-p0-soft text-p0-ink";
   if (state.startsWith("affected")) return "bg-p1-soft text-p1-ink";
   if (state.startsWith("fixed,")) return "bg-p1-soft text-p1-ink";
   if (state === "fixed") return "bg-brand-soft text-ok";
@@ -219,7 +221,7 @@ function MatchRow({ m }: { m: WhereMatch }) {
       <div className="min-w-0 space-y-0.5">
         {m.state && (
           <p className="flex flex-wrap items-baseline gap-2">
-            <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${stateTone(m.state)}`}>{m.state}</span>
+            <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${stateTone(m.state, m.mitigate)}`}>{m.state}</span>
             {stateLinks.map((a) => (
               <ActionLink key={a.id} a={a}>
                 P{a.priority} · {a.title}

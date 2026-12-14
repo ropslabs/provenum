@@ -9,6 +9,7 @@ import (
 
 	debversion "github.com/knqyf263/go-deb-version"
 
+	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -49,6 +50,11 @@ func (s *search) cve(ctx context.Context) error {
 		info.EPSS = &EPSSInfo{Score: e.EPSS, Percentile: e.Percentile}
 	}
 	s.res.CVE = info
+	entries, err := s.st.Watchlist(ctx)
+	if err != nil {
+		return err
+	}
+	s.watch = actions.NewWatchlist(entries)
 
 	if len(sources) == 0 {
 		// Debian does not track it: nothing can be said about any host.
@@ -170,6 +176,12 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 	s.hostUse(&m, h, dedupUsers(us))
 	if f, ok := findings[h.ID+"\x00"+src]; ok {
 		m.State, m.Detail = findingState(f)
+		if m.State == StateNoFix {
+			if why := s.mitigate(f); why != "" {
+				m.Mitigate = true
+				m.Detail += "; mitigate: " + why
+			}
+		}
 		useOfFinding(&m, f.Usage)
 		var err error
 		m.Actions, err = s.findingLinks(ctx, f, m.State)
@@ -206,6 +218,24 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
 	}
 	return m, nil
+}
+
+// mitigate says why a CVE without a fix needs action anyway: it is in
+// CISA KEV, or the finding is on the watchlist. "" when neither: an old,
+// unimportant CVE is not an alarm.
+func (s *search) mitigate(f store.Finding) string {
+	if s.res.CVE != nil && s.res.CVE.KEV != nil {
+		return "in CISA KEV"
+	}
+	es := s.watch.Match(f)
+	if len(es) == 0 {
+		return ""
+	}
+	labels := make([]string, 0, len(es))
+	for _, e := range es {
+		labels = append(labels, actions.WatchLabel(e))
+	}
+	return "on the watchlist (" + strings.Join(labels, ", ") + ")"
 }
 
 // notAssessed says why a host's CVE state cannot be told from Debian's data.

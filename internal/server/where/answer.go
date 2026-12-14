@@ -3,17 +3,23 @@ package where
 import (
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Answer levels: is action needed for a CVE?
 const (
 	// AnswerAction: action is needed on at least one host or container.
 	AnswerAction = "action"
-	// AnswerNone: no action is needed anywhere, and nothing is unknown.
-	AnswerNone = "none"
+	// AnswerNoFix: no action is needed, but somewhere the CVE has no fix
+	// yet, and it is neither in CISA KEV nor on the watchlist: neither
+	// "action needed" nor "no action needed".
+	AnswerNoFix = "no_fix"
 	// AnswerOpen: no action is needed where the state is known, but on
 	// some hosts or containers it is unknown or unconfirmed.
 	AnswerOpen = "open"
+	// AnswerNone: no action is needed anywhere, and nothing is unknown.
+	AnswerNone = "none"
 )
 
 // Answer says whether a CVE needs action, without reading the matches:
@@ -25,40 +31,41 @@ type Answer struct {
 	Text  string `json:"text"`
 }
 
-// verdict is one state's short name in the answer and its kind.
-type verdict struct {
-	name string
-	kind int // needed, fine, open
-}
-
+// The kinds of state in the answer.
 const (
-	kindNeeded = iota
-	kindFine
-	kindOpen
+	kindNeeded = iota // "Action needed on …"
+	kindNoFix         // "no fix yet on …", neither needed nor fine
+	kindFine          // "No action needed: …"
+	kindOpen          // unknown, unconfirmed: always on their own
 )
 
-// verdicts lists the states, most urgent first: a host or container with
-// several matches counts with its most urgent one, so unknown outranks
-// fixed.
-var verdicts = []struct {
-	state string
-	verdict
-}{
-	{StateFixInstallable, verdict{"fix installable", kindNeeded}},
-	{StateFixNotInstallable, verdict{"fix not installable", kindNeeded}},
-	{StateNoFix, verdict{"no fix yet", kindNeeded}},
-	{StateRebootNeeded, verdict{"reboot needed", kindNeeded}},
-	{StateRestartNeeded, verdict{"restart needed", kindNeeded}},
-	{StateUnconfirmed, verdict{"unconfirmed", kindOpen}},
-	{StateUnknown, verdict{"unknown", kindOpen}},
-	{StateNotAffected, verdict{"not affected", kindFine}},
-	{StateFixed, verdict{"fixed", kindFine}},
-	{stateNotInstalled, verdict{"not installed", kindFine}},
-}
+// stateMitigate: affected, no fix yet, but in CISA KEV or on the
+// watchlist (Match.Mitigate). stateNotInstalled: hosts without the
+// packages, counted in Result.NotInstalled. Neither is a match state.
+const (
+	stateMitigate     = "mitigate"
+	stateNotInstalled = "not installed"
+)
 
-// stateNotInstalled is not a match state: hosts without the packages are
-// counted in Result.NotInstalled.
-const stateNotInstalled = "not installed"
+// verdicts lists the states, most urgent first, with their short name: a
+// host or container with several matches counts with its most urgent one,
+// so unknown outranks fixed.
+var verdicts = []struct {
+	state, name string
+	kind        int
+}{
+	{StateFixInstallable, "fix installable", kindNeeded},
+	{StateFixNotInstallable, "fix not installable", kindNeeded},
+	{stateMitigate, "mitigate (no fix yet)", kindNeeded},
+	{StateRebootNeeded, "reboot needed", kindNeeded},
+	{StateRestartNeeded, "restart needed", kindNeeded},
+	{StateNoFix, "no fix yet", kindNoFix},
+	{StateUnconfirmed, "unconfirmed", kindOpen},
+	{StateUnknown, "unknown", kindOpen},
+	{StateNotAffected, "not affected", kindFine},
+	{StateFixed, "fixed", kindFine},
+	{stateNotInstalled, "not installed", kindFine},
+}
 
 func rank(state string) int {
 	for i, v := range verdicts {
@@ -87,10 +94,14 @@ func answer(r *Result) *Answer {
 		p.rank = min(p.rank, rank(state))
 	}
 	for _, m := range r.Matches {
+		state := m.State
+		if state == StateNoFix && m.Mitigate {
+			state = stateMitigate
+		}
 		if m.Container != "" {
-			add(m.Host+"/"+m.Container, true, m.State)
+			add(m.Host+"/"+m.Container, true, state)
 		} else {
-			add(m.Host, false, m.State)
+			add(m.Host, false, state)
 		}
 	}
 	for _, g := range r.Unknown {
@@ -111,7 +122,7 @@ func answer(r *Result) *Answer {
 	counts[rank(stateNotInstalled)].hosts += r.NotInstalled
 
 	var needed, neededNames, fine, open []string
-	var need count
+	var need, noFix count
 	for i, v := range verdicts {
 		c := counts[i]
 		if c.hosts+c.containers == 0 {
@@ -124,6 +135,8 @@ func answer(r *Result) *Answer {
 			neededNames = append(neededNames, v.name)
 			need.hosts += c.hosts
 			need.containers += c.containers
+		case kindNoFix:
+			noFix = c
 		case kindFine:
 			fine = append(fine, part)
 		default:
@@ -131,10 +144,11 @@ func answer(r *Result) *Answer {
 		}
 	}
 
+	// Segments, each its own statement: what needs action, what has no
+	// fix yet, what needs none, what is not known.
 	a := &Answer{}
 	var segs []string
-	switch {
-	case len(needed) > 0:
+	if len(needed) > 0 {
 		a.Level = AnswerAction
 		head := "Action needed on " + onWhere(need.hosts, need.containers, true) + ": "
 		if len(needed) == 1 {
@@ -143,29 +157,44 @@ func answer(r *Result) *Answer {
 			head += strings.Join(needed, ", ")
 		}
 		segs = append(segs, head)
-		if len(fine) > 0 {
+	}
+	if noFix.hosts+noFix.containers > 0 {
+		if a.Level == "" {
+			a.Level = AnswerNoFix
+		}
+		segs = append(segs, "no fix yet on "+onWhere(noFix.hosts, noFix.containers, true))
+	}
+	if len(fine) > 0 {
+		if len(segs) == 0 {
+			a.Level = AnswerNone
+			segs = append(segs, "No action needed: "+strings.Join(fine, ", "))
+		} else {
 			segs = append(segs, strings.Join(fine, ", "))
 		}
-	case len(fine) > 0:
-		a.Level = AnswerNone
-		segs = append(segs, "No action needed: "+strings.Join(fine, ", "))
-	case len(open) > 0:
-		a.Level = AnswerOpen
-		a.Text = "Cannot tell yet: " + strings.Join(open, ", ")
-		return a
-	default:
-		a.Level = AnswerNone
-		a.Text = "No hosts to search"
-		return a
 	}
 	if len(open) > 0 {
-		if a.Level == AnswerNone {
+		switch {
+		case len(segs) == 0:
 			a.Level = AnswerOpen
+			segs = append(segs, "Cannot tell yet: "+strings.Join(open, ", "))
+		case a.Level == AnswerNone:
+			a.Level = AnswerOpen
+			fallthrough
+		default:
+			segs = append(segs, strings.Join(open, ", "))
 		}
-		segs = append(segs, strings.Join(open, ", "))
 	}
+	if len(segs) == 0 {
+		return &Answer{Level: AnswerNone, Text: "No hosts to search"}
+	}
+	segs[0] = upperFirst(segs[0])
 	a.Text = strings.Join(segs, " · ")
 	return a
+}
+
+func upperFirst(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[size:]
 }
 
 // onWhere counts hosts and containers: "2" (hosts only, as in "fixed on

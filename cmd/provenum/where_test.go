@@ -36,9 +36,9 @@ func TestWhereCmd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		actiontest.LibxmlKEV + " · in CISA KEV since 2099-01-15 (used by ransomware)\nAction needed on 4 hosts: no fix yet\n" +
+		actiontest.LibxmlKEV + " · in CISA KEV since 2099-01-15 (used by ransomware)\nAction needed on 4 hosts: mitigate (no fix yet)\n" +
 			"  Debian bookworm libxml2: open\n",
-		"\ndb-01\n  libxml2 " + actiontest.LibxmlOld + ": affected, no fix yet\n      Debian has no fix yet\n",
+		"\ndb-01\n  libxml2 " + actiontest.LibxmlOld + ": affected, no fix yet\n      Debian has no fix yet; mitigate: in CISA KEV\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
