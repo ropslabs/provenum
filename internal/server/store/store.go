@@ -379,4 +379,25 @@ type Store interface {
 	// package, and else which source packages build the installed binary
 	// packages called name.
 	PackageSources(ctx context.Context, name string) (isSource bool, sources []string, err error)
+
+	// The "where does it run?" search (ADR 0015), over the active hosts.
+
+	// WhereComponents returns the packages of hosts and containers that
+	// match q.
+	WhereComponents(ctx context.Context, q ComponentQuery) ([]HostComponent, error)
+	// WherePackageUsers returns what uses the named binary packages:
+	// host -> package -> users.
+	WherePackageUsers(ctx context.Context, packages []string) (map[string]PackageUsers, error)
+	// WhereUsedBy returns the packages a unit or process (by name, a GLOB
+	// pattern when glob) uses: host -> package -> users.
+	WhereUsedBy(ctx context.Context, pattern string, glob bool) (map[string]PackageUsers, error)
+	// WhereWorkloads returns the units or containers (kind), with names
+	// only those with one of the names (GLOB patterns when glob).
+	WhereWorkloads(ctx context.Context, kind string, names []string, glob bool) ([]HostWorkload, error)
+	// WhereOpenFindings returns the open findings of an advisory and of
+	// source packages.
+	WhereOpenFindings(ctx context.Context, sources []string, advisory string) ([]Finding, error)
+	// DebianAdvisoryRows returns the current tracker rows of one advisory,
+	// in every release.
+	DebianAdvisoryRows(ctx context.Context, advisory string) ([]DebianAdvisory, error)
 }

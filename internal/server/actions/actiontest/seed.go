@@ -21,14 +21,20 @@ import (
 
 // Advisories of the fleet.
 const (
-	OpenSSLCVE  = "CVE-2099-0042" // openssl, EPSS 0.62
-	PolkitCVE   = "CVE-2021-4034" // policykit-1, in CISA KEV
-	EPSSDate    = "2026-12-07"
-	OpenSSLFix  = "3.0.23-1~deb12u1"
-	OpenSSLOld  = "3.0.22-1~deb12u2"
-	PolkitFix   = "122-3+deb12u1"
-	PolkitOld   = "122-3"
-	PolkitSetID = "/usr/bin/pkexec"
+	OpenSSLCVE = "CVE-2099-0042" // openssl, EPSS 0.62
+	// Fixed and not affected without a finding: Debian's fix for openssl
+	// (a backport to bookworm) is older than the installed version, and
+	// bookworm was never affected by the other.
+	OpenSSLBackport    = "CVE-2099-0101"
+	OpenSSLBackportFix = "3.0.11-1~deb12u2"
+	OpenSSLNotAffected = "CVE-2099-0102"
+	PolkitCVE          = "CVE-2021-4034" // policykit-1, in CISA KEV
+	EPSSDate           = "2026-12-07"
+	OpenSSLFix         = "3.0.23-1~deb12u1"
+	OpenSSLOld         = "3.0.22-1~deb12u2"
+	PolkitFix          = "122-3+deb12u1"
+	PolkitOld          = "122-3"
+	PolkitSetID        = "/usr/bin/pkexec"
 	// libxml2 has no fix in Debian: LibxmlKEV is in CISA KEV (on the
 	// summary), LibxmlMinor is unimportant ("No fix yet" only).
 	LibxmlKEV   = "CVE-2099-0666"
@@ -72,6 +78,8 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 	if err := feed(ctx, st, now, match.TrackerFeed, func(gen int64) error {
 		return st.InsertDebianAdvisories(ctx, gen, []store.DebianAdvisory{
 			{Release: "bookworm", Source: "openssl", Advisory: OpenSSLCVE, Status: "resolved", FixedVersion: OpenSSLFix, Urgency: "medium"},
+			{Release: "bookworm", Source: "openssl", Advisory: OpenSSLBackport, Status: "resolved", FixedVersion: OpenSSLBackportFix, Urgency: "low"},
+			{Release: "bookworm", Source: "openssl", Advisory: OpenSSLNotAffected, Status: "resolved", FixedVersion: "0", Urgency: "low"},
 			{Release: "bookworm", Source: "policykit-1", Advisory: PolkitCVE, Status: "resolved", FixedVersion: PolkitFix, Urgency: "high"},
 			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlKEV, Status: "open", Urgency: "high"},
 			{Release: "bookworm", Source: "libxml2", Advisory: LibxmlMinor, Status: "open", Urgency: "unimportant"},

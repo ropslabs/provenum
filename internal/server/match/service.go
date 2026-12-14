@@ -384,6 +384,8 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 		ch.State.Pending = store.HostPending{Restarts: in.Restart.pending(), RestartUnknown: in.Restart.Unknown, Reboot: in.Reboot,
 			AptSources: aptIssues(in), SecuritySupport: limits, Updates: updates}
 		ch.State.OSSupport = sup
+		users, unknown := in.Usage.users()
+		ch.Users, ch.State.UsageUnknown = &users, unknown
 		if g, ok := supportGap(sup, s.eolMap.Products[sup.Product].ExtendedName); ok {
 			ch.State.Gaps = append(ch.State.Gaps, g)
 		}

@@ -489,3 +489,7 @@ func sourceConfigured(sources []model.AptSource, suite string) string {
 	}
 	return store.UsageNo
 }
+
+// InstalledState reports whether a dpkg state has the package's files on
+// disk (config-files and not-installed have not).
+func InstalledState(status string) bool { return installedStates[status] }

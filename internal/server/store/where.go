@@ -1,0 +1,304 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Reads for the "where does it run?" search (M4 step 2.4, ADR 0015). They
+// cover the active hosts only (archived hosts are left out) and read
+// across hosts by name, so each is one indexed query.
+
+// writePackageUsers replaces a host's package users when they changed.
+// A rematch after a feed import changes nothing here, so it writes nothing.
+func writePackageUsers(ctx context.Context, tx *sql.Tx, hostID string, users PackageUsers) error {
+	old, err := queryPackageUsers(ctx, tx, "WHERE asset_id = ?", hostID)
+	if err != nil {
+		return err
+	}
+	if samePackageUsers(old[hostID], users) {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM package_users WHERE asset_id = ?", hostID); err != nil {
+		return fmt.Errorf("package users: %w", err)
+	}
+	if len(users) == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, "INSERT INTO package_users (asset_id, package, used_by, kind) VALUES (?, ?, ?, ?)")
+	if err != nil {
+		return fmt.Errorf("package users: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, pkg := range slices.Sorted(maps.Keys(users)) {
+		seen := map[string]bool{}
+		for _, u := range users[pkg] {
+			if seen[u.Name] {
+				continue
+			}
+			seen[u.Name] = true
+			if _, err := stmt.ExecContext(ctx, hostID, pkg, u.Name, u.Kind); err != nil {
+				return fmt.Errorf("package users %s: %w", pkg, err)
+			}
+		}
+	}
+	return nil
+}
+
+func samePackageUsers(a, b PackageUsers) bool {
+	norm := func(p PackageUsers) map[string]string {
+		out := make(map[string]string, len(p))
+		for pkg, us := range p {
+			names := make([]string, 0, len(us))
+			for _, u := range us {
+				names = append(names, u.Kind+"\x00"+u.Name)
+			}
+			slices.Sort(names)
+			out[pkg] = strings.Join(slices.Compact(names), "\x01")
+		}
+		return out
+	}
+	return maps.Equal(norm(a), norm(b))
+}
+
+// queryPackageUsers reads package users: host -> package -> users.
+func queryPackageUsers(ctx context.Context, q querier, where string, args ...any) (map[string]PackageUsers, error) {
+	rows, err := q.QueryContext(ctx, "SELECT asset_id, package, used_by, kind FROM package_users "+where+
+		" ORDER BY asset_id, package, used_by", args...)
+	if err != nil {
+		return nil, fmt.Errorf("package users: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]PackageUsers{}
+	for rows.Next() {
+		var host, pkg string
+		var u PackageUser
+		if err := rows.Scan(&host, &pkg, &u.Name, &u.Kind); err != nil {
+			return nil, fmt.Errorf("package users: %w", err)
+		}
+		if out[host] == nil {
+			out[host] = PackageUsers{}
+		}
+		out[host][pkg] = append(out[host][pkg], u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("package users: %w", err)
+	}
+	return out, nil
+}
+
+// activeHosts restricts a query to the hosts that are not archived.
+const activeHosts = "asset_id IN (SELECT id FROM hosts WHERE archived_at IS NULL)"
+
+// inList returns "(?, ?, …)" and the arguments for values.
+func inList(values []string) (string, []any) {
+	args := make([]any, len(values))
+	for i, v := range values {
+		args[i] = v
+	}
+	return "(?" + strings.Repeat(", ?", len(values)-1) + ")", args
+}
+
+// HostComponent is a package of a host (Scope 0) or of one of its
+// containers (Scope: the container workload's ID).
+type HostComponent struct {
+	HostID string
+	Scope  int64
+	Component
+}
+
+// ComponentQuery selects packages for the search: by binary or source
+// name (a GLOB pattern when Glob), or by source names. Versioned also
+// selects the name followed by a version ("php" selects php8.2 and
+// postgresql-16 is selected by "postgresql"); the caller checks that the
+// rest is a version.
+type ComponentQuery struct {
+	Name      string
+	Glob      bool
+	Versioned bool
+	Sources   []string
+}
+
+// WhereComponents implements Store.
+func (s *SQLite) WhereComponents(ctx context.Context, q ComponentQuery) ([]HostComponent, error) {
+	var cond string
+	var args []any
+	switch {
+	case len(q.Sources) > 0:
+		in, a := inList(q.Sources)
+		cond, args = "source_name IN "+in, a
+	case q.Glob:
+		cond, args = "(name GLOB ? OR source_name GLOB ?)", []any{q.Name, q.Name}
+	case q.Versioned:
+		v1, v2 := globQuote(q.Name)+"[0-9]*", globQuote(q.Name)+"-[0-9]*"
+		cond = "(name = ? OR source_name = ? OR name GLOB ? OR source_name GLOB ? OR name GLOB ? OR source_name GLOB ?)"
+		args = []any{q.Name, q.Name, v1, v1, v2, v2}
+	default:
+		cond, args = "(name = ? OR source_name = ?)", []any{q.Name, q.Name}
+	}
+	//nolint:gosec // G202: cond is one of the fixed conditions above, with placeholders only
+	rows, err := s.r.QueryContext(ctx, `SELECT asset_id, scope, kind, name, arch, version, source_name, source_version, status, first_seen
+		FROM components WHERE kind = 'deb' AND `+cond+" AND "+activeHosts+" ORDER BY asset_id, scope, name, arch", args...)
+	if err != nil {
+		return nil, fmt.Errorf("components: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []HostComponent
+	for rows.Next() {
+		var c HostComponent
+		var first int64
+		if err := rows.Scan(&c.HostID, &c.Scope, &c.Kind, &c.Name, &c.Arch, &c.Version, &c.SourceName, &c.SourceVersion,
+			&c.Status, &first); err != nil {
+			return nil, fmt.Errorf("components: %w", err)
+		}
+		c.FirstSeen = time.Unix(first, 0).UTC()
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("components: %w", err)
+	}
+	return out, nil
+}
+
+// globQuote escapes GLOB's special characters in a literal name.
+func globQuote(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '*', '?', '[':
+			b.WriteString("[" + string(r) + "]")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// WherePackageUsers implements Store.
+func (s *SQLite) WherePackageUsers(ctx context.Context, packages []string) (map[string]PackageUsers, error) {
+	if len(packages) == 0 {
+		return map[string]PackageUsers{}, nil
+	}
+	out := map[string]PackageUsers{}
+	for len(packages) > 0 {
+		n := min(len(packages), 500)
+		in, args := inList(packages[:n])
+		packages = packages[n:]
+		part, err := queryPackageUsers(ctx, s.r, "WHERE package IN "+in+" AND "+activeHosts, args...)
+		if err != nil {
+			return nil, err
+		}
+		for h, us := range part {
+			if out[h] == nil {
+				out[h] = PackageUsers{}
+			}
+			maps.Copy(out[h], us)
+		}
+	}
+	return out, nil
+}
+
+// WhereUsedBy implements Store.
+func (s *SQLite) WhereUsedBy(ctx context.Context, pattern string, glob bool) (map[string]PackageUsers, error) {
+	op := "="
+	if glob {
+		op = "GLOB"
+	}
+	return queryPackageUsers(ctx, s.r, "WHERE used_by "+op+" ? AND kind <> 'other' AND "+activeHosts, pattern)
+}
+
+// HostWorkload is a unit or container of a host.
+type HostWorkload struct {
+	HostID string
+	Workload
+}
+
+// WhereWorkloads implements Store.
+func (s *SQLite) WhereWorkloads(ctx context.Context, kind string, names []string, glob bool) ([]HostWorkload, error) {
+	cond, args := "", []any{kind}
+	if len(names) > 0 {
+		op := "="
+		if glob {
+			op = "GLOB"
+		}
+		parts := make([]string, len(names))
+		for i, n := range names {
+			parts[i] = "name " + op + " ?"
+			args = append(args, n)
+		}
+		cond = " AND (" + strings.Join(parts, " OR ") + ")"
+	}
+	//nolint:gosec // G202: cond is built from fixed parts with placeholders only
+	rows, err := s.r.QueryContext(ctx, `SELECT asset_id, `+workloadCols+` FROM workloads WHERE kind = ?`+cond+` AND `+activeHosts+
+		` ORDER BY asset_id, name`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("workloads: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []HostWorkload
+	for rows.Next() {
+		var w HostWorkload
+		wl, err := scanWorkload(rows, &w.HostID)
+		if err != nil {
+			return nil, err
+		}
+		w.Workload = wl
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("workloads: %w", err)
+	}
+	return out, nil
+}
+
+// WhereOpenFindings implements Store.
+func (s *SQLite) WhereOpenFindings(ctx context.Context, sources []string, advisory string) ([]Finding, error) {
+	var out []Finding
+	if advisory != "" {
+		fs, err := queryFindings(ctx, s.r, "WHERE advisory = ? AND closed_at IS NULL AND "+activeHosts, advisory)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fs...)
+	}
+	for len(sources) > 0 {
+		n := min(len(sources), 500)
+		in, args := inList(sources[:n])
+		sources = sources[n:]
+		fs, err := queryFindings(ctx, s.r, "WHERE source IN "+in+" AND closed_at IS NULL AND "+activeHosts, args...)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fs...)
+	}
+	return out, nil
+}
+
+// DebianAdvisoryRows implements Store.
+func (s *SQLite) DebianAdvisoryRows(ctx context.Context, advisory string) ([]DebianAdvisory, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT release, source, advisory, status, fixed_version, urgency, nodsa, nodsa_reason,
+			next_point_update FROM feed_debian
+		WHERE advisory = ? AND gen = (SELECT gen FROM feed_state WHERE name = 'debian-tracker') ORDER BY release, source`, advisory)
+	if err != nil {
+		return nil, fmt.Errorf("read Debian advisories: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []DebianAdvisory
+	for rows.Next() {
+		var a DebianAdvisory
+		if err := rows.Scan(&a.Release, &a.Source, &a.Advisory, &a.Status, &a.FixedVersion, &a.Urgency,
+			&a.NoDSA, &a.NoDSAReason, &a.NextPointUpdate); err != nil {
+			return nil, fmt.Errorf("read Debian advisories: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read Debian advisories: %w", err)
+	}
+	return out, nil
+}
