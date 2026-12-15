@@ -248,6 +248,11 @@ func LoadInput(ctx context.Context, st store.Store, now time.Time) (Input, error
 	if in.States, err = st.MatchStates(ctx); err != nil {
 		return in, fmt.Errorf("match states: %w", err)
 	}
+	ws, err := st.WhereWorkloads(ctx, store.WorkloadContainer, nil, false)
+	if err != nil {
+		return in, fmt.Errorf("containers: %w", err)
+	}
+	in.Containers = ContainerInfos(ws)
 	return in, nil
 }
 

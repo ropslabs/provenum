@@ -50,7 +50,7 @@ export function Overview() {
       <Sidebar s={s} />
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <div className="min-w-0 space-y-6">
-          <ActionQueue query={actions} selected={selected?.id} onSelect={pick} />
+          <ActionQueue query={actions} containers={s.container_alerts} selected={selected?.id} onSelect={pick} />
           <RoutineCard query={routine} />
         </div>
         {selected && (
@@ -85,14 +85,19 @@ function Headline({ s, actions, hosts }: { s: Summary; actions?: Action[]; hosts
   );
 }
 
-// "2 urgent actions today, 4 hosts affected": the P0 alerts and their
-// hosts. Without P0, the P1 alerts; without alerts, the routine updates.
+// "2 urgent alerts today, 4 hosts affected": the P0 alerts (actions and
+// container alerts, which are not actions until the image actions of
+// ROADMAP M3b) and their hosts. Without P0, the P1 alerts; without alerts,
+// the routine updates.
 function headline(s: Summary, actions?: Action[]): string {
   const a = s.alerts;
   if (a.p0 > 0) {
-    const head = `${plural(a.p0, "urgent action")} today`;
+    const head = `${plural(a.p0, "urgent alert")} today`;
     if (!actions) return head;
     const hosts = new Set(actions.filter((x) => x.priority === 0).flatMap((x) => x.hosts));
+    for (const c of s.container_alerts ?? []) {
+      if (c.priority === 0) hosts.add(c.host);
+    }
     return `${head}, ${plural(hosts.size, "host")} affected`;
   }
   if (a.p1 > 0) return `Nothing urgent today, ${plural(a.p1, "alert")} for this week`;

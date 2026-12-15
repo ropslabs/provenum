@@ -33,8 +33,12 @@ export interface Summary {
   overview_at?: string;
   sentence: string;
   hosts: number;
-  // Alerts: actions with priority P0 or P1 (ADR 0015); the rest is routine.
-  alerts: { open: number; p0: number; p1: number; hosts: number };
+  // Alerts: actions with priority P0 or P1 (ADR 0015), and the container
+  // alerts (counted in open, p0 and p1); the rest is routine.
+  alerts: { open: number; p0: number; p1: number; containers: number; hosts: number };
+  // Running containers with findings in CISA KEV (P0) or on the watchlist
+  // (P1), until the image actions of ROADMAP M3b. Not actions.
+  container_alerts: ContainerAlert[];
   // The operator's watchlist: entries, and those with findings no action fixes.
   watched: { entries: number; without_action: number };
   routine: RoutineSummary;
@@ -303,4 +307,20 @@ export interface WhereResult {
   not_installed: number;
   unknown: { reason: string; where: string[] }[];
   limits: string[];
+}
+
+// A container alert (level 1): what to do and where, why, and what the
+// search shows its evidence for (GET /api/v1/summary).
+export interface ContainerAlert {
+  priority: number;
+  title: string;
+  host: string;
+  container: string;
+  image: string;
+  why: string[];
+  advisories: number;
+  kev: number;
+  fixed: number;
+  sources: string[];
+  search: string;
 }

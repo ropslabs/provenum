@@ -26,6 +26,10 @@ type SummaryResponse struct {
 	Sentence   string     `json:"sentence"`
 	Hosts      int        `json:"hosts"` // active hosts
 	Alerts     AlertCount `json:"alerts"`
+	// ContainerAlerts are the running containers with findings in CISA
+	// KEV (P0) or on the watchlist (P1), most urgent first, until the
+	// image actions of ROADMAP M3b; they count in Alerts.
+	ContainerAlerts []ContainerAlertInfo `json:"container_alerts"`
 	// Watched counts the operator's watchlist, and the entries with open
 	// findings no action fixes (ADR 0015).
 	Watched WatchedCount `json:"watched"`
@@ -82,12 +86,49 @@ type UnconfirmedItemInfo struct {
 }
 
 // AlertCount counts the open alerts: actions with priority P0 or P1 (ADR
-// 0015). P2 and P3 are routine updates.
+// 0015), and the container alerts. P2 and P3 are routine updates.
 type AlertCount struct {
-	Open  int `json:"open"`
-	P0    int `json:"p0"`
-	P1    int `json:"p1"`
-	Hosts int `json:"hosts"` // active hosts where an alert is P0 or P1
+	Open       int `json:"open"`
+	P0         int `json:"p0"`
+	P1         int `json:"p1"`
+	Containers int `json:"containers"` // of Open, container alerts
+	Hosts      int `json:"hosts"`      // active hosts with an alert
+}
+
+// ContainerAlertInfo is one container alert (level 1): what to do, where
+// and why, without advisory IDs (ADR 0014); Search is what `provenum
+// where` and the search page show its evidence for.
+type ContainerAlertInfo struct {
+	Priority   int      `json:"priority"`
+	Title      string   `json:"title"`
+	Host       string   `json:"host"`
+	Container  string   `json:"container"`
+	Image      string   `json:"image"`
+	Why        []string `json:"why"`
+	Advisories int      `json:"advisories"`
+	KEV        int      `json:"kev"`
+	Fixed      int      `json:"fixed"` // advisories with a fix in Debian
+	Sources    []string `json:"sources"`
+	Search     string   `json:"search"`
+}
+
+// containerAlerts turns the stored container alerts into level 1, and
+// counts them into the alerts.
+func containerAlerts(cs []actions.ContainerAlert, a *AlertCount) []ContainerAlertInfo {
+	out := []ContainerAlertInfo{}
+	for _, c := range cs {
+		out = append(out, ContainerAlertInfo{Priority: c.Priority, Title: c.Title, Host: c.Host, Container: c.Container,
+			Image: c.Image, Why: c.Why, Advisories: len(c.Advisories), KEV: c.KEV, Fixed: c.Fixed, Sources: c.Sources,
+			Search: c.Search})
+		a.Open++
+		a.Containers++
+		if c.Priority == 0 {
+			a.P0++
+		} else {
+			a.P1++
+		}
+	}
+	return out
 }
 
 // RoutineSummary is the routine updates at level 0: "12 hosts have
@@ -372,7 +413,9 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		resp.OverviewAt = &at
 	}
 	c := stored.Actions
-	resp.Alerts = AlertCount{Open: c.ByPriority[0] + c.ByPriority[1], P0: c.ByPriority[0], P1: c.ByPriority[1], Hosts: c.AlertHosts}
+	resp.Alerts = AlertCount{Open: c.ByPriority[0] + c.ByPriority[1], P0: c.ByPriority[0], P1: c.ByPriority[1],
+		Hosts: max(c.AlertHosts, stored.AlertHosts)}
+	resp.ContainerAlerts = containerAlerts(o.Containers, &resp.Alerts)
 	resp.Routine = routineSummary(stored.RoutineCounts)
 	resp.Watched = watchedCount(o.Watched)
 
@@ -548,7 +591,7 @@ func feedFreshness(sts []feeds.Status) []FeedFreshness {
 }
 
 // summarySentence says in one sentence what the summary shows, e.g.
-// "3 hosts: 2 alerts (1 P0, 1 P1) on 2 hosts; routine updates on 3 hosts;
+// "3 hosts: 2 alerts (1 P0, 1 P1, 1 for a container) on 2 hosts; routine updates on 3 hosts;
 // 1 known exploited vulnerability without a fix to install; feed data
 // current."
 func summarySentence(s SummaryResponse) string {
@@ -562,6 +605,11 @@ func summarySentence(s SummaryResponse) string {
 			if n > 0 {
 				ps = append(ps, fmt.Sprintf("%d P%d", n, i))
 			}
+		}
+		// Container alerts count in the alerts and are named in the
+		// brackets, as they are not actions (ROADMAP M3b).
+		if n := s.Alerts.Containers; n > 0 {
+			ps = append(ps, fmt.Sprintf("%d for %s", n, plural(n, "a container", "containers")))
 		}
 		head += fmt.Sprintf("%d %s (%s) on %d %s", s.Alerts.Open, plural(s.Alerts.Open, "alert", "alerts"),
 			strings.Join(ps, ", "), s.Alerts.Hosts, plural(s.Alerts.Hosts, "host", "hosts"))

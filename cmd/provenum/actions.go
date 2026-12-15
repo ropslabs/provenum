@@ -72,6 +72,15 @@ func newActionsCmd() *cobra.Command {
 						q.Routine = append(q.Routine, h)
 					}
 				}
+				s, err := c.Summary(cmd.Context())
+				if err != nil {
+					return err
+				}
+				for _, a := range s.ContainerAlerts {
+					if f.Host == "" || a.Host == f.Host {
+						q.Containers = append(q.Containers, a)
+					}
+				}
 			}
 			if asJSON {
 				return writeJSONTo(cmd.OutOrStdout(), q)
@@ -147,9 +156,12 @@ func priority(p int) string { return fmt.Sprintf("P%d", p) }
 // queue is what `provenum actions` shows: the actions (by default the
 // alerts) and, for the queue, the routine updates per host.
 type queue struct {
-	Actions []api.ActionInfo      `json:"actions"`
-	Routine []api.RoutineHostInfo `json:"routine,omitempty"`
-	alerts  bool                  // no priority chosen: the actions are the alerts
+	Actions []api.ActionInfo `json:"actions"`
+	// Containers: the container alerts (until the image actions of
+	// ROADMAP M3b), with the alerts.
+	Containers []api.ContainerAlertInfo `json:"container_alerts,omitempty"`
+	Routine    []api.RoutineHostInfo    `json:"routine,omitempty"`
+	alerts     bool                     // no priority chosen: the actions are the alerts
 }
 
 func printActions(out io.Writer, q queue, status string) error {
@@ -158,7 +170,7 @@ func printActions(out io.Writer, q queue, status string) error {
 	if q.alerts {
 		noun = func(n int) string { return plural(n, "alert", "alerts") }
 	}
-	if len(as) == 0 {
+	if len(as) == 0 && len(q.Containers) == 0 {
 		switch {
 		case status == store.ActionClosed || status == "all":
 			fmt.Fprintf(out, "No %s.\n", noun(2))
@@ -197,10 +209,28 @@ func printActions(out io.Writer, q queue, status string) error {
 		fmt.Fprintf(out, "%d open %s: %s. Details: provenum actions show ID\n", sum(counts[:]), noun(sum(counts[:])),
 			strings.Join(parts, ", "))
 	}
+	if len(q.Containers) > 0 {
+		if len(as) > 0 {
+			fmt.Fprintln(out)
+		}
+		fmt.Fprintf(out, "Containers, %d %s (no action until image actions come, ROADMAP M3b):\n", len(q.Containers),
+			plural(len(q.Containers), "alert", "alerts"))
+		printContainerAlerts(out, q.Containers, "")
+	}
 	if q.Routine != nil {
-		printRoutine(out, q.Routine, len(as) > 0)
+		printRoutine(out, q.Routine, len(as)+len(q.Containers) > 0)
 	}
 	return nil
+}
+
+// printContainerAlerts prints the container alerts: what to do and where,
+// why, and where the evidence is.
+func printContainerAlerts(out io.Writer, cs []api.ContainerAlertInfo, indent string) {
+	for _, c := range cs {
+		fmt.Fprintf(out, "%s%s  %s\n", indent, priority(c.Priority), printable(c.Title))
+		fmt.Fprintf(out, "%s    %s\n", indent, printable(strings.Join(c.Why, " · ")))
+		fmt.Fprintf(out, "%s    container %s · evidence: provenum where %s\n", indent, printable(c.Container), printable(c.Search))
+	}
 }
 
 // printRoutine prints the routine updates, one line per host (ADR 0015).

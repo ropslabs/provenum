@@ -14,12 +14,15 @@ import (
 // Input is everything the actions are computed from: the open findings
 // and match states of the active hosts, and the exploitation data.
 type Input struct {
-	Now      time.Time
-	Hosts    map[string]store.Host  // active hosts by ID
-	Assets   map[string]store.Asset // by host ID
-	States   map[string]store.MatchState
-	Findings []store.Finding // open
-	Data     Data
+	Now    time.Time
+	Hosts  map[string]store.Host  // active hosts by ID
+	Assets map[string]store.Asset // by host ID
+	States map[string]store.MatchState
+	// Containers: the container workloads of the active hosts, by ID (a
+	// container finding's scope).
+	Containers map[int64]ContainerInfo
+	Findings   []store.Finding // open
+	Data       Data
 	// Notes are added to the reasons of every vulnerability action: what
 	// the priority could not be based on (e.g. "no CISA KEV data yet").
 	Notes []string

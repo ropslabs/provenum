@@ -2,20 +2,26 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useState } from "react";
 import { Card, Problem } from "./App";
 import { plural, priorityLabel, priorityStyle } from "./format";
-import type { Action } from "./types";
+import { Link, path } from "./router";
+import type { Action, ContainerAlert } from "./types";
 
 // Level 1: the open alerts (P0 and P1, ADR 0015), most urgent first (the
 // server's order). A row says what to do and where, what it achieves and
 // how many hosts; the reasons are level 2, in the panel next to the queue
 // (below it on narrow screens). The server lists P2 and P3 only on
 // request (they are routine updates); should a list hold them, they are
-// folded behind one row while there is anything more urgent.
+// folded behind one row while there is anything more urgent. Container
+// alerts (running containers with findings in CISA KEV or on the
+// watchlist) sit among the alerts of their priority; they are not actions
+// until ROADMAP M3b and link to the search for their evidence.
 export function ActionQueue({
   query,
+  containers = [],
   selected,
   onSelect,
 }: {
   query: UseQueryResult<{ actions: Action[] }>;
+  containers?: ContainerAlert[];
   selected?: string;
   onSelect: (id: string) => void;
 }) {
@@ -27,25 +33,43 @@ export function ActionQueue({
           <Problem message={`The actions could not be loaded: ${query.error.message}`} />
         </div>
       )}
-      {query.isSuccess && query.data.actions.length === 0 && (
+      {query.isSuccess && query.data.actions.length === 0 && containers.length === 0 && (
         <p className="px-5 pb-5 text-sm text-muted">No alerts: nothing known exploited or likely exploited in use. Routine updates below.</p>
       )}
-      {query.isSuccess && query.data.actions.length > 0 && <Rows actions={query.data.actions} selected={selected} onSelect={onSelect} />}
+      {query.isSuccess && (query.data.actions.length > 0 || containers.length > 0) && (
+        <Rows actions={query.data.actions} containers={containers} selected={selected} onSelect={onSelect} />
+      )}
     </Card>
   );
 }
 
-function Rows({ actions, selected, onSelect }: { actions: Action[]; selected?: string; onSelect: (id: string) => void }) {
+function Rows({
+  actions,
+  containers,
+  selected,
+  onSelect,
+}: {
+  actions: Action[];
+  containers: ContainerAlert[];
+  selected?: string;
+  onSelect: (id: string) => void;
+}) {
   const urgent = actions.filter((a) => isUrgent(a.priority));
   const planned = actions.filter((a) => !isUrgent(a.priority));
   const [open, setOpen] = useState(false);
   // Without P0 or P1 there is nothing to fold the planned actions behind.
-  const showPlanned = open || urgent.length === 0;
+  const alerts = urgent.length + containers.length;
+  const showPlanned = open || alerts === 0;
   const row = (a: Action) => <ActionRow key={a.id} a={a} selected={a.id === selected} onSelect={() => onSelect(a.id)} />;
+  const containerRows = (p: number) =>
+    containers.filter((c) => c.priority === p).map((c) => <ContainerRow key={`${c.host}\u0000${c.container}`} c={c} />);
   return (
     <ol className="divide-y divide-line border-t border-line">
-      {urgent.map(row)}
-      {planned.length > 0 && urgent.length > 0 && (
+      {urgent.filter((a) => a.priority === 0).map(row)}
+      {containerRows(0)}
+      {urgent.filter((a) => a.priority !== 0).map(row)}
+      {containerRows(1)}
+      {planned.length > 0 && alerts > 0 && (
         <li>
           <button
             type="button"
@@ -104,6 +128,25 @@ function ActionRow({ a, selected, onSelect }: { a: Action; selected: boolean; on
           <path d="m7.5 4.5 5.5 5.5-5.5 5.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
+    </li>
+  );
+}
+
+// A container alert: what to do and why; its evidence is in the search.
+function ContainerRow({ c }: { c: ContainerAlert }) {
+  return (
+    <li className={`flex items-start gap-4 border-l-4 px-5 py-4 ${priorityStyle(c.priority).edge}`}>
+      <Pill priority={c.priority} />
+      <span className="min-w-0 flex-1 space-y-1">
+        <span className="block font-medium">{c.title}</span>
+        <span className="block text-sm text-ink/80">{c.why.join(" · ")}</span>
+        <span className="block font-mono text-xs text-muted">
+          container {c.container} · {plural(c.advisories, "advisory", "advisories")} · no action until image actions (M3b) ·{" "}
+          <Link to={path({ page: "where", q: c.search })} className="font-sans text-brand hover:underline">
+            evidence in the search
+          </Link>
+        </span>
+      </span>
     </li>
   );
 }
