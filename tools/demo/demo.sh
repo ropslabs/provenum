@@ -1,6 +1,7 @@
 #!/bin/sh
 # Local demo environment (docs/demo.md): a Provenum server on 127.0.0.1 and
-# three SSH targets in Docker containers. Called by `make demo`,
+# four SSH targets in Docker containers, one of them a Docker host that runs
+# the official nginx and postgres images (Docker in Docker). Called by `make demo`,
 # `make demo-down` and `make demo-clean`; binaries are built by make.
 #
 #   demo.sh up      start (or restart) everything, add and scan the hosts
@@ -32,7 +33,18 @@ PACKAGES=ca-certificates,curl,nginx,php-cli
 # name | image | mode | SSH port on 127.0.0.1 | snapshot | packages (comma-separated)
 TARGETS="debian12|debian:bookworm-$SNAPSHOT|ssh-installed|${DEMO_SSH_PORT_BASE:-2201}|$SNAPSHOT|$PACKAGES
 debian13|debian:trixie-$SNAPSHOT|ssh-installed|$((${DEMO_SSH_PORT_BASE:-2201} + 1))|$SNAPSHOT|$PACKAGES
-ubuntu2404|ubuntu:24.04|ssh-temporary|$((${DEMO_SSH_PORT_BASE:-2201} + 2))||"
+ubuntu2404|ubuntu:24.04|ssh-temporary|$((${DEMO_SSH_PORT_BASE:-2201} + 2))||
+docker|debian:bookworm-$SNAPSHOT|ssh-installed|$((${DEMO_SSH_PORT_BASE:-2201} + 3))|$SNAPSHOT|ca-certificates,curl,docker.io"
+
+# The containers of the Docker host (demo-docker): official images at a
+# fixed digest from before the brotli fix (built 2026-09-03 and 2026-08-05,
+# Docker Hub), so their packages have fixes in Debian, nginx.org's nginx
+# and PGDG's PostgreSQL are not from Debian, and the container alerts have
+# something to show. Pulled by digest and tagged with their version, so the
+# containers show the version tag.
+# name | image (tag) | digest | docker run options
+CONTAINERS="web|nginx:1.30.4|sha256:d5792f71a9496b833bc08ea834a758c46e2b6a6306c10f4be926f38a656cdc1c|
+db|postgres:17.10-bookworm|sha256:9b18b78397054fce88a9552e9d5a3ad5bb7fd258c5b3cc1c5028e46373d6ea8f|-e POSTGRES_HOST_AUTH_METHOD=trust"
 
 say() { printf '==> %s\n' "$*"; }
 die() {
@@ -122,10 +134,18 @@ up() {
 		# SYS_PTRACE: root in the container may read every process's memory
 		# maps, as root on a real host (procmaps, the in-use data); Docker
 		# withholds it by default.
-		# shellcheck disable=SC2086 # $mount is one option or empty
+		# The Docker host runs its own dockerd (Docker in Docker): that needs
+		# a privileged container, and /var/lib/docker on a volume (overlayfs
+		# does not stack on the container's own), which also keeps the
+		# pulled images when the container is recreated.
+		dind=""
+		if [ "$name" = docker ]; then
+			dind="--privileged --volume=provenum-demo-docker-lib:/var/lib/docker"
+		fi
+		# shellcheck disable=SC2086 # $mount and $dind are options or empty
 		docker run -d --name "$container" --hostname "demo-$name" --label provenum-demo=1 --cap-add SYS_PTRACE \
 			-p "127.0.0.1:$port:22" -e MODE="$mode" -e KEYLINE="$keyline" \
-			--volume "provenum-demo-$name-keys:/keys" $mount "$tag" >/dev/null
+			--volume "provenum-demo-$name-keys:/keys" $mount $dind "$tag" >/dev/null
 
 		# The fingerprint is read on the host itself (docker exec), as
 		# docs/hosts.md asks: never trusted on first use.
@@ -142,6 +162,9 @@ up() {
 		say "apt-get update in $container"
 		docker exec "$container" apt-get -o Acquire::Retries=3 update -qq >/dev/null ||
 			say "apt-get update failed in $container (no network?): fixes show as not installable"
+		if [ "$name" = docker ]; then
+			start_containers "$container"
+		fi
 		user=provenum
 		[ "$mode" = ssh-temporary ] && user=demo
 		if cli hosts show "demo-$name" >/dev/null 2>&1; then
@@ -174,6 +197,7 @@ The demo is running. Use the CLI with the demo's configuration:
   provenum hosts list
   provenum hosts packages demo-debian12 | head
   provenum hosts workloads demo-debian13
+  provenum hosts workloads demo-docker   # nginx and postgres in Docker on the Docker host
   provenum journal --host demo-debian13
   provenum feeds           # the Debian tracker is downloaded on the first start (a few minutes)
 
@@ -181,6 +205,32 @@ Stop: make demo-down (keeps the data)   Remove everything: make demo-clean
 EOF
 	printf 'export PATH="%s:$PATH"\nexport XDG_CONFIG_HOME="%s"\nexport PROVENUM_SERVER="%s"\n' \
 		"$ROOT/bin" "$DEMO/config" "$SERVER" >"$DEMO/env"
+}
+
+# start_containers runs the CONTAINERS in the Docker host's own dockerd.
+start_containers() {
+	host=$1
+	i=0
+	until docker exec "$host" docker info >/dev/null 2>&1; do
+		i=$((i + 1))
+		[ "$i" -lt 60 ] || die "dockerd did not start in $host: docker exec $host cat /var/log/dockerd.log"
+		sleep 1
+	done
+	echo "$CONTAINERS" | while IFS='|' read -r cname ref digest opts; do
+		repo=${ref%%:*}
+		if ! docker exec "$host" docker image inspect "$ref" >/dev/null 2>&1; then
+			say "pulling $repo@$digest in $host"
+			if ! docker exec "$host" docker pull -q "$repo@$digest" >/dev/null; then
+				say "pull failed in $host (no network?): container $cname not started"
+				continue
+			fi
+			docker exec "$host" docker tag "$repo@$digest" "$ref"
+		fi
+		docker exec "$host" docker rm -f "$cname" >/dev/null 2>&1 || true
+		say "starting container $cname ($ref) in $host"
+		# shellcheck disable=SC2086 # $opts are docker run options or empty
+		docker exec "$host" docker run -d --name "$cname" $opts "$ref" >/dev/null
+	done
 }
 
 stop_server() {
@@ -210,6 +260,7 @@ clean() {
 		docker volume rm "provenum-demo-$name-keys" >/dev/null 2>&1 || true
 		docker image rm "provenum-demo-target:$name" >/dev/null 2>&1 || true
 	done
+	docker volume rm provenum-demo-docker-lib >/dev/null 2>&1 || true
 	# A fixed path below the repository, never a variable that could be
 	# empty or point elsewhere.
 	if [ -d "$ROOT/demo-data" ] && [ -f "$ROOT/go.mod" ]; then
