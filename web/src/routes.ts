@@ -7,8 +7,16 @@ export type Route =
   | { page: "where"; q: string }
   | { page: "action"; id: string }
   | { page: "assets" }
-  | { page: "host"; name: string }
+  | { page: "host"; name: string; show?: Show }
   | { page: "not-found"; path: string };
+
+// Show filters a host's open actions: alerts are P0 and P1, planned P2
+// and P3 (/assets/hosts/{name}?show=alerts). Another value shows all.
+export type Show = "alerts" | "planned";
+
+function show(v: string | null): Show | undefined {
+  return v === "alerts" || v === "planned" ? v : undefined;
+}
 
 export function parse(pathname: string, search: string): Route {
   const q = new URLSearchParams(search);
@@ -22,7 +30,8 @@ export function parse(pathname: string, search: string): Route {
   if (first === "assets" && second === undefined) return { page: "assets" };
   if (first === "assets" && second === "hosts" && rest.length === 1 && rest[0] !== undefined) {
     const name = decode(rest[0]);
-    if (name !== undefined) return { page: "host", name };
+    const s = show(q.get("show"));
+    if (name !== undefined) return s ? { page: "host", name, show: s } : { page: "host", name };
   }
   return { page: "not-found", path: pathname };
 }
@@ -47,7 +56,7 @@ export function path(r: Route): string {
     case "assets":
       return "/assets";
     case "host":
-      return `/assets/hosts/${encodeURIComponent(r.name)}`;
+      return `/assets/hosts/${encodeURIComponent(r.name)}${r.show ? `?show=${r.show}` : ""}`;
     case "not-found":
       return r.path;
   }

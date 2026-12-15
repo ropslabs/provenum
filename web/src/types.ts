@@ -154,7 +154,7 @@ export interface HostInfo {
   // The Assets view (absent until the host was matched).
   support?: { status: string; product?: string; cycle?: string; ends?: string; reason?: string };
   updates?: { packages: number; unknown?: string; incomplete?: string; restart?: string[]; restart_unknown?: string; reboot?: boolean };
-  counts?: { containers: number; running: number; services: number };
+  counts?: { containers: number; running: number; services: number; processes?: string[] };
   actions?: { alerts: number; planned: number; top: number };
   archived_at?: string;
 }
