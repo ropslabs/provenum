@@ -149,7 +149,8 @@ The answer names these limits each time:
 - Container packages are matched for Debian-based images; their use inside the container is not
   recorded, and no action is created for them yet (ROADMAP M3b): a fix in Debian comes with
   pulling or rebuilding the image. A running container with a finding in CISA KEV or on the
-  watchlist is a container alert ([actions.md](actions.md#container-alerts)).
+  watchlist (its CVE, its package, or the container's image) is a container alert
+  ([actions.md](actions.md#container-alerts)).
 - Versions of software that is not a package (the `php` image's PHP) come with image metadata
   (ROADMAP M4 step 2.6).
 

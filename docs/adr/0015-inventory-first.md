@@ -366,3 +366,13 @@ by the KEV and backport cases above.
   search for its evidence. It is not an action (no plan, no approval); the alerts count it, so
   the start page's headline says "N urgent **alerts** today" (alert being the start page's term
   since this ADR), not "urgent actions".
+- Refined when implementing watched images (step 2.5, 2026-12-15), within the decision above: an
+  **image entry** matches containers by the search's rules (one implementation for both): a name
+  is the repository's last path element in any registry and with any tag (`nginx` matches
+  `ghcr.io/org/nginx:2`), a reference or tag pattern ignores Docker Hub's implicit
+  `docker.io/library/` (`php:*`), a digest matches the image ID or a repository digest. It watches
+  **every open finding** in such a container, so a running one is a P1 container alert (P0 with a
+  KEV finding). CVE and package entries match in containers too. The watchlist counts per entry the
+  running containers by state (fixed in Debian, no fix yet, unconfirmed) next to the hosts; stopped
+  containers are counted apart and make no alert; for an image entry its containers not assessed
+  are named with why, and "no running container of this image" is said, never "no finding".

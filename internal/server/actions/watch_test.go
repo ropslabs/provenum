@@ -92,10 +92,26 @@ func TestWatchlistMatch(t *testing.T) {
 	if got := ids(named); !reflect.DeepEqual(got, []int64{3}) {
 		t.Errorf("source libssl3t64: %v, want [3]", got)
 	}
-	// "php8.2" is the name, not a prefix; image entries match no finding yet.
+	// "php8.2" is the name, not a prefix; image entries match no host
+	// finding.
 	other := finding(3, "h", "php8.2-extra", "CVE-2099-0001", store.FindingAffected, inUse)
 	if got := ids(other); got != nil {
 		t.Errorf("php8.2-extra: %v, want none", got)
+	}
+	// In a container, the image entries of its image match too, by the
+	// search's rules; in list order.
+	var got []int64
+	for _, e := range w.MatchContainer(php, ContainerInfo{Image: "docker.io/library/php:8.2-fpm"}) {
+		got = append(got, e.ID)
+	}
+	if !reflect.DeepEqual(got, []int64{1, 2, 4}) {
+		t.Errorf("php8.2 in a php:8.2-fpm container: %v, want [1 2 4]", got)
+	}
+	if es := w.MatchContainer(other, ContainerInfo{Image: "bitnami/php-fpm:8.2"}); es != nil {
+		t.Errorf("php8.2-extra in bitnami/php-fpm: %v, want none (php:* is Docker Hub's php)", es)
+	}
+	if es := w.MatchImage(ContainerInfo{Image: "php:8.3", ImageID: "sha256:1111"}); len(es) != 1 || es[0].ID != 4 {
+		t.Errorf("MatchImage(php:8.3) = %v, want entry 4", es)
 	}
 	var none *Watchlist
 	if none.Match(php) != nil || none.Entries() != nil || NewWatchlist(nil) != nil {

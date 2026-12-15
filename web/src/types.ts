@@ -249,6 +249,17 @@ export interface WatchEntry {
   no_fix: number;
   not_installable: number;
   unconfirmed: number;
+  // Running containers of active hosts with open findings, by where they
+  // stand; stopped ones make no alert.
+  containers: number;
+  container_fixed: number; // fixed in Debian: pull or rebuild the image
+  container_no_fix: number;
+  container_unconfirmed: number;
+  containers_stopped: number;
+  // An image entry: its running containers, and those not assessed.
+  image_containers: number;
+  image_not_assessed: number;
+  not_assessed_why: string[];
   advisories: number;
   kev: number;
   sources: string[];
@@ -260,6 +271,7 @@ export interface WatchEntry {
 export interface Watchlist {
   entries: WatchEntry[];
   unmatched_hosts: number;
+  unmatched_containers: number;
 }
 
 // GET /api/v1/where (ADR 0015, section 2).

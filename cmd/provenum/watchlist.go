@@ -39,8 +39,9 @@ func newWatchlistAddCmd() *cobra.Command {
 			"one entry holds across releases that rename them (libssl3 on Debian 12, libssl3t64 on 13).\n" +
 			"A binary package name is turned into its source (libssl3 → openssl); --binary watches\n" +
 			"that one binary package only. * and ? are wildcards (php*); a pattern is not turned into\n" +
-			"a source. Image entries are kept, but match nothing until container packages are matched\n" +
-			"(ROADMAP M4 step 2.5).",
+			"a source. An image entry watches every open finding in the containers of a matching\n" +
+			"image, by the rules of provenum where: a name (nginx: any registry and tag), a reference\n" +
+			"or tag pattern (php:*, nginx:1.27*) or a digest (sha256:…).",
 		Example: "  provenum watchlist add CVE-2024-4577\n" +
 			"  provenum watchlist add --package openssl\n" +
 			"  provenum watchlist add --package libssl3      # watches source openssl\n" +
@@ -82,7 +83,7 @@ func newWatchlistAddCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&pkg, "package", "", "a package, watched as its source package (openssl, libssl3, php*)")
 	cmd.Flags().StringVar(&binary, "binary", "", "one binary package name or pattern only (libssl3)")
-	cmd.Flags().StringVar(&image, "image", "", "an image reference pattern (php:*)")
+	cmd.Flags().StringVar(&image, "image", "", "an image name, reference pattern or digest (nginx, php:*)")
 	return cmd
 }
 

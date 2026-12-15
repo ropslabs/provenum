@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/actions"
+	"github.com/ropslabs/provenum/internal/server/imageref"
 	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -602,8 +603,6 @@ func listNames(names []string, n int) string {
 	return strings.Join(names[:n], ", ") + fmt.Sprintf(" and %d more", len(names)-n)
 }
 
-var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{1,64}$`)
-
 func (s *search) images(byID map[string]*host, containers map[int64]store.HostWorkload, found map[string]bool) {
 	ids := slices.Sorted(maps.Keys(containers))
 	for _, id := range ids {
@@ -625,7 +624,7 @@ func (s *search) images(byID map[string]*host, containers map[int64]store.HostWo
 			detail = append(detail, "base "+strings.TrimSpace(c.OSID+" "+c.OSVersionID))
 		}
 		if c.ImageID != "" {
-			detail = append(detail, "image "+shortDigest(c.ImageID))
+			detail = append(detail, "image "+imageref.ShortDigest(c.ImageID))
 		}
 		m.Detail = strings.Join(detail, " · ")
 		found[h.ID] = true
@@ -633,72 +632,8 @@ func (s *search) images(byID map[string]*host, containers map[int64]store.HostWo
 	}
 }
 
-func shortDigest(id string) string {
-	if len(id) > 19 && strings.HasPrefix(id, "sha256:") {
-		return id[:19]
-	}
-	return id
-}
-
-// imageMatches reports whether a container's image is the searched one:
-// by repository name for a name ("nginx" matches docker.io/library/nginx:
-// 1.27), by reference or tag pattern, or by digest.
+// imageMatches reports whether a container's image is the searched one,
+// by the rules the watchlist's image entries use (imageref.Pattern).
 func (s *search) imageMatches(c store.Workload) bool {
-	term := s.q.Term
-	if s.q.Kind == KindName {
-		return newMatcher(strings.ToLower(term), s.q.Glob).match(repoName(c.Image))
-	}
-	if digestRE.MatchString(term) {
-		if strings.HasPrefix(c.ImageID, term) {
-			return true
-		}
-		for _, d := range c.RepoDigests {
-			if _, dg, ok := strings.Cut(d, "@"); ok && strings.HasPrefix(dg, term) {
-				return true
-			}
-		}
-		return false
-	}
-	t := normalizeRef(term)
-	ref := normalizeRef(c.Image)
-	refs := []string{ref}
-	if repo, tag := splitRef(ref); tag == "" {
-		refs = append(refs, repo+":latest")
-	}
-	mt := newMatcher(t, s.q.Glob)
-	if _, tag := splitRef(t); tag == "" {
-		// No tag searched: any tag of the repository.
-		repo, _ := splitRef(ref)
-		return mt.match(repo)
-	}
-	return slices.ContainsFunc(refs, mt.match)
-}
-
-// normalizeRef drops Docker Hub's implicit parts: docker.io/library/nginx
-// is nginx.
-func normalizeRef(ref string) string {
-	r := strings.TrimPrefix(ref, "docker.io/")
-	return strings.TrimPrefix(r, "library/")
-}
-
-// splitRef splits a reference into repository and tag or digest
-// (":1.27", "@sha256:…"); the tag is "" when there is none.
-func splitRef(ref string) (repo, tag string) {
-	if i := strings.Index(ref, "@"); i >= 0 {
-		return ref[:i], ref[i:]
-	}
-	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
-		return ref[:i], ref[i:]
-	}
-	return ref, ""
-}
-
-// repoName is the last path element of a reference's repository: "nginx"
-// for docker.io/library/nginx:1.27.
-func repoName(ref string) string {
-	repo, _ := splitRef(ref)
-	if i := strings.LastIndex(repo, "/"); i >= 0 {
-		repo = repo[i+1:]
-	}
-	return strings.ToLower(repo)
+	return imageref.Compile(s.q.Term).Match(c.Image, c.ImageID, c.RepoDigests)
 }

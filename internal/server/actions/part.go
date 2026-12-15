@@ -53,6 +53,34 @@ type watchedPart struct {
 	advs    map[string]bool
 	kev     map[string]bool
 	sources []string
+	// containers: the containers' own, as merge counts only the running
+	// ones (watchedItems).
+	containers map[int64]*watchedContainer
+}
+
+type watchedContainer struct {
+	states  [watchStates]bool
+	advs    map[string]bool
+	kev     map[string]bool
+	sources []string
+}
+
+func newWatchedPart() *watchedPart {
+	w := &watchedPart{advs: map[string]bool{}, kev: map[string]bool{}, containers: map[int64]*watchedContainer{}}
+	for i := range w.hosts {
+		w.hosts[i] = map[string]bool{}
+	}
+	return w
+}
+
+// container returns the part of a container, added if new.
+func (w *watchedPart) container(scope int64) *watchedContainer {
+	c := w.containers[scope]
+	if c == nil {
+		c = &watchedContainer{advs: map[string]bool{}, kev: map[string]bool{}}
+		w.containers[scope] = c
+	}
+	return c
 }
 
 type kevPart struct {
@@ -221,21 +249,29 @@ func (p *part) add(in Input, f store.Finding, causes Causes) {
 
 func (p *part) addWatched(in Input, f store.Finding, watched []store.WatchEntry, state int) {
 	_, inKEV := in.Data.KEV[f.Advisory]
+	src := f.Source + " (" + ecosystemLabel(f.Ecosystem) + ")"
 	for _, e := range watched {
 		w := p.watched[e.ID]
 		if w == nil {
-			w = &watchedPart{advs: map[string]bool{}, kev: map[string]bool{}}
-			for i := range w.hosts {
-				w.hosts[i] = map[string]bool{}
-			}
+			w = newWatchedPart()
 			p.watched[e.ID] = w
+		}
+		if f.Scope != 0 {
+			c := w.container(f.Scope)
+			c.states[state] = true
+			c.advs[f.Advisory] = true
+			if inKEV {
+				c.kev[f.Advisory] = true
+			}
+			c.sources = appendUnique(c.sources, src)
+			continue
 		}
 		w.hosts[state][f.HostID] = true
 		w.advs[f.Advisory] = true
 		if inKEV {
 			w.kev[f.Advisory] = true
 		}
-		w.sources = appendUnique(w.sources, f.Source+" ("+ecosystemLabel(f.Ecosystem)+")")
+		w.sources = appendUnique(w.sources, src)
 	}
 }
 
@@ -328,10 +364,7 @@ func merge(in Input, parts map[store.Group]*part) Overview {
 		for id, w := range p.watched {
 			m := watched[id]
 			if m == nil {
-				m = &watchedPart{advs: map[string]bool{}, kev: map[string]bool{}}
-				for i := range m.hosts {
-					m.hosts[i] = map[string]bool{}
-				}
+				m = newWatchedPart()
 				watched[id] = m
 			}
 			for i := range w.hosts {
@@ -341,6 +374,17 @@ func merge(in Input, parts map[store.Group]*part) Overview {
 			maps.Copy(m.kev, w.kev)
 			for _, s := range w.sources {
 				m.sources = appendUnique(m.sources, s)
+			}
+			for scope, c := range w.containers {
+				mc := m.container(scope)
+				for i, ok := range c.states {
+					mc.states[i] = mc.states[i] || ok
+				}
+				maps.Copy(mc.advs, c.advs)
+				maps.Copy(mc.kev, c.kev)
+				for _, s := range c.sources {
+					mc.sources = appendUnique(mc.sources, s)
+				}
 			}
 		}
 		o.NotInstallable.Findings += p.niFindings
@@ -388,6 +432,7 @@ func merge(in Input, parts map[store.Group]*part) Overview {
 	o.Watched = watchedItems(in, watched)
 	if o.Watched != nil {
 		o.WatchUnmatched = unmatchedHosts(in)
+		o.WatchUnmatchedContainers = unmatchedContainers(in)
 	}
 	o.NoFixKEV = len(watchKEV)
 	o.NotInstallable.Hosts = len(niHosts)
@@ -451,12 +496,72 @@ func watchedItems(in Input, watched map[int64]*watchedPart) []WatchedItem {
 			it.NoFix = len(w.hosts[watchNoFix])
 			it.NotInstallable = len(w.hosts[watchNotInstallable])
 			it.Unconfirmed = len(w.hosts[watchUnconfirmed])
-			it.Advisories, it.KEV = len(w.advs), len(w.kev)
-			it.Sources = slices.Sorted(slices.Values(w.sources))
+			advs, kev := maps.Clone(w.advs), maps.Clone(w.kev)
+			sources := slices.Clone(w.sources)
+			for scope, c := range w.containers {
+				info, ok := in.Containers[scope]
+				if _, active := in.Hosts[info.HostID]; !ok || !active {
+					continue
+				}
+				if !info.Running {
+					it.ContainersStopped++
+					continue
+				}
+				it.Containers++
+				if c.states[watchAction] {
+					it.ContainerFixed++
+				}
+				if c.states[watchNoFix] {
+					it.ContainerNoFix++
+				}
+				if c.states[watchUnconfirmed] {
+					it.ContainerUnconfirmed++
+				}
+				maps.Copy(advs, c.advs)
+				maps.Copy(kev, c.kev)
+				for _, s := range c.sources {
+					sources = appendUnique(sources, s)
+				}
+			}
+			it.Advisories, it.KEV = len(advs), len(kev)
+			it.Sources = slices.Sorted(slices.Values(sources))
+		}
+		if e.Kind == store.WatchImage {
+			imageContainers(in, &it)
 		}
 		out = append(out, it)
 	}
 	return out
+}
+
+// imageContainers counts the running containers of an image entry's image
+// on the active hosts, and those not assessed with why.
+func imageContainers(in Input, it *WatchedItem) {
+	e := []store.WatchEntry{it.Entry}
+	w := NewWatchlist(e)
+	for _, c := range in.Containers {
+		if _, ok := in.Hosts[c.HostID]; !ok || !c.Running || len(w.MatchImage(c)) == 0 {
+			continue
+		}
+		it.ImageContainers++
+		if c.NotAssessed != "" {
+			it.ImageNotAssessed++
+			it.NotAssessedWhy = appendUnique(it.NotAssessedWhy, c.NotAssessed)
+		}
+	}
+	slices.Sort(it.NotAssessedWhy)
+}
+
+// unmatchedContainers counts the running containers of active hosts that
+// are not assessed: a watched item's findings there are unknown.
+func unmatchedContainers(in Input) int {
+	n := 0
+	for _, c := range in.Containers {
+		if _, ok := in.Hosts[c.HostID]; ok && c.Running && c.NotAssessed != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // unmatchedHosts counts the active hosts whose packages were not matched

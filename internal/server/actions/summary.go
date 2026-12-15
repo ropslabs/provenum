@@ -37,9 +37,11 @@ type Overview struct {
 	Unconfirmed Unconfirmed
 	// Watched: where the open findings of each watchlist entry stand, in
 	// list order (ADR 0015); WatchUnmatched counts the active hosts not
-	// matched against advisory data, where they are unknown.
-	Watched        []WatchedItem `json:",omitempty"`
-	WatchUnmatched int           `json:",omitempty"`
+	// matched against advisory data, WatchUnmatchedContainers their running
+	// containers not assessed: there they are unknown.
+	Watched                  []WatchedItem `json:",omitempty"`
+	WatchUnmatched           int           `json:",omitempty"`
+	WatchUnmatchedContainers int           `json:",omitempty"`
 	// Containers: the running containers with findings in CISA KEV or on
 	// the watchlist, until the image actions of ROADMAP M3b
 	// (containers.go).
@@ -50,7 +52,10 @@ type Overview struct {
 // by where they stand: an action fixes them (an alert, P1 or P0), no fix
 // in the distribution yet, a published fix not installable, or
 // unconfirmed. A host with findings in several states counts in each;
-// Hosts counts each once.
+// Hosts counts each once. The same for the running containers of active
+// hosts: fixed in Debian (pull or rebuild the image: a container alert),
+// no fix in Debian yet, or unconfirmed. Stopped containers make no alert
+// and are only counted.
 type WatchedItem struct {
 	Entry          store.WatchEntry
 	Hosts          int
@@ -58,15 +63,30 @@ type WatchedItem struct {
 	NoFix          int
 	NotInstallable int
 	Unconfirmed    int
-	Advisories     int      // distinct open advisories
-	KEV            int      // of them in CISA KEV
-	Sources        []string // "php8.2 (Debian bookworm)", sorted
+
+	Containers           int `json:",omitempty"`
+	ContainerFixed       int `json:",omitempty"`
+	ContainerNoFix       int `json:",omitempty"`
+	ContainerUnconfirmed int `json:",omitempty"`
+	ContainersStopped    int `json:",omitempty"`
+
+	// An image entry: the running containers of the image, and of them
+	// the ones not assessed with why (their findings are unknown).
+	ImageContainers  int      `json:",omitempty"`
+	ImageNotAssessed int      `json:",omitempty"`
+	NotAssessedWhy   []string `json:",omitempty"`
+
+	// Of the hosts and running containers:
+	Advisories int      // distinct open advisories
+	KEV        int      // of them in CISA KEV
+	Sources    []string // "php8.2 (Debian bookworm)", sorted
 }
 
 // WithoutAction reports whether the entry has open findings that no action
-// fixes: an alert to look at although the queue has none for it.
+// or container alert fixes: an alert to look at although the queue has
+// nothing to do for it.
 func (w WatchedItem) WithoutAction() bool {
-	return w.NoFix+w.NotInstallable+w.Unconfirmed > 0
+	return w.NoFix+w.NotInstallable+w.Unconfirmed+w.ContainerNoFix+w.ContainerUnconfirmed > 0
 }
 
 // Unconfirmed counts the unconfirmed findings and groups them for review.

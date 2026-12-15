@@ -12,8 +12,9 @@ import (
 
 // Container alerts (decided 2026-12-15): until the image actions of
 // ROADMAP M3b, a running container with an open finding in CISA KEV (P0)
-// or on the watchlist (P1) is an alert of its own on the summary, one per
-// container: "Pull or rebuild image nginx:1.27 · web-01". It is not an
+// or on the watchlist (P1: its CVE, its package, or the container's image)
+// is an alert of its own on the summary, one per container: "Pull or
+// rebuild image nginx:1.27 · web-01". It is not an
 // action: it has no plan, no approval and no state of its own, and the
 // action queue and its counts are unchanged; the summary counts it with
 // the alerts. Unconfirmed findings and KEV advisories Debian rates
@@ -42,25 +43,45 @@ type ContainerAlert struct {
 	Sources    []string // "openssl (Debian bookworm)", sorted
 	// Search is what the search shows the alert's evidence for: the
 	// source package of its first advisory in CISA KEV, else of its first
-	// watched one; no advisory ID (ADR 0014). The search lists the
-	// container's package with its open advisories.
+	// one a CVE or package entry watches, else (an image entry watching
+	// all) the source with the most advisories fixed in Debian; no
+	// advisory ID (ADR 0014). The search lists the container's package
+	// with its open advisories.
 	Search string
 }
 
 // ContainerInfo is what the container alerts need of a container
 // workload.
 type ContainerInfo struct {
-	HostID  string
-	Name    string
-	Image   string
-	Running bool
+	HostID      string
+	Name        string
+	Image       string // the reference it was started from
+	ImageID     string
+	RepoDigests []string
+	Running     bool
+	// NotAssessed says why its packages are not matched (not collected,
+	// not Debian, no data for its release): what it holds is unknown.
+	NotAssessed string
 }
 
-// ContainerInfos turns container workloads into Input.Containers.
-func ContainerInfos(ws []store.HostWorkload) map[int64]ContainerInfo {
+// ContainerInfoOf is what the container alerts and the watchlist need of a
+// container workload.
+func ContainerInfoOf(w store.HostWorkload) ContainerInfo {
+	return ContainerInfo{HostID: w.HostID, Name: w.Name, Image: w.Image, ImageID: w.ImageID, RepoDigests: w.RepoDigests,
+		Running: w.State == "running"}
+}
+
+// ContainerInfos turns container workloads into Input.Containers;
+// notAssessed says why a container is not assessed ("" when it is; nil:
+// every container is).
+func ContainerInfos(ws []store.HostWorkload, notAssessed func(store.Workload) string) map[int64]ContainerInfo {
 	out := make(map[int64]ContainerInfo, len(ws))
 	for _, w := range ws {
-		out[w.ID] = ContainerInfo{HostID: w.HostID, Name: w.Name, Image: w.Image, Running: w.State == "running"}
+		c := ContainerInfoOf(w)
+		if notAssessed != nil {
+			c.NotAssessed = notAssessed(w.Workload)
+		}
+		out[w.ID] = c
 	}
 	return out
 }
@@ -75,18 +96,31 @@ type containerAdv struct {
 	kev     bool
 	fixed   bool
 	watched []string // watch labels
+	item    bool     // watched by a CVE or package entry, not only by an image entry
 	sources []string
 }
 
-// addContainer counts a container finding that makes an alert: open, not
+// addContainer counts an open container finding for the watchlist when
+// watched, and for the container alerts when it makes one: not
 // unconfirmed, in CISA KEV (not unimportant to Debian) or watched.
 func (p *part) addContainer(in Input, f store.Finding) {
-	if unconfirmedReason(f, in.Data) != "" {
+	reason := unconfirmedReason(f, in.Data)
+	watched := in.Data.Watch.MatchContainer(f, in.Containers[f.Scope])
+	if len(watched) > 0 {
+		state := watchAction // fixed in Debian: pull or rebuild the image
+		switch {
+		case reason != "":
+			state = watchUnconfirmed
+		case f.State == store.FindingAffected:
+			state = watchNoFix
+		}
+		p.addWatched(in, f, watched, state)
+	}
+	if reason != "" {
 		return
 	}
 	_, inKEV := in.Data.KEV[f.Advisory]
 	inKEV = inKEV && !unimportant(f.Urgency)
-	watched := in.Data.Watch.Match(f)
 	if !inKEV && len(watched) == 0 {
 		return
 	}
@@ -104,6 +138,7 @@ func (p *part) addContainer(in Input, f store.Finding) {
 	a.fixed = a.fixed || f.State == store.FindingFixPublished || f.State == store.FindingFixAvailable
 	for _, e := range watched {
 		a.watched = appendUnique(a.watched, WatchLabel(e))
+		a.item = a.item || e.Kind != store.WatchImage
 	}
 	a.sources = appendUnique(a.sources, f.Source+" ("+ecosystemLabel(f.Ecosystem)+")")
 }
@@ -125,7 +160,7 @@ func containerAlerts(in Input, parts map[store.Group]*part) []ContainerAlert {
 					m = &containerAdv{}
 					byScope[scope][adv] = m
 				}
-				m.kev, m.fixed = m.kev || a.kev, m.fixed || a.fixed
+				m.kev, m.fixed, m.item = m.kev || a.kev, m.fixed || a.fixed, m.item || a.item
 				for _, w := range a.watched {
 					m.watched = appendUnique(m.watched, w)
 				}
@@ -163,6 +198,7 @@ func containerAlert(in Input, info ContainerInfo, advs map[string]*containerAdv)
 	}
 	var kevIDs, kevSources, watched []string
 	var watchedSource string
+	fixedBy := map[string]int{} // source -> advisories fixed in Debian
 	for _, id := range a.Advisories {
 		x := advs[id]
 		for _, s := range x.sources {
@@ -181,8 +217,11 @@ func containerAlert(in Input, info ContainerInfo, advs map[string]*containerAdv)
 		for _, w := range x.watched {
 			watched = appendUnique(watched, w)
 		}
-		if len(x.watched) > 0 && watchedSource == "" {
+		if x.item && watchedSource == "" {
 			watchedSource = sourceName(x.sources[0])
+		}
+		if x.fixed {
+			fixedBy[sourceName(x.sources[0])]++
 		}
 	}
 	slices.Sort(a.Sources)
@@ -208,10 +247,28 @@ func containerAlert(in Input, info ContainerInfo, advs map[string]*containerAdv)
 		a.Why = append(a.Why, "no fix in Debian yet: pulling or rebuilding the image does not help")
 	}
 	a.Search = watchedSource
+	if a.Search == "" {
+		a.Search = mostFixed(fixedBy, a.Sources)
+	}
 	if len(kevIDs) > 0 {
 		a.Search = sourceName(advs[kevIDs[0]].sources[0])
 	}
 	return a
+}
+
+// mostFixed is the source with the most advisories fixed in Debian, the
+// first by name among equals; without any, the first source.
+func mostFixed(fixedBy map[string]int, sources []string) string {
+	best := ""
+	for _, src := range slices.Sorted(maps.Keys(fixedBy)) {
+		if best == "" || fixedBy[src] > fixedBy[best] {
+			best = src
+		}
+	}
+	if best == "" && len(sources) > 0 {
+		best = sourceName(sources[0])
+	}
+	return best
 }
 
 // sourceName: "openssl (Debian bookworm)" → "openssl".

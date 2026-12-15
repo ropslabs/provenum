@@ -178,7 +178,8 @@ fix are not counted on the summary (ADR 0015): `provenum actions --no-fix` lists
 Container packages are matched (ROADMAP M4 step 2.5, [where.md](where.md#containers)), but the
 image actions that fix them (`image-refresh`, `image-rebuild`) come with ROADMAP M3b. Until then a
 **running** container with an open finding in CISA KEV is a P0 alert, one with a finding on the
-watchlist (a CVE, source or binary package entry) a P1 alert, one per container. The summary, the
+watchlist (a CVE, source or binary package entry, or an image entry for the container's
+image: then every open finding in it) a P1 alert, one per container. The summary, the
 queue (`provenum actions`, `GET /api/v1/summary` field `container_alerts`) and the overview show
 them among the alerts of their priority:
 
@@ -193,7 +194,9 @@ P0  Pull or rebuild image nginx:1.27 · web-01
   … : no fix in Debian yet" when it has none.
 - The reasons name no advisory ID (ADR 0014); the search for the source package (the `where` page,
   `provenum where`) lists the container's package with its open advisories, and the CVE search
-  their state per container.
+  their state per container. The source is the one of the KEV advisory, else of one a CVE or
+  package entry watches, else (an image entry, which watches every finding) the one with the most
+  advisories fixed in Debian.
 - A container alert is not an action: no ID, no plan, no approval. It counts in the alerts (the
   sentence says "2 alerts (1 P0, 1 P1, 1 for a container)", the start page's headline "N urgent
   alerts today") and its host among their hosts.
@@ -275,17 +278,17 @@ provenum watchlist add CVE-2024-4577        # a CVE
 provenum watchlist add --package openssl    # a source package, any version; php* for a pattern
 provenum watchlist add --package libssl3    # libssl3 → watching source openssl
 provenum watchlist add --binary libssl3     # this one binary package only
-provenum watchlist add --image 'php:*'      # an image reference pattern
+provenum watchlist add --image 'php:*'      # the containers of an image (name, reference pattern or digest)
 provenum watchlist list
 provenum watchlist remove 3
 ```
 
 ```
-ID  WATCHING        STATUS                                                                   ADDED       BY
-1   CVE-2024-4577   open on 3 hosts: action on 2, no fix yet on 1                            2026-12-13  token:5f1c…
-2   package php8.2  4 advisories open on 3 hosts: action on 3, fix not installable on 1      2026-12-13  session:9a0e…
-3   image php:*     not assessed yet: container findings are matched, watched images get them in the next step 2026-12-13  token:5f1c…
-4   CVE-2021-44228  no open finding on the assessed hosts; unknown on 1 host (not assessed)  2026-12-13  token:5f1c…
+ID  WATCHING        STATUS                                                                          ADDED       BY
+1   CVE-2024-4577   open on 3 hosts: action on 2, no fix yet on 1                                   2026-12-13  token:5f1c…
+2   package php8.2  4 advisories open on 3 hosts and in 1 container: action on 3, fix not installable on 1, pull or rebuild the image of 1 container  2026-12-13  session:9a0e…
+3   image php:*     12 advisories open in 2 containers: pull or rebuild the image of 2 containers, no fix yet in 1 container; not assessed in 1 container (no vulnerability data for the container's OS yet)  2026-12-13  token:5f1c…
+4   CVE-2021-44228  no open finding on the assessed hosts and containers; unknown on 1 host (not assessed)  2026-12-13  token:5f1c…
 ```
 
 - **What matches**: a CVE entry the findings of that advisory. A package entry is a **source
@@ -297,15 +300,24 @@ ID  WATCHING        STATUS                                                      
   A **binary** entry (`--binary`, in the UI "Binary package only") watches that one binary package
   only, on the releases that have it. `*` stands for any characters and `?` for one (a pattern must
   name at least two characters); a package pattern matches source names (`php*`) and is never
-  turned into a source. Image entries are kept, but match nothing until container packages are
-  matched (ROADMAP M4 step 2.5): their status says so. The "Watch" button on a package upgrade
-  watches the upgrade's source package.
+  turned into a source. An **image** entry watches every open finding in the containers of a
+  matching image, by the rules of the search (`provenum where`): a name matches the repository's
+  last path element in any registry with any tag (`nginx` matches `nginx:1.27` and
+  `ghcr.io/org/nginx:2`), a reference or tag pattern matches Docker Hub's `docker.io/library/` with
+  or without it (`php:*`, `nginx:1.27*`; without a tag any tag), and a digest (`sha256:…`) the
+  image ID or a repository digest. A CVE or package entry matches in containers too. The "Watch"
+  button on a package upgrade watches the upgrade's source package.
 - **Where it stands**: per entry the hosts where an action fixes its findings (the alert is in the
   queue, with the reason "on the watchlist: package php8.2"), where Debian has no fix yet, where a
   published fix is not installable, and where it is unconfirmed (a host with findings in several
-  states counts in each). Findings no action fixes are named on the summary ("Watched: 1 of 3
-  entries with findings no action fixes") and in the UI. Hosts not assessed (no inventory, or no
-  advisory data for their release) are named as unknown, never as clean.
+  states counts in each). The same for running containers: where Debian has a fix (pull or
+  rebuild the image: a [container alert](#container-alerts), P1, P0 in CISA KEV), no fix yet, or
+  unconfirmed; stopped containers with open findings are counted apart and make no alert. Findings
+  no action or container alert fixes are named on the summary ("Watched: 1 of 3 entries with
+  findings no action fixes") and in the UI. Hosts and containers not assessed (no inventory, not
+  Debian, or no advisory data for their release) are named as unknown, never as clean; for an
+  image entry, its containers not assessed with why, and "no running container of this image" when
+  none runs it.
 - **Who**: the list is shared by everyone using the server. Reading needs the scope `read`;
   adding and removing need `plan` (an AI agent may propose what to watch; nothing about it approves
   an operation). Every change is in the audit log with who made it. The web UI has the list on the

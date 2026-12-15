@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
 	"github.com/ropslabs/provenum/internal/server/ingest"
 	"github.com/ropslabs/provenum/internal/server/match"
@@ -94,9 +95,6 @@ func TestImageRefs(t *testing.T) {
 		if got := s.imageMatches(store.Workload{Image: tt.image}); got != tt.want {
 			t.Errorf("%s matches %s = %v, want %v", tt.query, tt.image, got, tt.want)
 		}
-	}
-	if repoName("ghcr.io/Org/App:2") != "app" || repoName("nginx@sha256:abc") != "nginx" {
-		t.Error("repoName")
 	}
 }
 
@@ -415,6 +413,25 @@ func TestSearchCVEWatched(t *testing.T) {
 	wantAnswer(t, r, AnswerAction, "Action needed on 4 hosts: mitigate (no fix yet) · unknown on 2 hosts and 1 container")
 	if m := r.Matches[0]; !m.Mitigate || m.Detail != "Debian has no fix yet; mitigate: on the watchlist (package libxml*)" {
 		t.Errorf("app-01: %+v", m)
+	}
+}
+
+// A finding without a fix in a container of a watched image: mitigate;
+// the same finding on a host or in another image: not.
+func TestMitigateWatchedImage(t *testing.T) {
+	s := &search{res: &Result{}, watch: actions.NewWatchlist([]store.WatchEntry{{ID: 1, Kind: store.WatchImage, Value: "php:*"}})}
+	f := store.Finding{Source: "zlib", Advisory: "CVE-2099-0001", State: store.FindingAffected, Scope: 7}
+	php := store.HostWorkload{Workload: store.Workload{ID: 7, Image: "docker.io/library/php:8.2-apache"}}
+	if got := s.mitigate(f, &php); got != "on the watchlist (image php:*)" {
+		t.Errorf("in php:8.2-apache: %q", got)
+	}
+	nginx := store.HostWorkload{Workload: store.Workload{ID: 7, Image: "nginx:1.27"}}
+	if got := s.mitigate(f, &nginx); got != "" {
+		t.Errorf("in nginx: %q", got)
+	}
+	f.Scope = 0
+	if got := s.mitigate(f, nil); got != "" {
+		t.Errorf("on a host: %q", got)
 	}
 }
 

@@ -35,6 +35,9 @@ type WatchlistResponse struct {
 	// no advisory data for their release): what a watched item does there
 	// is unknown.
 	UnmatchedHosts int `json:"unmatched_hosts"`
+	// UnmatchedContainers counts their running containers not assessed
+	// (packages not collected, not Debian, no data for the release).
+	UnmatchedContainers int `json:"unmatched_containers"`
 }
 
 // WatchEntryInfo is one entry and where its open findings stand.
@@ -53,15 +56,29 @@ type WatchEntryInfo struct {
 	Computed bool `json:"computed"`
 	// WithoutAction: open findings that no action fixes (no fix yet, not
 	// installable, unconfirmed): an alert the queue has no action for.
-	WithoutAction  bool     `json:"without_action"`
-	Hosts          int      `json:"hosts"`
-	Action         int      `json:"action"`
-	NoFix          int      `json:"no_fix"`
-	NotInstallable int      `json:"not_installable"`
-	Unconfirmed    int      `json:"unconfirmed"`
-	Advisories     int      `json:"advisories"`
-	KEV            int      `json:"kev"`
-	Sources        []string `json:"sources"`
+	WithoutAction  bool `json:"without_action"`
+	Hosts          int  `json:"hosts"`
+	Action         int  `json:"action"`
+	NoFix          int  `json:"no_fix"`
+	NotInstallable int  `json:"not_installable"`
+	Unconfirmed    int  `json:"unconfirmed"`
+	// The running containers of active hosts with open findings, by where
+	// they stand: fixed in Debian (pull or rebuild the image: a container
+	// alert), no fix in Debian yet, unconfirmed; stopped ones make no
+	// alert.
+	Containers           int `json:"containers"`
+	ContainerFixed       int `json:"container_fixed"`
+	ContainerNoFix       int `json:"container_no_fix"`
+	ContainerUnconfirmed int `json:"container_unconfirmed"`
+	ContainersStopped    int `json:"containers_stopped"`
+	// An image entry: the running containers of the image, and of them
+	// the ones not assessed, with why.
+	ImageContainers  int      `json:"image_containers"`
+	ImageNotAssessed int      `json:"image_not_assessed"`
+	NotAssessedWhy   []string `json:"not_assessed_why"`
+	Advisories       int      `json:"advisories"`
+	KEV              int      `json:"kev"`
+	Sources          []string `json:"sources"`
 	// Set only in the answer to adding an entry: the binary package name
 	// asked for when the entry watches its source instead, and a note for
 	// the operator ("libssl3 → watching source openssl").
@@ -91,54 +108,101 @@ func (s *Server) listWatchlist(w http.ResponseWriter, r *http.Request) {
 	for _, it := range stored.Overview.Watched {
 		byID[it.Entry.ID] = it
 	}
-	resp := WatchlistResponse{Entries: make([]WatchEntryInfo, 0, len(entries)), UnmatchedHosts: stored.Overview.WatchUnmatched}
+	o := stored.Overview
+	resp := WatchlistResponse{Entries: make([]WatchEntryInfo, 0, len(entries)), UnmatchedHosts: o.WatchUnmatched,
+		UnmatchedContainers: o.WatchUnmatchedContainers}
 	for _, e := range entries {
 		it, ok := byID[e.ID]
-		resp.Entries = append(resp.Entries, watchEntryInfo(e, it, ok, stored.Overview.WatchUnmatched))
+		resp.Entries = append(resp.Entries, watchEntryInfo(e, it, ok, o.WatchUnmatched, o.WatchUnmatchedContainers))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func watchEntryInfo(e store.WatchEntry, it actions.WatchedItem, computed bool, unmatched int) WatchEntryInfo {
+func watchEntryInfo(e store.WatchEntry, it actions.WatchedItem, computed bool, unmatchedHosts, unmatchedContainers int) WatchEntryInfo {
 	info := WatchEntryInfo{ID: e.ID, Kind: e.Kind, Value: e.Value, Label: actions.WatchLabel(e), AddedBy: e.AddedBy,
-		AddedAt: e.AddedAt, Computed: computed, Sources: []string{}}
+		AddedAt: e.AddedAt, Computed: computed, Sources: []string{}, NotAssessedWhy: []string{}}
 	if computed {
 		info.WithoutAction = it.WithoutAction()
 		info.Hosts, info.Action, info.NoFix, info.NotInstallable, info.Unconfirmed = it.Hosts, it.Action, it.NoFix, it.NotInstallable, it.Unconfirmed
+		info.Containers, info.ContainerFixed, info.ContainerNoFix, info.ContainerUnconfirmed, info.ContainersStopped =
+			it.Containers, it.ContainerFixed, it.ContainerNoFix, it.ContainerUnconfirmed, it.ContainersStopped
+		info.ImageContainers, info.ImageNotAssessed = it.ImageContainers, it.ImageNotAssessed
 		info.Advisories, info.KEV = it.Advisories, it.KEV
 		if it.Sources != nil {
 			info.Sources = it.Sources
 		}
+		if it.NotAssessedWhy != nil {
+			info.NotAssessedWhy = it.NotAssessedWhy
+		}
 	}
-	info.Status = watchStatus(info, unmatched)
+	info.Status = watchStatus(info, unmatchedHosts, unmatchedContainers)
 	return info
 }
 
-// watchStatus says in one line where an entry's open findings stand.
-func watchStatus(e WatchEntryInfo, unmatched int) string {
-	switch {
-	case e.Kind == store.WatchImage:
-		return "not assessed yet: container findings are matched, watched images get them in the next step"
-	case !e.Computed:
+// watchStatus says in one line where an entry's open findings stand:
+// "4 advisories open on 3 hosts and in 1 container: action on 3, no fix yet
+// on 1, pull or rebuild the image of 1 container".
+func watchStatus(e WatchEntryInfo, unmatchedHosts, unmatchedContainers int) string {
+	if !e.Computed {
 		return "being computed"
 	}
-	unknown := ""
-	if unmatched > 0 {
-		unknown = fmt.Sprintf("; unknown on %d %s (not assessed)", unmatched, plural(unmatched, "host", "hosts"))
+	image := e.Kind == store.WatchImage
+	var unknown []string
+	switch {
+	case image && e.ImageNotAssessed > 0:
+		unknown = append(unknown, fmt.Sprintf("not assessed in %d %s (%s)", e.ImageNotAssessed,
+			plural(e.ImageNotAssessed, "container", "containers"), strings.Join(e.NotAssessedWhy, "; ")))
+	case !image:
+		if unmatchedHosts > 0 {
+			unknown = append(unknown, fmt.Sprintf("unknown on %d %s (not assessed)", unmatchedHosts, plural(unmatchedHosts, "host", "hosts")))
+		}
+		if unmatchedContainers > 0 {
+			unknown = append(unknown, fmt.Sprintf("unknown in %d %s (not assessed)", unmatchedContainers,
+				plural(unmatchedContainers, "container", "containers")))
+		}
 	}
-	if e.Hosts == 0 {
-		return "no open finding on the assessed hosts" + unknown
+	if e.ContainersStopped > 0 {
+		unknown = append(unknown, fmt.Sprintf("%d stopped %s with open findings (no alert)", e.ContainersStopped,
+			plural(e.ContainersStopped, "container", "containers")))
+	}
+	tail := ""
+	if len(unknown) > 0 {
+		tail = "; " + strings.Join(unknown, "; ")
+	}
+	if e.Hosts == 0 && e.Containers == 0 {
+		switch {
+		case image && e.ImageContainers == 0:
+			return "no running container of this image" + tail
+		case image:
+			return fmt.Sprintf("no open finding in its %d running %s", e.ImageContainers, plural(e.ImageContainers, "container", "containers")) + tail
+		}
+		return "no open finding on the assessed hosts and containers" + tail
 	}
 	var parts []string
 	for _, p := range []struct {
 		n    int
 		what string
-	}{{e.Action, "action"}, {e.NoFix, "no fix yet"}, {e.NotInstallable, "fix not installable"}, {e.Unconfirmed, "unconfirmed"}} {
+	}{{e.Action, "action on %d"}, {e.NoFix, "no fix yet on %d"}, {e.NotInstallable, "fix not installable on %d"}, {e.Unconfirmed, "unconfirmed on %d"}} {
 		if p.n > 0 {
-			parts = append(parts, fmt.Sprintf("%s on %d", p.what, p.n))
+			parts = append(parts, fmt.Sprintf(p.what, p.n))
 		}
 	}
-	head := fmt.Sprintf("open on %d %s", e.Hosts, plural(e.Hosts, "host", "hosts"))
+	for _, p := range []struct {
+		n    int
+		what string
+	}{{e.ContainerFixed, "pull or rebuild the image of %d %s"}, {e.ContainerNoFix, "no fix yet in %d %s"}, {e.ContainerUnconfirmed, "unconfirmed in %d %s"}} {
+		if p.n > 0 {
+			parts = append(parts, fmt.Sprintf(p.what, p.n, plural(p.n, "container", "containers")))
+		}
+	}
+	var where []string
+	if e.Hosts > 0 {
+		where = append(where, fmt.Sprintf("on %d %s", e.Hosts, plural(e.Hosts, "host", "hosts")))
+	}
+	if e.Containers > 0 {
+		where = append(where, fmt.Sprintf("in %d %s", e.Containers, plural(e.Containers, "container", "containers")))
+	}
+	head := "open " + strings.Join(where, " and ")
 	switch {
 	case e.Kind == store.WatchCVE && e.KEV > 0:
 		head = "in CISA KEV, " + head
@@ -148,7 +212,7 @@ func watchStatus(e WatchEntryInfo, unmatched int) string {
 			head += fmt.Sprintf(" (%d in CISA KEV)", e.KEV)
 		}
 	}
-	return head + ": " + strings.Join(parts, ", ") + unknown
+	return head + ": " + strings.Join(parts, ", ") + tail
 }
 
 func (s *Server) addWatch(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +254,7 @@ func (s *Server) addWatch(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("watchlist entry added", "entry", actions.WatchLabel(e), "by", actor)
 	s.watchlistChanged()
-	info := watchEntryInfo(e, actions.WatchedItem{}, false, 0)
+	info := watchEntryInfo(e, actions.WatchedItem{}, false, 0, 0)
 	info.ResolvedFrom, info.Note = res.From, res.Note
 	writeJSON(w, http.StatusCreated, info)
 }
@@ -214,7 +278,7 @@ func (s *Server) removeWatch(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("watchlist entry removed", "entry", actions.WatchLabel(e), "by", callerFrom(r.Context()).principal.Actor())
 	s.watchlistChanged()
-	writeJSON(w, http.StatusOK, watchEntryInfo(e, actions.WatchedItem{}, false, 0))
+	writeJSON(w, http.StatusOK, watchEntryInfo(e, actions.WatchedItem{}, false, 0, 0))
 }
 
 // watchlistChanged recomputes every action: priorities depend on the list.

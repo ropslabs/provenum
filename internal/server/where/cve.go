@@ -177,7 +177,7 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 	if f, ok := findings[scopeKey(h.ID, 0, src)]; ok {
 		m.State, m.Detail = findingState(f)
 		if m.State == StateNoFix {
-			if why := s.mitigate(f); why != "" {
+			if why := s.mitigate(f, nil); why != "" {
 				m.Mitigate = true
 				m.Detail += "; mitigate: " + why
 			}
@@ -241,7 +241,7 @@ func (s *search) cveInContainer(ctx context.Context, h *host, w store.HostWorklo
 	if f, ok := findings[scopeKey(w.HostID, w.ID, src)]; ok {
 		m.State, m.Detail = findingState(f)
 		if m.State == StateNoFix {
-			if why := s.mitigate(f); why != "" {
+			if why := s.mitigate(f, &w); why != "" {
 				m.Mitigate = true
 				m.Detail += "; mitigate: " + why
 			}
@@ -269,13 +269,16 @@ func (s *search) cveInContainer(ctx context.Context, h *host, w store.HostWorklo
 }
 
 // mitigate says why a CVE without a fix needs action anyway: it is in
-// CISA KEV, or the finding is on the watchlist. "" when neither: an old,
-// unimportant CVE is not an alarm.
-func (s *search) mitigate(f store.Finding) string {
+// CISA KEV, or the finding is on the watchlist (in a container also by
+// its image: c). "" when neither: an old, unimportant CVE is not an alarm.
+func (s *search) mitigate(f store.Finding, c *store.HostWorkload) string {
 	if s.res.CVE != nil && s.res.CVE.KEV != nil {
 		return "in CISA KEV"
 	}
 	es := s.watch.Match(f)
+	if c != nil {
+		es = s.watch.MatchContainer(f, actions.ContainerInfoOf(*c))
+	}
 	if len(es) == 0 {
 		return ""
 	}
