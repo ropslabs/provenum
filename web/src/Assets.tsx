@@ -270,7 +270,7 @@ function Host({ h, show }: { h: HostInfo; show?: Show }) {
       <HostActions name={h.name} show={show} />
       <RoutineUpdates name={h.name} />
       <Workloads name={h.name} processes={h.counts?.processes ?? []} />
-      <Packages name={h.name} />
+      <Packages name={h.name} assessed={h.actions !== undefined} />
       {h.security_support && h.security_support.length > 0 && (
         <Card title="Limited security support" aside="debian-security-support">
           <ul className="space-y-1 px-5 pb-4 text-sm">
@@ -508,7 +508,10 @@ function Workloads({ name, processes }: { name: string; processes: string[] }) {
 }
 
 // Packages: loaded when opened, filtered by name or source.
-function Packages({ name }: { name: string }) {
+// Packages lists a host's packages on request. The origin is known where
+// the host was assessed (Debian so far): Debian's, or the repository of a
+// package that is not (ADR 0015, section 2).
+function Packages({ name, assessed }: { name: string; assessed: boolean }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const q = useQuery({
@@ -518,8 +521,12 @@ function Packages({ name }: { name: string }) {
   });
   const f = filter.trim().toLowerCase();
   const list = (q.data?.packages ?? []).filter((p) => !f || p.name.includes(f) || p.source_name.includes(f));
+  const other = (q.data?.packages ?? []).filter((p) => p.origin).length;
   return (
-    <Card title="Packages" aside={q.data ? plural(q.data.packages.length, "package") : undefined}>
+    <Card
+      title="Packages"
+      aside={q.data ? plural(q.data.packages.length, "package") + (other > 0 ? ` · ${other} not from Debian` : "") : undefined}
+    >
       {!open ? (
         <div className="px-5 pb-4">
           <button type="button" onClick={() => setOpen(true)} className="rounded-md border border-line px-3 py-1.5 text-sm hover:bg-page">
@@ -541,7 +548,7 @@ function Packages({ name }: { name: string }) {
           {q.isPending && <p className="px-5 pb-4 text-sm text-muted">Loading…</p>}
           {q.isError && <Problem message={q.error.message} />}
           {q.data && (
-            <Table head={["Package", "Version", "Source", "Status"]}>
+            <Table head={["Package", "Version", "Source", "Origin", "Status"]}>
               {list.slice(0, 500).map((p) => (
                 <tr key={`${p.name}:${p.arch}`}>
                   <td className="px-5 py-1.5 font-mono text-xs">
@@ -552,6 +559,17 @@ function Packages({ name }: { name: string }) {
                   <td className="px-5 py-1.5 font-mono text-xs">
                     {p.source_name}
                     {p.source_version !== p.version && <span className="text-muted"> {p.source_version}</span>}
+                  </td>
+                  <td className="px-5 py-1.5 text-xs">
+                    {p.origin ? (
+                      <span className="text-warn" title={`${p.origin_basis ?? ""}: not assessed with Debian's data`}>
+                        {p.origin}
+                      </span>
+                    ) : assessed ? (
+                      <span className="text-muted">Debian</span>
+                    ) : (
+                      <span className="text-muted" title="origin not assessed on this host">—</span>
+                    )}
                   </td>
                   <td className="px-5 py-1.5 text-xs">{p.status}</td>
                 </tr>

@@ -117,6 +117,9 @@ type DebianAdvisory struct {
 	NoDSA           string // the tracker's no-dsa note, "" if none
 	NoDSAReason     string // "" (no-dsa), postponed or ignored
 	NextPointUpdate bool   // the fix is scheduled for the next point release
+	// RepoVersion is Debian's newest version of the source in the release
+	// (its suite or its security suite), "" if the tracker names none.
+	RepoVersion string
 }
 
 // EOLRelease is one release cycle of a product on endoflife.date. Dates are
@@ -334,7 +337,7 @@ func nonNil(s []string) []string {
 // releaseTables are the feed tables with a release column, and their
 // columns after gen, for CarryFeedReleases.
 var releaseTables = map[string]struct{ table, cols string }{
-	"debian-tracker": {"feed_debian", "release, source, advisory, status, fixed_version, urgency, nodsa, nodsa_reason, next_point_update"},
+	"debian-tracker": {"feed_debian", "release, source, advisory, status, fixed_version, urgency, nodsa, nodsa_reason, next_point_update, repo_version"},
 }
 
 // CarryFeedReleases implements Store.
@@ -632,14 +635,14 @@ func (s *SQLite) InsertDebianAdvisories(ctx context.Context, gen int64, rows []D
 		rows = rows[n:]
 		err := s.tx(ctx, func(tx *sql.Tx) error {
 			stmt, err := tx.PrepareContext(ctx, `INSERT INTO feed_debian (gen, release, source, advisory, status,
-				fixed_version, urgency, nodsa, nodsa_reason, next_point_update) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+				fixed_version, urgency, nodsa, nodsa_reason, next_point_update, repo_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 			if err != nil {
 				return fmt.Errorf("prepare: %w", err)
 			}
 			defer func() { _ = stmt.Close() }()
 			for _, a := range batch {
 				if _, err := stmt.ExecContext(ctx, gen, a.Release, a.Source, a.Advisory, a.Status,
-					a.FixedVersion, a.Urgency, a.NoDSA, a.NoDSAReason, a.NextPointUpdate); err != nil {
+					a.FixedVersion, a.Urgency, a.NoDSA, a.NoDSAReason, a.NextPointUpdate, a.RepoVersion); err != nil {
 					return fmt.Errorf("%s %s %s: %w", a.Release, a.Source, a.Advisory, err)
 				}
 			}
@@ -671,7 +674,7 @@ func queryDebianAdvisories(ctx context.Context, q querier, release string, sourc
 			args = append(args, src)
 		}
 		rows, err := q.QueryContext(ctx, `SELECT release, source, advisory, status, fixed_version, urgency, nodsa,
-				nodsa_reason, next_point_update FROM feed_debian
+				nodsa_reason, next_point_update, repo_version FROM feed_debian
 			WHERE gen = (SELECT gen FROM feed_state WHERE name = 'debian-tracker') AND release = ?
 				AND source IN (?`+strings.Repeat(", ?", len(batch)-1)+`)
 			ORDER BY source, advisory`, args...)
@@ -681,7 +684,7 @@ func queryDebianAdvisories(ctx context.Context, q querier, release string, sourc
 		for rows.Next() {
 			var a DebianAdvisory
 			if err := rows.Scan(&a.Release, &a.Source, &a.Advisory, &a.Status, &a.FixedVersion, &a.Urgency,
-				&a.NoDSA, &a.NoDSAReason, &a.NextPointUpdate); err != nil {
+				&a.NoDSA, &a.NoDSAReason, &a.NextPointUpdate, &a.RepoVersion); err != nil {
 				_ = rows.Close()
 				return nil, fmt.Errorf("read Debian advisories: %w", err)
 			}

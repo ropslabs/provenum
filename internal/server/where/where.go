@@ -43,6 +43,10 @@ const (
 	StateNotAffected       = "not affected per Debian"
 	StateUnconfirmed       = "unconfirmed"
 	StateUnknown           = "unknown"
+	// StateNotDebian: every installed package of the source is from
+	// another repository (PGDG, nginx.org, …): Debian's data does not
+	// apply, not assessed.
+	StateNotDebian = "not from Debian"
 )
 
 // Result is the answer to a search.
@@ -106,6 +110,10 @@ type Match struct {
 type Package struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// Origin is the repository of a package not from Debian ("nginx",
+	// "apt.postgresql.org"), with how it was told; empty for Debian's.
+	Origin      string `json:"origin,omitempty"`
+	OriginBasis string `json:"origin_basis,omitempty"`
 }
 
 // UnknownGroup is a reason, and the hosts (or "host/container") it
@@ -150,8 +158,8 @@ type DebianRow struct {
 // Limits of every search (ADR 0015, section 2).
 var (
 	limitCopied = "Libraries copied into an application (a log4j-core-*.jar) are not seen: the search finds the image or the process by name only."
-	limitOrigin = "Packages from other repositories (PGDG, nginx.org, packages.sury.org) are not told apart yet (ROADMAP M4 step 2.5): " +
-		"their versions are compared with Debian's data."
+	limitOrigin = "A package from another repository (PGDG, nginx.org, packages.sury.org) is told by its version: a marker such as " +
+		"pgdg or ~bookworm, or newer than Debian's. One with neither is taken as Debian's."
 	limitContainers = "Container packages are listed, not yet matched against advisories (ROADMAP M4 step 2.5); " +
 		"their use inside the container is not recorded."
 )
@@ -192,7 +200,7 @@ func Search(ctx context.Context, st store.Store, q Query, text string) (Result, 
 		r.Limits = []string{limitOrigin, limitContainers, limitCopied}
 	default:
 		err = s.names(ctx)
-		r.Limits = []string{limitContainers, limitCopied}
+		r.Limits = []string{limitOrigin, limitContainers, limitCopied}
 	}
 	if err != nil {
 		return Result{}, err
@@ -274,6 +282,7 @@ type search struct {
 	unknown map[string][]string // reason -> hosts or host/container
 	acts    *actionIndex        // loaded when a match can link an action
 	watch   *actions.Watchlist  // for a CVE: the operator's watchlist
+	orig    originIndex         // for a CVE: packages not from Debian
 }
 
 func (s *search) addUnknown(reason, where string) {
@@ -372,7 +381,12 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 	}
 	slices.Sort(names)
 	slices.Sort(sources)
-	users, err := s.st.WherePackageUsers(ctx, slices.Compact(names))
+	names = slices.Compact(names)
+	users, err := s.st.WherePackageUsers(ctx, names)
+	if err != nil {
+		return err
+	}
+	origins, err := s.origins(ctx, names)
 	if err != nil {
 		return err
 	}
@@ -411,7 +425,7 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 		var bins []string
 		for _, c := range cs {
 			bins = append(bins, c.Name)
-			m.Packages = append(m.Packages, Package{Name: c.Name, Version: c.Version})
+			m.Packages = append(m.Packages, origins.pkg(c))
 		}
 		m.Compare = compareVersion(cs[0].SourceVersion, s.q.Version)
 		if k.scope == 0 {
@@ -425,7 +439,9 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 			s.hostUse(&m, h, dedupUsers(us))
 			sum := fixes[h.ID+"\x00"+match.AdvisorySource(k.source)]
 			m.Fix = hostFix(h, sum)
-			if h.state != nil && h.state.Status == store.MatchMatched {
+			if why := notDebian(m.Packages); why != "" && sum == nil {
+				m.Fix = why
+			} else if h.state != nil && h.state.Status == store.MatchMatched {
 				if m.Actions, err = s.fixLinks(ctx, h.ID, sum); err != nil {
 					return err
 				}

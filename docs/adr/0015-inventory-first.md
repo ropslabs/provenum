@@ -343,3 +343,13 @@ by the KEV and backport cases above.
   know what runs where, or to act quickly on an important vulnerability?"** If not, it goes into
   the ROADMAP for later. Following it, the `where` search (step 2.4) comes before the rest of the
   assets view (step 2.3): it is what the emergency drill of the step 2 acceptance rests on.
+- Refined when implementing step 2.5 (2026-12-15), within the decision above: the **version**
+  decides that a package is not from Debian (the marker of another repository, such as `pgdg`,
+  `debsuryorg` or a `~bookworm` suffix, or a source version newer than Debian's newest in the
+  release, which the tracker export names per source and release), never the apt lists alone. A
+  company mirror of Debian may publish its own `Origin`; taking that as "not from Debian" would hide
+  every finding of its hosts. The lists name the repository, and make the origin one that **cannot
+  be told** (`unconfirmed`, never "fixed") when only another repository's lists offer the installed
+  version and the version tells nothing. A list holding a version of at least a quarter of the
+  installed packages (and of 20) counts as the distribution's. The live repositories checked, and
+  the rules, are in `internal/server/match/origin.go` and [where.md](../where.md#packages-not-from-debian).

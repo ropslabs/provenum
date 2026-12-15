@@ -208,6 +208,10 @@ function MatchRow({ m }: { m: WhereMatch }) {
   const links = m.actions ?? [];
   const stateLinks = links.filter((a) => a.for === m.state);
   const bins = (m.packages ?? []).map((p) => p.name).filter((n) => n !== m.name);
+  const origins: { name: string; basis: string }[] = [];
+  for (const p of m.packages ?? []) {
+    if (p.origin && !origins.some((o) => o.name === p.origin)) origins.push({ name: p.origin, basis: p.origin_basis ?? "" });
+  }
   return (
     <li className="grid gap-1 px-5 py-3 text-sm sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-4">
       <div className="min-w-0">
@@ -217,6 +221,11 @@ function MatchRow({ m }: { m: WhereMatch }) {
           {m.compare && <span className="ml-1 text-xs text-muted">({m.compare} searched version)</span>}
         </p>
         {bins.length > 0 && <p className="text-xs break-all text-muted">{bins.join(", ")}</p>}
+        {origins.length > 0 && (
+          <p className="text-xs text-warn" title={origins.map((o) => o.basis).join("; ")}>
+            from {origins.map((o) => o.name).join(", ")} · not from Debian
+          </p>
+        )}
       </div>
       <div className="min-w-0 space-y-0.5">
         {m.state && (

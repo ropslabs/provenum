@@ -46,16 +46,16 @@ func TestParseFixture(t *testing.T) {
 	}
 	for _, want := range []store.DebianAdvisory{
 		// TEMP IDs are advisory IDs of their own (ADR 0010).
-		{Release: "bookworm", Source: "adduser", Advisory: "TEMP-0000000-0A1B2C", Status: "resolved", FixedVersion: "3.77", Urgency: "low"},
-		{Release: "bookworm", Source: "libbpf", Advisory: "CVE-2099-0201", Status: "resolved", FixedVersion: "1:1.1.0-1", Urgency: "medium"},
-		{Release: "bookworm", Source: "curl", Advisory: "CVE-2099-0101", Status: "undetermined", Urgency: "not yet assigned"},
-		{Release: "trixie", Source: "curl", Advisory: "CVE-2099-0101", Status: "open", Urgency: "unimportant"},
-		{Release: "bookworm", Source: "linux", Advisory: "CVE-2099-0301", Status: "resolved", FixedVersion: "6.1.158-1", Urgency: "not yet assigned", NextPointUpdate: true},
-		{Release: "bookworm", Source: "openssl", Advisory: "CVE-2099-0401", Status: "open", Urgency: "not yet assigned", NoDSA: "Minor issue"},
-		{Release: "trixie", Source: "openssl", Advisory: "CVE-2099-0401", Status: "open", Urgency: "not yet assigned", NoDSA: "Fix along with future update", NoDSAReason: "postponed"},
-		{Release: "trixie", Source: "openssl", Advisory: "CVE-2099-0402", Status: "resolved", FixedVersion: "0", Urgency: "not yet assigned"},
-		{Release: "bookworm", Source: "wpewebkit", Advisory: "CVE-2099-0501", Status: "open", Urgency: "not yet assigned", NoDSA: "Not covered by security support", NoDSAReason: "ignored"},
-		{Release: "trixie", Source: "wpewebkit", Advisory: "CVE-2099-0501", Status: "open", Urgency: "end-of-life"},
+		{Release: "bookworm", Source: "adduser", Advisory: "TEMP-0000000-0A1B2C", Status: "resolved", FixedVersion: "3.77", Urgency: "low", RepoVersion: "3.134"},
+		{Release: "bookworm", Source: "libbpf", Advisory: "CVE-2099-0201", Status: "resolved", FixedVersion: "1:1.1.0-1", Urgency: "medium", RepoVersion: "1:1.1.0-1"},
+		{Release: "bookworm", Source: "curl", Advisory: "CVE-2099-0101", Status: "undetermined", Urgency: "not yet assigned", RepoVersion: "7.88.1-10+deb12u99"},
+		{Release: "trixie", Source: "curl", Advisory: "CVE-2099-0101", Status: "open", Urgency: "unimportant", RepoVersion: "8.14.1-2"},
+		{Release: "bookworm", Source: "linux", Advisory: "CVE-2099-0301", Status: "resolved", FixedVersion: "6.1.158-1", Urgency: "not yet assigned", NextPointUpdate: true, RepoVersion: "6.1.158-1"},
+		{Release: "bookworm", Source: "openssl", Advisory: "CVE-2099-0401", Status: "open", Urgency: "not yet assigned", NoDSA: "Minor issue", RepoVersion: "3.0.18-1~deb12u1"},
+		{Release: "trixie", Source: "openssl", Advisory: "CVE-2099-0401", Status: "open", Urgency: "not yet assigned", NoDSA: "Fix along with future update", NoDSAReason: "postponed", RepoVersion: "3.5.4-1~deb13u1"},
+		{Release: "trixie", Source: "openssl", Advisory: "CVE-2099-0402", Status: "resolved", FixedVersion: "0", Urgency: "not yet assigned", RepoVersion: "3.5.4-1~deb13u1"},
+		{Release: "bookworm", Source: "wpewebkit", Advisory: "CVE-2099-0501", Status: "open", Urgency: "not yet assigned", NoDSA: "Not covered by security support", NoDSAReason: "ignored", RepoVersion: "2.38.6-1~deb12u1"},
+		{Release: "trixie", Source: "wpewebkit", Advisory: "CVE-2099-0501", Status: "open", Urgency: "end-of-life", RepoVersion: "2.48.1-2"},
 	} {
 		if got := byKey[want.Release+" "+want.Source+" "+want.Advisory]; got != want {
 			t.Errorf("got  %+v\nwant %+v", got, want)
@@ -184,4 +184,31 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("rows without releases: %+v", res)
 		}
 	})
+}
+
+// The newest valid version of the release's own suites is kept; other
+// suites, "0" and invalid versions are not, and do not drop the row.
+func TestRepoVersion(t *testing.T) {
+	for _, tc := range []struct {
+		repos string
+		want  string
+	}{
+		{`{"bookworm": "1.22.1-9+deb12u9", "bookworm-security": "1.22.1-9+deb12u12"}`, "1.22.1-9+deb12u12"},
+		{`{"bookworm": "3.0.20-1~deb12u2", "bookworm-security": "3.0.19-1~deb12u1"}`, "3.0.20-1~deb12u2"},
+		{`{"bookworm-security": "1:1.1.0-1"}`, "1:1.1.0-1"},
+		{`{"bookworm-backports": "9.9-1~bpo12+1", "trixie": "9.0-1"}`, ""},
+		{`{"bookworm": "not a version!", "bookworm-security": "2.0-1"}`, "2.0-1"},
+		{`{"bookworm": "0"}`, ""},
+		{`{"bookworm": 7}`, ""},
+		{`{}`, ""},
+	} {
+		in := `{"nginx": {"CVE-2099-0001": {"releases": {"bookworm": {"status": "open", "repositories": ` + tc.repos + `}}}}}`
+		rows, res, err := parseAll(t, []byte(in))
+		if err != nil || res.Dropped != 0 || len(rows) != 1 {
+			t.Fatalf("%s: %v, %+v", tc.repos, err, res)
+		}
+		if rows[0].RepoVersion != tc.want {
+			t.Errorf("%s: repo version %q, want %q", tc.repos, rows[0].RepoVersion, tc.want)
+		}
+	}
 }

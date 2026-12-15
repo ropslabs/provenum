@@ -463,3 +463,81 @@ func TestAnswer(t *testing.T) {
 		}
 	}
 }
+
+// A package from another repository is not assessed: the package search
+// names its origin, a CVE search gives it the state "not from Debian",
+// counted on its own in the answer (ADR 0015, section 2).
+func TestSearchNotFromDebian(t *testing.T) {
+	st, ok := fleet(t).(*store.SQLite)
+	if !ok {
+		t.Fatal("fleet is not SQLite")
+	}
+	ctx := t.Context()
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	h := store.Host{ID: "id-edge-01", Name: "edge-01", Address: "edge-01.example.test", Port: 22, User: "provenum",
+		Mode: store.ModeSSHInstalled, KeyStatus: store.KeyPending, CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateHost(ctx, h, store.AuditEntry{Actor: "test", Action: "host.create", At: now}); err != nil {
+		t.Fatal(err)
+	}
+	run1 := func(n string) model.CollectorRun { return model.CollectorRun{Name: n, Status: model.StatusOK} }
+	snap := model.Snapshot{Schema: model.SnapshotSchemaVersion, CollectedAt: now,
+		Agent:      model.Agent{Name: "provenum-collect", Version: "test", Root: true},
+		Collectors: []model.CollectorRun{run1("osrelease"), run1("dpkg"), run1("aptsources"), run1("procmaps")},
+		Host: &model.Host{Hostname: "edge-01", OS: &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm",
+			PrettyName: "Debian GNU/Linux 12 (bookworm)"}},
+		Packages: []model.Package{{Name: "libxml2", Arch: "amd64", Version: "2.12.7-1~bookworm1", SourceName: "libxml2",
+			SourceVersion: "2.12.7-1~bookworm1", Status: "installed", Want: "install"}},
+		AptLists: []model.AptList{{ID: "main", Origin: "Debian", Codename: "bookworm", ModifiedAt: now.Add(-time.Hour)}},
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	clock := func() time.Time { return now }
+	if _, err := ingest.New(st, log, ingest.Options{Now: clock}).Ingest(ctx, h.ID, raw, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordScan(ctx, store.ScanRun{HostID: h.ID, Trigger: "manual", StartedAt: now, FinishedAt: now, Status: "ok"},
+		&store.Snapshot{HostID: h.ID, CollectedAt: now, ReceivedAt: now, JSON: raw}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := match.New(st, log, match.Options{Now: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Host(ctx, h.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	from := "from another repository (version marker ~bookworm1)"
+	var edge *Match
+	r := run(t, st, "libxml2")
+	for i := range r.Matches {
+		if r.Matches[i].Host == "edge-01" {
+			edge = &r.Matches[i]
+		}
+	}
+	if edge == nil || len(edge.Packages) != 1 || edge.Packages[0].Origin != match.OtherRepository ||
+		edge.Packages[0].OriginBasis != "version marker ~bookworm1" || edge.Fix != "not from Debian, not assessed: "+from ||
+		len(edge.Actions) != 0 {
+		t.Fatalf("edge-01: %+v", edge)
+	}
+	if !slices.Contains(r.Limits, limitOrigin) {
+		t.Errorf("limits: %q", r.Limits)
+	}
+
+	r = run(t, st, actiontest.LibxmlKEV)
+	edge = nil
+	for i := range r.Matches {
+		if r.Matches[i].Host == "edge-01" {
+			edge = &r.Matches[i]
+		}
+	}
+	if edge == nil || edge.State != StateNotDebian || edge.Detail != from+": Debian's data does not apply" {
+		t.Fatalf("edge-01: %+v", edge)
+	}
+	if r.Answer == nil || !strings.Contains(r.Answer.Text, "not from Debian (not assessed) on 1") || r.Answer.Level != AnswerAction {
+		t.Errorf("answer: %+v", r.Answer)
+	}
+}

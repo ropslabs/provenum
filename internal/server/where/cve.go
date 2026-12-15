@@ -94,7 +94,12 @@ func (s *search) cve(ctx context.Context) error {
 		}
 	}
 	slices.Sort(names)
-	users, err := s.st.WherePackageUsers(ctx, slices.Compact(names))
+	names = slices.Compact(names)
+	users, err := s.st.WherePackageUsers(ctx, names)
+	if err != nil {
+		return err
+	}
+	s.orig, err = s.origins(ctx, names)
 	if err != nil {
 		return err
 	}
@@ -148,7 +153,7 @@ func (s *search) cve(ctx context.Context) error {
 			for _, src := range slices.Sorted(maps.Keys(cinst)) {
 				found = true
 				s.res.Matches = append(s.res.Matches, Match{Host: h.Name, Container: w.Name, Image: w.Image, What: WhatPackage,
-					Name: src, Version: sourceVersions(cinst[src]), Source: src, Packages: packagesOf(cinst[src]),
+					Name: src, Version: sourceVersions(cinst[src]), Source: src, Packages: s.orig.packages(cinst[src]),
 					InUse: UseUnknown, UseNote: reasonContainerUsage,
 					State: StateUnknown, Detail: reasonNotMatchedYet})
 			}
@@ -168,7 +173,7 @@ func (s *search) cve(ctx context.Context) error {
 // cveOnHost is the state of a CVE in one source package on a host.
 func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.HostComponent,
 	tracker map[string]store.DebianAdvisory, findings map[string]store.Finding, users store.PackageUsers) (Match, error) {
-	m := Match{Host: h.Name, What: WhatPackage, Name: src, Source: src, Version: sourceVersions(cs), Packages: packagesOf(cs)}
+	m := Match{Host: h.Name, What: WhatPackage, Name: src, Source: src, Version: sourceVersions(cs), Packages: s.orig.packages(cs)}
 	var us []store.PackageUser
 	for _, c := range cs {
 		us = append(us, users[c.Name]...)
@@ -196,6 +201,11 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 		if len(h.state.Gaps) > 0 {
 			m.Detail = h.state.Gaps[0].Detail
 		}
+		return m, nil
+	}
+	if why := notDebian(m.Packages); why != "" {
+		m.State, m.Detail = StateNotDebian, strings.TrimPrefix(why, "not from Debian, not assessed: ")+
+			": Debian's data does not apply"
 		return m, nil
 	}
 	release := strings.TrimPrefix(h.state.Ecosystem, "Debian:")
@@ -251,10 +261,10 @@ func dedupUsers(us []store.PackageUser) []store.PackageUser {
 	return slices.CompactFunc(us, func(a, b store.PackageUser) bool { return a.Name == b.Name })
 }
 
-func packagesOf(cs []store.HostComponent) []Package {
+func (o originIndex) packages(cs []store.HostComponent) []Package {
 	out := make([]Package, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, Package{Name: c.Name, Version: c.Version})
+		out = append(out, o.pkg(c))
 	}
 	return out
 }
