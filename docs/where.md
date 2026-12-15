@@ -129,6 +129,7 @@ Per host and container, each of the CVE's packages that is installed gets one st
 | unconfirmed | Provenum cannot decide reliably (Debian has not determined it, unimportant but in KEV, …), with the reason ([findings.md](findings.md)) |
 | unknown | no advisory data for the release (Ubuntu, a release not imported), the running kernel not matched, not matched yet, container packages not matched yet: **never shown as not affected** |
 | not from Debian | every installed package of the source is from another repository (PGDG, nginx.org, …): Debian's fixed versions do not apply to it, not assessed. Named on its own in the answer ("not from Debian (not assessed) on 1"), never as no action needed |
+| Debian backports | every installed package of the source is from Debian's backports (`~bpo12`): neither the release's data nor Debian's security support covers them, not assessed. Named on its own ("Debian backports (no security support, not assessed) on 1") |
 
 Hosts where none of the CVE's packages is installed are counted as "not installed". That count
 needs Debian's data for the host's release: a host without it (Ubuntu so far) is named as unknown
@@ -163,12 +164,19 @@ A package is not from Debian when
 
 - its version carries the marker of another repository: `pgdg` (apt.postgresql.org),
   `debsuryorg` or `+0~…+debian12~1.gbp` (deb.sury.org), `nodesource`, `~debian.12~bookworm`
-  (download.docker.com), a `~bookworm` suffix (nginx.org and many vendors), or `~bpo12` (Debian's
-  backports, which the release's data does not cover); or
+  (download.docker.com), or a `~bookworm` suffix (nginx.org and many vendors); or
 - its source version is newer than Debian's newest version of the source in the release (the
-  tracker's versions of the release and its security suite), and it carries no Debian stable
-  update marker (`+deb12u3`, `~deb12u1`: stable and security updates always carry one, so
-  `tzdata` from bookworm-updates stays Debian's).
+  tracker's versions of the release and its security suite), it carries no Debian stable update
+  marker (`+deb12u3`, `~deb12u1`: stable and security updates always carry one, so `tzdata` from
+  bookworm-updates stays Debian's), and no Debian list of the host offers exactly that version:
+  the tracker can lag behind a new security update, which stays Debian's.
+
+**Debian's backports** (`~bpo12`, lists with the Origin "Debian Backports") are an origin of their
+own: "Debian backports (no security support)". They are Debian's, but neither the release's data
+nor Debian's security support covers them, so they are not assessed either: no finding, the CVE
+state "Debian backports", "from Debian backports (no security support)" in the search and the
+package list. The marker is checked before the update markers, which backports can carry too
+(`curl 8.14.1-2+deb13u2~bpo13+1`).
 
 The apt lists that hold the installed version name the repository (the `Origin` of their Release
 file, never the URI); without them a known marker names it, otherwise "another repository".
@@ -221,5 +229,5 @@ somewhere; `open`: no action needed where known, but something is unknown or unc
 watched. A match with
 an open action for it has `"actions": [{"for", "id", "title", "priority"}]`, where `for` is the
 phrase of `fix` or the `state` it belongs to. A package not from Debian has `origin` and
-`origin_basis` in `packages`. A container match has `container` and `image`. `in_use` is
+`origin_basis` in `packages`, and `origin_kind` (`other`, or `backports` for Debian's backports). A container match has `container` and `image`. `in_use` is
 `yes`, `no` or `unknown`, with `use_note` for the last two.

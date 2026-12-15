@@ -521,11 +521,18 @@ function Packages({ name, assessed }: { name: string; assessed: boolean }) {
   });
   const f = filter.trim().toLowerCase();
   const list = (q.data?.packages ?? []).filter((p) => !f || p.name.includes(f) || p.source_name.includes(f));
-  const other = (q.data?.packages ?? []).filter((p) => p.origin).length;
+  const other = (q.data?.packages ?? []).filter((p) => p.origin && p.origin_kind !== "backports").length;
+  const backports = (q.data?.packages ?? []).filter((p) => p.origin_kind === "backports").length;
   return (
     <Card
       title="Packages"
-      aside={q.data ? plural(q.data.packages.length, "package") + (other > 0 ? ` · ${other} not from Debian` : "") : undefined}
+      aside={
+        q.data
+          ? plural(q.data.packages.length, "package") +
+            (other > 0 ? ` · ${other} not from Debian` : "") +
+            (backports > 0 ? ` · ${backports} from backports` : "")
+          : undefined
+      }
     >
       {!open ? (
         <div className="px-5 pb-4">
@@ -562,7 +569,10 @@ function Packages({ name, assessed }: { name: string; assessed: boolean }) {
                   </td>
                   <td className="px-5 py-1.5 text-xs">
                     {p.origin ? (
-                      <span className="text-warn" title={`${p.origin_basis ?? ""}: not assessed with Debian's data`}>
+                      <span
+                        className="text-warn"
+                        title={`${p.origin_basis ?? ""}: ${p.origin_kind === "backports" ? "no security support, not assessed" : "not assessed with Debian's data"}`}
+                      >
                         {p.origin}
                       </span>
                     ) : assessed ? (

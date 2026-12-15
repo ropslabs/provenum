@@ -3,8 +3,10 @@ package where
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -36,27 +38,38 @@ func originKey(host string, scope int64, name, arch string) string {
 func (o originIndex) pkg(c store.HostComponent) Package {
 	p := Package{Name: c.Name, Version: c.Version}
 	if org, ok := o[originKey(c.HostID, c.Scope, c.Name, c.Arch)]; ok {
-		p.Origin, p.OriginBasis = org.Origin, org.Basis
+		p.Origin, p.OriginBasis, p.OriginKind = org.Origin, org.Basis, org.Kind
 	}
 	return p
 }
 
-// notDebian says why a source's packages are not assessed when none of
-// them is Debian's: "not from Debian, not assessed: from nginx (version
-// marker ~bookworm)"; "" when one is.
-func notDebian(ps []Package) string {
+// notOwn says why a source's packages are not assessed when none of
+// them is the release's own, with the state for a CVE: "not from Debian,
+// not assessed: from nginx (version marker ~bookworm)", or "Debian
+// backports (no security support), not assessed: version marker ~bpo12"
+// when all are backports; "" when one is the release's own. from names the
+// repositories, for backports how they were told.
+func notOwn(ps []Package) (why, state, from string) {
 	if len(ps) == 0 {
-		return ""
+		return "", "", ""
 	}
-	var from []string
+	backports := true
+	var parts, bases []string
 	for _, p := range ps {
 		if p.Origin == "" {
-			return ""
+			return "", "", ""
 		}
-		f := "from " + p.Origin + " (" + p.OriginBasis + ")"
-		if !strings.Contains(strings.Join(from, "\x00"), f) {
-			from = append(from, f)
+		backports = backports && p.OriginKind == store.OriginBackports
+		if f := "from " + p.Origin + " (" + p.OriginBasis + ")"; !slices.Contains(parts, f) {
+			parts = append(parts, f)
+		}
+		if !slices.Contains(bases, p.OriginBasis) {
+			bases = append(bases, p.OriginBasis)
 		}
 	}
-	return "not from Debian, not assessed: " + strings.Join(from, ", ")
+	from = strings.Join(parts, ", ")
+	if backports {
+		return match.Backports + ", not assessed: " + strings.Join(bases, ", "), StateBackports, strings.Join(bases, ", ")
+	}
+	return "not from Debian, not assessed: " + from, StateNotDebian, from
 }

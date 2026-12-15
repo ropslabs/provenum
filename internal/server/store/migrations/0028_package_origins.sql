@@ -9,7 +9,8 @@ ALTER TABLE feed_debian ADD COLUMN repo_version TEXT NOT NULL DEFAULT '';
 -- downloads the tracker again instead of keeping it as unchanged.
 UPDATE feed_state SET etag = '', source_modified = 0, sha256 = '' WHERE name = 'debian-tracker';
 
--- package_origins: the installed packages that are not from Debian, of the
+-- package_origins: the installed packages that are not the release's own
+-- (another repository, or Debian's backports), of the
 -- host (scope 0) and of its containers (scope: the container's workload),
 -- with the repository and how it was told. The matcher writes them with the
 -- match; they are not matched with Debian's data. No row: Debian's, or not
@@ -19,6 +20,8 @@ CREATE TABLE package_origins (
     scope    INTEGER NOT NULL,
     name     TEXT    NOT NULL,
     arch     TEXT    NOT NULL,
+    -- other: another repository; backports: Debian's backports (no security support)
+    kind     TEXT    NOT NULL CHECK (kind IN ('other', 'backports')),
     origin   TEXT    NOT NULL, -- e.g. nginx, apt.postgresql.org, 'another repository'
     basis    TEXT    NOT NULL, -- e.g. 'version marker ~bookworm'
     PRIMARY KEY (asset_id, scope, name, arch)

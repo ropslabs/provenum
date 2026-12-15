@@ -22,6 +22,8 @@ func TestOriginOf(t *testing.T) {
 		{ID: "deb.nodesource.com_node_22.x_dists_nodistro_main_binary-amd64", Origin: ". nodistro"},
 		{ID: "mirror.example_debian_dists_bookworm_main_binary-amd64", Origin: "Example Corp mirror"},
 		{ID: "vendor.example_dists_bookworm_main_binary-amd64", Origin: "Example Vendor"},
+		{ID: "deb.debian.org_debian_dists_bookworm-backports_main_binary-amd64", Origin: "Debian Backports", NotAutomatic: true},
+		{ID: "deb.debian.org_debian-security_dists_bookworm-security_main_binary-amd64", Origin: "Debian"},
 	}, append(mirrored(24), []model.AvailablePackage{
 		{Name: "nginx", Arch: "amd64", Versions: []model.AvailableVersion{
 			{Version: "1.31.9-1~bookworm", Lists: []string{"nginx.org_packages_debian_dists_bookworm_nginx_binary-amd64"}},
@@ -30,6 +32,10 @@ func TestOriginOf(t *testing.T) {
 			{Version: "22.9.0-1nodesource1", Lists: []string{"deb.nodesource.com_node_22.x_dists_nodistro_main_binary-amd64"}}}},
 		{Name: "bash", Arch: "amd64", Versions: []model.AvailableVersion{
 			{Version: "5.2.15-2+b8", Lists: []string{"mirror.example_debian_dists_bookworm_main_binary-amd64"}}}},
+		{Name: "curl", Arch: "amd64", Versions: []model.AvailableVersion{
+			{Version: "8.14.1-2+deb13u2~bpo13+1", Lists: []string{"deb.debian.org_debian_dists_bookworm-backports_main_binary-amd64"}}}},
+		{Name: "libssl3", Arch: "amd64", Versions: []model.AvailableVersion{
+			{Version: "3.0.23-1", Lists: []string{"deb.debian.org_debian-security_dists_bookworm-security_main_binary-amd64"}}}},
 		{Name: "libzip4", Arch: "amd64", Versions: []model.AvailableVersion{
 			{Version: "1.9.2-1", Lists: []string{"vendor.example_dists_bookworm_main_binary-amd64"}}}},
 	}...))
@@ -41,19 +47,26 @@ func TestOriginOf(t *testing.T) {
 	}{
 		// Markers of other repositories, named by the list that holds the
 		// version, else by the marker.
-		{"nginx", "nginx", "1.31.9-1~bookworm", "", true, Origin{"nginx", "version marker ~bookworm"}, 0},
-		{"nginx", "nginx", "1.31.9-1~bookworm", "", false, Origin{OtherRepository, "version marker ~bookworm"}, 0},
-		{"postgresql-17", "postgresql-17", "17.12-1.pgdg12+1", "", false, Origin{"apt.postgresql.org", "version marker pgdg"}, 0},
-		{"libpq5", "postgresql-18", "19.0-2.pgdg12+1", "", false, Origin{"apt.postgresql.org", "version marker pgdg"}, 0},
-		{"php8.2-cli", "php8.2", "8.2.36-5+debsuryorg12.1+1", "", false, Origin{"deb.sury.org", "version marker debsuryorg"}, 0},
+		{"nginx", "nginx", "1.31.9-1~bookworm", "", true, Origin{store.OriginOther, "nginx", "version marker ~bookworm"}, 0},
+		{"nginx", "nginx", "1.31.9-1~bookworm", "", false, Origin{store.OriginOther, OtherRepository, "version marker ~bookworm"}, 0},
+		{"postgresql-17", "postgresql-17", "17.12-1.pgdg12+1", "", false, Origin{store.OriginOther, "apt.postgresql.org", "version marker pgdg"}, 0},
+		{"libpq5", "postgresql-18", "19.0-2.pgdg12+1", "", false, Origin{store.OriginOther, "apt.postgresql.org", "version marker pgdg"}, 0},
+		{"php8.2-cli", "php8.2", "8.2.36-5+debsuryorg12.1+1", "", false, Origin{store.OriginOther, "deb.sury.org", "version marker debsuryorg"}, 0},
 		{"php8.2-cli", "php8.2", "8.2.20-1+0~20240607.43+debian12~1.gbp1f4d4d", "", false,
-			Origin{"deb.sury.org", "version marker +0~20240607.43+debian12~1.gbp"}, 0},
-		{"nodejs", "nodejs", "22.9.0-1nodesource1", "", true, Origin{"nodistro", "version marker nodesource"}, 0},
-		{"docker-ce", "docker-ce", "5:29.9.3-1~debian.12~bookworm", "", false, Origin{"download.docker.com", "version marker ~debian.12~"}, 0},
-		{"curl", "curl", "8.14.1-2~bpo12+1", "", false, Origin{"Debian backports", "version marker ~bpo12"}, 0},
+			Origin{store.OriginOther, "deb.sury.org", "version marker +0~20240607.43+debian12~1.gbp"}, 0},
+		{"nodejs", "nodejs", "22.9.0-1nodesource1", "", true, Origin{store.OriginOther, "nodistro", "version marker nodesource"}, 0},
+		{"docker-ce", "docker-ce", "5:29.9.3-1~debian.12~bookworm", "", false, Origin{store.OriginOther, "download.docker.com", "version marker ~debian.12~"}, 0},
+		// Debian's backports: an origin of their own, before the update
+		// markers they carry (live versions, bookworm-backports).
+		{"curl", "curl", "8.14.1-2+deb13u2~bpo13+1", "", true, Origin{store.OriginBackports, Backports, "version marker ~bpo13"}, 0},
+		{"systemd", "systemd", "254.26-1~bpo12+1", "", false, Origin{store.OriginBackports, Backports, "version marker ~bpo12"}, 0},
+		// Newer than the tracker's, but a Debian list of the host offers
+		// exactly that version (the tracker lags behind bookworm-security).
+		{"libssl3", "openssl", "3.0.23-1", "", true, Origin{}, 0},
+		{"libssl3", "openssl", "3.0.24-1", "", true, Origin{store.OriginOther, OtherRepository, "newer than Debian's 3.0.22-1~deb12u2"}, 0},
 		// Newer than Debian's newest version in the release.
-		{"nginx", "nginx", "1.27.3-1", "", false, Origin{OtherRepository, "newer than Debian's 1.22.1-9+deb12u12"}, 0},
-		{"php8.2-fpm", "php8.2", "8.2.37-1", "", false, Origin{OtherRepository, "newer than Debian's 8.2.36-1~deb12u1"}, 0},
+		{"nginx", "nginx", "1.27.3-1", "", false, Origin{store.OriginOther, OtherRepository, "newer than Debian's 1.22.1-9+deb12u12"}, 0},
+		{"php8.2-fpm", "php8.2", "8.2.37-1", "", false, Origin{store.OriginOther, OtherRepository, "newer than Debian's 8.2.36-1~deb12u1"}, 0},
 		// Debian's: stable and security updates, older versions (no longer
 		// in the lists), binNMUs, a mirror with its own Origin.
 		{"nginx", "nginx", "1.22.1-9+deb12u9", "", true, Origin{}, 0},
@@ -64,7 +77,7 @@ func TestOriginOf(t *testing.T) {
 		{"libc6", "glibc", "2.36-9", "", false, Origin{}, 0}, // the tracker names no version: not compared
 		// Offered only by another repository's lists, nothing in the
 		// version tells: cannot be told (its findings are unconfirmed).
-		{"libzip4", "libzip", "1.9.2-1", "", true, Origin{"Example Vendor", "offered only by its package lists"}, originUncertain},
+		{"libzip4", "libzip", "1.9.2-1", "", true, Origin{store.OriginOther, "Example Vendor", "offered only by its package lists"}, originUncertain},
 		// Kernel packages are matched on their own.
 		{"linux-image-6.1.0-41-amd64", "linux-signed-amd64", "6.1.158+1", "", false, Origin{}, 0},
 		{"linux-image-6.12.9+bpo-amd64", "linux-signed-amd64", "6.12.9-1~bpo12+1", "", false, Origin{}, 0},
@@ -149,8 +162,8 @@ func TestNotFromDebian(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []store.PackageOrigin{
-		{Name: "nginx", Arch: "amd64", Origin: OtherRepository, Basis: "version marker ~bookworm"},
-		{Name: "postgresql-15", Arch: "amd64", Origin: "apt.postgresql.org", Basis: "version marker pgdg"},
+		{Name: "nginx", Arch: "amd64", Kind: store.OriginOther, Origin: OtherRepository, Basis: "version marker ~bookworm"},
+		{Name: "postgresql-15", Arch: "amd64", Kind: store.OriginOther, Origin: "apt.postgresql.org", Basis: "version marker pgdg"},
 	}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("origins %+v, want %+v", got, want)
@@ -192,5 +205,45 @@ func TestUncertainOriginIsUnconfirmed(t *testing.T) {
 	e.match()
 	if f := e.findings()["CVE-2099-1101"]; f.State != store.FindingRemediated {
 		t.Errorf("offered by Debian too: %s %q", f.State, f.Unconfirmed)
+	}
+}
+
+// Debian's backports are an origin of their own, not assessed; a version
+// newer than the tracker's newest stays Debian's when a Debian list of the
+// host offers exactly it (the tracker lags behind bookworm-security).
+func TestBackportsAndTrackerLag(t *testing.T) {
+	e := newEnv(t)
+	e.mustTracker(bookworm,
+		store.DebianAdvisory{Release: "bookworm", Source: "systemd", Advisory: "CVE-2099-1201", Status: "open", RepoVersion: "252.39-1~deb12u1"},
+		store.DebianAdvisory{Release: "bookworm", Source: "openssl", Advisory: "CVE-2099-1202", Status: "open", RepoVersion: "3.0.22-1~deb12u2"})
+	e.lists = []model.AptList{{ID: "backports", Origin: "Debian Backports", Codename: "bookworm-backports", NotAutomatic: true,
+		ButAutomaticUpgrades: true, ModifiedAt: e.now}}
+	ssl := pkg("libssl3", "openssl", "3.0.23-1")
+	e.scan([]model.Package{pkg("systemd", "systemd", "254.26-1~bpo12+1"), ssl},
+		model.AvailablePackage{Name: "systemd", Arch: "amd64", Versions: []model.AvailableVersion{{Version: "254.26-1~bpo12+1", Lists: []string{"backports"}}}},
+		model.AvailablePackage{Name: "libssl3", Arch: "amd64", Versions: []model.AvailableVersion{{Version: "3.0.23-1", Lists: []string{"security"}}}})
+	e.match()
+	fs := e.findings()
+	if _, ok := fs["CVE-2099-1201"]; ok {
+		t.Errorf("backports systemd has a finding: %+v", fs["CVE-2099-1201"])
+	}
+	if f := fs["CVE-2099-1202"]; !store.FindingOpen(f.State) || f.Unconfirmed != "" {
+		t.Errorf("libssl3 from bookworm-security, newer than the tracker knows: %+v", f)
+	}
+	got, err := e.st.PackageOriginsByHost(t.Context(), hostID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := store.PackageOrigin{Name: "systemd", Arch: "amd64", Kind: store.OriginBackports, Origin: Backports, Basis: "version marker ~bpo12"}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("origins %+v", got)
+	}
+
+	// Not offered by a Debian list: newer than Debian's, from another repository.
+	e.scan([]model.Package{ssl})
+	e.match()
+	if f := e.findings()["CVE-2099-1202"]; f.State != store.FindingPackageRemoved ||
+		f.Reasons[0] != "from another repository (newer than Debian's 3.0.22-1~deb12u2): not from Debian, not assessed with Debian's data" {
+		t.Errorf("libssl3 without a list: %s %q", f.State, f.Reasons)
 	}
 }

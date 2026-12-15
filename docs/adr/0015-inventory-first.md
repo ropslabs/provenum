@@ -353,3 +353,8 @@ by the KEV and backport cases above.
   version and the version tells nothing. A list holding a version of at least a quarter of the
   installed packages (and of 20) counts as the distribution's. The live repositories checked, and
   the rules, are in `internal/server/match/origin.go` and [where.md](../where.md#packages-not-from-debian).
+- Added by the user on 2026-12-15, before merging the hosts part of step 2.5: Debian's backports
+  (`~bpo…`) are not "not from Debian" but an origin of their own, **"Debian backports (no security
+  support)"**, also not assessed, named so in the search, the answer line and the package list. And
+  a version newer than the tracker's newest stays Debian's when a Debian list of the host offers
+  exactly that version (the tracker can lag behind `bookworm-security`).

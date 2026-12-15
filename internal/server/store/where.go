@@ -229,7 +229,7 @@ func (s *SQLite) PackageOriginsByHost(ctx context.Context, hostID string) ([]Pac
 }
 
 func eachPackageOrigin(ctx context.Context, q querier, where string, args []any, fn func(host string, o PackageOrigin)) error {
-	rows, err := q.QueryContext(ctx, "SELECT asset_id, scope, name, arch, origin, basis FROM package_origins "+where+
+	rows, err := q.QueryContext(ctx, "SELECT asset_id, scope, name, arch, kind, origin, basis FROM package_origins "+where+
 		" ORDER BY asset_id, scope, name, arch", args...)
 	if err != nil {
 		return fmt.Errorf("package origins: %w", err)
@@ -238,7 +238,7 @@ func eachPackageOrigin(ctx context.Context, q querier, where string, args []any,
 	for rows.Next() {
 		var host string
 		var o PackageOrigin
-		if err := rows.Scan(&host, &o.Scope, &o.Name, &o.Arch, &o.Origin, &o.Basis); err != nil {
+		if err := rows.Scan(&host, &o.Scope, &o.Name, &o.Arch, &o.Kind, &o.Origin, &o.Basis); err != nil {
 			return fmt.Errorf("package origins: %w", err)
 		}
 		fn(host, o)

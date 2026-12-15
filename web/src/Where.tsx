@@ -208,9 +208,10 @@ function MatchRow({ m }: { m: WhereMatch }) {
   const links = m.actions ?? [];
   const stateLinks = links.filter((a) => a.for === m.state);
   const bins = (m.packages ?? []).map((p) => p.name).filter((n) => n !== m.name);
-  const origins: { name: string; basis: string }[] = [];
+  const origins: { name: string; basis: string; backports: boolean }[] = [];
   for (const p of m.packages ?? []) {
-    if (p.origin && !origins.some((o) => o.name === p.origin)) origins.push({ name: p.origin, basis: p.origin_basis ?? "" });
+    if (p.origin && !origins.some((o) => o.name === p.origin))
+      origins.push({ name: p.origin, basis: p.origin_basis ?? "", backports: p.origin_kind === "backports" });
   }
   return (
     <li className="grid gap-1 px-5 py-3 text-sm sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-4">
@@ -223,7 +224,7 @@ function MatchRow({ m }: { m: WhereMatch }) {
         {bins.length > 0 && <p className="text-xs break-all text-muted">{bins.join(", ")}</p>}
         {origins.length > 0 && (
           <p className="text-xs text-warn" title={origins.map((o) => o.basis).join("; ")}>
-            from {origins.map((o) => o.name).join(", ")} · not from Debian
+            from {origins.map((o) => o.name).join(", ")} · {origins.every((o) => o.backports) ? "not assessed" : "not from Debian"}
           </p>
         )}
       </div>

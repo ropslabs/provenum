@@ -22,12 +22,19 @@ import (
 // from Debian when
 //
 //   - its version carries the marker of another repository (pgdg,
-//     debsuryorg, nodesource, ~debian.12~bookworm, a ~bookworm suffix) or of
-//     Debian's backports (~bpo12, not covered by the release's data), or
+//     debsuryorg, nodesource, ~debian.12~bookworm, a ~bookworm suffix), or
 //   - its source version is newer than Debian's newest version of the
-//     source in the release (the tracker's repository versions), and it
-//     carries no Debian stable update marker (+deb12u3, ~deb12u1: stable
-//     and security updates always do).
+//     source in the release (the tracker's repository versions), it carries
+//     no Debian stable update marker (+deb12u3, ~deb12u1: stable and
+//     security updates always do), and no Debian list of the host offers
+//     exactly that version (the tracker can lag behind bookworm-security).
+//
+// Debian's backports (~bpo12) are an origin of their own, "Debian backports
+// (no security support)": Debian's, but neither covered by the release's
+// data nor by Debian's security support. They are not assessed either. The
+// backports lists have the Origin "Debian Backports" (checked 2026-12-15),
+// and their versions can carry an update marker of the next release
+// (curl 8.14.1-2+deb13u2~bpo13+1, systemd 254.26-1~bpo12+1).
 //
 // Kernel packages are left out: the running kernel is matched on its own
 // (kernel.go), and their source versions (linux-signed-amd64 6.1.192+3)
@@ -43,14 +50,22 @@ import (
 // +debian12~1.gbp…), download.docker.com (Origin Docker,
 // 5:29.9.3-1~debian.12~bookworm) and deb.nodesource.com (22.9.0-1nodesource1).
 
-// Origin says where an installed package comes from when it is not Debian.
+// Origin says where an installed package comes from when it is not the
+// release's own.
 type Origin struct {
+	Kind  string // store.OriginOther or store.OriginBackports
 	Name  string // the repository, e.g. "nginx", "apt.postgresql.org"
 	Basis string // how it was told, e.g. "version marker ~bookworm"
 }
 
 // OtherRepository names a repository that no list or marker names.
 const OtherRepository = "another repository"
+
+// Backports names Debian's backports (~bpo12).
+const Backports = "Debian backports (no security support)"
+
+// backportsMarker is the marker of Debian's backports.
+var backportsMarker = regexp.MustCompile(`~bpo[0-9]+`)
 
 var (
 	// Debian's stable and security updates: +deb12u3, ~deb12u1.
@@ -64,7 +79,6 @@ var (
 		{regexp.MustCompile(`debsuryorg|\+0~[0-9]{8}\.[0-9]+\+debian[0-9]+~1\.gbp`), "deb.sury.org"},
 		{regexp.MustCompile(`nodesource`), "deb.nodesource.com"},
 		{regexp.MustCompile(`~debian\.[0-9]+~`), "download.docker.com"},
-		{regexp.MustCompile(`~bpo[0-9]+`), "Debian backports"},
 		// nginx.org and many vendors: 1.31.9-1~bookworm.
 		{regexp.MustCompile(`[~+](buster|bullseye|bookworm|trixie|forky|duke)[0-9.+]*$`), ""},
 	}
@@ -128,7 +142,7 @@ func newOrigins(apt *Apt, debian func(source string) string, installed int) orig
 			name = cleanOrigin(l.Label)
 		}
 		o.listOrigin[l.ID] = name
-		o.distribution[l.ID] = name == "" || strings.HasPrefix(name, "Debian")
+		o.distribution[l.ID] = name == "" || strings.HasPrefix(name, "Debian") && name != debianBackportsOrigin
 	}
 	held := map[string]int{} // list ID -> installed packages it has a version of
 	for _, vs := range apt.Available {
@@ -166,10 +180,14 @@ func cleanOrigin(s string) string {
 	return s
 }
 
+// debianBackportsOrigin is the Origin of Debian's backports lists: not the
+// release's own.
+const debianBackportsOrigin = "Debian Backports"
+
 // Kinds of origin.
 const (
 	originDebian    = iota
-	originOther     // not from Debian: not assessed
+	originOther     // not the release's own (another repository, backports): not assessed
 	originUncertain // cannot be told: its findings are unconfirmed
 )
 
@@ -179,7 +197,15 @@ const (
 // data may or may not apply, so its findings are unconfirmed, never fixed.
 func (o origins) of(c store.Component) (Origin, int) {
 	src := AdvisorySource(c.SourceName)
-	if kernelSource(src) || debianUpdate.MatchString(c.Version) || debianUpdate.MatchString(c.SourceVersion) {
+	if kernelSource(src) {
+		return Origin{}, originDebian
+	}
+	// Before the update markers: backports carry them too
+	// (curl 8.14.1-2+deb13u2~bpo13+1 in bookworm-backports, 2026-12-15).
+	if t := backportsMarker.FindString(c.Version); t != "" {
+		return Origin{Kind: store.OriginBackports, Name: Backports, Basis: "version marker " + t}, originOther
+	}
+	if debianUpdate.MatchString(c.Version) || debianUpdate.MatchString(c.SourceVersion) {
 		return Origin{}, originDebian
 	}
 	other, distribution := o.listed(c)
@@ -191,24 +217,25 @@ func (o origins) of(c store.Component) (Origin, int) {
 		if other == "" && known != "" {
 			name = known
 		}
-		return Origin{Name: name, Basis: "version marker " + text}, originOther
+		return Origin{Kind: store.OriginOther, Name: name, Basis: "version marker " + text}, originOther
 	}
-	if dv := o.debian(src); dv != "" {
+	if dv := o.debian(src); dv != "" && !distribution {
+		// Newer than the tracker knows, and no Debian list offers it.
 		installed, okI := parseVersion(c.SourceVersion)
 		newest, okD := parseVersion(dv)
 		if okI && okD && less(newest, installed) {
-			return Origin{Name: name, Basis: "newer than Debian's " + dv}, originOther
+			return Origin{Kind: store.OriginOther, Name: name, Basis: "newer than Debian's " + dv}, originOther
 		}
 	}
 	if other != "" && !distribution {
-		return Origin{Name: other, Basis: "offered only by its package lists"}, originUncertain
+		return Origin{Kind: store.OriginOther, Name: other, Basis: "offered only by its package lists"}, originUncertain
 	}
 	return Origin{}, originDebian
 }
 
 // listed names the repository of the other lists that hold the installed
-// version ("" if none does), and whether a list of the distribution holds
-// it too.
+// version ("" if none does), and whether a list of the distribution
+// (Debian's backports aside) holds it too.
 func (o origins) listed(c store.Component) (other string, distribution bool) {
 	if o.apt == nil {
 		return "", false
@@ -291,6 +318,9 @@ func notFromDebian(all map[string][]store.Component, foreign map[string]Origin) 
 
 // OriginReason says why a package is not assessed.
 func OriginReason(o Origin) string {
+	if o.Kind == store.OriginBackports {
+		return "from " + o.Name + " (" + o.Basis + "): not assessed with the release's data"
+	}
 	return "from " + o.Name + " (" + o.Basis + "): not from Debian, not assessed with Debian's data"
 }
 
@@ -322,7 +352,7 @@ func originsOf(scope int64, m map[string]Origin) []store.PackageOrigin {
 	out := make([]store.PackageOrigin, 0, len(m))
 	for ref, o := range m {
 		name, arch, _ := strings.Cut(ref, ":")
-		out = append(out, store.PackageOrigin{Scope: scope, Name: name, Arch: arch, Origin: o.Name, Basis: o.Basis})
+		out = append(out, store.PackageOrigin{Scope: scope, Name: name, Arch: arch, Kind: o.Kind, Origin: o.Name, Basis: o.Basis})
 	}
 	slices.SortFunc(out, func(a, b store.PackageOrigin) int { return strings.Compare(a.Name+":"+a.Arch, b.Name+":"+b.Arch) })
 	return out

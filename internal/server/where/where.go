@@ -47,6 +47,10 @@ const (
 	// another repository (PGDG, nginx.org, …): Debian's data does not
 	// apply, not assessed.
 	StateNotDebian = "not from Debian"
+	// StateBackports: every installed package of the source is from
+	// Debian's backports, which neither the release's data nor Debian's
+	// security support covers: not assessed.
+	StateBackports = "Debian backports"
 )
 
 // Result is the answer to a search.
@@ -114,6 +118,9 @@ type Package struct {
 	// "apt.postgresql.org"), with how it was told; empty for Debian's.
 	Origin      string `json:"origin,omitempty"`
 	OriginBasis string `json:"origin_basis,omitempty"`
+	// OriginKind is "other" (another repository) or "backports" (Debian's
+	// backports, no security support).
+	OriginKind string `json:"origin_kind,omitempty"`
 }
 
 // UnknownGroup is a reason, and the hosts (or "host/container") it
@@ -439,7 +446,7 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 			s.hostUse(&m, h, dedupUsers(us))
 			sum := fixes[h.ID+"\x00"+match.AdvisorySource(k.source)]
 			m.Fix = hostFix(h, sum)
-			if why := notDebian(m.Packages); why != "" && sum == nil {
+			if why, _, _ := notOwn(m.Packages); why != "" && sum == nil {
 				m.Fix = why
 			} else if h.state != nil && h.state.Status == store.MatchMatched {
 				if m.Actions, err = s.fixLinks(ctx, h.ID, sum); err != nil {

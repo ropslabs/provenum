@@ -281,6 +281,7 @@ type PackageInfo struct {
 	// distribution's own and on hosts not assessed.
 	Origin      string `json:"origin,omitempty"`
 	OriginBasis string `json:"origin_basis,omitempty"`
+	OriginKind  string `json:"origin_kind,omitempty"` // other or backports
 }
 
 // getPackages serves the packages of a host, or with ?container=NAME of one
@@ -335,7 +336,7 @@ func (s *Server) getPackages(w http.ResponseWriter, r *http.Request) {
 	for _, c := range list {
 		o := from[c.Ref()]
 		out = append(out, PackageInfo{Name: c.Name, Arch: c.Arch, Version: c.Version, SourceName: c.SourceName,
-			SourceVersion: c.SourceVersion, Status: c.Status, FirstSeen: c.FirstSeen, Origin: o.Origin, OriginBasis: o.Basis})
+			SourceVersion: c.SourceVersion, Status: c.Status, FirstSeen: c.FirstSeen, Origin: o.Origin, OriginBasis: o.Basis, OriginKind: o.Kind})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"packages": out})
 }

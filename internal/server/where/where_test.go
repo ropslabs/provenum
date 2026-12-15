@@ -486,7 +486,9 @@ func TestSearchNotFromDebian(t *testing.T) {
 		Host: &model.Host{Hostname: "edge-01", OS: &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm",
 			PrettyName: "Debian GNU/Linux 12 (bookworm)"}},
 		Packages: []model.Package{{Name: "libxml2", Arch: "amd64", Version: "2.12.7-1~bookworm1", SourceName: "libxml2",
-			SourceVersion: "2.12.7-1~bookworm1", Status: "installed", Want: "install"}},
+			SourceVersion: "2.12.7-1~bookworm1", Status: "installed", Want: "install"},
+			{Name: "libssl3", Arch: "amd64", Version: "3.5.4-1~bpo12+1", SourceName: "openssl",
+				SourceVersion: "3.5.4-1~bpo12+1", Status: "installed", Want: "install"}},
 		AptLists: []model.AptList{{ID: "main", Origin: "Debian", Codename: "bookworm", ModifiedAt: now.Add(-time.Hour)}},
 	}
 	raw, err := json.Marshal(snap)
@@ -538,6 +540,33 @@ func TestSearchNotFromDebian(t *testing.T) {
 		t.Fatalf("edge-01: %+v", edge)
 	}
 	if r.Answer == nil || !strings.Contains(r.Answer.Text, "not from Debian (not assessed) on 1") || r.Answer.Level != AnswerAction {
+		t.Errorf("answer: %+v", r.Answer)
+	}
+
+	// Debian's backports: an origin of their own, named as such.
+	r = run(t, st, "libssl3")
+	edge = nil
+	for i := range r.Matches {
+		if r.Matches[i].Host == "edge-01" {
+			edge = &r.Matches[i]
+		}
+	}
+	if edge == nil || edge.Packages[0].Origin != match.Backports || edge.Packages[0].OriginKind != store.OriginBackports ||
+		edge.Fix != "Debian backports (no security support), not assessed: version marker ~bpo12" {
+		t.Fatalf("edge-01 libssl3: %+v", edge)
+	}
+	r = run(t, st, actiontest.OpenSSLCVE)
+	edge = nil
+	for i := range r.Matches {
+		if r.Matches[i].Host == "edge-01" {
+			edge = &r.Matches[i]
+		}
+	}
+	if edge == nil || edge.State != StateBackports ||
+		edge.Detail != "version marker ~bpo12: Debian's security support and the release's data do not cover backports" {
+		t.Fatalf("edge-01 %s: %+v", actiontest.OpenSSLCVE, edge)
+	}
+	if r.Answer == nil || !strings.Contains(r.Answer.Text, "Debian backports (no security support, not assessed) on 1") {
 		t.Errorf("answer: %+v", r.Answer)
 	}
 }

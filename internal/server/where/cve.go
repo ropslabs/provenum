@@ -203,9 +203,11 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 		}
 		return m, nil
 	}
-	if why := notDebian(m.Packages); why != "" {
-		m.State, m.Detail = StateNotDebian, strings.TrimPrefix(why, "not from Debian, not assessed: ")+
-			": Debian's data does not apply"
+	if why, state, from := notOwn(m.Packages); why != "" {
+		m.State, m.Detail = state, from+": Debian's data does not apply"
+		if state == StateBackports {
+			m.Detail = from + ": Debian's security support and the release's data do not cover backports"
+		}
 		return m, nil
 	}
 	release := strings.TrimPrefix(h.state.Ecosystem, "Debian:")

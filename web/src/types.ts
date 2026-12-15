@@ -208,6 +208,7 @@ export interface PackageInfo {
   status: string;
   origin?: string;
   origin_basis?: string;
+  origin_kind?: "other" | "backports";
 }
 
 export interface FeedInfo {
@@ -266,7 +267,7 @@ export interface WhereMatch {
   name: string;
   version?: string;
   source?: string;
-  packages?: { name: string; version: string; origin?: string; origin_basis?: string }[];
+  packages?: { name: string; version: string; origin?: string; origin_basis?: string; origin_kind?: "other" | "backports" }[];
   compare?: "<" | "=" | ">";
   in_use: "yes" | "no" | "unknown";
   used_by?: string[];
