@@ -15,8 +15,12 @@
 //	    fixed_version, urgency, nodsa, nodsa_reason, next_point_update}}}}}
 //
 // One row is kept per source package, advisory and release, for the
-// releases the caller selects. Descriptions, scope, bug numbers and
-// repository versions are not kept. Unknown fields are ignored, so that new
+// releases the caller selects. Descriptions, scope and bug numbers are not
+// kept. Of the repository versions only the newest of the release's own
+// suites is (RepoVersion: "<codename>" and "<codename>-security", the only
+// suites the export names, checked on 2026-12-15): Debian's current version
+// of the source in the release, which tells a package of another repository
+// apart (ADR 0015, section 2). Unknown fields are ignored, so that new
 // ones do not break the import.
 //
 // Releases with security support are the ones whose rows name a
@@ -290,7 +294,31 @@ func convert(source, id, name string, r release) (store.DebianAdvisory, bool) {
 	return store.DebianAdvisory{
 		Release: name, Source: source, Advisory: id, Status: r.Status, FixedVersion: r.FixedVersion,
 		Urgency: r.Urgency, NoDSA: r.NoDSA, NoDSAReason: r.NoDSAReason, NextPointUpdate: r.NextPointUpdate,
+		RepoVersion: repoVersion(name, r.Repositories),
 	}, true
+}
+
+// repoVersion returns the newest valid version of the release's own suites
+// ("bookworm", "bookworm-security"), "" if none is valid. A suite with an
+// invalid version is ignored, not the row: the row's status does not
+// depend on it.
+func repoVersion(release string, repos map[string]json.RawMessage) string {
+	var best string
+	var bestV debversion.Version
+	for _, suite := range []string{release, release + "-security"} {
+		var v string
+		if raw, ok := repos[suite]; !ok || json.Unmarshal(raw, &v) != nil || v == "0" || !validVersion(v) {
+			continue
+		}
+		pv, err := debversion.NewVersion(v)
+		if err != nil {
+			continue
+		}
+		if best == "" || pv.GreaterThan(bestV) {
+			best, bestV = v, pv
+		}
+	}
+	return best
 }
 
 // validVersion accepts "0" (never affected) and valid Debian versions.

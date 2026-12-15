@@ -301,7 +301,27 @@ type FindingChanges struct {
 	// Users replaces the host's package users when not nil; State's
 	// UsageUnknown is written with them.
 	Users *PackageUsers
+	// Origins replaces the host's package origins, of every scope, when
+	// not nil.
+	Origins *[]PackageOrigin
 }
+
+// PackageOrigin is an installed package that is not from the
+// distribution (ADR 0015, section 2): it is not matched with its data.
+type PackageOrigin struct {
+	Scope  int64  // 0: the host, else the container's workload
+	Name   string // binary package
+	Arch   string
+	Kind   string // OriginOther or OriginBackports
+	Origin string // the repository, e.g. "nginx", "apt.postgresql.org"
+	Basis  string // how it was told, e.g. "version marker ~bookworm"
+}
+
+// Kinds of package origin.
+const (
+	OriginOther     = "other"     // another repository: not from the distribution
+	OriginBackports = "backports" // the distribution's backports: no security support
+)
 
 // PackageUsers is what uses a host's packages outside containers: binary
 // package name -> its users, from procmaps.
@@ -387,10 +407,36 @@ func (s *SQLite) MatchHost(ctx context.Context, hostID string, fn func(MatchView
 			return fmt.Errorf("match state: %w", err)
 		}
 		if ch.Users != nil {
-			return writePackageUsers(ctx, tx, hostID, *ch.Users)
+			if err := writePackageUsers(ctx, tx, hostID, *ch.Users); err != nil {
+				return err
+			}
+		}
+		if ch.Origins != nil {
+			return writePackageOrigins(ctx, tx, hostID, *ch.Origins)
 		}
 		return nil
 	})
+}
+
+func writePackageOrigins(ctx context.Context, tx *sql.Tx, hostID string, list []PackageOrigin) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM package_origins WHERE asset_id = ?", hostID); err != nil {
+		return fmt.Errorf("package origins: %w", err)
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO package_origins (asset_id, scope, name, arch, kind, origin, basis)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("package origins: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, o := range list {
+		if _, err := stmt.ExecContext(ctx, hostID, o.Scope, o.Name, o.Arch, o.Kind, o.Origin, o.Basis); err != nil {
+			return fmt.Errorf("package origins: %w", err)
+		}
+	}
+	return nil
 }
 
 func writeFinding(ctx context.Context, tx *sql.Tx, hostID string, f Finding) error {

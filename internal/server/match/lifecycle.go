@@ -17,8 +17,11 @@ type lifecycle struct {
 	// installed now. Only then may a finding close because of the host
 	// (remediated, package_removed): unknown is not absent (principle 8).
 	dpkgOK    bool
-	installed map[string][]store.Component // by source
-	outcomes  map[string]Outcome           // by source\x00advisory
+	installed map[string][]store.Component // by source, Debian's packages only
+	// notDebian: sources none of whose installed packages is from Debian,
+	// with the reason (origin.go). Their open findings close.
+	notDebian map[string]string
+	outcomes  map[string]Outcome // by source\x00advisory
 	// listed: the current feed data has a row for the source and advisory.
 	listed func(source, advisory string) bool
 	// runningKernel is the advisory source of the running kernel when the
@@ -119,6 +122,11 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 	case hasOutcome && o.Kind == NotAffected:
 		// Its own reason, so it is told apart from a withdrawn advisory.
 		state, reason = store.FindingAdvisoryRemoved, ReasonNotAffected
+	case l.notDebian[f.Source] != "":
+		if !l.dpkgOK {
+			return f, false
+		}
+		state, reason = store.FindingPackageRemoved, l.notDebian[f.Source]
 	case len(l.installed[f.Source]) == 0:
 		if !l.dpkgOK {
 			return f, false

@@ -114,6 +114,10 @@ type DebianInput struct {
 	// Kernel is nil when unknown; KernelUnknown then says why.
 	Kernel        *KernelInput
 	KernelUnknown string
+	// Uncertain: binary packages ("name:arch") whose origin cannot be told
+	// (origin.go), with the reason. Their findings are unconfirmed, and a
+	// fix they seem to have does not close one.
+	Uncertain map[string]string
 }
 
 // Outcome kinds of one advisory against one installed source package.
@@ -226,9 +230,16 @@ func evaluate(in DebianInput, a store.DebianAdvisory, bins []store.Component, gl
 	var lowest *Version
 	for _, b := range bins {
 		sv, ok := parseVersion(b.SourceVersion)
-		if !ok {
+		uncertain := in.Uncertain[b.Ref()]
+		switch {
+		case !ok:
 			f.Unconfirmed = fmt.Sprintf(unconfirmedInstalled+"%q of %s"+unconfirmedInvalidVersion, b.SourceVersion, b.Name)
-		} else if fixed != nil && !less(sv, fixed.v) {
+		case uncertain != "":
+			// Never "fixed" while its origin cannot be told (ADR 0015).
+			if f.Unconfirmed == "" {
+				f.Unconfirmed = uncertain
+			}
+		case fixed != nil && !less(sv, fixed.v):
 			continue // this binary has the fix
 		}
 		fb := store.FindingBinary{Name: b.Name, Arch: b.Arch, Version: b.Version, SourceVersion: b.SourceVersion}
@@ -306,6 +317,7 @@ const (
 	UnconfirmedFixedVersion  = "the fixed version is not a valid Debian version"
 	UnconfirmedInstalled     = "the installed version is not a valid Debian version"
 	UnconfirmedRunningKernel = "the running kernel is not from a Debian package"
+	UnconfirmedOrigin        = "the package may be from another repository"
 )
 
 // UnconfirmedCause sorts the reason of an unconfirmed finding into one of
@@ -322,6 +334,8 @@ func UnconfirmedCause(reason string) string {
 		return UnconfirmedInstalled
 	case strings.HasPrefix(reason, "the running kernel ") && strings.Contains(reason, unconfirmedKernel):
 		return UnconfirmedRunningKernel
+	case strings.HasPrefix(reason, unconfirmedOrigin):
+		return UnconfirmedOrigin
 	}
 	return CauseOther
 }

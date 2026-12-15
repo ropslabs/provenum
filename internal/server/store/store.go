@@ -394,6 +394,12 @@ type Store interface {
 	// WherePackageUsers returns what uses the named binary packages:
 	// host -> package -> users.
 	WherePackageUsers(ctx context.Context, packages []string) (map[string]PackageUsers, error)
+	// WherePackageOrigins returns the named binary packages that are not
+	// from the distribution: host -> origins.
+	WherePackageOrigins(ctx context.Context, packages []string) (map[string][]PackageOrigin, error)
+	// PackageOriginsByHost returns a host's packages that are not from the
+	// distribution, of the host and its containers.
+	PackageOriginsByHost(ctx context.Context, hostID string) ([]PackageOrigin, error)
 	// WhereUsedBy returns the packages a unit or process (by name, a GLOB
 	// pattern when glob) uses: host -> package -> users.
 	WhereUsedBy(ctx context.Context, pattern string, glob bool) (map[string]PackageUsers, error)

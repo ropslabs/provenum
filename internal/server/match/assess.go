@@ -31,6 +31,9 @@ type sourceRows struct {
 	// open: version -> rows open at that version (not fixed in it, and the
 	// release not marked as never affected).
 	open map[string][]int
+	// debian is Debian's newest version of the source in the release, ""
+	// if the rows name none (origin.go).
+	debian string
 }
 
 // sources returns the tracker rows of names in release for generation gen,
@@ -71,6 +74,9 @@ func (a *assessments) sources(v store.MatchView, gen int64, release string, name
 		sr.index[r.Advisory] = len(sr.rows)
 		sr.rows = append(sr.rows, r)
 	}
+	for _, n := range missing {
+		out[n].debian = newestRepoVersion(out[n].rows)
+	}
 	return out, nil
 }
 
@@ -105,9 +111,11 @@ func (a *assessments) openAt(sr *sourceRows, version string) []int {
 // one of its installed source versions (at the running kernel's version
 // for the kernel), and those of its open findings, whose outcome decides
 // whether they close. The other rows would only yield outcomes nothing
-// uses (fixed or not affected without a finding).
+// uses (fixed or not affected without a finding). A source with a binary
+// package whose origin cannot be told (uncertain) needs every row but the
+// never affected: its fixes do not count (origin.go).
 func (a *assessments) relevantRows(srcs map[string]*sourceRows, installed map[string][]store.Component,
-	rk runningKernel, open map[string][]string) []store.DebianAdvisory {
+	rk runningKernel, open map[string][]string, uncertain map[string]string) []store.DebianAdvisory {
 	names := make([]string, 0, len(srcs))
 	for n := range srcs {
 		names = append(names, n)
@@ -127,6 +135,14 @@ func (a *assessments) relevantRows(srcs map[string]*sourceRows, installed map[st
 		} else {
 			seen := map[string]bool{}
 			for _, c := range installed[n] {
+				if uncertain[c.Ref()] != "" {
+					for i, r := range sr.rows {
+						if r.FixedVersion != "0" {
+							pick[i] = true
+						}
+					}
+					continue
+				}
 				if !seen[c.SourceVersion] {
 					seen[c.SourceVersion] = true
 					for _, i := range a.openAt(sr, c.SourceVersion) {

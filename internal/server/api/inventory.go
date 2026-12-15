@@ -276,6 +276,12 @@ type PackageInfo struct {
 	SourceVersion string    `json:"source_version"`
 	Status        string    `json:"status"`
 	FirstSeen     time.Time `json:"first_seen"`
+	// Origin is the repository of a package not from the distribution
+	// (ADR 0015, section 2), with how it was told; absent for the
+	// distribution's own and on hosts not assessed.
+	Origin      string `json:"origin,omitempty"`
+	OriginBasis string `json:"origin_basis,omitempty"`
+	OriginKind  string `json:"origin_kind,omitempty"` // other or backports
 }
 
 // getPackages serves the packages of a host, or with ?container=NAME of one
@@ -315,10 +321,22 @@ func (s *Server) getPackages(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "packages failed", err)
 		return
 	}
+	origins, err := s.store.PackageOriginsByHost(r.Context(), h.ID)
+	if err != nil {
+		s.internalError(w, "packages failed", err)
+		return
+	}
+	from := map[string]store.PackageOrigin{}
+	for _, o := range origins {
+		if o.Scope == scope {
+			from[o.Name+":"+o.Arch] = o
+		}
+	}
 	out := make([]PackageInfo, 0, len(list))
 	for _, c := range list {
+		o := from[c.Ref()]
 		out = append(out, PackageInfo{Name: c.Name, Arch: c.Arch, Version: c.Version, SourceName: c.SourceName,
-			SourceVersion: c.SourceVersion, Status: c.Status, FirstSeen: c.FirstSeen})
+			SourceVersion: c.SourceVersion, Status: c.Status, FirstSeen: c.FirstSeen, Origin: o.Origin, OriginBasis: o.Basis, OriginKind: o.Kind})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"packages": out})
 }

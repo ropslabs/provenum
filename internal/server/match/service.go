@@ -391,7 +391,9 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 	}
 	var limits []store.SupportLimit
 	var updates *store.HostUpdates
+	origins := []store.PackageOrigin{}
 	defer func() {
+		ch.Origins = &origins
 		ch.State.Pending = store.HostPending{Restarts: in.Restart.pending(), RestartUnknown: in.Restart.Unknown, Reboot: in.Reboot,
 			AptSources: aptIssues(in), SecuritySupport: limits, Updates: updates}
 		ch.State.OSSupport = sup
@@ -493,11 +495,24 @@ func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *sto
 	if err != nil {
 		return nil, err
 	}
+	// Packages not from Debian are not matched with Debian's data (ADR 0015).
+	all := maps.Clone(installed)
+	n := 0
+	for _, bins := range installed {
+		n += len(bins)
+	}
+	foreign, uncertain := splitOrigins(newOrigins(in.Apt, func(src string) string { return newestDebian(srcs[src]) }, n), installed)
+	in.Uncertain = uncertain
+	origins = originsOf(0, foreign)
+	if len(foreign) > 0 {
+		list = slices.DeleteFunc(list, func(c store.Component) bool { _, ok := foreign[c.Ref()]; return ok })
+	}
 	rk := kernelOf(in, installed)
-	in.Release, in.Components, in.Advisories = release, list, s.assess.relevantRows(srcs, installed, rk, open)
+	in.Release, in.Components, in.Advisories = release, list, s.assess.relevantRows(srcs, installed, rk, open, uncertain)
 	dpkgOK := dpkg.Status == string(model.StatusOK)
 	l := lifecycle{now: now, ecosystem: Ecosystem(release), release: release, dpkgOK: dpkgOK,
-		installed: installed, outcomes: Debian(in), frozen: frozen, restart: in.Restart, usage: in.Usage,
+		installed: installed, notDebian: notFromDebian(all, foreign), outcomes: Debian(in), frozen: frozen,
+		restart: in.Restart, usage: in.Usage,
 		listed: func(source, advisory string) bool { return listed(srcs, source, advisory) }}
 	if rk.proven() {
 		l.runningKernel = rk.source

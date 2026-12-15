@@ -24,7 +24,7 @@ func TestWhereCmd(t *testing.T) {
 			"      1 open advisory: fix installable for 1\n      fix installable for 1 → P1 Upgrade openssl · 2 Debian bookworm hosts: " +
 			"provenum actions show " + store.ActionID("package-upgrade:Debian:bookworm:openssl") + "\n",
 		"\nweb-02\n  openssl " + actiontest.OpenSSLOld + " (libssl3)  [< searched version]\n      not in use by a running process\n",
-		"\nLimits:\n  - Container packages",
+		"\nLimits:\n  - A package from another repository",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)

@@ -36,7 +36,9 @@ A value that was not collected is "—", never zero or "none": a host without vu
   host without advisory data the security column says "unknown", never "—".
 - **Containers** (image, state, compose project, base OS, whether its packages were collected) and
   **service units** (state, owning package), and the processes running outside units.
-- **Packages**, loaded on request, filtered by package or source name.
+- **Packages**, loaded on request, filtered by package or source name, with their origin: "Debian",
+  the repository of a package not from Debian ([where.md](where.md#packages-not-from-debian)), or
+  "—" on a host not assessed.
 - **Limited security support** (debian-security-support) and **collectors** with their last run
   and success.
 

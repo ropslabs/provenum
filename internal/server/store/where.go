@@ -203,6 +203,52 @@ func (s *SQLite) WherePackageUsers(ctx context.Context, packages []string) (map[
 	return out, nil
 }
 
+// WherePackageOrigins implements Store.
+func (s *SQLite) WherePackageOrigins(ctx context.Context, packages []string) (map[string][]PackageOrigin, error) {
+	out := map[string][]PackageOrigin{}
+	for len(packages) > 0 {
+		n := min(len(packages), 500)
+		in, args := inList(packages[:n])
+		packages = packages[n:]
+		if err := eachPackageOrigin(ctx, s.r, "WHERE name IN "+in+" AND "+activeHosts, args, func(host string, o PackageOrigin) {
+			out[host] = append(out[host], o)
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// PackageOriginsByHost implements Store.
+func (s *SQLite) PackageOriginsByHost(ctx context.Context, hostID string) ([]PackageOrigin, error) {
+	var out []PackageOrigin
+	err := eachPackageOrigin(ctx, s.r, "WHERE asset_id = ?", []any{hostID}, func(_ string, o PackageOrigin) {
+		out = append(out, o)
+	})
+	return out, err
+}
+
+func eachPackageOrigin(ctx context.Context, q querier, where string, args []any, fn func(host string, o PackageOrigin)) error {
+	rows, err := q.QueryContext(ctx, "SELECT asset_id, scope, name, arch, kind, origin, basis FROM package_origins "+where+
+		" ORDER BY asset_id, scope, name, arch", args...)
+	if err != nil {
+		return fmt.Errorf("package origins: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var host string
+		var o PackageOrigin
+		if err := rows.Scan(&host, &o.Scope, &o.Name, &o.Arch, &o.Kind, &o.Origin, &o.Basis); err != nil {
+			return fmt.Errorf("package origins: %w", err)
+		}
+		fn(host, o)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("package origins: %w", err)
+	}
+	return nil
+}
+
 // WhereUsedBy implements Store.
 func (s *SQLite) WhereUsedBy(ctx context.Context, pattern string, glob bool) (map[string]PackageUsers, error) {
 	op := "="
@@ -282,7 +328,7 @@ func (s *SQLite) WhereOpenFindings(ctx context.Context, sources []string, adviso
 // DebianAdvisoryRows implements Store.
 func (s *SQLite) DebianAdvisoryRows(ctx context.Context, advisory string) ([]DebianAdvisory, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT release, source, advisory, status, fixed_version, urgency, nodsa, nodsa_reason,
-			next_point_update FROM feed_debian
+			next_point_update, repo_version FROM feed_debian
 		WHERE advisory = ? AND gen = (SELECT gen FROM feed_state WHERE name = 'debian-tracker') ORDER BY release, source`, advisory)
 	if err != nil {
 		return nil, fmt.Errorf("read Debian advisories: %w", err)
@@ -292,7 +338,7 @@ func (s *SQLite) DebianAdvisoryRows(ctx context.Context, advisory string) ([]Deb
 	for rows.Next() {
 		var a DebianAdvisory
 		if err := rows.Scan(&a.Release, &a.Source, &a.Advisory, &a.Status, &a.FixedVersion, &a.Urgency,
-			&a.NoDSA, &a.NoDSAReason, &a.NextPointUpdate); err != nil {
+			&a.NoDSA, &a.NoDSAReason, &a.NextPointUpdate, &a.RepoVersion); err != nil {
 			return nil, fmt.Errorf("read Debian advisories: %w", err)
 		}
 		out = append(out, a)

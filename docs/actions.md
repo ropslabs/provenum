@@ -422,7 +422,11 @@ Causes (ADR 0010):
 - `unknown tracker status`;
 - `the fixed version is not a valid Debian version` / `the installed version is not a valid Debian
   version`;
-- `the running kernel is not from a Debian package` (compared with the newest installed image).
+- `the running kernel is not from a Debian package` (compared with the newest installed image);
+- `the package may be from another repository`: its installed version is offered only by another
+  repository's lists, without a marker or a version newer than Debian's
+  ([where.md](where.md#packages-not-from-debian)). Such a finding is not closed by a fix the
+  package seems to have.
 
 They create no actions: a false positive costs more trust than a missing finding (principle 2).
 They are decided by the next match after the data allows it, for example when Debian determines

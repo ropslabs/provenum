@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -125,13 +126,14 @@ func whereLine(m where.Match) string {
 		if bins := packageNames(m); bins != m.Name {
 			b.WriteString(" (" + bins + ")")
 		}
-		b.WriteString(": " + m.State)
+		b.WriteString(originOf(m) + ": " + m.State)
 		return b.String()
 	case m.What == where.WhatPackage:
 		b.WriteString(m.Name + " " + m.Version)
 		if bins := packageNames(m); bins != m.Name {
 			b.WriteString(" (" + bins + ")")
 		}
+		b.WriteString(originOf(m))
 	default:
 		b.WriteString(m.What + " " + m.Name)
 	}
@@ -139,6 +141,21 @@ func whereLine(m where.Match) string {
 		b.WriteString("  [" + m.Compare + " searched version]")
 	}
 	return b.String()
+}
+
+// originOf names the repositories of a match's packages not from Debian:
+// " from nginx" ("php8.2 8.2.36-5+debsuryorg12.1+1 from deb.sury.org").
+func originOf(m where.Match) string {
+	var from []string
+	for _, p := range m.Packages {
+		if p.Origin != "" && !slices.Contains(from, p.Origin) {
+			from = append(from, p.Origin)
+		}
+	}
+	if len(from) == 0 {
+		return ""
+	}
+	return " from " + strings.Join(from, ", ")
 }
 
 // packageNames lists the binary packages of a package match.
