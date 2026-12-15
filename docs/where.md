@@ -121,13 +121,14 @@ Per host and container, each of the CVE's packages that is installed gets one st
 |---|---|
 | affected, fix installable | the installed version is below Debian's fixed version, and apt offers the fix |
 | affected, fix not installable | the fixed version is published, but not in the host's package sources (with the cause) |
+| affected, fixed in Debian: pull or rebuild the image | a container's package is below Debian's fixed version: pulling or rebuilding the image brings the fix (container packages are not upgraded in place; whether a newer image exists is not known before ROADMAP M5; no action yet, ROADMAP M3b) |
 | affected, no fix yet | Debian lists the package as vulnerable without a fix |
 | fixed | every installed binary package has Debian's fixed version or newer. When the fix is a Debian update of the release (a version with `+deb12u5` or `~deb12u1`), it says "Debian backport to bookworm": the fix was applied to the release's version, so compare with Debian's version, never with upstream's |
 | fixed, restart needed | the fix is installed, but a running process still uses the old files |
 | fixed, reboot needed | the fixed kernel is installed, not running yet |
 | not affected per Debian | the tracker lists the release as never affected |
 | unconfirmed | Provenum cannot decide reliably (Debian has not determined it, unimportant but in KEV, …), with the reason ([findings.md](findings.md)) |
-| unknown | no advisory data for the release (Ubuntu, a release not imported), the running kernel not matched, not matched yet, container packages not matched yet: **never shown as not affected** |
+| unknown | no advisory data for the release (Ubuntu, a release not imported), the running kernel not matched, not matched yet, a container not assessed (its packages not collected, not Debian, its release not imported): **never shown as not affected** |
 | not from Debian | every installed package of the source is from another repository (PGDG, nginx.org, …): Debian's fixed versions do not apply to it, not assessed. Named on its own in the answer ("not from Debian (not assessed) on 1"), never as no action needed |
 | Debian backports | every installed package of the source is from Debian's backports (`~bpo12`): neither the release's data nor Debian's security support covers them, not assessed. Named on its own ("Debian backports (no security support, not assessed) on 1") |
 
@@ -145,10 +146,30 @@ The answer names these limits each time:
 - A package from another repository (PGDG, nginx.org, packages.sury.org) is told by its version:
   a marker such as `pgdg` or `~bookworm`, or a version newer than Debian's. One with neither is
   taken as Debian's ([below](#packages-not-from-debian)).
-- Container packages are listed, not yet matched against advisories (ROADMAP M4 step 2.5);
-  their use inside the container is not recorded.
+- Container packages are matched for Debian-based images; their use inside the container is not
+  recorded, and no action is created for them yet (ROADMAP M3b): a fix in Debian comes with
+  pulling or rebuilding the image.
 - Versions of software that is not a package (the `php` image's PHP) come with image metadata
   (ROADMAP M4 step 2.6).
+
+## Containers
+
+The packages of a Debian-based container are matched like a host's, with the release of the
+container's own os-release (a bookworm container on a trixie or Ubuntu host is matched against
+bookworm), in their own scope: a container's findings never count for its host, and an action
+never mixes them. What differs:
+
+- A fix is "fixed in Debian: pull or rebuild the image": container packages are not upgraded in
+  place, pulling or rebuilding the image brings it. Whether a newer image exists is not known
+  before ROADMAP M5. Actions for containers (`image-refresh`, `image-rebuild`) come with
+  ROADMAP M3b; until then a container's findings appear in the search, not in the action queue.
+- The origin of a package is told by its version only (the lists are usually deleted in images):
+  nginx.org's `nginx` in the `nginx` image and PGDG's `postgresql-*` in the `postgres` image are
+  "not from Debian".
+- The use of a package inside a container is not recorded.
+- A container that is not assessed (its packages not collected, not Debian, its release not
+  imported) is "unknown" and keeps its findings: unknown is not absent. The findings of a container
+  that is gone close ("container removed").
 
 ## Packages not from Debian
 

@@ -377,8 +377,18 @@ func rebootPending(k *model.Kernel) string {
 	return ""
 }
 
-// plan computes the changes of one host inside the match transaction.
-func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (_ *store.FindingChanges, err error) {
+// plan computes the changes of one host and its containers inside the
+// match transaction.
+func (s *Service) plan(v store.MatchView, hostID string, in DebianInput) (*store.FindingChanges, error) {
+	ch, err := s.planHost(v, hostID, in)
+	if ch == nil || err != nil {
+		return ch, err
+	}
+	return ch, s.planContainers(v, ch, ch.State.ComputedAt)
+}
+
+// planHost computes the changes of the host's own packages.
+func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ *store.FindingChanges, err error) {
 	asset, err := v.Asset()
 	if err != nil || asset == nil {
 		return nil, err // never ingested: nothing to match

@@ -71,6 +71,7 @@ type Workload struct {
 	ComposeService  string
 	OSID            string // container OS
 	OSVersionID     string
+	OSCodename      string // container: VERSION_CODENAME of its os-release
 	InventoryStatus string // container: status of its package inventory
 	InventoryError  string
 	// FirstSeen is when the workload was first ingested. How current it is
@@ -272,18 +273,18 @@ func applyInventory(ctx context.Context, tx *sql.Tx, hostID string, ch *Inventor
 		var id int64
 		err := tx.QueryRowContext(ctx, `INSERT INTO workloads (asset_id, kind, key, name, unit_type, state, sub_state, package,
 			runtime, image, image_id, repo_digests, compose_project, compose_service, os_id, os_version_id,
-			inventory_status, inventory_error, first_seen)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			inventory_status, inventory_error, first_seen, os_codename)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (asset_id, kind, key) DO UPDATE SET name = excluded.name, unit_type = excluded.unit_type,
 			state = excluded.state, sub_state = excluded.sub_state, package = excluded.package, runtime = excluded.runtime,
 			image = excluded.image, image_id = excluded.image_id, repo_digests = excluded.repo_digests,
 			compose_project = excluded.compose_project, compose_service = excluded.compose_service,
 			os_id = excluded.os_id, os_version_id = excluded.os_version_id, inventory_status = excluded.inventory_status,
-			inventory_error = excluded.inventory_error
+			inventory_error = excluded.inventory_error, os_codename = excluded.os_codename
 			RETURNING id`,
 			hostID, w.Kind, w.Key, w.Name, w.UnitType, w.State, w.SubState, w.Package, w.Runtime, w.Image, w.ImageID,
 			jsonList(w.RepoDigests), w.ComposeProject, w.ComposeService, w.OSID, w.OSVersionID, w.InventoryStatus,
-			w.InventoryError, w.FirstSeen.Unix()).Scan(&id)
+			w.InventoryError, w.FirstSeen.Unix(), w.OSCodename).Scan(&id)
 		if err != nil {
 			return fmt.Errorf("ingest workload %s: %w", w.Name, err)
 		}
@@ -459,7 +460,7 @@ func scanCoverage(row scanner, extra ...any) (Coverage, error) {
 }
 
 const workloadCols = `id, kind, key, name, unit_type, state, sub_state, package, runtime, image, image_id, repo_digests,
-	compose_project, compose_service, os_id, os_version_id, inventory_status, inventory_error, first_seen`
+	compose_project, compose_service, os_id, os_version_id, inventory_status, inventory_error, first_seen, os_codename`
 
 func queryWorkloads(ctx context.Context, q querier, hostID, kind string) ([]Workload, error) {
 	query := "SELECT " + workloadCols + " FROM workloads WHERE asset_id = ?"
@@ -494,7 +495,7 @@ func scanWorkload(row scanner, prefix ...any) (Workload, error) {
 	var first int64
 	dest := slices.Concat(prefix, []any{&w.ID, &w.Kind, &w.Key, &w.Name, &w.UnitType, &w.State, &w.SubState, &w.Package, &w.Runtime,
 		&w.Image, &w.ImageID, &digests, &w.ComposeProject, &w.ComposeService, &w.OSID, &w.OSVersionID,
-		&w.InventoryStatus, &w.InventoryError, &first})
+		&w.InventoryStatus, &w.InventoryError, &first, &w.OSCodename})
 	if err := row.Scan(dest...); err != nil {
 		return Workload{}, fmt.Errorf("workloads: %w", err)
 	}

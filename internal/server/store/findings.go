@@ -278,6 +278,9 @@ type MatchView interface {
 	Inventory
 	// Findings returns the asset's findings in a scope, open and closed.
 	Findings(scope int64) ([]Finding, error)
+	// OpenScopes returns the scopes with open findings (0: the host, else a
+	// container's workload, which may be gone).
+	OpenScopes() ([]int64, error)
 	// MatchState returns the asset's latest match state (ErrNotFound if
 	// it was never matched).
 	MatchState() (MatchState, error)
@@ -346,6 +349,26 @@ type txMatch struct {
 
 func (t txMatch) Findings(scope int64) ([]Finding, error) {
 	return queryFindings(t.ctx, t.tx, "WHERE asset_id = ? AND scope = ?", t.hostID, scope)
+}
+
+func (t txMatch) OpenScopes() ([]int64, error) {
+	rows, err := t.tx.QueryContext(t.ctx, "SELECT DISTINCT scope FROM findings WHERE asset_id = ? AND closed_at IS NULL ORDER BY scope", t.hostID)
+	if err != nil {
+		return nil, fmt.Errorf("open scopes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []int64
+	for rows.Next() {
+		var sc int64
+		if err := rows.Scan(&sc); err != nil {
+			return nil, fmt.Errorf("open scopes: %w", err)
+		}
+		out = append(out, sc)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("open scopes: %w", err)
+	}
+	return out, nil
 }
 
 func (t txMatch) MatchState() (MatchState, error) {

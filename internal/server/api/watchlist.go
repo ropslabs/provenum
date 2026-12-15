@@ -118,7 +118,7 @@ func watchEntryInfo(e store.WatchEntry, it actions.WatchedItem, computed bool, u
 func watchStatus(e WatchEntryInfo, unmatched int) string {
 	switch {
 	case e.Kind == store.WatchImage:
-		return "not assessed yet: container packages are not matched yet"
+		return "not assessed yet: container findings are matched, watched images get them in the next step"
 	case !e.Computed:
 		return "being computed"
 	}

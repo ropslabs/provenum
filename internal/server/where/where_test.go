@@ -249,7 +249,7 @@ func TestSearchPackage(t *testing.T) {
 		t.Errorf("answer for a name: %+v", r.Answer)
 	}
 	if m := byHost["ubuntu-01/web"]; m.Image != "docker.io/library/nginx:1.27-bookworm" || m.InUse != UseUnknown || m.Compare != "=" ||
-		m.Fix != "not assessed: "+reasonNotMatchedYet {
+		m.Fix != "1 open advisory: fixed in Debian for 1 (pull or rebuild the image)" {
 		t.Errorf("container: %+v", m)
 	}
 
@@ -301,7 +301,7 @@ func TestSearchCVE(t *testing.T) {
 		check func(t *testing.T, r Result)
 	}{
 		{actiontest.OpenSSLCVE, []string{"app-01 package openssl: " + StateFixNotInstallable, "db-01 package openssl: " + StateFixNotInstallable,
-			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateUnknown, "web-01 package openssl: " + StateFixInstallable,
+			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateFixImage, "web-01 package openssl: " + StateFixInstallable,
 			"web-02 package openssl: " + StateFixInstallable}, func(t *testing.T, r Result) {
 			if r.CVE.EPSS == nil || r.CVE.EPSS.Score != 0.62 || r.CVE.KEV != nil || len(r.CVE.Debian) != 1 {
 				t.Errorf("cve: %+v", r.CVE)
@@ -316,8 +316,8 @@ func TestSearchCVE(t *testing.T) {
 			if r.NotInstalled != 0 {
 				t.Errorf("not installed %d", r.NotInstalled)
 			}
-			wantAnswer(t, r, AnswerAction, "Action needed on 4 hosts: fix installable on 2, fix not installable on 2 · "+
-				"unknown on 2 hosts and 2 containers")
+			wantAnswer(t, r, AnswerAction, "Action needed on 4 hosts and 1 container: fix installable on 2, fix not installable on 2, "+
+				"pull or rebuild the image (fixed in Debian) on 1 container · unknown on 2 hosts and 1 container")
 			// Linked to the action that installs the fix, and on db-01 to
 			// the one that makes it installable; app-01's cause is unknown
 			// (aptsources failed), so it has none.
@@ -336,18 +336,18 @@ func TestSearchCVE(t *testing.T) {
 			}
 		}},
 		{actiontest.OpenSSLBackport, []string{"app-01 package openssl: " + StateFixed, "db-01 package openssl: " + StateFixed,
-			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateUnknown, "web-01 package openssl: " + StateFixed, "web-02 package openssl: " + StateFixed},
+			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateFixed, "web-01 package openssl: " + StateFixed, "web-02 package openssl: " + StateFixed},
 			func(t *testing.T, r Result) {
 				if d := r.Matches[0].Detail; d != "fixed in "+actiontest.OpenSSLBackportFix+" (Debian backport to bookworm); installed "+actiontest.OpenSSLOld {
 					t.Errorf("detail %q", d)
 				}
 				// Unknown is never "no action needed".
-				wantAnswer(t, r, AnswerOpen, "No action needed: fixed on 4 · unknown on 2 hosts and 2 containers")
+				wantAnswer(t, r, AnswerOpen, "No action needed: fixed on 4 hosts and 1 container · unknown on 2 hosts and 1 container")
 			}},
 		{actiontest.OpenSSLNotAffected, []string{"app-01 package openssl: " + StateNotAffected, "db-01 package openssl: " + StateNotAffected,
-			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateUnknown, "web-01 package openssl: " + StateNotAffected,
+			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateNotAffected, "web-01 package openssl: " + StateNotAffected,
 			"web-02 package openssl: " + StateNotAffected}, func(t *testing.T, r Result) {
-			wantAnswer(t, r, AnswerOpen, "No action needed: not affected on 4 · unknown on 2 hosts and 2 containers")
+			wantAnswer(t, r, AnswerOpen, "No action needed: not affected on 4 hosts and 1 container · unknown on 2 hosts and 1 container")
 		}},
 		{actiontest.LibxmlUndetermined, []string{"app-01 package libxml2: " + StateUnconfirmed, "db-01 package libxml2: " + StateUnconfirmed,
 			"web-01 package libxml2: " + StateUnconfirmed, "web-02 package libxml2: " + StateUnconfirmed}, func(t *testing.T, r Result) {
