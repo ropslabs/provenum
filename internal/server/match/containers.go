@@ -18,7 +18,8 @@ import (
 // What differs from a host:
 //   - No apt lists: a container's lists are usually deleted, and an
 //     upgrade inside a container does not survive it. A fix is "published":
-//     a rebuilt or newer image brings it (ReasonContainerFix). No action is
+//     pulling or rebuilding the image brings it (ReasonContainerFix); whether
+//     a newer image exists is not known before ROADMAP M5. No action is
 //     created for it yet: the container action kinds (image-refresh,
 //     image-rebuild) come with M3b, and the actions skip container scopes.
 //   - The origin of a package is told by its version only (origin.go).
@@ -30,7 +31,7 @@ import (
 
 // ReasonContainerFix is why a container's fix is published, not
 // installable: it comes with the image.
-const ReasonContainerFix = "a rebuilt or newer image brings the fix (container packages are not upgraded in place)"
+const ReasonContainerFix = "fixed in Debian: pull or rebuild the image (container packages are not upgraded in place)"
 
 // reasonContainerGone closes the findings of a container that is gone.
 const reasonContainerGone = "container removed"

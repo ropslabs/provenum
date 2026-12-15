@@ -249,7 +249,7 @@ func TestSearchPackage(t *testing.T) {
 		t.Errorf("answer for a name: %+v", r.Answer)
 	}
 	if m := byHost["ubuntu-01/web"]; m.Image != "docker.io/library/nginx:1.27-bookworm" || m.InUse != UseUnknown || m.Compare != "=" ||
-		m.Fix != "1 open advisory: fixed in a newer image for 1" {
+		m.Fix != "1 open advisory: fixed in Debian for 1 (pull or rebuild the image)" {
 		t.Errorf("container: %+v", m)
 	}
 
@@ -317,7 +317,7 @@ func TestSearchCVE(t *testing.T) {
 				t.Errorf("not installed %d", r.NotInstalled)
 			}
 			wantAnswer(t, r, AnswerAction, "Action needed on 4 hosts and 1 container: fix installable on 2, fix not installable on 2, "+
-				"fixed in a newer image on 1 container · unknown on 2 hosts and 1 container")
+				"pull or rebuild the image (fixed in Debian) on 1 container · unknown on 2 hosts and 1 container")
 			// Linked to the action that installs the fix, and on db-01 to
 			// the one that makes it installable; app-01's cause is unknown
 			// (aptsources failed), so it has none.

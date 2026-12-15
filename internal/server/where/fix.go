@@ -70,7 +70,8 @@ func scopeKey(hostID string, scope int64, source string) string {
 }
 
 // containerFix says where a container package's source stands: "2 open
-// advisories: fixed in a newer image for 1, no fix yet for 1".
+// advisories: fixed in Debian for 1 (pull or rebuild the image), no fix
+// yet for 1".
 func containerFix(why string, sum *fixSum) string {
 	switch {
 	case why != "":
@@ -87,7 +88,7 @@ func containerFix(why string, sum *fixSum) string {
 	for _, p := range []struct {
 		n    int
 		what string
-	}{{sum.notInstallable + sum.installable, "fixed in a newer image for %d"}, {sum.noFix, "no fix yet for %d"},
+	}{{sum.notInstallable + sum.installable, "fixed in Debian for %d (pull or rebuild the image)"}, {sum.noFix, "no fix yet for %d"},
 		{sum.unconfirmed, "unconfirmed: %d"}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf(p.what, p.n))

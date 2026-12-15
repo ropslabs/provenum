@@ -37,8 +37,9 @@ const (
 	StateFixInstallable    = "affected, fix installable"
 	StateFixNotInstallable = "affected, fix not installable"
 	// StateFixImage: a container's package is affected and Debian has
-	// fixed it: a rebuilt or newer image brings the fix.
-	StateFixImage      = "affected, fixed in a newer image"
+	// fixed it: pulling or rebuilding the image brings the fix. Whether a
+	// newer image exists is not known before ROADMAP M5.
+	StateFixImage      = "affected, fixed in Debian: pull or rebuild the image"
 	StateNoFix         = "affected, no fix yet"
 	StateFixed         = "fixed"
 	StateRestartNeeded = "fixed, restart needed"
@@ -171,7 +172,7 @@ var (
 	limitOrigin = "A package from another repository (PGDG, nginx.org, packages.sury.org) is told by its version: a marker such as " +
 		"pgdg or ~bookworm, or newer than Debian's. One with neither is taken as Debian's."
 	limitContainers = "Container packages are matched for Debian-based images; their use inside the container is not recorded, " +
-		"and no action is created for them yet (ROADMAP M3b): a rebuilt or newer image brings the fix."
+		"and no action is created for them yet (ROADMAP M3b): a fix in Debian comes with pulling or rebuilding the image."
 )
 
 // Reasons for unknown.
