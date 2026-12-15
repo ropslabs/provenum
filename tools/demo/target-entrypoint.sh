@@ -49,5 +49,18 @@ if command -v nginx >/dev/null 2>&1; then
 	nginx
 fi
 
+# The Docker host (demo-docker, a privileged container): its own dockerd.
+# With cgroup v2 the container's processes first move into a child cgroup,
+# so that dockerd may enable the controllers for its containers (as the
+# dind script of the Docker project does: moby/moby hack/dind, Apache-2.0).
+if command -v dockerd >/dev/null 2>&1; then
+	if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+		mkdir -p /sys/fs/cgroup/init
+		xargs -rn1 </sys/fs/cgroup/cgroup.procs >/sys/fs/cgroup/init/cgroup.procs 2>/dev/null || true
+		sed -e 's/ / +/g' -e 's/^/+/' </sys/fs/cgroup/cgroup.controllers >/sys/fs/cgroup/cgroup.subtree_control 2>/dev/null || true
+	fi
+	dockerd >/var/log/dockerd.log 2>&1 &
+fi
+
 mkdir -p /run/sshd
 exec /usr/sbin/sshd -D -e -o HostKey=/etc/ssh/ssh_host_ed25519_key
