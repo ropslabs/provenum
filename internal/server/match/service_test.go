@@ -42,6 +42,8 @@ type env struct {
 	// collector's status ("": ok, "-": not collected).
 	privileged []model.PrivilegedFile
 	privStatus model.CollectorStatus
+	// containers are the next scan's containers; nil: not collected.
+	containers []model.Container
 }
 
 const hostID = "id-web-01"
@@ -116,6 +118,10 @@ func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
 		Available: offered,
 	}
 	snap.AptLists = append(snap.AptLists, e.lists...)
+	if e.containers != nil {
+		snap.Collectors = append(snap.Collectors, ok("containers.docker"), ok("containerpkgs"))
+		snap.Containers = e.containers
+	}
 	if e.kernel != nil {
 		snap.Collectors = append(snap.Collectors, ok("kernel"))
 		snap.Host.Kernel = e.kernel

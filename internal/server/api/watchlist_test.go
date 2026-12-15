@@ -76,7 +76,7 @@ func TestWatchlist(t *testing.T) {
 	if status(2) != "no open finding on the assessed hosts" {
 		t.Errorf("CVE without findings: %q", status(2))
 	}
-	if status(3) != "not assessed yet: container packages are not matched yet" {
+	if status(3) != "not assessed yet: container findings are matched, watched images get them in the next step" {
 		t.Errorf("image: %q", status(3))
 	}
 

@@ -23,15 +23,15 @@ type fixSum struct {
 	published                                       []int64 // the findings whose fix is not installable
 }
 
-// fixSummaries sums the open host findings by host and advisory source
-// ("hostID\x00source").
+// fixSummaries sums the open findings by host, scope (0: the host, else a
+// container) and advisory source (scopeKey).
 func fixSummaries(open []store.Finding, kev map[string]bool) map[string]*fixSum {
 	out := map[string]*fixSum{}
 	for _, f := range open {
-		if f.Scope != 0 || !store.FindingOpen(f.State) {
+		if !store.FindingOpen(f.State) {
 			continue
 		}
-		key := f.HostID + "\x00" + f.Source
+		key := scopeKey(f.HostID, f.Scope, f.Source)
 		s := out[key]
 		if s == nil {
 			s = &fixSum{ecosystem: f.Ecosystem, source: f.Source, advisories: map[string]bool{}}
@@ -61,6 +61,39 @@ func fixSummaries(open []store.Finding, kev map[string]bool) map[string]*fixSum 
 		}
 	}
 	return out
+}
+
+// scopeKey identifies a source package on a host (scope 0) or in one of
+// its containers.
+func scopeKey(hostID string, scope int64, source string) string {
+	return fmt.Sprintf("%s\x00%d\x00%s", hostID, scope, source)
+}
+
+// containerFix says where a container package's source stands: "2 open
+// advisories: fixed in a newer image for 1, no fix yet for 1".
+func containerFix(why string, sum *fixSum) string {
+	switch {
+	case why != "":
+		return "not assessed: " + lowerFirst(why)
+	case sum == nil:
+		return "no open advisory"
+	}
+	n := len(sum.advisories)
+	head := fmt.Sprintf("%d open %s", n, plural(n, "advisory", "advisories"))
+	if sum.kev > 0 {
+		head += fmt.Sprintf(" (%d in CISA KEV)", sum.kev)
+	}
+	var parts []string
+	for _, p := range []struct {
+		n    int
+		what string
+	}{{sum.notInstallable + sum.installable, "fixed in a newer image for %d"}, {sum.noFix, "no fix yet for %d"},
+		{sum.unconfirmed, "unconfirmed: %d"}} {
+		if p.n > 0 {
+			parts = append(parts, fmt.Sprintf(p.what, p.n))
+		}
+	}
+	return head + ": " + strings.Join(parts, ", ")
 }
 
 // kevOf says which advisories of the findings are in CISA KEV.
@@ -147,6 +180,8 @@ func findingState(f store.Finding) (state, detail string) {
 			d += "; apt offers " + c
 		}
 		return StateFixInstallable, d
+	case f.State == store.FindingFixPublished && f.Scope != 0:
+		return StateFixImage, "installed " + f.Installed + ", fixed in " + f.FixedVersion + "; " + match.ReasonContainerFix
 	case f.State == store.FindingFixPublished:
 		d := "fixed in " + f.FixedVersion
 		if len(f.Reasons) > 0 {

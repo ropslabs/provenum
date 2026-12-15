@@ -487,7 +487,8 @@ func (p *planner) containers() error {
 			}
 			if old, had := cur[key]; had {
 				w.FirstSeen = old.FirstSeen
-				w.OSID, w.OSVersionID, w.InventoryStatus, w.InventoryError = old.OSID, old.OSVersionID, old.InventoryStatus, old.InventoryError
+				w.OSID, w.OSVersionID, w.OSCodename, w.InventoryStatus, w.InventoryError = old.OSID, old.OSVersionID, old.OSCodename,
+					old.InventoryStatus, old.InventoryError
 			} else if !first {
 				p.journal(store.SubjectContainer, "", store.ChangeAdded, c.Name, "", c.Image)
 			}
@@ -545,7 +546,7 @@ func (p *planner) containerPackages(cur, next map[string]store.Workload, listed 
 		prevStatus := w.InventoryStatus
 		w.InventoryStatus, w.InventoryError = string(i.Status), i.Error
 		if i.OS != nil {
-			w.OSID, w.OSVersionID = i.OS.ID, i.OS.VersionID
+			w.OSID, w.OSVersionID, w.OSCodename = i.OS.ID, i.OS.VersionID, i.OS.VersionCodename
 		}
 		next[s.Key] = w
 		if i.Status != model.StatusOK || i.Packages == nil {

@@ -86,9 +86,9 @@ func (s *search) cve(ctx context.Context) error {
 		if !want[match.AdvisorySource(c.SourceName)] || !match.InstalledState(c.Status) {
 			continue
 		}
+		names = append(names, c.Name)
 		if c.Scope == 0 {
 			byHost[c.HostID] = append(byHost[c.HostID], c)
-			names = append(names, c.Name)
 		} else {
 			byContainer[c.Scope] = append(byContainer[c.Scope], c)
 		}
@@ -107,11 +107,9 @@ func (s *search) cve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	findings := map[string]store.Finding{} // hostID\x00source
+	findings := map[string]store.Finding{} // scopeKey
 	for _, f := range open {
-		if f.Scope == 0 {
-			findings[f.HostID+"\x00"+f.Source] = f
-		}
+		findings[scopeKey(f.HostID, f.Scope, f.Source)] = f
 	}
 	containers, err := s.containers(ctx)
 	if err != nil {
@@ -152,10 +150,7 @@ func (s *search) cve(ctx context.Context) error {
 			cinst := installedSources(byContainer[cid])
 			for _, src := range slices.Sorted(maps.Keys(cinst)) {
 				found = true
-				s.res.Matches = append(s.res.Matches, Match{Host: h.Name, Container: w.Name, Image: w.Image, What: WhatPackage,
-					Name: src, Version: sourceVersions(cinst[src]), Source: src, Packages: s.orig.packages(cinst[src]),
-					InUse: UseUnknown, UseNote: reasonContainerUsage,
-					State: StateUnknown, Detail: reasonNotMatchedYet})
+				s.res.Matches = append(s.res.Matches, s.cveInContainer(ctx, h, w, src, cinst[src], tracker, findings))
 			}
 		}
 		if !found && h.known && h.stale == "" && h.state != nil && h.state.Status == store.MatchMatched {
@@ -179,7 +174,7 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 		us = append(us, users[c.Name]...)
 	}
 	s.hostUse(&m, h, dedupUsers(us))
-	if f, ok := findings[h.ID+"\x00"+src]; ok {
+	if f, ok := findings[scopeKey(h.ID, 0, src)]; ok {
 		m.State, m.Detail = findingState(f)
 		if m.State == StateNoFix {
 			if why := s.mitigate(f); why != "" {
@@ -230,6 +225,47 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
 	}
 	return m, nil
+}
+
+// cveInContainer is the state of a CVE in one source package in a
+// container.
+func (s *search) cveInContainer(ctx context.Context, h *host, w store.HostWorkload, src string, cs []store.HostComponent,
+	tracker map[string]store.DebianAdvisory, findings map[string]store.Finding) Match {
+	m := Match{Host: h.Name, Container: w.Name, Image: w.Image, What: WhatPackage, Name: src, Source: src,
+		Version: sourceVersions(cs), Packages: s.orig.packages(cs), InUse: UseUnknown, UseNote: reasonContainerUsage}
+	release, why := s.containerRelease(ctx, w.Workload)
+	if why != "" {
+		m.State, m.Detail = StateUnknown, "not assessed: "+lowerFirst(why)
+		return m
+	}
+	if f, ok := findings[scopeKey(w.HostID, w.ID, src)]; ok {
+		m.State, m.Detail = findingState(f)
+		if m.State == StateNoFix {
+			if why := s.mitigate(f); why != "" {
+				m.Mitigate = true
+				m.Detail += "; mitigate: " + why
+			}
+		}
+		return m
+	}
+	if own, state, from := notOwn(m.Packages); own != "" {
+		m.State, m.Detail = state, from+": Debian's data does not apply"
+		return m
+	}
+	r, ok := tracker[release+"\x00"+src]
+	switch {
+	case !ok:
+		m.State, m.Detail = StateUnknown, "Debian's tracker lists "+src+" for this CVE, but not in "+release
+	case r.Status == "resolved" && r.FixedVersion == "0":
+		m.State, m.Detail = StateNotAffected, "Debian: "+src+" in "+release+" was never affected"
+	case r.Status == "resolved" && allAtLeast(cs, r.FixedVersion):
+		m.State, m.Detail = StateFixed, fixedDetail(r.FixedVersion, release)+"; installed "+m.Version
+	case match.KernelSource(src):
+		m.State, m.Detail = StateUnknown, "kernel packages in containers are not matched"
+	default:
+		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
+	}
+	return m
 }
 
 // mitigate says why a CVE without a fix needs action anyway: it is in

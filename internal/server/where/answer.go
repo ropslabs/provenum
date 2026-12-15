@@ -56,6 +56,7 @@ var verdicts = []struct {
 }{
 	{StateFixInstallable, "fix installable", kindNeeded},
 	{StateFixNotInstallable, "fix not installable", kindNeeded},
+	{StateFixImage, "fixed in a newer image", kindNeeded},
 	{stateMitigate, "mitigate (no fix yet)", kindNeeded},
 	{StateRebootNeeded, "reboot needed", kindNeeded},
 	{StateRestartNeeded, "restart needed", kindNeeded},
