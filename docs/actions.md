@@ -195,7 +195,8 @@ P0  Pull or rebuild image nginx:1.27 · web-01
   `provenum where`) lists the container's package with its open advisories, and the CVE search
   their state per container.
 - A container alert is not an action: no ID, no plan, no approval. It counts in the alerts (the
-  sentence says "(1 for a container)") and its host among their hosts.
+  sentence says "2 alerts (1 P0, 1 P1, 1 for a container)", the start page's headline "N urgent
+  alerts today") and its host among their hosts.
 - No alert for a stopped container, an unconfirmed finding or a KEV advisory Debian rates
   `unimportant` (as on hosts); their findings stay in the search.
 

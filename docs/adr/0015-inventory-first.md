@@ -363,4 +363,6 @@ by the KEV and backport cases above.
   not known before M5). And until the image actions of M3b, a **running container** with an open
   finding in CISA KEV (P0) or on the watchlist (P1) is a **container alert** on the summary and in
   the queue, one per container ("Pull or rebuild image nginx:1.27 · web-01"), with a link to the
-  search for its evidence. It is not an action (no plan, no approval); the alerts count it.
+  search for its evidence. It is not an action (no plan, no approval); the alerts count it, so
+  the start page's headline says "N urgent **alerts** today" (alert being the start page's term
+  since this ADR), not "urgent actions".

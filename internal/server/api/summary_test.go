@@ -268,7 +268,7 @@ func TestSummaryContainerAlerts(t *testing.T) {
 	if s.Alerts != (AlertCount{Open: 4, P0: 3, P1: 1, Containers: 1, Hosts: 3}) {
 		t.Errorf("alerts %+v", s.Alerts)
 	}
-	if !strings.HasPrefix(s.Sentence, "4 hosts: 4 alerts (3 P0, 1 P1) on 3 hosts (1 for a container);") {
+	if !strings.HasPrefix(s.Sentence, "4 hosts: 4 alerts (3 P0, 1 P1, 1 for a container) on 3 hosts;") {
 		t.Errorf("sentence %q", s.Sentence)
 	}
 	raw, _ := json.Marshal(s)

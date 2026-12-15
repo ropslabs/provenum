@@ -591,7 +591,7 @@ func feedFreshness(sts []feeds.Status) []FeedFreshness {
 }
 
 // summarySentence says in one sentence what the summary shows, e.g.
-// "3 hosts: 2 alerts (1 P0, 1 P1) on 2 hosts; routine updates on 3 hosts;
+// "3 hosts: 2 alerts (1 P0, 1 P1, 1 for a container) on 2 hosts; routine updates on 3 hosts;
 // 1 known exploited vulnerability without a fix to install; feed data
 // current."
 func summarySentence(s SummaryResponse) string {
@@ -606,11 +606,13 @@ func summarySentence(s SummaryResponse) string {
 				ps = append(ps, fmt.Sprintf("%d P%d", n, i))
 			}
 		}
+		// Container alerts count in the alerts and are named in the
+		// brackets, as they are not actions (ROADMAP M3b).
+		if n := s.Alerts.Containers; n > 0 {
+			ps = append(ps, fmt.Sprintf("%d for %s", n, plural(n, "a container", "containers")))
+		}
 		head += fmt.Sprintf("%d %s (%s) on %d %s", s.Alerts.Open, plural(s.Alerts.Open, "alert", "alerts"),
 			strings.Join(ps, ", "), s.Alerts.Hosts, plural(s.Alerts.Hosts, "host", "hosts"))
-		if n := s.Alerts.Containers; n > 0 {
-			head += fmt.Sprintf(" (%d for %s)", n, plural(n, "a container", "containers"))
-		}
 	}
 	parts = append(parts, head)
 	if n := s.Watched.WithoutAction; n > 0 {
