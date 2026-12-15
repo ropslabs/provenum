@@ -113,3 +113,33 @@ func TestActionsCmd(t *testing.T) {
 		t.Errorf("bad priority: %v", err)
 	}
 }
+
+// TestActionsCmdContainers: the container alerts follow the actions in the
+// queue and the alerts line of the summary, with where their evidence is.
+func TestActionsCmdContainers(t *testing.T) {
+	var st *store.SQLite
+	startAPIFull(t, tableKeys{}, nil, func(s *store.SQLite, _ *api.Options) { st = s })
+	now := time.Now().UTC().Truncate(time.Second)
+	fl, err := actiontest.Seed(t.Context(), st, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := actiontest.SeedContainers(t.Context(), st, now, fl); err != nil {
+		t.Fatal(err)
+	}
+	alert := "P0  Pull or rebuild image app:1.0 · web-02\n" +
+		"    1 CVE in CISA KEV (policykit-1) · fixed in Debian: pull or rebuild the image (container packages are not upgraded in place)\n" +
+		"    container app · evidence: provenum where policykit-1\n"
+	out, err := cli(t, "", "actions")
+	if err != nil || !strings.Contains(out, "3 open alerts: 2 P0, 1 P1. Details: provenum actions show ID\n\n"+
+		"Containers, 1 alert (no action until image actions come, ROADMAP M3b):\n"+alert+"\nRoutine updates") {
+		t.Errorf("queue: %v\n%s", err, out)
+	}
+	if out, err := cli(t, "", "actions", "--host", "web-01"); err != nil || strings.Contains(out, "Containers") {
+		t.Errorf("another host: %v\n%s", err, out)
+	}
+	out, err = cli(t, "", "actions", "--summary")
+	if err != nil || !strings.Contains(out, "Alerts: 3 P0, 1 P1 on 3 hosts. Queue: provenum actions\n  "+strings.ReplaceAll(alert, "\n    ", "\n      ")) {
+		t.Errorf("summary: %v\n%s", err, out)
+	}
+}

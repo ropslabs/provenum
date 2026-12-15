@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -124,7 +125,8 @@ func TestApplyActionsInScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err := s.ActionCounts(ctx)
-	if err != nil || c != (ActionCounts{Open: 3, ByPriority: [4]int{1, 0, 1, 1}, Hosts: 2, AlertHosts: 1}) {
+	if err != nil || !reflect.DeepEqual(c, ActionCounts{Open: 3, ByPriority: [4]int{1, 0, 1, 1}, Hosts: 2, AlertHosts: 1,
+		AlertHostIDs: []string{"id-web-01"}}) {
 		t.Fatalf("counts %+v %v", c, err)
 	}
 
@@ -142,7 +144,7 @@ func TestApplyActionsInScope(t *testing.T) {
 	if _, err := s.ArchiveHost(ctx, "db-01", AuditEntry{Actor: "t", Action: "host.archive", At: at}); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := s.ActionCounts(ctx); err != nil || c != (ActionCounts{}) {
+	if c, err := s.ActionCounts(ctx); err != nil || !reflect.DeepEqual(c, ActionCounts{}) {
 		t.Errorf("counts after archive %+v %v", c, err)
 	}
 

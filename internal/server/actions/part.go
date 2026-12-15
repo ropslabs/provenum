@@ -35,6 +35,8 @@ type part struct {
 	support map[string]map[string]bool
 
 	watched map[int64]*watchedPart // watchlist entry ID
+
+	containers map[int64]*containerPart // scope: the container's workload ID
 }
 
 // Where a watched finding stands (WatchedItem).
@@ -86,7 +88,7 @@ func newPart() *part {
 	return &part{kev: map[string]*kevPart{}, niHosts: map[string]bool{}, niCauses: map[string]*causePart{},
 		watch: map[string]*watchPart{}, uncHosts: map[string]bool{}, uncKEV: map[string]bool{},
 		uncCauses: map[string]*causePart{}, uncItems: map[string]*uncPart{}, support: map[string]map[string]bool{},
-		watched: map[int64]*watchedPart{}}
+		watched: map[int64]*watchedPart{}, containers: map[int64]*containerPart{}}
 }
 
 func (c *causePart) add(hostID string) {
@@ -111,11 +113,17 @@ func causeOf(m map[string]*causePart, cause string) *causePart {
 //   - advisories without a fix on "No fix yet", except those of packages
 //     whose security support ended;
 //   - the advisories of packages with limited support for SupportItem.
+//
+// A container's finding counts only for the container alerts.
 func (p *part) add(in Input, f store.Finding, causes Causes) {
-	if !store.FindingOpen(f.State) || f.Scope != 0 {
+	if !store.FindingOpen(f.State) {
 		return
 	}
 	if _, ok := in.Hosts[f.HostID]; !ok {
+		return
+	}
+	if f.Scope != 0 {
+		p.addContainer(in, f)
 		return
 	}
 	reason := unconfirmedReason(f, in.Data)
@@ -376,6 +384,7 @@ func merge(in Input, parts map[store.Group]*part) Overview {
 			strings.Compare(a.Entry.CVE, b.Entry.CVE))
 	})
 
+	o.Containers = containerAlerts(in, parts)
 	o.Watched = watchedItems(in, watched)
 	if o.Watched != nil {
 		o.WatchUnmatched = unmatchedHosts(in)

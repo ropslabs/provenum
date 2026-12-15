@@ -40,6 +40,10 @@ type Overview struct {
 	// matched against advisory data, where they are unknown.
 	Watched        []WatchedItem `json:",omitempty"`
 	WatchUnmatched int           `json:",omitempty"`
+	// Containers: the running containers with findings in CISA KEV or on
+	// the watchlist, until the image actions of ROADMAP M3b
+	// (containers.go).
+	Containers []ContainerAlert `json:",omitempty"`
 }
 
 // WatchedItem is one watchlist entry with the hosts of its open findings,

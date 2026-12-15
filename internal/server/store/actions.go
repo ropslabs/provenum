@@ -201,6 +201,8 @@ type ActionCounts struct {
 	// AlertHosts: active hosts where an open action is P0 or P1 (an
 	// alert, ADR 0015).
 	AlertHosts int `json:"alert_hosts"`
+	// AlertHostIDs are the IDs of AlertHosts, sorted.
+	AlertHostIDs []string `json:"-"`
 }
 
 // ActionCounts implements Store.
@@ -231,11 +233,23 @@ func (s *SQLite) ActionCounts(ctx context.Context) (ActionCounts, error) {
 	if err != nil {
 		return c, fmt.Errorf("action counts: %w", err)
 	}
-	err = s.r.QueryRowContext(ctx, `SELECT COUNT(DISTINCT t.value ->> '$.host_id') FROM actions a JOIN `+active+`
-		WHERE a.status = 'open' AND a.priority <= 1 AND t.value ->> '$.priority' <= 1`).Scan(&c.AlertHosts)
+	alerts, err := s.r.QueryContext(ctx, `SELECT DISTINCT t.value ->> '$.host_id' FROM actions a JOIN `+active+`
+		WHERE a.status = 'open' AND a.priority <= 1 AND t.value ->> '$.priority' <= 1 ORDER BY 1`)
 	if err != nil {
 		return c, fmt.Errorf("action counts: %w", err)
 	}
+	defer func() { _ = alerts.Close() }()
+	for alerts.Next() {
+		var id string
+		if err := alerts.Scan(&id); err != nil {
+			return c, fmt.Errorf("action counts: %w", err)
+		}
+		c.AlertHostIDs = append(c.AlertHostIDs, id)
+	}
+	if err := alerts.Err(); err != nil {
+		return c, fmt.Errorf("action counts: %w", err)
+	}
+	c.AlertHosts = len(c.AlertHostIDs)
 	return c, nil
 }
 

@@ -230,3 +230,43 @@ func SeedSecuritySupport(ctx context.Context, st *store.SQLite, now time.Time, f
 	}
 	return nil
 }
+
+// SeedContainers scans web-02 again with two bookworm containers that
+// hold the old pkexec (policykit-1, in CISA KEV, fixed in Debian): "app"
+// runs (a P0 container alert), "old" has exited (none). It matches the
+// host and recomputes the actions and the overview.
+func SeedContainers(ctx context.Context, st *store.SQLite, now time.Time, fl Fleet) error {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	clock := func() time.Time { return now }
+	id := fl.Hosts["web-02"]
+	s := snapshot("web-02", now, false, true, false)
+	s.Collectors = append(s.Collectors, model.CollectorRun{Name: "containers.docker", Status: model.StatusOK},
+		model.CollectorRun{Name: "containerpkgs", Status: model.StatusOK})
+	bookworm := &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm"}
+	pkexec := model.Package{Name: "pkexec", Arch: "amd64", Version: PolkitOld, SourceName: "policykit-1", SourceVersion: PolkitOld,
+		Status: "installed", Want: "install"}
+	for _, c := range []struct{ id, name, state string }{{"c1", "app", "running"}, {"c2", "old", "exited"}} {
+		s.Containers = append(s.Containers, model.Container{ID: c.id, Name: c.name, Runtime: "docker", Image: c.name + ":1.0",
+			ImageID: "sha256:" + c.id, State: c.state,
+			Inventory: &model.ContainerInventory{Status: model.StatusOK, OS: bookworm, Packages: []model.Package{pkexec}}})
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return fmt.Errorf("snapshot: %w", err)
+	}
+	if _, err := ingest.New(st, log, ingest.Options{Now: clock}).Ingest(ctx, id, raw, now); err != nil {
+		return fmt.Errorf("ingest web-02: %w", err)
+	}
+	m, err := match.New(st, log, match.Options{Now: clock})
+	if err != nil {
+		return fmt.Errorf("matcher: %w", err)
+	}
+	if _, err := m.Host(ctx, id); err != nil {
+		return fmt.Errorf("match web-02: %w", err)
+	}
+	svc := actions.New(st, log, actions.Options{Now: clock, Causes: actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}})
+	if _, err := svc.Recompute(ctx); err != nil {
+		return fmt.Errorf("actions: %w", err)
+	}
+	return nil
+}

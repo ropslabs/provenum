@@ -148,7 +148,8 @@ The answer names these limits each time:
   taken as Debian's ([below](#packages-not-from-debian)).
 - Container packages are matched for Debian-based images; their use inside the container is not
   recorded, and no action is created for them yet (ROADMAP M3b): a fix in Debian comes with
-  pulling or rebuilding the image.
+  pulling or rebuilding the image. A running container with a finding in CISA KEV or on the
+  watchlist is a container alert ([actions.md](actions.md#container-alerts)).
 - Versions of software that is not a package (the `php` image's PHP) come with image metadata
   (ROADMAP M4 step 2.6).
 
@@ -162,7 +163,9 @@ never mixes them. What differs:
 - A fix is "fixed in Debian: pull or rebuild the image": container packages are not upgraded in
   place, pulling or rebuilding the image brings it. Whether a newer image exists is not known
   before ROADMAP M5. Actions for containers (`image-refresh`, `image-rebuild`) come with
-  ROADMAP M3b; until then a container's findings appear in the search, not in the action queue.
+  ROADMAP M3b; until then a container's findings appear in the search, and a running container
+  with a finding in CISA KEV (P0) or on the watchlist (P1) is a container alert on the summary
+  ([actions.md](actions.md#container-alerts)).
 - The origin of a package is told by its version only (the lists are usually deleted in images):
   nginx.org's `nginx` in the `nginx` image and PGDG's `postgresql-*` in the `postgres` image are
   "not from Debian".
