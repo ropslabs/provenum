@@ -172,7 +172,8 @@ var (
 	limitOrigin = "A package from another repository (PGDG, nginx.org, packages.sury.org) is told by its version: a marker such as " +
 		"pgdg or ~bookworm, or newer than Debian's. One with neither is taken as Debian's."
 	limitContainers = "Container packages are matched for Debian-based images; their use inside the container is not recorded, " +
-		"and no action is created for them yet (ROADMAP M3b): a fix in Debian comes with pulling or rebuilding the image."
+		"and no action is created for them yet (ROADMAP M3b): a fix in Debian comes with pulling or rebuilding the image; " +
+		"a running container with a finding in CISA KEV or on the watchlist is an alert on the summary."
 )
 
 // Reasons for unknown.

@@ -358,3 +358,9 @@ by the KEV and backport cases above.
   support)"**, also not assessed, named so in the search, the answer line and the package list. And
   a version newer than the tracker's newest stays Debian's when a Debian list of the host offers
   exactly that version (the tracker can lag behind `bookworm-security`).
+- Added by the user on 2026-12-15, with container package matching (step 2.5): a container's fix
+  is "**affected, fixed in Debian: pull or rebuild the image**" (whether a newer image exists is
+  not known before M5). And until the image actions of M3b, a **running container** with an open
+  finding in CISA KEV (P0) or on the watchlist (P1) is a **container alert** on the summary and in
+  the queue, one per container ("Pull or rebuild image nginx:1.27 · web-01"), with a link to the
+  search for its evidence. It is not an action (no plan, no approval); the alerts count it.

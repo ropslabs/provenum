@@ -118,7 +118,8 @@ Coverage gaps on 1 host:
 Feeds: all current.
 ```
 
-- **Alerts**: the open alerts by priority, and on how many hosts one is P0 or P1.
+- **Alerts**: the open alerts by priority, and on how many hosts one is P0 or P1, container
+  alerts included (below).
 - **Routine**: how many hosts have pending updates, how many of them then need a restart or a
   reboot, and how many their package sources keep back, by cause; hosts whose pending updates are
   unknown are counted apart (below, Routine updates).
@@ -171,6 +172,32 @@ Feeds: all current.
 
 Unconfirmed findings are counted only in their own line, not in the others. Advisories without a
 fix are not counted on the summary (ADR 0015): `provenum actions --no-fix` lists them.
+
+### Container alerts
+
+Container packages are matched (ROADMAP M4 step 2.5, [where.md](where.md#containers)), but the
+image actions that fix them (`image-refresh`, `image-rebuild`) come with ROADMAP M3b. Until then a
+**running** container with an open finding in CISA KEV is a P0 alert, one with a finding on the
+watchlist (a CVE, source or binary package entry) a P1 alert, one per container. The summary, the
+queue (`provenum actions`, `GET /api/v1/summary` field `container_alerts`) and the overview show
+them among the alerts of their priority:
+
+```
+P0  Pull or rebuild image nginx:1.27 · web-01
+    1 CVE in CISA KEV (openssl) · fixed in Debian: pull or rebuild the image (container packages are not upgraded in place)
+    container web · evidence: provenum where openssl
+```
+
+- The title says what to do: "Pull or rebuild image …" when Debian has a fix for at least one of
+  its advisories (whether a newer image exists is not known before ROADMAP M5), "Mitigate in image
+  … : no fix in Debian yet" when it has none.
+- The reasons name no advisory ID (ADR 0014); the search for the source package (the `where` page,
+  `provenum where`) lists the container's package with its open advisories, and the CVE search
+  their state per container.
+- A container alert is not an action: no ID, no plan, no approval. It counts in the alerts (the
+  sentence says "(1 for a container)") and its host among their hosts.
+- No alert for a stopped container, an unconfirmed finding or a KEV advisory Debian rates
+  `unimportant` (as on hosts); their findings stay in the search.
 
 ## Routine updates
 

@@ -25,6 +25,9 @@ type Stored struct {
 	// copy), RoutineCounts their sums (level 0). ADR 0015.
 	Routine       []RoutineHost `json:",omitempty"`
 	RoutineCounts RoutineCounts
+	// AlertHosts counts the active hosts with an alert: a P0 or P1 action,
+	// or a container alert (Overview.Containers).
+	AlertHosts int
 }
 
 // NoFixCounts counts "No fix yet".
@@ -161,7 +164,8 @@ func (s *Service) recompute(ctx context.Context, sc scope) (store.ActionChanges,
 	}
 	o := merge(in, s.parts)
 	routine := routineHosts(s.routine)
-	full := Stored{Overview: o, Actions: counts, NoFix: noFixCounts(o), Routine: routine, RoutineCounts: routineCounts(routine)}
+	full := Stored{Overview: o, Actions: counts, NoFix: noFixCounts(o), Routine: routine, RoutineCounts: routineCounts(routine),
+		AlertHosts: alertHosts(counts.AlertHostIDs, o.Containers)}
 	data, err := json.Marshal(full)
 	if err != nil {
 		return ch, fmt.Errorf("overview: %w", err)
@@ -181,6 +185,18 @@ func (s *Service) recompute(ctx context.Context, sc scope) (store.ActionChanges,
 		s.log.Info("actions updated", "opened", ch.Opened, "changed", ch.Changed, "closed", ch.Closed)
 	}
 	return ch, nil
+}
+
+// alertHosts counts the hosts of the alert actions and container alerts.
+func alertHosts(actionHosts []string, cs []ContainerAlert) int {
+	hosts := map[string]bool{}
+	for _, id := range actionHosts {
+		hosts[id] = true
+	}
+	for _, c := range cs {
+		hosts[c.HostID] = true
+	}
+	return len(hosts)
 }
 
 func compareGroups(a, b store.Group) int {

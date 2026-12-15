@@ -29,6 +29,7 @@ func printSummary(out io.Writer, s api.SummaryResponse) error {
 		}
 		fmt.Fprintf(out, "Alerts: %s on %d %s. Queue: provenum actions\n", strings.Join(ps, ", "), s.Alerts.Hosts,
 			plural(s.Alerts.Hosts, "host", "hosts"))
+		printContainerAlerts(out, s.ContainerAlerts, "  ")
 	} else {
 		fmt.Fprintln(out, "Alerts: none open.")
 	}

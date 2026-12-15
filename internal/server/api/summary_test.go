@@ -243,3 +243,36 @@ func TestSummarySentence(t *testing.T) {
 		}
 	}
 }
+
+// TestSummaryContainerAlerts: a running container with a finding in CISA
+// KEV is a P0 alert on the summary, counted with the alerts and their
+// hosts; a stopped one is not. No advisory ID at level 0 or 1 (ADR 0014).
+func TestSummaryContainerAlerts(t *testing.T) {
+	f := setup(t)
+	fl := f.seed(t)
+	if err := actiontest.SeedContainers(t.Context(), f.st, time.Unix(f.now.Load(), 0).UTC(), fl); err != nil {
+		t.Fatal(err)
+	}
+	var s SummaryResponse
+	if code := f.get(t, "/api/v1/summary", &s); code != http.StatusOK {
+		t.Fatalf("summary: %d", code)
+	}
+	want := []ContainerAlertInfo{{Priority: 0, Title: "Pull or rebuild image app:1.0 · web-02", Host: "web-02", Container: "app",
+		Image: "app:1.0", Why: []string{"1 CVE in CISA KEV (policykit-1)",
+			"fixed in Debian: pull or rebuild the image (container packages are not upgraded in place)"},
+		Advisories: 1, KEV: 1, Fixed: 1, Sources: []string{"policykit-1 (Debian bookworm)"}, Search: "policykit-1"}}
+	if !reflect.DeepEqual(s.ContainerAlerts, want) {
+		t.Errorf("container alerts\n got %+v\nwant %+v", s.ContainerAlerts, want)
+	}
+	// web-02 has an alert action too (polkit on the host): a host counts once.
+	if s.Alerts != (AlertCount{Open: 4, P0: 3, P1: 1, Containers: 1, Hosts: 3}) {
+		t.Errorf("alerts %+v", s.Alerts)
+	}
+	if !strings.HasPrefix(s.Sentence, "4 hosts: 4 alerts (3 P0, 1 P1) on 3 hosts (1 for a container);") {
+		t.Errorf("sentence %q", s.Sentence)
+	}
+	raw, _ := json.Marshal(s)
+	if strings.Contains(string(raw), "CVE-") {
+		t.Errorf("an advisory ID in the summary: %s", raw)
+	}
+}
