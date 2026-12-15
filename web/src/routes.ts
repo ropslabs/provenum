@@ -8,6 +8,8 @@ export type Route =
   | { page: "action"; id: string }
   | { page: "assets" }
   | { page: "host"; name: string; show?: Show }
+  | { page: "containers" }
+  | { page: "container"; host: string; name: string }
   | { page: "not-found"; path: string };
 
 // Show filters a host's open actions: alerts are P0 and P1, planned P2
@@ -28,6 +30,12 @@ export function parse(pathname: string, search: string): Route {
     if (id !== undefined) return { page: "action", id };
   }
   if (first === "assets" && second === undefined) return { page: "assets" };
+  if (first === "assets" && second === "containers" && rest.length === 0) return { page: "containers" };
+  if (first === "assets" && second === "hosts" && rest.length === 3 && rest[1] === "containers" && rest[0] !== undefined && rest[2] !== undefined) {
+    const host = decode(rest[0]);
+    const name = decode(rest[2]);
+    if (host !== undefined && name !== undefined) return { page: "container", host, name };
+  }
   if (first === "assets" && second === "hosts" && rest.length === 1 && rest[0] !== undefined) {
     const name = decode(rest[0]);
     const s = show(q.get("show"));
@@ -57,6 +65,10 @@ export function path(r: Route): string {
       return "/assets";
     case "host":
       return `/assets/hosts/${encodeURIComponent(r.name)}${r.show ? `?show=${r.show}` : ""}`;
+    case "containers":
+      return "/assets/containers";
+    case "container":
+      return `/assets/hosts/${encodeURIComponent(r.host)}/containers/${encodeURIComponent(r.name)}`;
     case "not-found":
       return r.path;
   }

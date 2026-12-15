@@ -19,6 +19,9 @@ test("each page's address parses back to the page", () => {
     { page: "host", name: "odd name/with?chars#" },
     { page: "host", name: "web-01", show: "alerts" },
     { page: "host", name: "web-01", show: "planned" },
+    { page: "containers" },
+    { page: "container", host: "web-01", name: "app" },
+    { page: "container", host: "odd/host", name: "odd name?" },
   ]) {
     assert.deepEqual(at(path(r)), r, path(r));
   }
@@ -30,12 +33,14 @@ test("addresses", () => {
   assert.deepEqual(at("/where"), { page: "where", q: "" });
   assert.deepEqual(at("/assets/"), { page: "assets" });
   assert.equal(path({ page: "host", name: "web-01", show: "alerts" }), "/assets/hosts/web-01?show=alerts");
+  assert.equal(path({ page: "container", host: "web-01", name: "app" }), "/assets/hosts/web-01/containers/app");
   // An unknown filter shows all.
   assert.deepEqual(at("/assets/hosts/web-01?show=everything"), { page: "host", name: "web-01" });
 });
 
 test("anything else is not a page", () => {
-  for (const a of ["/nowhere", "/actions", "/actions/a/b", "/assets/hosts", "/assets/hosts/a/b", "/assets/hosts/%E0%A4%A", "/static/x.js"]) {
+  for (const a of ["/nowhere", "/actions", "/actions/a/b", "/assets/hosts", "/assets/hosts/a/b", "/assets/hosts/%E0%A4%A", "/assets/hosts/a/containers",
+    "/assets/hosts/a/containers/b/c", "/assets/containers/x", "/static/x.js"]) {
     assert.equal(at(a).page, "not-found", a);
   }
 });

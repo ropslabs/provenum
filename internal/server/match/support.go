@@ -32,6 +32,7 @@ type supportInput struct {
 	osID, versionID, codename, osName string
 	lists                             []model.AptList // the host's apt lists; nil with listsKnown false: aptsources failed
 	listsKnown                        bool
+	container                         bool            // a container's base OS: its apt lists are not collected
 	eolState                          store.FeedState // of the endoflife feed
 	eolRows                           []store.EOLRelease
 	staleAfter                        time.Duration
@@ -95,6 +96,10 @@ func osSupport(m feeds.EOLMap, in supportInput) store.OSSupport {
 	if ext := m.ExtendedEnd(*r); ext != "" && ext > today {
 		switch prod.ExtendedWhen {
 		case feeds.ExtendedELTSSources:
+			if in.container {
+				sup.Reason = ended + "; whether " + prod.ExtendedName + " sources are configured in the container is not checked"
+				return sup
+			}
 			if !in.listsKnown {
 				sup.Reason = ended + "; whether " + prod.ExtendedName + " sources are configured is unknown (aptsources failed)"
 				return sup
@@ -111,6 +116,18 @@ func osSupport(m feeds.EOLMap, in supportInput) store.OSSupport {
 	}
 	sup.Status, sup.Reason = store.SupportEnded, ended
 	return sup
+}
+
+// ContainerSupport decides the support status of a container's base OS
+// release (its own os-release) like a host's: from fresh endoflife.date
+// data, unknown with the reason whatever it cannot tell. A paid extended
+// support is not checked in containers (their apt lists are not
+// collected): a release whose support ended but has one is unknown.
+func ContainerSupport(m feeds.EOLMap, w store.Workload, eol store.FeedState, rows []store.EOLRelease, staleAfter time.Duration,
+	now time.Time) store.OSSupport {
+	return osSupport(m, supportInput{osID: w.OSID, versionID: w.OSVersionID, codename: w.OSCodename,
+		osName: strings.TrimSpace(w.OSID + " " + w.OSVersionID), container: true, eolState: eol, eolRows: rows,
+		staleAfter: staleAfter, now: now})
 }
 
 // hasELTS reports whether the host's apt lists include Freexian's ELTS

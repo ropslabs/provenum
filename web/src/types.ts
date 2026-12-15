@@ -156,7 +156,7 @@ export interface HostInfo {
   gaps?: { short: string; detail: string }[];
   security_support?: { source: string; status: string; ends?: string; last_version?: string; details?: string }[];
   // The Assets view (absent until the host was matched).
-  support?: { status: string; product?: string; cycle?: string; ends?: string; reason?: string };
+  support?: OSSupport;
   updates?: { packages: number; unknown?: string; incomplete?: string; restart?: string[]; restart_unknown?: string; reboot?: boolean };
   counts?: { containers: number; running: number; services: number; processes?: string[] };
   actions?: { alerts: number; planned: number; top: number };
@@ -335,4 +335,43 @@ export interface ContainerAlert {
   fixed: number;
   sources: string[];
   search: string;
+}
+
+// The support of an OS release (a host's, or a container's base OS).
+export interface OSSupport {
+  status: string; // supported, ending, ended, extended, unknown
+  product?: string;
+  cycle?: string;
+  ends?: string;
+  reason?: string;
+}
+
+// GET /api/v1/containers: the containers of the active hosts (Assets).
+export interface ContainerItem {
+  host: string;
+  name: string;
+  id: string; // short container ID
+  runtime: string;
+  state: string;
+  running: boolean;
+  image: string;
+  image_id: string;
+  repo_digests: string[];
+  compose_project?: string;
+  compose_service?: string;
+  os: string; // "debian 12 (bookworm)"; "" when not collected
+  support?: OSSupport;
+  collected: boolean; // its packages were collected
+  packages: number;
+  not_assessed?: string; // why its packages are not matched
+  origins: { origin: string; packages: number }[]; // not from the distribution
+  advisories: number; // open
+  fixed: number; // of them fixed in Debian: pull or rebuild the image
+  unconfirmed: number;
+  alert?: { priority: number; title: string; why: string[] };
+}
+
+// GET /api/v1/hosts/{name}/containers/{container}
+export interface ContainerDetail extends ContainerItem {
+  sources: { source: string; ecosystem: string; advisories: number; fixed: number; unconfirmed: number }[];
 }

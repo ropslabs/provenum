@@ -229,3 +229,22 @@ func (c *Client) IngestToken(ctx context.Context, host string) (api.CreateTokenR
 	err := c.Do(ctx, http.MethodPost, "/api/v1/hosts/"+url.PathEscape(host)+"/ingest-token", nil, &out)
 	return out, err
 }
+
+// Containers returns the containers of the active hosts, or of one host.
+func (c *Client) Containers(ctx context.Context, host string) ([]api.ContainerItem, error) {
+	path := "/api/v1/containers"
+	if host != "" {
+		path += "?" + url.Values{"host": {host}}.Encode()
+	}
+	var out api.ContainersResponse
+	err := c.Do(ctx, http.MethodGet, path, nil, &out)
+	return out.Containers, err
+}
+
+// Container returns one container of a host (name or ID prefix) with its
+// open findings per source package.
+func (c *Client) Container(ctx context.Context, host, container string) (api.ContainerDetail, error) {
+	var out api.ContainerDetail
+	err := c.Do(ctx, http.MethodGet, "/api/v1/hosts/"+url.PathEscape(host)+"/containers/"+url.PathEscape(container), nil, &out)
+	return out, err
+}

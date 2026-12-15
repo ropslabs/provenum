@@ -6,7 +6,7 @@ import { Card, Problem } from "./App";
 import { ago, names, plural } from "./format";
 import { Link, path } from "./router";
 import type { Show } from "./routes";
-import type { Action, HostInfo, PackageInfo, UpdateList, WorkloadInfo } from "./types";
+import type { Action, HostInfo, OSSupport, PackageInfo, UpdateList, WorkloadInfo } from "./types";
 
 // The Assets view (ROADMAP M4 step 2.3, ADR 0015 section 4): what runs
 // where. /assets lists the hosts; /assets/hosts/{name} is one host with its
@@ -29,7 +29,11 @@ export function AssetsPage() {
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight">Assets</h1>
           <p className="mt-1 text-sm text-muted">
-            {plural(hosts.data.hosts.length, "host")} · containers, images and packages across hosts: use the search above
+            {plural(hosts.data.hosts.length, "host")} ·{" "}
+            <Link to={path({ page: "containers" })} className="text-brand hover:underline">
+              containers and images
+            </Link>{" "}
+            · packages across hosts: use the search above
           </p>
         </div>
         <label className="text-sm">
@@ -76,7 +80,7 @@ function HostRow({ h }: { h: HostInfo }) {
         <p className="text-xs text-muted">{h.asset?.os ?? "never scanned"}</p>
       </td>
       <td className="px-4 py-3">
-        <Support h={h} />
+        <Support s={h.support} />
       </td>
       <td className="px-4 py-3">
         <Kernel h={h} short />
@@ -100,8 +104,7 @@ function HostRow({ h }: { h: HostInfo }) {
   );
 }
 
-function Support({ h }: { h: HostInfo }) {
-  const s = h.support;
+export function Support({ s }: { s?: OSSupport }) {
   if (!s) return <span className="text-muted">—</span>;
   const tone =
     s.status === "ended"
@@ -241,7 +244,7 @@ function Host({ h, show }: { h: HostInfo; show?: Show }) {
       </div>
       <dl className="grid gap-x-8 gap-y-3 rounded-xl border border-line bg-white p-5 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <Fact label="OS support">
-          <Support h={h} />
+          <Support s={h.support} />
           {h.support?.reason && <p className="mt-1 text-xs text-muted">{h.support.reason}</p>}
         </Fact>
         <Fact label="Kernel">
@@ -306,7 +309,7 @@ function Host({ h, show }: { h: HostInfo; show?: Show }) {
   );
 }
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+export function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
       <dt className="text-xs font-semibold tracking-wider text-muted uppercase">{label}</dt>
@@ -315,7 +318,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function Table({ head, children }: { head: string[]; children: React.ReactNode }) {
+export function Table({ head, children }: { head: string[]; children: React.ReactNode }) {
   return (
     <div className="overflow-x-auto border-t border-line">
       <table className="w-full text-left text-sm">
@@ -465,7 +468,9 @@ function Workloads({ name, processes }: { name: string; processes: string[] }) {
             {containers.map((c) => (
               <tr key={c.id ?? c.name}>
                 <td className="px-5 py-2">
-                  {c.name}
+                  <Link to={path({ page: "container", host: name, name: c.name })} className="text-brand hover:underline">
+                    {c.name}
+                  </Link>
                   {c.compose_project && <span className="block text-xs text-muted">compose {c.compose_project}/{c.compose_service}</span>}
                 </td>
                 <td className="px-5 py-2 font-mono text-xs break-all">{c.image}</td>
@@ -511,12 +516,16 @@ function Workloads({ name, processes }: { name: string; processes: string[] }) {
 // Packages lists a host's packages on request. The origin is known where
 // the host was assessed (Debian so far): Debian's, or the repository of a
 // package that is not (ADR 0015, section 2).
-function Packages({ name, assessed }: { name: string; assessed: boolean }) {
+// With container, the packages of one of the host's containers.
+export function Packages({ name, assessed, container }: { name: string; assessed: boolean; container?: string }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const q = useQuery({
-    queryKey: ["packages", name],
-    queryFn: () => api<{ packages: PackageInfo[] }>(`/api/v1/hosts/${encodeURIComponent(name)}/packages`),
+    queryKey: ["packages", name, container ?? ""],
+    queryFn: () =>
+      api<{ packages: PackageInfo[] }>(
+        `/api/v1/hosts/${encodeURIComponent(name)}/packages${container ? `?${new URLSearchParams({ container })}` : ""}`,
+      ),
     enabled: open,
   });
   const f = filter.trim().toLowerCase();
@@ -578,7 +587,7 @@ function Packages({ name, assessed }: { name: string; assessed: boolean }) {
                     ) : assessed ? (
                       <span className="text-muted">Debian</span>
                     ) : (
-                      <span className="text-muted" title="origin not assessed on this host">—</span>
+                      <span className="text-muted" title={`origin not assessed in this ${container ? "container" : "host"}`}>—</span>
                     )}
                   </td>
                   <td className="px-5 py-1.5 text-xs">{p.status}</td>
