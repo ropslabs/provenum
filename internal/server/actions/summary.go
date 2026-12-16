@@ -126,10 +126,18 @@ const KEVUnimportant = "KEV listed, Debian rates unimportant (likely not the aff
 // unconfirmedReason is why a finding is unconfirmed: the matcher's
 // reason, or KEVUnimportant; "" if it is not.
 func unconfirmedReason(f store.Finding, d Data) string {
+	_, inKEV := d.KEV[f.Advisory]
+	return UnconfirmedReason(f, inKEV)
+}
+
+// UnconfirmedReason is unconfirmedReason for a caller that knows whether
+// the finding's advisory is in CISA KEV (the where search, so that it
+// tells the same as the summary).
+func UnconfirmedReason(f store.Finding, inKEV bool) string {
 	if f.Unconfirmed != "" {
 		return f.Unconfirmed
 	}
-	if _, inKEV := d.KEV[f.Advisory]; inKEV && f.State == store.FindingAffected && unimportant(f.Urgency) {
+	if inKEV && f.State == store.FindingAffected && unimportant(f.Urgency) {
 		return KEVUnimportant
 	}
 	return ""

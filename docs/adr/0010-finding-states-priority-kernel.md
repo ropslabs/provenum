@@ -21,6 +21,16 @@ A finding with a published fix is `fix_available` only if `aptsources` reports a
 list that apt upgrades to by default: lists with `NotAutomatic` count only with
 `ButAutomaticUpgrades`.
 
+*Corrected 2026-12-16 (M4 step 2 acceptance):* `ButAutomaticUpgrades` alone was not enough. Without
+preferences apt gives a backports list (`NotAutomatic` and `ButAutomaticUpgrades`) priority 100, any
+other list 500, and the installed version at least 100 (`apt_preferences(5)`); a newer version wins
+only from a list whose priority is at least the installed version's. So a backports list upgrades a
+package installed from there, never one whose installed version the release's lists offer. The
+Hetzner Debian 12 image enables bookworm-backports: before the correction, 37 of 39 pending updates
+of a fresh VM came from it, while `apt list --upgradable` listed 2. A fix that only a `NotAutomatic`
+list offers says so in the reasons ("a fixed version is in bookworm-backports, which apt installs
+from only on request or for packages installed from there").
+
 Otherwise the finding is `fix_published`, with one or more reasons:
 - "fix only via Ubuntu Pro": the fix exists only in a `Ubuntu:Pro:*` ecosystem.
 - "security repository not configured (no source for bookworm-security)": no configured source
