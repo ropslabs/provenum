@@ -114,9 +114,9 @@ type HostComponent struct {
 
 // ComponentQuery selects packages for the search: by binary or source
 // name (a GLOB pattern when Glob), or by source names. Versioned also
-// selects the name followed by a version ("php" selects php8.2 and
-// postgresql-16 is selected by "postgresql"); the caller checks that the
-// rest is a version.
+// selects the name followed by a version of digits and dots, alone or
+// after a hyphen ("php" selects php8.2, not php8.2-cli; "postgresql"
+// selects postgresql-16).
 type ComponentQuery struct {
 	Name      string
 	Glob      bool
@@ -168,10 +168,14 @@ func componentsQuery(q ComponentQuery) (string, []any) {
 	case q.Glob:
 		conds = []cond{{"name GLOB ?", []any{q.Name}}, {"source_name GLOB ?", []any{q.Name}}}
 	case q.Versioned:
-		v1, v2 := globQuote(q.Name)+"[0-9]*", globQuote(q.Name)+"-[0-9]*"
-		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}},
-			{"name GLOB ?", []any{v1}}, {"source_name GLOB ?", []any{v1}},
-			{"name GLOB ?", []any{v2}}, {"source_name GLOB ?", []any{v2}}}
+		// The name followed by digits and dots only: php8.2, not
+		// php8.2-cli (checked on the index entries, before the row is read).
+		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}}}
+		for _, sep := range []string{"", "-"} {
+			v, rest := globQuote(q.Name)+sep+"[0-9]*", globQuote(q.Name)+sep+"[0-9]*[^0-9.]*"
+			conds = append(conds, cond{"name GLOB ? AND name NOT GLOB ?", []any{v, rest}},
+				cond{"source_name GLOB ? AND source_name NOT GLOB ?", []any{v, rest}})
+		}
 	default:
 		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}}}
 	}
@@ -318,6 +322,54 @@ func (s *SQLite) WhereWorkloads(ctx context.Context, kind string, names []string
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("workloads: %w", err)
+	}
+	return out, nil
+}
+
+// FindingBrief is what the search counts of an open finding: no reasons,
+// binaries or usage, whose JSON made reading the findings of a source on
+// 1,000 hosts take most of a package search (M4 step 2 acceptance).
+type FindingBrief struct {
+	ID          int64
+	HostID      string
+	Scope       int64
+	Ecosystem   string
+	Source      string
+	Advisory    string
+	State       string
+	Unconfirmed string
+	Restart     bool // the fix is installed; something still runs the old code
+	Reboot      bool
+}
+
+// WhereOpenFindingBriefs implements Store.
+func (s *SQLite) WhereOpenFindingBriefs(ctx context.Context, sources []string) ([]FindingBrief, error) {
+	var out []FindingBrief
+	for len(sources) > 0 {
+		n := min(len(sources), 500)
+		in, args := inList(sources[:n])
+		sources = sources[n:]
+		//nolint:gosec // G202: in is a list of placeholders
+		rows, err := s.r.QueryContext(ctx, `SELECT id, asset_id, scope, ecosystem, source, advisory, state, unconfirmed,
+			restart <> '[]', reboot FROM findings WHERE source IN `+in+` AND closed_at IS NULL AND `+activeHosts+
+			` ORDER BY scope, ecosystem, source, advisory`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("findings: %w", err)
+		}
+		for rows.Next() {
+			var f FindingBrief
+			if err := rows.Scan(&f.ID, &f.HostID, &f.Scope, &f.Ecosystem, &f.Source, &f.Advisory, &f.State, &f.Unconfirmed,
+				&f.Restart, &f.Reboot); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("findings: %w", err)
+			}
+			out = append(out, f)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("findings: %w", err)
+		}
 	}
 	return out, nil
 }

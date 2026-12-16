@@ -315,10 +315,6 @@ type search struct {
 	acts    *actionIndex        // loaded when a match can link an action
 	watch   *actions.Watchlist  // for a CVE: the operator's watchlist
 	orig    originIndex         // for a CVE: packages not from Debian
-	// holders: per software name, the container scopes whose packages
-	// hold it (a declared version of it is not shown there), loaded on
-	// first use.
-	holders map[string]map[int64]bool
 	// codenames and releases tell which containers are assessed (loaded
 	// on first use).
 	codenames map[string]string
@@ -451,7 +447,7 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 	if err != nil {
 		return err
 	}
-	open, err := s.st.WhereOpenFindings(ctx, slices.Compact(sources), "")
+	open, err := s.st.WhereOpenFindingBriefs(ctx, slices.Compact(sources))
 	if err != nil {
 		return err
 	}
@@ -706,7 +702,7 @@ func (s *search) declared(ctx context.Context, byID map[string]*host, containers
 			if !slices.ContainsFunc(names, pm) {
 				continue
 			}
-			held, err := s.holds(ctx, id, names)
+			held, err := s.holds(ctx, c.HostID, id, names)
 			if err != nil {
 				return nil, err
 			}
@@ -738,29 +734,20 @@ func (s *search) declared(ctx context.Context, byID map[string]*host, containers
 
 // holds reports whether a container's installed packages hold software
 // by one of its names, as a binary or source package, alone or followed by
-// a version (postgresql: postgresql-17).
-func (s *search) holds(ctx context.Context, scope int64, names []string) (bool, error) {
-	if s.holders == nil {
-		s.holders = map[string]map[int64]bool{}
+// a version (postgresql: postgresql-17). It reads the one container's
+// packages: searching the names over all hosts took a third of a search
+// at 1,000 hosts (M4 step 2 acceptance).
+func (s *search) holds(ctx context.Context, hostID string, scope int64, names []string) (bool, error) {
+	comps, err := s.st.ComponentsByHost(ctx, hostID, scope)
+	if err != nil {
+		return false, err
 	}
 	for _, n := range names {
-		scopes, ok := s.holders[n]
-		if !ok {
-			comps, err := s.st.WhereComponents(ctx, store.ComponentQuery{Name: n, Versioned: true})
-			if err != nil {
-				return false, err
+		pm := packageMatcher(n, false)
+		for _, c := range comps {
+			if c.Kind == "deb" && match.InstalledState(c.Status) && (pm(c.Name) || pm(c.SourceName)) {
+				return true, nil
 			}
-			scopes = map[int64]bool{}
-			pm := packageMatcher(n, false)
-			for _, c := range comps {
-				if c.Scope != 0 && match.InstalledState(c.Status) && (pm(c.Name) || pm(c.SourceName)) {
-					scopes[c.Scope] = true
-				}
-			}
-			s.holders[n] = scopes
-		}
-		if scopes[scope] {
-			return true, nil
 		}
 	}
 	return false, nil

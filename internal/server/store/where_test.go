@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -99,5 +100,54 @@ func TestComponentsQueryUsesIndexes(t *testing.T) {
 		if searches == 0 {
 			t.Errorf("%s: no search of components in the plan %q", name, plan)
 		}
+	}
+}
+
+// TestWhereOpenFindingBriefs: the brief rows carry what the search counts,
+// restart from the stored list, and leave out closed findings.
+func TestWhereOpenFindingBriefs(t *testing.T) {
+	ctx := t.Context()
+	s, _ := openTest(t)
+	addAsset(t, s, "web-01", "debian", "bookworm")
+	f := func(adv, state string) Finding {
+		return Finding{HostID: "id-web-01", Ecosystem: "Debian:bookworm", Source: "openssl", Advisory: adv, State: state,
+			Installed: "3.0.1-1", OpenedAt: t0, UpdatedAt: t0}
+	}
+	restart := f("CVE-2099-0002", FindingFixAvailable)
+	restart.Restart = []string{"nginx.service"}
+	reboot := f("CVE-2099-0003", FindingFixAvailable)
+	reboot.Reboot = true
+	unc := f("CVE-2099-0004", FindingAffected)
+	unc.Unconfirmed = "Debian has not determined yet whether openssl is affected"
+	closed := f("CVE-2099-0005", FindingFixAvailable)
+	closed.ClosedAt = t0
+	other := f("CVE-2099-0006", FindingAffected)
+	other.Source = "curl"
+	err := s.MatchHost(ctx, "id-web-01", func(MatchView) (*FindingChanges, error) {
+		return &FindingChanges{State: MatchState{HostID: "id-web-01", ComputedAt: t0, Status: MatchMatched},
+			Findings: []Finding{f("CVE-2099-0001", FindingFixAvailable), restart, reboot, unc, closed, other}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.WhereOpenFindingBriefs(ctx, []string{"openssl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, b := range got {
+		if b.ID == 0 || b.HostID != "id-web-01" || b.Ecosystem != "Debian:bookworm" || b.Source != "openssl" {
+			t.Errorf("brief %+v", b)
+		}
+		lines = append(lines, fmt.Sprintf("%s %s restart=%v reboot=%v unconfirmed=%v", b.Advisory, b.State, b.Restart, b.Reboot, b.Unconfirmed != ""))
+	}
+	want := []string{
+		"CVE-2099-0001 fix_available restart=false reboot=false unconfirmed=false",
+		"CVE-2099-0002 fix_available restart=true reboot=false unconfirmed=false",
+		"CVE-2099-0003 fix_available restart=false reboot=true unconfirmed=false",
+		"CVE-2099-0004 affected restart=false reboot=false unconfirmed=true",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 }
