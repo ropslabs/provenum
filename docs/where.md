@@ -108,7 +108,11 @@ counts as unknown:
 - **Action needed on N hosts**: some are affected, or fixed but need a restart or reboot. With one
   state it is named ("Action needed on 2 hosts: fix installable"), with several each is counted.
   Without a fix it needs action only when the CVE is in CISA KEV or the finding is on the
-  watchlist: "mitigate (no fix yet)", and the match says why ("mitigate: in CISA KEV").
+  watchlist: "mitigate (no fix yet)", and the match says why ("mitigate: in CISA KEV"). A CVE in
+  KEV that Debian rates unimportant and has no fix for is `unconfirmed` instead ("KEV listed, Debian
+  rates unimportant (likely not the affected configuration)"), as the summary counts it: Debian
+  assigns unimportant when its package is not the affected configuration (CVE-2026-123158 in
+  OpenSSH).
 - **No fix yet on N hosts**: affected, without a fix, neither in KEV nor watched. It is neither
   "action needed" nor "no action needed", so an old, unimportant CVE (nginx CVE-2009-4487) does not
   turn the answer red: amber in the UI.

@@ -175,7 +175,7 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 	}
 	s.hostUse(&m, h, dedupUsers(us))
 	if f, ok := findings[scopeKey(h.ID, 0, src)]; ok {
-		m.State, m.Detail = findingState(f)
+		m.State, m.Detail = s.findingState(f)
 		if m.State == StateNoFix {
 			if why := s.mitigate(f, nil); why != "" {
 				m.Mitigate = true
@@ -239,7 +239,7 @@ func (s *search) cveInContainer(ctx context.Context, h *host, w store.HostWorklo
 		return m
 	}
 	if f, ok := findings[scopeKey(w.HostID, w.ID, src)]; ok {
-		m.State, m.Detail = findingState(f)
+		m.State, m.Detail = s.findingState(f)
 		if m.State == StateNoFix {
 			if why := s.mitigate(f, &w); why != "" {
 				m.Mitigate = true
@@ -266,6 +266,18 @@ func (s *search) cveInContainer(ctx context.Context, h *host, w store.HostWorklo
 		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
 	}
 	return m
+}
+
+// findingState is findingState with the summary's rule for a CVE in CISA
+// KEV that Debian rates unimportant and has no fix for: unconfirmed, to
+// check, never "mitigate" (ADR 0010, decided 2026-12-08; the summary and
+// the queue count it so).
+func (s *search) findingState(f store.Finding) (state, detail string) {
+	inKEV := s.res.CVE != nil && s.res.CVE.KEV != nil
+	if r := actions.UnconfirmedReason(f, inKEV); r != "" && f.Unconfirmed == "" {
+		return StateUnconfirmed, r
+	}
+	return findingState(f)
 }
 
 // mitigate says why a CVE without a fix needs action anyway: it is in
