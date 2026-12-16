@@ -25,7 +25,7 @@ type fixSum struct {
 
 // fixSummaries sums the open findings by host, scope (0: the host, else a
 // container) and advisory source (scopeKey).
-func fixSummaries(open []store.Finding, kev map[string]bool) map[string]*fixSum {
+func fixSummaries(open []store.FindingBrief, kev map[string]bool) map[string]*fixSum {
 	out := map[string]*fixSum{}
 	for _, f := range open {
 		if !store.FindingOpen(f.State) {
@@ -47,9 +47,9 @@ func fixSummaries(open []store.Finding, kev map[string]bool) map[string]*fixSum 
 		switch {
 		case f.Unconfirmed != "":
 			s.unconfirmed++
-		case len(f.Restart) > 0 || f.Reboot:
+		case f.Restart || f.Reboot:
 			s.restart++
-			s.services = s.services || len(f.Restart) > 0
+			s.services = s.services || f.Restart
 			s.reboot = s.reboot || f.Reboot
 		case f.State == store.FindingFixAvailable:
 			s.installable++
@@ -98,7 +98,7 @@ func containerFix(why string, sum *fixSum) string {
 }
 
 // kevOf says which advisories of the findings are in CISA KEV.
-func (s *search) kevOf(ctx context.Context, fs []store.Finding) (map[string]bool, error) {
+func (s *search) kevOf(ctx context.Context, fs []store.FindingBrief) (map[string]bool, error) {
 	var ids []string
 	for _, f := range fs {
 		ids = append(ids, f.Advisory)

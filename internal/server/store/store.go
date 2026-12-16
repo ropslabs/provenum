@@ -416,6 +416,9 @@ type Store interface {
 	// WhereOpenFindings returns the open findings of an advisory and of
 	// source packages.
 	WhereOpenFindings(ctx context.Context, sources []string, advisory string) ([]Finding, error)
+	// WhereOpenFindingBriefs returns what the search counts of the open
+	// findings of source packages (advisory sources).
+	WhereOpenFindingBriefs(ctx context.Context, sources []string) ([]FindingBrief, error)
 	// DebianAdvisoryRows returns the current tracker rows of one advisory,
 	// in every release.
 	DebianAdvisoryRows(ctx context.Context, advisory string) ([]DebianAdvisory, error)
