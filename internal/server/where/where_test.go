@@ -384,6 +384,16 @@ func TestSearchCVE(t *testing.T) {
 				t.Errorf("app-01: %+v", m)
 			}
 		}},
+		// In KEV, but Debian rates it unimportant and has no fix: to check,
+		// as the summary counts it (ADR 0010), never "mitigate" (seen on the
+		// test VMs with CVE-2026-123158 in OpenSSH).
+		{actiontest.LibxmlKEVMinor, []string{"app-01 package libxml2: " + StateUnconfirmed, "db-01 package libxml2: " + StateUnconfirmed,
+			"web-01 package libxml2: " + StateUnconfirmed, "web-02 package libxml2: " + StateUnconfirmed}, func(t *testing.T, r Result) {
+			wantAnswer(t, r, AnswerOpen, "Cannot tell yet: unconfirmed on 4, unknown on 2 hosts and 1 container")
+			if m := r.Matches[0]; m.Mitigate || m.Detail != actions.KEVUnimportant {
+				t.Errorf("app-01: %+v", m)
+			}
+		}},
 		// No fix, not in KEV, not watched: neither action needed nor not.
 		{actiontest.LibxmlMinor, []string{"app-01 package libxml2: " + StateNoFix, "db-01 package libxml2: " + StateNoFix,
 			"web-01 package libxml2: " + StateNoFix, "web-02 package libxml2: " + StateNoFix}, func(t *testing.T, r Result) {
