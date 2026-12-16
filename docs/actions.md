@@ -181,7 +181,9 @@ image actions that fix them (`image-refresh`, `image-rebuild`) come with ROADMAP
 watchlist (a CVE, source or binary package entry, or an image entry for the container's
 image: then every open finding in it) a P1 alert, one per container. The summary, the
 queue (`provenum actions`, `GET /api/v1/summary` field `container_alerts`) and the overview show
-them among the alerts of their priority:
+them among the alerts of their priority; on the overview the title opens the container
+([assets.md](assets.md#one-container-assetshostshostcontainersname): its open findings per source
+package and its packages):
 
 ```
 P0  Pull or rebuild image nginx:1.27 · web-01

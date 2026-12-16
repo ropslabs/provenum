@@ -138,7 +138,9 @@ function ContainerRow({ c }: { c: ContainerAlert }) {
     <li className={`flex items-start gap-4 border-l-4 px-5 py-4 ${priorityStyle(c.priority).edge}`}>
       <Pill priority={c.priority} />
       <span className="min-w-0 flex-1 space-y-1">
-        <span className="block font-medium">{c.title}</span>
+        <Link to={path({ page: "container", host: c.host, name: c.container })} className="block font-medium hover:underline">
+          {c.title}
+        </Link>
         <span className="block text-sm text-ink/80">{c.why.join(" · ")}</span>
         <span className="block font-mono text-xs text-muted">
           container {c.container} · {plural(c.advisories, "advisory", "advisories")} · no action until image actions (M3b) ·{" "}

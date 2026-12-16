@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionDetailPanel } from "./ActionDetail";
 import { AssetsPage, HostPage } from "./Assets";
+import { ContainerPage, ContainersPage } from "./Containers";
 import { api, isUnauthenticated } from "./api";
 import { Login } from "./Login";
 import { Overview } from "./Overview";
-import { Link, navigate, path, type Route, useRoute } from "./router";
+import { Link, navigate, parse, path, type Route, useRoute } from "./router";
 import { safePath } from "./safePath";
 import type { HostInfo, WhoAmI } from "./types";
 import { SearchBox, WhereResults } from "./Where";
@@ -45,6 +46,12 @@ export function App() {
     case "host":
       page = <HostPage name={route.name} show={route.show} back={back} />;
       break;
+    case "containers":
+      page = <ContainersPage back={back} />;
+      break;
+    case "container":
+      page = <ContainerPage host={route.host} name={route.name} back={back} />;
+      break;
     case "not-found":
       page = (
         <div className="space-y-5">
@@ -64,29 +71,27 @@ export function App() {
 // when it was opened directly (a shared link).
 function BackLink({ from }: { from?: string }) {
   const to = safePath(from);
+  const [pathname, search = ""] = to.split("?");
+  const r = parse(pathname ?? "/", search ? `?${search}` : "");
   const label =
-    to === "/"
+    r.page === "overview"
       ? "Overview"
-      : to.startsWith("/where?")
-        ? `Where: ${new URLSearchParams(to.split("?")[1]).get("q") ?? ""}`
-        : to === "/assets"
+      : r.page === "where"
+        ? `Where: ${r.q}`
+        : r.page === "assets"
           ? "Assets"
-          : to.startsWith("/assets/hosts/")
-            ? decodeOr(to.slice("/assets/hosts/".length))
-            : "Back";
+          : r.page === "containers"
+            ? "Containers and images"
+            : r.page === "host"
+              ? r.name
+              : r.page === "container"
+                ? `${r.host}/${r.name}`
+                : "Back";
   return (
     <Link to={to} className="inline-block text-sm text-muted hover:text-ink">
       ← {label}
     </Link>
   );
-}
-
-function decodeOr(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
 }
 
 // ActionPage is one action on its own page (/actions/{id}).
@@ -106,7 +111,7 @@ function ActionPage({ id, back }: { id: string; back: React.ReactNode }) {
 const pages: { name: string; to?: string; current?: Route["page"][] }[] = [
   { name: "Overview", to: "/", current: ["overview"] },
   { name: "Actions" },
-  { name: "Assets", to: "/assets", current: ["assets", "host"] },
+  { name: "Assets", to: "/assets", current: ["assets", "host", "containers", "container"] },
   { name: "Journal" },
   { name: "Feeds" },
 ];

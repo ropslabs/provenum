@@ -44,6 +44,28 @@ A value that was not collected is "—", never zero or "none": a host without vu
 
 The action pages link their hosts here.
 
+## Containers and images (`/assets/containers`)
+
+The containers of every active host, by image (reference and image ID), linked from the Assets
+page and from each host's containers ([ADR 0015](adr/0015-inventory-first.md), section 1):
+
+| Column | What it shows |
+|---|---|
+| Container | host and name (links to the container), compose project and service |
+| State | the runtime's state (`running`, `exited`, …) |
+| Base OS | the release from the container's own os-release and its support, decided like a host's from endoflife.date; a paid extended support (ELTS) is not checked in containers, so a release whose LTS ended is "unknown" there, with the reason |
+| Holds | its packages, and those not from the distribution by origin (`apt.postgresql.org`, `another repository`, `Debian backports`); "packages not collected" when the collector could not read them |
+| Open findings | open advisories, of them fixed in Debian (pull or rebuild the image) and unconfirmed; "not assessed" with why (not Debian, no data for its release) when the container's packages are not matched: unknown, never "none" |
+| Alert | the [container alert](actions.md#container-alerts) of a running container, P0 or P1 |
+
+## One container (`/assets/hosts/{host}/containers/{name}`)
+
+The image with its ID and repository digests, the base OS with the support reason, what it holds,
+where its open findings stand, its container alert, the open findings **per source package** (most
+fixed in Debian first; each links to the search, which lists the advisories), and its packages with
+version, source and origin. A container is found by name or by a prefix of its ID. The container
+alerts on the overview link here.
+
 ## CLI and API
 
 ```sh
@@ -53,7 +75,18 @@ provenum hosts updates web-01            # pending updates: security fixes, rest
 provenum hosts updates web-01 --security # only those with security fixes
 provenum hosts workloads web-01          # units and containers
 provenum hosts packages web-01           # packages (--container NAME for a container's)
+provenum containers                      # the containers by image (--host NAME for one host)
+provenum containers show web-01 app      # one container: image, base OS, findings per source package
 ```
+
+`GET /api/v1/containers` (scope `read`, `?host=NAME` for one host) lists the containers by image,
+then host and name: `host`, `name`, `id` (short), `runtime`, `state`, `running`, `image`,
+`image_id`, `repo_digests`, `compose_project`, `compose_service`, `os`, `support` (as a host's),
+`collected`, `packages`, `not_assessed` (why its packages are not matched; absent when they are),
+`origins` (`origin`, `packages`), `advisories`, `fixed`, `unconfirmed` and `alert` (`priority`,
+`title`, `why`). `GET /api/v1/hosts/{name}/containers/{container}` is one container (name or ID
+prefix; 409 when several match) with `sources` (`source`, `ecosystem`, `advisories`, `fixed`,
+`unconfirmed`). Counts only, no advisory IDs (ADR 0014).
 
 `GET /api/v1/hosts` and `GET /api/v1/hosts/{name}` carry, for active hosts that were matched,
 `support` (`status`, `product`, `cycle`, `ends`, `reason`), `updates` (`packages`, `unknown`,

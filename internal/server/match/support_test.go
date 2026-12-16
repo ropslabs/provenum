@@ -97,6 +97,33 @@ func TestOSSupport(t *testing.T) {
 	}
 }
 
+// TestContainerSupport: a container's base OS like a host's; ELTS is not
+// checked in containers, so a release whose LTS ended is unknown there.
+func TestContainerSupport(t *testing.T) {
+	m, err := feeds.LoadEOLMap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	fresh := store.FeedState{Name: feeds.EOLFeed, Gen: 1, LastSuccess: now.Add(-time.Hour)}
+	for _, tc := range []struct {
+		w      store.Workload
+		status string
+		reason string
+	}{
+		{store.Workload{OSID: "debian", OSVersionID: "12", OSCodename: "bookworm"}, store.SupportSupported,
+			"debian 12: LTS until 2028-06-30 per endoflife.date"},
+		{store.Workload{OSID: "debian", OSVersionID: "11", OSCodename: "bullseye"}, store.SupportUnknown,
+			"debian 11: LTS ended on 2026-08-31 per endoflife.date; whether ELTS sources are configured in the container is not checked"},
+		{store.Workload{OSID: "alpine", OSVersionID: "3.20"}, store.SupportUnknown, "no support data for alpine 3.20"},
+	} {
+		got := ContainerSupport(m, tc.w, fresh, debianEOL, 72*time.Hour, now)
+		if got.Status != tc.status || got.Reason != tc.reason {
+			t.Errorf("%s %s: got %+v, want %s %q", tc.w.OSID, tc.w.OSVersionID, got, tc.status, tc.reason)
+		}
+	}
+}
+
 // ADR 0011: a release that left the tracker keeps its frozen data; once its
 // support end per endoflife.date is reached, its hosts go to os-migration
 // (status ended). The open finding stays open.

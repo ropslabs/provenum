@@ -333,6 +333,13 @@ type Store interface {
 	// HostCounts counts the workloads of every host: containers, running
 	// containers, active services.
 	HostCounts(ctx context.Context) (map[string]HostCounts, error)
+	// ContainerCounts counts per container of the active hosts (by
+	// workload ID) its packages, those not from the distribution by
+	// origin, and its open findings.
+	ContainerCounts(ctx context.Context) (map[int64]ContainerCounts, error)
+	// ContainerSources counts a container's open findings per source
+	// package.
+	ContainerSources(ctx context.Context, hostID string, scope int64) ([]SourceCount, error)
 	// MatchStatesBrief is MatchStates without what the hosts need apart
 	// from their findings (Pending): what the summary reads.
 	MatchStatesBrief(ctx context.Context) (map[string]MatchState, error)
