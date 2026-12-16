@@ -12,8 +12,10 @@ import (
 
 // PendingUpdates lists what apt upgrade would install on a host (ADR 0015,
 // routine updates): every installed binary package whose candidate in
-// apt's lists is newer, whatever its findings. Pins are not evaluated
-// (as for findings, ADR 0010). Sorted by name and architecture.
+// apt's lists is newer, whatever its findings: apt's candidate by the
+// lists' priorities (a backports list only for a package installed from
+// there); pins are not evaluated (as for findings, ADR 0010). Sorted by
+// name and architecture.
 func PendingUpdates(components []store.Component, apt *Apt) []store.PendingUpdate {
 	if apt == nil {
 		return nil
@@ -24,7 +26,7 @@ func PendingUpdates(components []store.Component, apt *Apt) []store.PendingUpdat
 		if c.Kind != "deb" || !installedStates[c.Status] {
 			continue
 		}
-		cand := candidate(c.Name, c.Arch)
+		cand := candidate(c.Name, c.Arch, c.Version)
 		if cand == "" || cand == c.Version {
 			continue
 		}

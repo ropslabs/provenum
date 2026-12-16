@@ -1,6 +1,7 @@
 package match
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -31,30 +32,75 @@ func NewApt(lists []model.AptList, available []model.AvailablePackage) *Apt {
 	return a
 }
 
-// candidate returns the highest version of a binary package in a list apt
-// upgrades to by default (ADR 0010): lists with NotAutomatic count only with
-// ButAutomaticUpgrades. Pins are not evaluated.
-func (a *Apt) candidate(name, arch string) string {
-	return a.candidates()(name, arch)
+// Pin priorities apt gives versions when no preferences are set
+// (apt_preferences(5)): a list with NotAutomatic 1, with NotAutomatic and
+// ButAutomaticUpgrades 100 (backports), any other 500; the installed
+// version at least 100.
+const (
+	prioNotAutomatic = 1
+	prioButAutomatic = 100
+	prioDefault      = 500
+	prioInstalled    = 100
+)
+
+// candidate returns the highest version of a binary package that apt
+// upgrades to by default (ADR 0010, corrected 2026-12-16), "" if no list
+// offers one. Lists with NotAutomatic count only with ButAutomaticUpgrades,
+// and a version newer than the installed one counts only if its list's
+// priority is at least the installed version's: a backports list
+// (priority 100) upgrades a package installed from there, never one whose
+// installed version a list of priority 500 offers. installed is "" for a
+// package that is not installed. Pins are not evaluated.
+func (a *Apt) candidate(name, arch, installed string) string {
+	return a.candidates()(name, arch, installed)
 }
 
-// candidates returns candidate with the lists apt upgrades to by default
-// worked out once, for many packages.
-func (a *Apt) candidates() func(name, arch string) string {
-	auto := make(map[string]bool, len(a.Lists))
+// candidates returns candidate with the lists' priorities worked out once,
+// for many packages.
+func (a *Apt) candidates() func(name, arch, installed string) string {
+	prio := make(map[string]int, len(a.Lists))
 	for _, l := range a.Lists {
-		auto[l.ID] = l.Error == "" && (!l.NotAutomatic || l.ButAutomaticUpgrades)
+		switch {
+		case l.Error != "":
+		case !l.NotAutomatic:
+			prio[l.ID] = prioDefault
+		case l.ButAutomaticUpgrades:
+			prio[l.ID] = prioButAutomatic
+		default:
+			prio[l.ID] = prioNotAutomatic
+		}
 	}
-	return func(name, arch string) string { return a.best(auto, name, arch) }
+	return func(name, arch, installed string) string { return a.best(prio, name, arch, installed) }
 }
 
-func (a *Apt) best(auto map[string]bool, name, arch string) string {
+func (a *Apt) best(prio map[string]int, name, arch, installed string) string {
+	listPrio := func(v model.AvailableVersion) int {
+		p := 0
+		for _, id := range v.Lists {
+			p = max(p, prio[id])
+		}
+		return p
+	}
+	iv, inst := parseVersion(installed)
+	instPrio := prioInstalled
+	if inst {
+		for _, v := range a.Available[name+":"+arch] {
+			if pv, ok := parseVersion(v.Version); ok && !less(pv, iv) && !less(iv, pv) {
+				instPrio = max(instPrio, listPrio(v))
+			}
+		}
+	}
 	var best *Version
 	for _, v := range a.Available[name+":"+arch] {
-		if !slices.ContainsFunc(v.Lists, func(id string) bool { return auto[id] }) {
+		p := listPrio(v)
+		pv, ok := parseVersion(v.Version)
+		switch {
+		case !ok || p < prioButAutomatic:
 			continue
+		case inst && less(iv, pv) && p < instPrio:
+			continue // apt keeps the installed version
 		}
-		if pv, ok := parseVersion(v.Version); ok && (best == nil || less(best.v, pv)) {
+		if best == nil || less(best.v, pv) {
 			best = &Version{s: v.Version, v: pv}
 		}
 	}
@@ -244,7 +290,7 @@ func evaluate(in DebianInput, a store.DebianAdvisory, bins []store.Component, gl
 		}
 		fb := store.FindingBinary{Name: b.Name, Arch: b.Arch, Version: b.Version, SourceVersion: b.SourceVersion}
 		if in.Apt != nil {
-			fb.Candidate = in.Apt.candidate(b.Name, b.Arch)
+			fb.Candidate = in.Apt.candidate(b.Name, b.Arch, b.Version)
 		}
 		f.Binaries = append(f.Binaries, fb)
 		if ok && (lowest == nil || less(sv, lowest.v)) {
@@ -287,6 +333,8 @@ const (
 	reasonNotComparable    = "candidate version not comparable: "
 	reasonOlderPrefix      = "the configured package sources offer "
 	reasonOlderSuffix      = ", older than the fix"
+	reasonNotAutoPrefix    = "a fixed version is in "
+	reasonNotAutoSuffix    = ", which apt installs from only on request or for packages installed from there"
 )
 
 // Causes of a fix_published finding without a host-wide cause, as the
@@ -353,7 +401,8 @@ func FixCause(reason string) string {
 		return CauseNotInSources
 	case strings.HasPrefix(reason, reasonNotComparable):
 		return CauseNotComparable
-	case strings.HasPrefix(reason, reasonOlderPrefix) && strings.HasSuffix(reason, reasonOlderSuffix):
+	case strings.HasPrefix(reason, reasonOlderPrefix) && strings.HasSuffix(reason, reasonOlderSuffix),
+		strings.HasPrefix(reason, reasonNotAutoPrefix) && strings.HasSuffix(reason, reasonNotAutoSuffix):
 		return CauseOlderInSources
 	}
 	return CauseOther
@@ -404,7 +453,41 @@ func fixState(in DebianInput, src string, bins []store.FindingBinary, fixed Vers
 	for _, v := range versions {
 		reasons = append(reasons, fmt.Sprintf(reasonOlderPrefix+"%s %s at most (%s)"+reasonOlderSuffix, src, v, names(older[v])))
 	}
+	if len(older) > 0 {
+		if l := in.Apt.notAutomaticFix(bins, fixed); l != "" {
+			reasons = append(reasons, reasonNotAutoPrefix+l+reasonNotAutoSuffix)
+		}
+	}
 	return store.FindingFixPublished, reasons
+}
+
+// notAutomaticFix names a list apt does not upgrade from by default
+// (NotAutomatic, such as backports) that offers one of bins at or above
+// the fixed source version; "" if none does. The binary version stands in
+// for the source version (equal but for a binNMU or binary-only epoch).
+func (a *Apt) notAutomaticFix(bins []store.FindingBinary, fixed Version) string {
+	byID := make(map[string]model.AptList, len(a.Lists))
+	for _, l := range a.Lists {
+		byID[l.ID] = l
+	}
+	for _, b := range bins {
+		for _, v := range a.Available[b.Name+":"+b.Arch] {
+			cs, ok := candidateSource(b.Version, b.SourceVersion, v.Version)
+			var cv debversion.Version
+			if ok {
+				cv, ok = parseVersion(cs)
+			}
+			if !ok || less(cv, fixed.v) {
+				continue
+			}
+			for _, id := range v.Lists {
+				if l := byID[id]; l.NotAutomatic && l.Error == "" {
+					return cmp.Or(l.Codename, l.Suite, "a NotAutomatic list")
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // names lists up to three names and counts the rest.
