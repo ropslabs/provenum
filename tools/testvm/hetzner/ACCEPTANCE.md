@@ -26,6 +26,13 @@ VM, and `terraform output -raw ansible_inventory` an inventory that does the sam
 the server VM's public address (`terraform output ipv4`) and `KEY` the absolute path of the private
 key (`KEY=$HOME/.ssh/provenum_testvm`).
 
+**Every `terraform.tfvars` names the test key** (required, no default, so a personal key is never
+put on a VM):
+
+```hcl
+ssh_public_key_path = "~/.ssh/provenum_testvm.pub"
+```
+
 ## 0. Prepare
 
 On the development machine:
@@ -225,6 +232,7 @@ covers host findings only.
 In `terraform.tfvars` (example in `terraform.tfvars.example`):
 
 ```hcl
+ssh_public_key_path = "~/.ssh/provenum_testvm.pub"
 targets = {
   "provenum-snapshot12" = { image = "debian-12", server_type = "cpx22", docker = false, snapshot = "20260601" }
 }
