@@ -193,7 +193,7 @@ func evaluateKernel(in DebianInput, a store.DebianAdvisory, rk runningKernel, in
 	f.Installed = rk.version.s
 	fb := store.FindingBinary{Name: rk.image.Name, Arch: rk.image.Arch, Version: rk.image.Version, SourceVersion: rk.version.s}
 	if in.Apt != nil {
-		fb.Candidate = in.Apt.candidate(rk.image.Name, rk.image.Arch)
+		fb.Candidate = in.Apt.candidate(rk.image.Name, rk.image.Arch, rk.image.Version)
 	}
 	f.Binaries = []store.FindingBinary{fb}
 	f.State = store.FindingAffected
@@ -238,7 +238,7 @@ func kernelFixState(in DebianInput, rk runningKernel, comps []store.Component, f
 		if !isImage(c.Name) {
 			continue
 		}
-		cand := in.Apt.candidate(c.Name, c.Arch)
+		cand := in.Apt.candidate(c.Name, c.Arch, c.Version)
 		if v, ok := parseVersion(cand); ok && (best == nil || less(best.v, v)) {
 			best, bestComp = &Version{s: cand, v: v}, c
 		}
