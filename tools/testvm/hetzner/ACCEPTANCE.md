@@ -64,8 +64,10 @@ Check, on every VM (through the server for the targets):
 sudo apt install /tmp/provenum_*_amd64.deb
 # TLS for the private network: a self-signed certificate for 10.42.1.10.
 sudo install -d -m 750 -o root -g provenum /etc/provenum/tls
-sudo openssl req -x509 -newkey ed25519 -days 30 -nodes -subj /CN=provenum-server \
-  -addext subjectAltName=IP:10.42.1.10 -keyout /etc/provenum/tls/key.pem -out /etc/provenum/tls/cert.pem
+# ECDSA P-256: browsers accept no Ed25519 certificate (docs/server.md#tls).
+sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -days 30 -nodes -subj /CN=provenum-server \
+  -addext subjectAltName=IP:10.42.1.10,DNS:localhost,IP:127.0.0.1 \
+  -keyout /etc/provenum/tls/key.pem -out /etc/provenum/tls/cert.pem
 sudo chgrp provenum /etc/provenum/tls/key.pem && sudo chmod 640 /etc/provenum/tls/key.pem
 printf 'listen: 10.42.1.10:8443\ntls_cert: /etc/provenum/tls/cert.pem\ntls_key: /etc/provenum/tls/key.pem\n' | sudo tee -a /etc/provenum/server.yaml
 sudo provenum init --service-user provenum        # auto: systemd-encrypted master key
@@ -82,6 +84,12 @@ Check:
 - [ ] `provenum login --server https://10.42.1.10:8443 --ca-file /etc/provenum/ca.pem` works with
       the token from the credentials file (`/root/provenum-init-credentials.txt`), and so does
       `provenum whoami`.
+- [ ] **Required: the web UI opens in a real browser** (Chrome, Firefox or Safari; the CLI and
+      `curl` accept certificates that browsers refuse). From the development machine, through a
+      tunnel: `ssh -i "$KEY" -N -L 18443:10.42.1.10:8443 dev@$S`, then `https://localhost:18443`.
+      The SHA-256 fingerprint the browser shows equals the one of
+      `openssl x509 -in /etc/provenum/ca.pem -noout -fingerprint -sha256`; the login page appears,
+      and the admin login shows the overview.
 
 ## 2. Targets with the Ansible role (SSH installed mode)
 
