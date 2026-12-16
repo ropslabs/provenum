@@ -56,8 +56,11 @@ Reasons for `fix_published`:
 A missing security repository and stale apt lists also make an `apt-sources` action for the host
 ([actions.md](actions.md#package-sources-apt-sources)).
 
-The apt candidate is the highest version in a list apt upgrades to by default. Lists marked
-`NotAutomatic` (backports) count only with `ButAutomaticUpgrades`. Pins are not evaluated.
+The apt candidate is the highest version in a list apt upgrades to by default, as apt chooses it
+without preferences: lists marked `NotAutomatic` count only with `ButAutomaticUpgrades`, and such a
+list (backports, priority 100) upgrades only a package installed from there, never one whose
+installed version the release's lists (priority 500) offer. A fix that only such a list has is named
+in the reasons. Pins are not evaluated.
 
 ## Restart needed
 

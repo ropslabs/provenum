@@ -221,7 +221,8 @@ Routine updates (apt upgrade), 4 hosts:
 - **Pending** counts every installed package whose candidate in apt's lists is newer, whether
   or not it brings a security fix: that is what `apt upgrade` installs. Lists apt does not upgrade
   from by default (`NotAutomatic` without `ButAutomaticUpgrades`, such as experimental) do not
-  count; pins are not evaluated (as for findings).
+  count, and backports count only for packages installed from there (as `apt list --upgradable`);
+  pins are not evaluated (as for findings).
 - **Package sources first**: when the host's sources keep fixes back (stale lists, no security
   repository), the line says what to do first ("refresh package lists, then apt upgrade"). An
   `apt-sources` action exists only when an alert waits for it.
