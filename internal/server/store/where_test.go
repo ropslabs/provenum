@@ -2,6 +2,7 @@ package store
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +57,47 @@ func TestPackageUsers(t *testing.T) {
 	}
 	if got, _ := s.WherePackageUsers(ctx, []string{"libssl3"}); len(got) != 0 {
 		t.Errorf("archived host: %+v", got)
+	}
+}
+
+// TestComponentsQueryUsesIndexes: every part of the package search reads
+// through the index on name or source_name with more than kind, never
+// every package row (8 s at 1,000 hosts before, M4 step 2 acceptance).
+func TestComponentsQueryUsesIndexes(t *testing.T) {
+	ctx := t.Context()
+	s, _ := openTest(t)
+	for name, q := range map[string]ComponentQuery{
+		"exact":     {Name: "openssl"},
+		"versioned": {Name: "php", Versioned: true},
+		"glob":      {Name: "ngin*", Glob: true},
+		"sources":   {Sources: []string{"openssl", "glibc"}},
+	} {
+		query, args := componentsQuery(q)
+		rows, err := s.r.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		_ = rows.Close()
+		searches := 0
+		for _, d := range plan {
+			if strings.Contains(d, " components ") || strings.HasSuffix(d, " components") {
+				searches++
+				if strings.HasPrefix(d, "SCAN") || strings.HasSuffix(d, "(kind=?)") {
+					t.Errorf("%s: reads every package row: %q", name, d)
+				}
+			}
+		}
+		if searches == 0 {
+			t.Errorf("%s: no search of components in the plan %q", name, plan)
+		}
 	}
 }

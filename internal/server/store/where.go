@@ -126,24 +126,8 @@ type ComponentQuery struct {
 
 // WhereComponents implements Store.
 func (s *SQLite) WhereComponents(ctx context.Context, q ComponentQuery) ([]HostComponent, error) {
-	var cond string
-	var args []any
-	switch {
-	case len(q.Sources) > 0:
-		in, a := inList(q.Sources)
-		cond, args = "source_name IN "+in, a
-	case q.Glob:
-		cond, args = "(name GLOB ? OR source_name GLOB ?)", []any{q.Name, q.Name}
-	case q.Versioned:
-		v1, v2 := globQuote(q.Name)+"[0-9]*", globQuote(q.Name)+"-[0-9]*"
-		cond = "(name = ? OR source_name = ? OR name GLOB ? OR source_name GLOB ? OR name GLOB ? OR source_name GLOB ?)"
-		args = []any{q.Name, q.Name, v1, v1, v2, v2}
-	default:
-		cond, args = "(name = ? OR source_name = ?)", []any{q.Name, q.Name}
-	}
-	//nolint:gosec // G202: cond is one of the fixed conditions above, with placeholders only
-	rows, err := s.r.QueryContext(ctx, `SELECT asset_id, scope, kind, name, arch, version, source_name, source_version, status, first_seen
-		FROM components WHERE kind = 'deb' AND `+cond+" AND "+activeHosts+" ORDER BY asset_id, scope, name, arch", args...)
+	query, args := componentsQuery(q)
+	rows, err := s.r.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("components: %w", err)
 	}
@@ -163,6 +147,42 @@ func (s *SQLite) WhereComponents(ctx context.Context, q ComponentQuery) ([]HostC
 		return nil, fmt.Errorf("components: %w", err)
 	}
 	return out, nil
+}
+
+// componentsQuery is WhereComponents' SQL: one SELECT per condition,
+// joined by UNION, so that each uses the index on name or on source_name.
+// Joined by OR in one SELECT, an equality and a GLOB made SQLite read
+// every package row through the index on kind alone: 8 s at 1,000 hosts
+// with their containers (1.6 million rows, M4 step 2 acceptance), 8 ms as
+// a UNION. A GLOB with a literal prefix becomes a range on the index.
+func componentsQuery(q ComponentQuery) (string, []any) {
+	type cond struct {
+		sql  string
+		args []any
+	}
+	var conds []cond
+	switch {
+	case len(q.Sources) > 0:
+		in, a := inList(q.Sources)
+		conds = []cond{{"source_name IN " + in, a}}
+	case q.Glob:
+		conds = []cond{{"name GLOB ?", []any{q.Name}}, {"source_name GLOB ?", []any{q.Name}}}
+	case q.Versioned:
+		v1, v2 := globQuote(q.Name)+"[0-9]*", globQuote(q.Name)+"-[0-9]*"
+		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}},
+			{"name GLOB ?", []any{v1}}, {"source_name GLOB ?", []any{v1}},
+			{"name GLOB ?", []any{v2}}, {"source_name GLOB ?", []any{v2}}}
+	default:
+		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}}}
+	}
+	selects := make([]string, len(conds))
+	var args []any
+	for i, c := range conds {
+		selects[i] = `SELECT asset_id, scope, kind, name, arch, version, source_name, source_version, status, first_seen
+		FROM components WHERE kind = 'deb' AND ` + c.sql + " AND " + activeHosts
+		args = append(args, c.args...)
+	}
+	return strings.Join(selects, "\nUNION ") + "\nORDER BY asset_id, scope, name, arch", args
 }
 
 // globQuote escapes GLOB's special characters in a literal name.
