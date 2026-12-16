@@ -249,6 +249,15 @@ or logged, the container's own environment is never read, and nothing runs in th
   dpkg knows better.
 - A declared version is **known, not confirmed by the distributor**: it is shown, compared and
   searched, never matched against advisories, so it makes no finding, action or alert.
+- **A CVE search lists them** for the CVE's software, so that no second search is needed: after
+  the matches, a section per product ("PHP declared in images", in the CLI "PHP declared in
+  images (not assessed; Debian's php8.2, php8.4):") with each container, its image, the declared
+  version and whether it runs. A product belongs to a CVE when one of its names names one of the
+  CVE's Debian source packages by the rules of a name search (`php` names `php8.2`, `openjdk`
+  names `openjdk-17`, `nodejs` names `nodejs`). They are not assessed: Debian's fixed versions are
+  for Debian's packages, so compare the declared version with upstream's advisory. The answer
+  counts them on their own, "declared by images (not assessed) on 2 containers", never as no
+  action needed.
 - An image found by its name without a declaration (an older collector, an image that declares
   nothing) shows no version.
 

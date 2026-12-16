@@ -29,27 +29,28 @@ type Decl struct {
 	Source string `json:"source"`
 }
 
-// product is the software a version variable declares, and the other names
-// it is searched by.
+// product is the software a version variable declares, the other names it
+// is searched by, and its name for people.
 type product struct {
 	name    string
 	aliases []string
+	display string
 }
 
 // envProducts maps the variables of model.ImageVersionEnv to products
 // (checked against the official Dockerfiles, testdata/imagemeta).
 var envProducts = map[string]product{
-	"HTTPD_VERSION":   {"httpd", []string{"apache2", "apache"}},
-	"JAVA_VERSION":    {"java", []string{"openjdk", "jdk", "jre"}},
-	"MARIADB_VERSION": {"mariadb", nil},
-	"MYSQL_VERSION":   {"mysql", nil},
-	"NGINX_VERSION":   {"nginx", nil},
-	"NODE_VERSION":    {"node", []string{"nodejs"}},
-	"PG_VERSION":      {"postgresql", []string{"postgres"}},
-	"PHP_VERSION":     {"php", nil},
-	"PYTHON_VERSION":  {"python", []string{"python3"}},
-	"REDIS_VERSION":   {"redis", nil},
-	"TOMCAT_VERSION":  {"tomcat", nil},
+	"HTTPD_VERSION":   {"httpd", []string{"apache2", "apache"}, "Apache httpd"},
+	"JAVA_VERSION":    {"java", []string{"openjdk", "jdk", "jre"}, "Java"},
+	"MARIADB_VERSION": {"mariadb", nil, "MariaDB"},
+	"MYSQL_VERSION":   {"mysql", nil, "MySQL"},
+	"NGINX_VERSION":   {"nginx", nil, "nginx"},
+	"NODE_VERSION":    {"node", []string{"nodejs"}, "Node.js"},
+	"PG_VERSION":      {"postgresql", []string{"postgres"}, "PostgreSQL"},
+	"PHP_VERSION":     {"php", nil, "PHP"},
+	"PYTHON_VERSION":  {"python", []string{"python3"}, "Python"},
+	"REDIS_VERSION":   {"redis", nil, "Redis"},
+	"TOMCAT_VERSION":  {"tomcat", nil, "Tomcat"},
 }
 
 // Labels read with the OCI version.
@@ -103,6 +104,17 @@ func Names(prod string) []string {
 		}
 	}
 	return []string{prod}
+}
+
+// Display returns a product's name for people ("PHP", "Node.js"); a
+// product only a label declares is named as it is.
+func Display(prod string) string {
+	for _, p := range envProducts {
+		if p.name == prod {
+			return p.display
+		}
+	}
+	return prod
 }
 
 // Products returns the product of each variable (for tests and docs).

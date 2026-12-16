@@ -114,6 +114,15 @@ func printWhere(out io.Writer, r api.WhereResponse) {
 			p("      %s\n", printable(d))
 		}
 	}
+	for _, g := range r.Declared {
+		p("\n%s declared in images (not assessed; Debian's %s):\n", printable(g.Name), printable(strings.Join(g.Sources, ", ")))
+		for _, m := range g.Matches {
+			p("  %s / container %s (%s): %s\n", printable(m.Host), printable(m.Container), printable(m.Image), printable(whereLine(m, nil)))
+			for _, d := range whereDetails(m) {
+				p("      %s\n", printable(d))
+			}
+		}
+	}
 	if len(r.Unknown) > 0 {
 		p("\nUnknown (never counted as not installed or not affected):\n")
 		for _, u := range r.Unknown {

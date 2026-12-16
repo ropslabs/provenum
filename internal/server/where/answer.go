@@ -41,10 +41,13 @@ const (
 
 // stateMitigate: affected, no fix yet, but in CISA KEV or on the
 // watchlist (Match.Mitigate). stateNotInstalled: hosts without the
-// packages, counted in Result.NotInstalled. Neither is a match state.
+// packages, counted in Result.NotInstalled. stateDeclared: a container
+// whose image declares a version of the CVE's software (Result.Declared),
+// not assessed. None is a match state.
 const (
 	stateMitigate     = "mitigate"
 	stateNotInstalled = "not installed"
+	stateDeclared     = "declared"
 )
 
 // verdicts lists the states, most urgent first, with their short name: a
@@ -65,6 +68,7 @@ var verdicts = []struct {
 	{StateUnknown, "unknown", kindOpen},
 	{StateNotDebian, "not from Debian (not assessed)", kindOpen},
 	{StateBackports, "Debian backports (no security support, not assessed)", kindOpen},
+	{stateDeclared, "declared by images (not assessed)", kindOpen},
 	{StateNotAffected, "not affected", kindFine},
 	{StateFixed, "fixed", kindFine},
 	{stateNotInstalled, "not installed", kindFine},
@@ -110,6 +114,11 @@ func answer(r *Result) *Answer {
 	for _, g := range r.Unknown {
 		for _, w := range g.Where {
 			add(w, strings.Contains(w, "/"), StateUnknown)
+		}
+	}
+	for _, g := range r.Declared {
+		for _, m := range g.Matches {
+			add(m.Host+"/"+m.Container, true, stateDeclared)
 		}
 	}
 	type count struct{ hosts, containers int }
