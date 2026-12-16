@@ -245,6 +245,13 @@
         "image_id": {
           "type": "string"
         },
+        "image_meta": {
+          "description": "Allowlisted version variables and OCI version labels of the image's configuration; nothing else of the environment.",
+          "items": {
+            "$ref": "#/$defs/ImageMeta"
+          },
+          "type": "array"
+        },
         "inventory": {
           "$ref": "#/$defs/ContainerInventory"
         },
@@ -380,6 +387,27 @@
         }
       },
       "required": [],
+      "type": "object"
+    },
+    "ImageMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "env (a variable of the image's configuration) or label.",
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "key",
+        "value"
+      ],
       "type": "object"
     },
     "InUsePackage": {

@@ -219,9 +219,45 @@ type Container struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	StartedAt   *time.Time `json:"started_at,omitempty"`
 	Compose     *Compose   `json:"compose,omitempty"`
+	// ImageMeta is what the container's image declares about the versions
+	// of its software: the allowlisted environment variables of the image's
+	// configuration (ImageVersionEnv) and its OCI version labels
+	// (ImageVersionLabels). Nothing else of the environment is read, and
+	// the container's own environment never.
+	ImageMeta []ImageMeta `json:"image_meta,omitempty" desc:"Allowlisted version variables and OCI version labels of the image's configuration; nothing else of the environment."`
 	// Inventory is the container's own OS and packages (collector
 	// containerpkgs). Absent when that collector did not run successfully.
 	Inventory *ContainerInventory `json:"inventory,omitempty"`
+}
+
+// ImageMeta is one version declaration of an image.
+type ImageMeta struct {
+	Kind  string `json:"kind" desc:"env (a variable of the image's configuration) or label."`
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// Kinds of ImageMeta.
+const (
+	ImageMetaEnv   = "env"
+	ImageMetaLabel = "label"
+)
+
+// ImageVersionEnv returns the environment variables of an image's
+// configuration that are read: the versions official images declare for
+// software they build from source or install from their own repository,
+// checked against the official Dockerfiles (testdata/imagemeta/README.md).
+func ImageVersionEnv() []string {
+	return []string{
+		"HTTPD_VERSION", "JAVA_VERSION", "MARIADB_VERSION", "MYSQL_VERSION", "NGINX_VERSION", "NODE_VERSION",
+		"PG_VERSION", "PHP_VERSION", "PYTHON_VERSION", "REDIS_VERSION", "TOMCAT_VERSION",
+	}
+}
+
+// ImageVersionLabels returns the image labels that are read: the OCI
+// version, and the title and reference name that say whose version it is.
+func ImageVersionLabels() []string {
+	return []string{"org.opencontainers.image.ref.name", "org.opencontainers.image.title", "org.opencontainers.image.version"}
 }
 
 // Compose holds the Docker Compose labels of a container.

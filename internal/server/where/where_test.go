@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/ropslabs/provenum/internal/model"
 	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
+	"github.com/ropslabs/provenum/internal/server/declared"
 	"github.com/ropslabs/provenum/internal/server/ingest"
 	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -41,6 +43,21 @@ func TestParse(t *testing.T) {
 		{"CVE-2024-4577 1.0", Query{}, "without a version"},
 		{"openssl 3.0;rm", Query{}, "not a version"},
 		{"php$", Query{}, "not a package"},
+		{"php <8.3.11", Query{Kind: KindName, Term: "php", Version: "<8.3.11", Bounds: []declared.Bound{{Op: "<", Version: "8.3.11"}}}, ""},
+		{"php >=8.1,<8.3.11", Query{Kind: KindName, Term: "php", Version: ">=8.1,<8.3.11",
+			Bounds: []declared.Bound{{Op: ">=", Version: "8.1"}, {Op: "<", Version: "8.3.11"}}}, ""},
+		{"php >=8.1 <= 8.3.11", Query{Kind: KindName, Term: "php", Version: ">=8.1,<=8.3.11",
+			Bounds: []declared.Bound{{Op: ">=", Version: "8.1"}, {Op: "<=", Version: "8.3.11"}}}, ""},
+		{"java <jdk-21.0.5+11", Query{Kind: KindName, Term: "java", Version: "<jdk-21.0.5+11",
+			Bounds: []declared.Bound{{Op: "<", Version: "jdk-21.0.5+11"}}}, ""},
+		{"java jdk8u432-b06", Query{Kind: KindName, Term: "java", Version: "jdk8u432-b06"}, ""},
+		{"java ==1.8.0_432", Query{Kind: KindName, Term: "java", Version: "=1.8.0_432", Bounds: []declared.Bound{{Op: "=", Version: "1.8.0_432"}}}, ""},
+		{"php >=8.1,8.3", Query{}, "an operator before each version"},
+		{"php <latest", Query{}, "not a version"},
+		{"php <", Query{}, "not a version"},
+		{"php <1,<2,<3,<4,<5", Query{}, "or a range"},
+		{"nginx:1.27 <2", Query{}, "without a version"},
+		{"CVE-2024-4577 <1", Query{}, "without a version"},
 	}
 	for _, tt := range tests {
 		got, err := Parse(tt.text)
@@ -50,7 +67,7 @@ func TestParse(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || got != tt.want {
+		if err != nil || !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("Parse(%q) = %+v, %v; want %+v", tt.text, got, err, tt.want)
 		}
 	}
@@ -585,5 +602,158 @@ func TestSearchNotFromDebian(t *testing.T) {
 	}
 	if r.Answer == nil || !strings.Contains(r.Answer.Text, "Debian backports (no security support, not assessed) on 1") {
 		t.Errorf("answer: %+v", r.Answer)
+	}
+}
+
+// TestSearchDeclared: versions the images declare (ROADMAP M4 step 2.6) are
+// found by their software's names, compared by upstream's rules, and a
+// version range says per host and container whether it applies.
+func TestSearchDeclared(t *testing.T) {
+	st := fleet(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	h := store.Host{ID: "id-docker-01", Name: "docker-01", Address: "docker-01.example.test", Port: 22, User: "provenum",
+		Mode: store.ModeSSHInstalled, KeyStatus: store.KeyPending, CreatedAt: now, UpdatedAt: now}
+	if err := st.CreateHost(ctx, h, store.AuditEntry{Actor: "test", Action: "host.create", At: now}); err != nil {
+		t.Fatal(err)
+	}
+	ok := func(n string) model.CollectorRun { return model.CollectorRun{Name: n, Status: model.StatusOK} }
+	env := func(k, v string) model.ImageMeta { return model.ImageMeta{Kind: model.ImageMetaEnv, Key: k, Value: v} }
+	inv := func(pkgs ...model.Package) *model.ContainerInventory {
+		return &model.ContainerInventory{Status: model.StatusOK, OS: &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm"},
+			Packages: pkgs}
+	}
+	pkg := func(name, version string) model.Package {
+		return model.Package{Name: name, Arch: "amd64", Version: version, SourceName: name, SourceVersion: version, Status: "installed"}
+	}
+	snap := model.Snapshot{Schema: model.SnapshotSchemaVersion, CollectedAt: now,
+		Agent:      model.Agent{Name: "provenum-collect", Version: "test", Root: true},
+		Collectors: []model.CollectorRun{ok("osrelease"), ok("dpkg"), ok("containers.docker"), ok("containerpkgs")},
+		Host: &model.Host{Hostname: "docker-01", OS: &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm",
+			PrettyName: "Debian GNU/Linux 12 (bookworm)"}},
+		Packages: []model.Package{pkg("zlib1g", "1:1.2.13.dfsg-1")},
+		Containers: []model.Container{
+			{ID: "d1", Name: "app", Runtime: "docker", Image: "php:8.3-apache", ImageID: "sha256:3333", State: "running",
+				ImageMeta: []model.ImageMeta{env("PHP_VERSION", "8.3.10")}, Inventory: inv(pkg("libssl3", "3.0.15-1~deb12u1"))},
+			{ID: "d2", Name: "legacy", Runtime: "docker", Image: "php:8.1-fpm", ImageID: "sha256:4444", State: "running",
+				ImageMeta: []model.ImageMeta{env("PHP_VERSION", "8.1.31")}, Inventory: inv(pkg("libssl3", "3.0.15-1~deb12u1"))},
+			{ID: "d3", Name: "old", Runtime: "docker", Image: "php:7.4", ImageID: "sha256:5555", State: "running",
+				Inventory: inv(pkg("libssl3", "3.0.15-1~deb12u1"))},
+			{ID: "d4", Name: "api", Runtime: "docker", Image: "ghcr.io/org/api:2", ImageID: "sha256:6666", State: "running",
+				ImageMeta: []model.ImageMeta{env("NODE_VERSION", "22.11.0")}, Inventory: inv(pkg("libssl3", "3.0.15-1~deb12u1"))},
+			{ID: "d5", Name: "tomcat", Runtime: "docker", Image: "tomcat:10.1", ImageID: "sha256:7777", State: "exited",
+				ImageMeta: []model.ImageMeta{env("JAVA_VERSION", "jdk-21.0.5+11"), env("TOMCAT_VERSION", "10.1.34")}},
+			{ID: "d6", Name: "proxy", Runtime: "docker", Image: "nginx:1.30.4", ImageID: "sha256:8888", State: "running",
+				ImageMeta: []model.ImageMeta{env("NGINX_VERSION", "1.30.4")}, Inventory: inv(pkg("nginx", "1.30.4-1~bookworm"))},
+			{ID: "d7", Name: "db", Runtime: "docker", Image: "postgres:17.10-bookworm", ImageID: "sha256:9999", State: "running",
+				ImageMeta: []model.ImageMeta{env("PG_VERSION", "17.10-1.pgdg12+1")}, Inventory: inv(pkg("postgresql-17", "17.10-1.pgdg12+1"))},
+		},
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	clock := func() time.Time { return now }
+	if _, err := ingest.New(st, log, ingest.Options{Now: clock}).Ingest(ctx, h.ID, raw, now); err != nil {
+		t.Fatal(err)
+	}
+
+	find := func(r Result, container, what string) *Match {
+		for i := range r.Matches {
+			if m := &r.Matches[i]; m.Host == "docker-01" && m.Container == container && m.What == what {
+				return m
+			}
+		}
+		return nil
+	}
+	inRange := func(m *Match) string {
+		switch {
+		case m == nil:
+			return "no match"
+		case m.InRange == nil:
+			return "not known"
+		case *m.InRange:
+			return "in"
+		}
+		return "outside"
+	}
+
+	r := run(t, st, "php")
+	app := find(r, "app", WhatDeclared)
+	if app == nil || app.Name != "php" || app.Version != "8.3.10" || app.Source != "PHP_VERSION" || app.InUse != UseYes ||
+		!strings.HasPrefix(app.Detail, "image php:8.3-apache") || !strings.Contains(app.Basis, "not confirmed by the distributor") {
+		t.Fatalf("app: %+v", app)
+	}
+	if find(r, "app", WhatImage) != nil {
+		t.Error("app named twice: declared and image")
+	}
+	if old := find(r, "old", WhatImage); old == nil || old.Version != "" {
+		t.Errorf("old (no declaration): %+v", old)
+	}
+	if !slices.Contains(r.Limits, limitDeclared) {
+		t.Errorf("limits: %q", r.Limits)
+	}
+
+	r = run(t, st, "php <8.3.11")
+	for c, want := range map[string]string{"app": "in", "legacy": "in"} {
+		if got := inRange(find(r, c, WhatDeclared)); got != want {
+			t.Errorf("php <8.3.11 %s: %s, want %s", c, got, want)
+		}
+	}
+	if got := inRange(find(r, "old", WhatImage)); got != "not known" {
+		t.Errorf("old: %s", got)
+	}
+	// ubuntu-01's php8.3 8.3.6-0ubuntu0.24.04.2 by Debian's rules: in.
+	if r.Range == nil || r.Range.Level != RangeIn ||
+		!strings.HasPrefix(r.Range.Text, "In range on 1 host and 2 containers · version not known on 1 container") {
+		t.Errorf("range: %+v", r.Range)
+	}
+
+	r = run(t, st, "php >=8.2,<8.3.11")
+	if got := inRange(find(r, "legacy", WhatDeclared)); got != "outside" {
+		t.Errorf("legacy in >=8.2,<8.3.11: %s", got)
+	}
+	if got := inRange(find(r, "app", WhatDeclared)); got != "in" {
+		t.Errorf("app in >=8.2,<8.3.11: %s", got)
+	}
+
+	r = run(t, st, "php 8.3.10")
+	if a, l := find(r, "app", WhatDeclared), find(r, "legacy", WhatDeclared); a == nil || a.Compare != "=" || l == nil || l.Compare != "<" {
+		t.Errorf("compare: %+v %+v", a, l)
+	}
+
+	// Java: Temurin's jdk-21.0.5+11, the build compared only when searched.
+	for q, want := range map[string]string{"java <21.0.6": "in", "java <jdk-21.0.5+11": "outside", "java <=21.0.5": "in",
+		"java >21.0.5+10": "in", "openjdk <22": "in"} {
+		tc := find(run(t, st, q), "tomcat", WhatDeclared)
+		if got := inRange(tc); got != want {
+			t.Errorf("%s: %s, want %s", q, got, want)
+		}
+		if tc != nil && tc.InUse != UseNo {
+			t.Errorf("%s: a stopped container is not in use: %+v", q, tc)
+		}
+	}
+	r = run(t, st, "tomcat")
+	if find(r, "tomcat", WhatDeclared) == nil || find(r, "tomcat", WhatImage) != nil {
+		t.Errorf("tomcat: %v", lines(r))
+	}
+	if got := inRange(find(run(t, st, "nodejs >=22"), "api", WhatDeclared)); got != "in" {
+		t.Errorf("nodejs >=22: %s", got)
+	}
+
+	// nginx: the package list has it, so the declaration is not shown again.
+	r = run(t, st, "nginx <1.30.5")
+	if find(r, "proxy", WhatDeclared) != nil {
+		t.Errorf("proxy declared shown next to its package: %v", lines(r))
+	}
+	if got := inRange(find(r, "proxy", WhatPackage)); got != "in" {
+		t.Errorf("proxy package: %s", got)
+	}
+	// The whole package list counts, not only what the term matched:
+	// "postgres" does not match postgresql-17, which still holds it.
+	r = run(t, st, "postgres")
+	if find(r, "db", WhatDeclared) != nil || find(r, "db", WhatImage) == nil {
+		t.Errorf("postgres: %v", lines(r))
 	}
 }

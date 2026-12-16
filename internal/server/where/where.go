@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/actions"
+	"github.com/ropslabs/provenum/internal/server/declared"
 	"github.com/ropslabs/provenum/internal/server/imageref"
 	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -22,6 +23,9 @@ const (
 	WhatImage   = "image"
 	WhatUnit    = "unit"
 	WhatProcess = "process"
+	// WhatDeclared: a version a container's image declares (PHP_VERSION,
+	// the OCI version label): known, not confirmed by the distributor.
+	WhatDeclared = "declared"
 )
 
 // Use states.
@@ -67,6 +71,9 @@ type Result struct {
 	// Answer: for a CVE, whether action is needed, counted per host and
 	// container.
 	Answer *Answer `json:"answer,omitempty"`
+	// Range: for a name with a version range, where the version is in it,
+	// counted per host and container.
+	Range *RangeAnswer `json:"range,omitempty"`
 	// Matches: per host, then its containers, in host name order.
 	Matches []Match `json:"matches"`
 	// Hosts is how many active hosts were searched.
@@ -95,6 +102,11 @@ type Match struct {
 	Packages []Package `json:"packages,omitempty"`
 	// Compare is the installed version against the searched one: <, =, >.
 	Compare string `json:"compare,omitempty"`
+	// InRange: for a version range, whether the version is in it; absent
+	// when the match has no version that can be compared.
+	InRange *bool `json:"in_range,omitempty"`
+	// Basis says where a declared version comes from and what it is not.
+	Basis string `json:"basis,omitempty"`
 	// InUse: yes, no or unknown; UsedBy who uses it, UseNote why unknown or
 	// what "in use" means here.
 	InUse   string   `json:"in_use"`
@@ -175,6 +187,11 @@ var (
 	limitContainers = "Container packages are matched for Debian-based images; their use inside the container is not recorded, " +
 		"and no action is created for them yet (ROADMAP M3b): a fix in Debian comes with pulling or rebuilding the image; " +
 		"a running container with a finding in CISA KEV or on the watchlist is an alert on the summary."
+	limitDeclared = "Software an image builds from source or installs from its own repository (the php image's PHP, the node " +
+		"image's Node.js) is known by the version the image declares (PHP_VERSION, the OCI version label): not confirmed by the " +
+		"distributor, and no advisory is matched against it. An image that declares nothing shows no version."
+	limitDeclaredCVE = "Software an image builds from source (the php image's PHP) is not matched against CVEs: search its name " +
+		"with a version range (php '<8.3.11') to find the containers that declare an affected version."
 )
 
 // Reasons for unknown.
@@ -209,10 +226,10 @@ func Search(ctx context.Context, st store.Store, q Query, text string) (Result, 
 	switch q.Kind {
 	case KindCVE:
 		err = s.cve(ctx)
-		r.Limits = []string{limitOrigin, limitContainers, limitCopied}
+		r.Limits = []string{limitOrigin, limitContainers, limitDeclaredCVE, limitCopied}
 	default:
 		err = s.names(ctx)
-		r.Limits = []string{limitOrigin, limitContainers, limitCopied}
+		r.Limits = []string{limitOrigin, limitContainers, limitDeclared, limitCopied}
 	}
 	if err != nil {
 		return Result{}, err
@@ -229,6 +246,9 @@ func Search(ctx context.Context, st store.Store, q Query, text string) (Result, 
 	}
 	if q.Kind == KindCVE {
 		r.Answer = answer(&r)
+	}
+	if q.Ranged() {
+		r.Range = rangeAnswer(&r)
 	}
 	return r, nil
 }
@@ -295,6 +315,10 @@ type search struct {
 	acts    *actionIndex        // loaded when a match can link an action
 	watch   *actions.Watchlist  // for a CVE: the operator's watchlist
 	orig    originIndex         // for a CVE: packages not from Debian
+	// holders: per software name, the container scopes whose packages
+	// hold it (a declared version of it is not shown there), loaded on
+	// first use.
+	holders map[string]map[int64]bool
 	// codenames and releases tell which containers are assessed (loaded
 	// on first use).
 	codenames map[string]string
@@ -363,7 +387,13 @@ func (s *search) names(ctx context.Context) error {
 			return err
 		}
 	}
-	s.images(byID, containers, found)
+	declaredIn := map[int64]bool{}
+	if s.q.Kind == KindName {
+		if declaredIn, err = s.declared(ctx, byID, containers, found); err != nil {
+			return err
+		}
+	}
+	s.images(byID, containers, found, declaredIn)
 
 	for _, h := range s.hosts {
 		switch {
@@ -458,7 +488,13 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 			bins = append(bins, c.Name)
 			m.Packages = append(m.Packages, origins.pkg(c))
 		}
-		m.Compare = compareVersion(cs[0].SourceVersion, s.q.Version)
+		if s.q.Ranged() {
+			if in, ok := debianInRange(cs[0].SourceVersion, s.q.Bounds); ok {
+				m.InRange = &in
+			}
+		} else {
+			m.Compare = compareVersion(cs[0].SourceVersion, s.q.Version)
+		}
 		if k.scope == 0 {
 			if !h.known {
 				continue // a package list of an earlier OS release
@@ -603,33 +639,131 @@ func listNames(names []string, n int) string {
 	return strings.Join(names[:n], ", ") + fmt.Sprintf(" and %d more", len(names)-n)
 }
 
-func (s *search) images(byID map[string]*host, containers map[int64]store.HostWorkload, found map[string]bool) {
+// images matches containers by image; a container whose declared version
+// matched (declaredIn) is not named again for its image.
+func (s *search) images(byID map[string]*host, containers map[int64]store.HostWorkload, found map[string]bool, declaredIn map[int64]bool) {
 	ids := slices.Sorted(maps.Keys(containers))
 	for _, id := range ids {
 		c := containers[id]
 		h := byID[c.HostID]
-		if h == nil || !s.imageMatches(c.Workload) {
+		if h == nil || declaredIn[id] || !s.imageMatches(c.Workload) {
 			continue
 		}
-		m := Match{Host: h.Name, Container: c.Name, Image: c.Image, What: WhatImage, Name: c.Image, InUse: UseNo,
-			UseNote: "container " + orUnknown(c.State)}
-		if c.State == "running" {
-			m.InUse = UseYes
-		}
-		var detail []string
-		if c.ComposeProject != "" {
-			detail = append(detail, "compose "+c.ComposeProject+"/"+c.ComposeService)
-		}
-		if c.OSID != "" {
-			detail = append(detail, "base "+strings.TrimSpace(c.OSID+" "+c.OSVersionID))
-		}
-		if c.ImageID != "" {
-			detail = append(detail, "image "+imageref.ShortDigest(c.ImageID))
-		}
-		m.Detail = strings.Join(detail, " · ")
+		m := Match{Host: h.Name, Container: c.Name, Image: c.Image, What: WhatImage, Name: c.Image}
+		containerUse(&m, c)
+		m.Detail = imageDetail(c, false)
 		found[h.ID] = true
 		s.res.Matches = append(s.res.Matches, m)
 	}
+}
+
+// containerUse: a container's image or declared software is in use when
+// the container runs.
+func containerUse(m *Match, c store.HostWorkload) {
+	m.InUse, m.UseNote = UseNo, "container "+orUnknown(c.State)
+	if c.State == "running" {
+		m.InUse = UseYes
+	}
+}
+
+// imageDetail describes a container's image: its compose service, base
+// and image ID ("compose shop/web · base debian 12 · image sha256:…"),
+// with the reference first when ref is set.
+func imageDetail(c store.HostWorkload, ref bool) string {
+	var detail []string
+	if ref {
+		detail = append(detail, "image "+c.Image)
+	}
+	if c.ComposeProject != "" {
+		detail = append(detail, "compose "+c.ComposeProject+"/"+c.ComposeService)
+	}
+	if c.OSID != "" {
+		detail = append(detail, "base "+strings.TrimSpace(c.OSID+" "+c.OSVersionID))
+	}
+	if c.ImageID != "" {
+		detail = append(detail, "image "+imageref.ShortDigest(c.ImageID))
+	}
+	return strings.Join(detail, " · ")
+}
+
+// declared matches the versions containers' images declare (PHP_VERSION,
+// the OCI version label) by their software's names ("php", "nodejs"). A
+// container whose package list already has the software (the nginx image's
+// nginx.org package) is left to the package match: dpkg knows better than
+// a declaration. It returns the containers with a match.
+func (s *search) declared(ctx context.Context, byID map[string]*host, containers map[int64]store.HostWorkload,
+	found map[string]bool) (map[int64]bool, error) {
+	pm := packageMatcher(strings.ToLower(s.q.Term), s.q.Glob)
+	out := map[int64]bool{}
+	for _, id := range slices.Sorted(maps.Keys(containers)) {
+		c := containers[id]
+		h := byID[c.HostID]
+		if h == nil {
+			continue
+		}
+		for _, d := range declared.FromImage(c.ImageMeta, c.Image) {
+			names := declared.Names(d.Product)
+			if !slices.ContainsFunc(names, pm) {
+				continue
+			}
+			held, err := s.holds(ctx, id, names)
+			if err != nil {
+				return nil, err
+			}
+			if held {
+				continue
+			}
+			m := Match{Host: h.Name, Container: c.Name, Image: c.Image, What: WhatDeclared, Name: d.Product, Version: d.Version,
+				Source: d.Source, Basis: "declared by the image (" + d.Source + "), not confirmed by the distributor: " +
+					"no advisory is matched against it"}
+			switch {
+			case s.q.Ranged():
+				if in, ok := declared.InRange(d.Product, d.Version, s.q.Bounds); ok {
+					m.InRange = &in
+				} else {
+					m.Basis += "; the version cannot be compared"
+				}
+			case s.q.Version != "":
+				m.Compare = declared.CompareTo(d.Product, d.Version, s.q.Version)
+			}
+			containerUse(&m, c)
+			m.Detail = imageDetail(c, true)
+			found[h.ID] = true
+			out[id] = true
+			s.res.Matches = append(s.res.Matches, m)
+		}
+	}
+	return out, nil
+}
+
+// holds reports whether a container's installed packages hold software
+// by one of its names, as a binary or source package, alone or followed by
+// a version (postgresql: postgresql-17).
+func (s *search) holds(ctx context.Context, scope int64, names []string) (bool, error) {
+	if s.holders == nil {
+		s.holders = map[string]map[int64]bool{}
+	}
+	for _, n := range names {
+		scopes, ok := s.holders[n]
+		if !ok {
+			comps, err := s.st.WhereComponents(ctx, store.ComponentQuery{Name: n, Versioned: true})
+			if err != nil {
+				return false, err
+			}
+			scopes = map[int64]bool{}
+			pm := packageMatcher(n, false)
+			for _, c := range comps {
+				if c.Scope != 0 && match.InstalledState(c.Status) && (pm(c.Name) || pm(c.SourceName)) {
+					scopes[c.Scope] = true
+				}
+			}
+			s.holders[n] = scopes
+		}
+		if scopes[scope] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // imageMatches reports whether a container's image is the searched one,

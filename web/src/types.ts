@@ -279,12 +279,14 @@ export interface WhereMatch {
   host: string;
   container?: string;
   image?: string;
-  what: "package" | "image" | "unit" | "process";
+  what: "package" | "image" | "unit" | "process" | "declared"; // declared: a version the container's image declares
   name: string;
   version?: string;
   source?: string;
   packages?: { name: string; version: string; origin?: string; origin_basis?: string; origin_kind?: "other" | "backports" }[];
   compare?: "<" | "=" | ">";
+  in_range?: boolean; // for a version range; absent when the match has no comparable version
+  basis?: string; // where a declared version comes from
   in_use: "yes" | "no" | "unknown";
   used_by?: string[];
   use_note?: string;
@@ -314,6 +316,7 @@ export interface WhereResult {
   };
   // For a CVE: is action needed? Unknown never counts as no action needed.
   answer?: { level: "action" | "no_fix" | "open" | "none"; text: string };
+  range?: { level: "in" | "open" | "none"; text: string; in: number; outside: number; no_version: number };
   matches: WhereMatch[];
   hosts: number;
   not_installed: number;
@@ -363,6 +366,7 @@ export interface ContainerItem {
   support?: OSSupport;
   collected: boolean; // its packages were collected
   packages: number;
+  declared: { product: string; version: string; source: string }[]; // versions the image declares
   not_assessed?: string; // why its packages are not matched
   origins: { origin: string; packages: number }[]; // not from the distribution
   advisories: number; // open

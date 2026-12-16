@@ -8,6 +8,8 @@ day a vulnerability matters, "which hosts are affected by CVE-…, and where is 
 ```sh
 provenum where php                  # package (binary or source), image, unit or process name
 provenum where openssl 3.0.15       # with a version: installed versions compared with it
+provenum where php '<8.3.11'        # with a range: in it or not, per host and container
+provenum where java '>=21,<21.0.6'  # bounds separated by a comma (quote the range for the shell)
 provenum where 'nginx:1.27*'        # image reference, tag pattern or digest (sha256:…)
 provenum where CVE-2023-44487       # per host and container: affected, fixed, … never blank
 provenum where --json php           # the same answer as JSON
@@ -25,6 +27,8 @@ In the web UI the search field is in the header; a search has its own address
 | a name (`php`, `openssl`, `nginx`) | installed packages whose binary or source name is the name, or the name followed by a version (`php` finds `php8.2` and `php8.4`, `postgresql` finds `postgresql-16`); systemd units with the name (`nginx` finds `nginx.service`); processes outside units with the name; images whose repository is the name (`nginx` finds `docker.io/library/nginx:1.27`) |
 | a pattern (`php*`, `libssl?`) | the same, with `*` for any characters and `?` for one (at least two other characters) |
 | a name and a version | as a name; each package says how its installed version compares with the version (`<`, `=`, `>`). A version without a Debian revision (`3.0.15`) is compared with the upstream part, so `3.0.15-1~deb12u1` is `=` |
+| a name and a range (`php '<8.3.11'`, `php '>=8.1,<8.3.11'`) | as a name; each match says whether its version is in the range ([below](#version-ranges)) |
+| the name of software an image declares (`php`, `node`, `java`, `python`, `tomcat`, …) | containers whose image declares its version (`PHP_VERSION=8.3.11`), [below](#versions-an-image-declares) |
 | an image (`nginx:1.27*`, `ghcr.io/org/app`, `sha256:…`) | containers by image reference (Docker Hub's `docker.io/library/` is implied; no tag searched means any tag) or by image ID or repository digest |
 | a CVE | the packages Debian's tracker names for it, on every host and in every container |
 
@@ -151,8 +155,92 @@ The answer names these limits each time:
   pulling or rebuilding the image. A running container with a finding in CISA KEV or on the
   watchlist (its CVE, its package, or the container's image) is a container alert
   ([actions.md](actions.md#container-alerts)).
-- Versions of software that is not a package (the `php` image's PHP) come with image metadata
-  (ROADMAP M4 step 2.6).
+- Software an image builds from source or installs from its own repository (the `php` image's
+  PHP) is known only by the version the image declares: not confirmed by the distributor, and no
+  advisory is matched against it ([below](#versions-an-image-declares)). A CVE search does not find
+  it: search its name with a range (`php '<8.3.11'`).
+
+## Version ranges
+
+On the day a vulnerability matters the question is "where does a version below the fixed one
+run?": `provenum where php '<8.3.11'`. A range is one or more bounds, each an operator (`<`,
+`<=`, `>`, `>=`, `=`) and a version, separated by a comma or a space (`'>=8.1,<8.3.11'`,
+`'>=8.1 <8.3.11'`); quote it, or the shell reads `<` as a redirection. The first line of the answer
+counts per host and container:
+
+```
+$ provenum where php '<8.3.40'
+In range on 1 host and 1 container · outside the range on 1 host
+php <8.3.40: 3 matches on 3 hosts · not installed on 1 host · unknown on 0
+
+demo-debian12
+  php8.2 8.2.33-1~deb12u1 (php8.2-cli, php8.2-common, php8.2-opcache, php8.2-readline)  [in range]
+      …
+demo-debian13
+  php8.4 8.4.24-1~deb13u1 (php8.4-cli, php8.4-common, php8.4-opcache, php8.4-readline)  [outside the range]
+      …
+demo-docker / container app (php:8.3.37-apache)
+  php 8.3.37 (declared by the image)  [in range]
+      in use: container running
+      image php:8.3.37-apache · base debian 13 · image sha256:bf8294f86ec4
+      declared by the image (PHP_VERSION), not confirmed by the distributor: no advisory is matched against it
+```
+
+- A host or container with any match in the range counts as **in range**, otherwise with a
+  version as **outside the range**.
+- A match without a version that can be compared (an image found by its name that declares no
+  version, a unit, a process) counts as **version not known**, never as outside: unknown is not
+  absent. In the UI the line is red when something is in range, green when nothing is and nothing
+  is unknown, amber otherwise.
+- Packages compare by Debian's rules, as with one version (a bound without a Debian revision is
+  compared with the upstream part). Versions an image declares compare by upstream's rules:
+  release numbers (missing ones are zero, so `8.3` is `8.3.0`; for every 8.3 release write
+  `'>=8.3,<8.4'`), a pre-release before its release (`8.4.0RC1`, `3.14.0a2`,
+  `27.0.0-alpha.0.3`, Java's `28-ea`), and Java's build number (`21.0.5+11`) only when the
+  bound has one: `jdk-21.0.5+11` is in `<21.0.6` and in `<=21.0.5`, not in `<21.0.5+11`.
+  Java 8's `jdk8u432-b06`, `8u432` and `1.8.0_432` are the same version (8.0.432, build 6).
+- Hosts that cannot be searched are counted as unknown, as in every search.
+
+## Versions an image declares
+
+Official images build PHP, Node.js, Python or Java from source, or install software from their
+own repository, so no package list holds it. The image says which version it carries: an
+environment variable of its configuration, or the OCI label `org.opencontainers.image.version`.
+Provenum reads these from the image inspection it already does (`GET /images/{id}/json`) and keeps
+only the variables below, checked against the official Dockerfiles
+([testdata/imagemeta](../testdata/imagemeta/README.md)); nothing else of the environment is stored
+or logged, the container's own environment is never read, and nothing runs in the container.
+
+| Variable | Searched as | Official images |
+|---|---|---|
+| `PHP_VERSION` | `php` | php |
+| `NODE_VERSION` | `node`, `nodejs` | node |
+| `JAVA_VERSION` | `java`, `openjdk`, `jdk`, `jre` | eclipse-temurin, tomcat (built on it), openjdk (early access) |
+| `PYTHON_VERSION` | `python`, `python3` | python |
+| `TOMCAT_VERSION` | `tomcat` | tomcat |
+| `NGINX_VERSION` | `nginx` | nginx |
+| `PG_VERSION` | `postgresql`, `postgres` | postgres (`17.10-1.pgdg12+1` on Debian is 17.10) |
+| `MARIADB_VERSION` | `mariadb` | mariadb (`1:11.4.14+maria~ubu2404` is 11.4.14) |
+| `MYSQL_VERSION` | `mysql` | mysql (`8.4.13.1-1.el9` is 8.4.13.1) |
+| `REDIS_VERSION` | `redis` | redis |
+| `HTTPD_VERSION` | `httpd`, `apache2`, `apache` | httpd |
+
+- The variables are inherited: an image built on `php` declares the PHP it carries, under its
+  own name. `amazoncorretto` declares no version, so its Java version is not known.
+- The OCI version label counts only when the image's title or reference name (its first word) is
+  the image's repository name (`gitea` with the title "Gitea"): labels are inherited too, and
+  `ubuntu` sets the version `24.04` without a title, so every image built on it would otherwise
+  declare 24.04 as its own. The label then declares the image's own software (`where gitea`).
+- When the container's package list has the software (the nginx image's `nginx` from nginx.org,
+  the postgres image's `postgresql-17` from PGDG), the package is shown, not the declaration:
+  dpkg knows better.
+- A declared version is **known, not confirmed by the distributor**: it is shown, compared and
+  searched, never matched against advisories, so it makes no finding, action or alert.
+- An image found by its name without a declaration (an older collector, an image that declares
+  nothing) shows no version.
+
+The container list ([assets.md](assets.md#containers-and-images-assetscontainers)) shows what each
+container's image declares.
 
 ## Containers
 
@@ -256,3 +344,11 @@ an open action for it has `"actions": [{"for", "id", "title", "priority"}]`, whe
 phrase of `fix` or the `state` it belongs to. A package not from Debian has `origin` and
 `origin_basis` in `packages`, and `origin_kind` (`other`, or `backports` for Debian's backports). A container match has `container` and `image`. `in_use` is
 `yes`, `no` or `unknown`, with `use_note` for the last two.
+
+A search with a version range has `"version": ">=8.1,<8.3.11"` and `"range": {"level", "text", "in",
+"outside", "no_version"}` (level `in`, `open`: nothing in range, but a version not known or a host
+unknown, or `none`; the counts are hosts and containers), and each match with a comparable version
+carries `"in_range": true` or `false`. A version an image declares is a match with `"what":
+"declared"`, `name` (the software), `version` (as declared), `source` (the variable, or `label
+org.opencontainers.image.version`) and `basis` ("declared by the image (PHP_VERSION), not confirmed
+by the distributor: …").

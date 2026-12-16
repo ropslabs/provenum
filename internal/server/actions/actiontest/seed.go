@@ -233,8 +233,9 @@ func SeedSecuritySupport(ctx context.Context, st *store.SQLite, now time.Time, f
 
 // SeedContainers scans web-02 again with two bookworm containers that
 // hold the old pkexec (policykit-1, in CISA KEV, fixed in Debian): "app"
-// runs (a P0 container alert), "old" has exited (none). It matches the
-// host and recomputes the actions and the overview.
+// runs (a P0 container alert), "old" has exited (none); app's image
+// declares PHP_VERSION 8.3.10. It matches the host and recomputes the
+// actions and the overview.
 func SeedContainers(ctx context.Context, st *store.SQLite, now time.Time, fl Fleet) error {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clock := func() time.Time { return now }
@@ -245,9 +246,10 @@ func SeedContainers(ctx context.Context, st *store.SQLite, now time.Time, fl Fle
 	bookworm := &model.OSRelease{ID: "debian", VersionID: "12", VersionCodename: "bookworm"}
 	pkexec := model.Package{Name: "pkexec", Arch: "amd64", Version: PolkitOld, SourceName: "policykit-1", SourceVersion: PolkitOld,
 		Status: "installed", Want: "install"}
+	imageMeta := map[string][]model.ImageMeta{"app": {{Kind: model.ImageMetaEnv, Key: "PHP_VERSION", Value: "8.3.10"}}}
 	for _, c := range []struct{ id, name, state string }{{"c1", "app", "running"}, {"c2", "old", "exited"}} {
 		s.Containers = append(s.Containers, model.Container{ID: c.id, Name: c.name, Runtime: "docker", Image: c.name + ":1.0",
-			ImageID: "sha256:" + c.id, State: c.state,
+			ImageID: "sha256:" + c.id, State: c.state, ImageMeta: imageMeta[c.name],
 			Inventory: &model.ContainerInventory{Status: model.StatusOK, OS: bookworm, Packages: []model.Package{pkexec}}})
 	}
 	raw, err := json.Marshal(s)

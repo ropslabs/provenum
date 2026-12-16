@@ -1,6 +1,8 @@
 package collect
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +12,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,7 +36,10 @@ import (
 // Docker 29.8 / API 1.56, MinAPIVersion 1.40). We prefer API 1.41, supported
 // by Docker >= 20.10 and Podman's compat API, and move up only when the
 // daemon's minimum requires it. Responses are decoded into types holding only
-// the fields we need: container environment variables are never decoded.
+// the fields we need: container environment variables are never decoded; of
+// an image's configuration only the allowlisted version variables and
+// labels are kept (model.ImageVersionEnv, model.ImageVersionLabels), every
+// other entry is skipped while decoding.
 const (
 	preferredAPIVersion = "1.41"
 	maxResponseBytes    = 64 << 20
@@ -155,6 +162,126 @@ type engineInspect struct {
 type engineImage struct {
 	ID          string   `json:"Id"`
 	RepoDigests []string `json:"RepoDigests"`
+	Config      struct {
+		Env    versionEnv    `json:"Env"`
+		Labels versionLabels `json:"Labels"`
+	} `json:"Config"`
+}
+
+// meta returns the image's version declarations, variables first.
+func (img *engineImage) meta() []model.ImageMeta {
+	out := slices.Concat([]model.ImageMeta(img.Config.Env), []model.ImageMeta(img.Config.Labels))
+	slices.SortStableFunc(out, func(a, b model.ImageMeta) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Key, b.Key))
+	})
+	return slices.CompactFunc(out, func(a, b model.ImageMeta) bool { return a.Kind == b.Kind && a.Key == b.Key })
+}
+
+// versionEnv decodes an image's environment ("KEY=value" strings), keeping
+// only the allowlisted version variables with a value that looks like a
+// version. Every other entry is skipped while decoding: it is never stored,
+// logged or put into the snapshot.
+type versionEnv []model.ImageMeta
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (e *versionEnv) UnmarshalJSON(b []byte) error {
+	allowed := model.ImageVersionEnv()
+	return decodeList(b, func(s string) {
+		k, v, ok := strings.Cut(s, "=")
+		if ok && slices.Contains(allowed, k) && versionValueRE.MatchString(v) {
+			*e = append(*e, model.ImageMeta{Kind: model.ImageMetaEnv, Key: k, Value: v})
+		}
+	})
+}
+
+// versionLabels decodes an image's labels, keeping only the allowlisted
+// ones.
+type versionLabels []model.ImageMeta
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (l *versionLabels) UnmarshalJSON(b []byte) error {
+	allowed := model.ImageVersionLabels()
+	return decodeObject(b, func(k, v string) {
+		if !slices.Contains(allowed, k) {
+			return
+		}
+		ok := labelValueRE.MatchString(v)
+		if k == labelOCIVersion {
+			ok = versionValueRE.MatchString(v)
+		}
+		if ok {
+			*l = append(*l, model.ImageMeta{Kind: model.ImageMetaLabel, Key: k, Value: v})
+		}
+	})
+}
+
+const labelOCIVersion = "org.opencontainers.image.version"
+
+var (
+	// A version as official images write it: 8.3.11, jdk-21.0.5+11,
+	// 1:11.4.4+maria~ubu2404, 17.2-1.pgdg120+1, 27.0.0-alpha.0.3.0.
+	versionValueRE = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+~:_-]{0,63}$`)
+	// A title or reference name: printable ASCII.
+	labelValueRE = regexp.MustCompile(`^[ -~]{1,128}$`)
+)
+
+// decodeList calls fn for each string of a JSON list (null is empty);
+// other values are skipped.
+func decodeList(b []byte, fn func(string)) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("decode list: %w", err)
+	}
+	if tok == nil {
+		return nil
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '[' {
+		return errors.New("decode list: not a list")
+	}
+	for dec.More() {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return fmt.Errorf("decode list: %w", err)
+		}
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			fn(s)
+		}
+	}
+	return nil
+}
+
+// decodeObject calls fn for each string member of a JSON object (null is
+// empty); other values are skipped.
+func decodeObject(b []byte, fn func(k, v string)) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("decode object: %w", err)
+	}
+	if tok == nil {
+		return nil
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return errors.New("decode object: not an object")
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return fmt.Errorf("decode object: %w", err)
+		}
+		k, _ := tok.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return fmt.Errorf("decode object: %w", err)
+		}
+		var v string
+		if json.Unmarshal(raw, &v) == nil {
+			fn(k, v)
+		}
+	}
+	return nil
 }
 
 // Docker Compose labels (also set by podman-compose).
@@ -215,9 +342,16 @@ func (c *EngineClient) ListContainers(ctx context.Context, runtime string, warnf
 	}
 	c.inspectImages(ctx, images, warnf)
 	for i := range containers {
-		if img := images[containers[i].ImageID]; img != nil && len(img.RepoDigests) > 0 {
+		img := images[containers[i].ImageID]
+		if img == nil {
+			continue
+		}
+		if len(img.RepoDigests) > 0 {
 			containers[i].RepoDigests = append([]string(nil), img.RepoDigests...)
 			sort.Strings(containers[i].RepoDigests)
+		}
+		if meta := img.meta(); len(meta) > 0 {
+			containers[i].ImageMeta = meta
 		}
 	}
 	sort.Slice(containers, func(i, j int) bool { return containers[i].Name < containers[j].Name })
@@ -235,7 +369,7 @@ func (c *EngineClient) inspectImages(ctx context.Context, images map[string]*eng
 			defer func() { <-sem }()
 			var img engineImage
 			if err := c.get(ctx, "/v"+c.api+"/images/"+url.PathEscape(id)+"/json", &img); err != nil {
-				warnf("inspect of image %s failed, repo digests missing: %v", shortID(id), err)
+				warnf("inspect of image %s failed, repo digests and declared versions missing: %v", shortID(id), err)
 				return
 			}
 			mu.Lock()

@@ -129,16 +129,24 @@ function short(id: string): string {
   return id.length > 19 ? `${id.slice(0, 19)}…` : id;
 }
 
-// Holds: its packages, those not from the distribution by origin.
+// Holds: its packages, those not from the distribution by origin, and the
+// versions its image declares.
 function Holds({ c }: { c: ContainerItem }) {
-  if (!c.collected) return <span className="text-warn">packages not collected</span>;
   const other = c.origins.reduce((n, o) => n + o.packages, 0);
   return (
     <>
-      <span className="block">{plural(c.packages, "package")}</span>
+      {c.collected ? <span className="block">{plural(c.packages, "package")}</span> : <span className="block text-warn">packages not collected</span>}
       {other > 0 && (
         <span className="block text-xs text-warn" title="not assessed with the distribution's data">
           {other} not from the distribution: {c.origins.map((o) => `${o.origin} (${o.packages})`).join(", ")}
+        </span>
+      )}
+      {c.declared.length > 0 && (
+        <span
+          className="block text-xs text-muted"
+          title={`Declared by the image (${c.declared.map((d) => d.source).join(", ")}), not confirmed by the distributor: no advisory is matched against it`}
+        >
+          declares {c.declared.map((d) => `${d.product} ${d.version}`).join(", ")}
         </span>
       )}
     </>

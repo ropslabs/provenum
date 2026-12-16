@@ -23,7 +23,8 @@ func TestContainersCmd(t *testing.T) {
 	}
 	out, err := cli(t, "", "containers")
 	if err != nil || !strings.HasPrefix(out, "app:1.0  sha256:c1 · 1 container, 1 running\n  web-02/app  running\n    debian 12 (bookworm), support unknown · "+
-		"1 package · 1 advisory open: 1 fixed in Debian (pull or rebuild the image)\n    P0  Pull or rebuild image app:1.0 · web-02\n"+
+		"1 package · 1 advisory open: 1 fixed in Debian (pull or rebuild the image)\n    declares php 8.3.10 (PHP_VERSION)\n"+
+		"    P0  Pull or rebuild image app:1.0 · web-02\n"+
 		"old:1.0  sha256:c2 · 1 container, 0 running\n  web-02/old  exited\n") {
 		t.Errorf("containers: %v\n%s", err, out)
 	}
@@ -33,7 +34,8 @@ func TestContainersCmd(t *testing.T) {
 	out, err = cli(t, "", "containers", "show", "web-02", "app")
 	if err != nil || !strings.Contains(out, "Open findings by source package (evidence: provenum where SOURCE):\n"+
 		"  policykit-1              Debian bookworm: 1 advisory, 1 fixed in Debian\n") ||
-		!strings.Contains(out, "Packages: provenum hosts packages web-02 --container app\n") {
+		!strings.Contains(out, "Packages: provenum hosts packages web-02 --container app\n") ||
+		!strings.Contains(out, "  declares php 8.3.10 (PHP_VERSION)\n          (versions the image declares, not confirmed") {
 		t.Errorf("show: %v\n%s", err, out)
 	}
 	if _, err := cli(t, "", "containers", "show", "web-02", "nope"); err == nil || !strings.Contains(err.Error(), `no container "nope" on web-02`) {

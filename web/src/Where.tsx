@@ -30,7 +30,7 @@ export function SearchBox({ value, onSearch }: { value: string; onSearch: (q: st
         type="search"
         value={text}
         onChange={(ev) => setText(ev.target.value)}
-        placeholder="Where does it run?  php · openssl 3.0.15 · nginx:1.27* · CVE-2024-4577"
+        placeholder="Where does it run?  php · php <8.3.11 · openssl 3.0.15 · nginx:1.27* · CVE-2024-4577"
         className="w-full max-w-xl rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-sm text-white placeholder:text-white/50 focus:bg-white/15 focus:outline-2 focus:outline-brand-mark"
       />
     </form>
@@ -72,6 +72,7 @@ function Answer({ r }: { r: WhereResult }) {
       <div>
         <h1 className="font-display text-2xl font-bold tracking-tight">{r.cve ? r.cve.id : r.query}</h1>
         {r.answer && <AnswerLine a={r.answer} />}
+        {r.range && <RangeLine a={r.range} />}
         {r.cve && <CVEHead r={r} />}
         <p className="mt-2 text-sm text-muted">
           {plural(r.matches.length, "match", "matches")} on {plural(hosts, "host")} · not installed on {plural(r.not_installed, "host")}
@@ -86,7 +87,7 @@ function Answer({ r }: { r: WhereResult }) {
             <Card key={g.where} title={g.where} aside={g.image}>
               <ul className="divide-y divide-line border-t border-line">
                 {g.matches.map((m, i) => (
-                  <MatchRow key={i} m={m} />
+                  <MatchRow key={i} m={m} ranged={!!r.range} />
                 ))}
               </ul>
             </Card>
@@ -122,6 +123,25 @@ function Answer({ r }: { r: WhereResult }) {
 function AnswerLine({ a }: { a: NonNullable<WhereResult["answer"]> }) {
   const tone = a.level === "action" ? "border-p0/30 bg-p0-soft text-p0-ink" : a.level === "none" ? "border-ok/20 bg-brand-soft text-ok" : "border-p1/30 bg-p1-soft text-warn";
   return <p className={`mt-2 inline-block rounded-lg border px-3 py-1.5 text-[15px] font-medium ${tone}`}>{a.text}</p>;
+}
+
+// RangeLine says where a searched version range applies: red when it does
+// somewhere, green when nowhere and nothing is unknown, amber otherwise
+// (a version not known, a host that cannot be searched).
+function RangeLine({ a }: { a: NonNullable<WhereResult["range"]> }) {
+  const tone = a.level === "in" ? "border-p0/30 bg-p0-soft text-p0-ink" : a.level === "none" ? "border-ok/20 bg-brand-soft text-ok" : "border-p1/30 bg-p1-soft text-warn";
+  return <p className={`mt-2 inline-block rounded-lg border px-3 py-1.5 text-[15px] font-medium ${tone}`}>{a.text}</p>;
+}
+
+// RangeBadge marks a match of a range search: in it, outside, or without a
+// version that can be compared.
+function RangeBadge({ m }: { m: WhereMatch }) {
+  if (m.in_range === undefined) return <span className="ml-1 rounded-md bg-p1-soft px-1.5 py-0.5 text-xs text-warn">version not known</span>;
+  return m.in_range ? (
+    <span className="ml-1 rounded-md bg-p0-soft px-1.5 py-0.5 text-xs font-medium text-p0-ink">in range</span>
+  ) : (
+    <span className="ml-1 rounded-md bg-p3-soft px-1.5 py-0.5 text-xs text-p3-ink">outside the range</span>
+  );
 }
 
 function CVEHead({ r }: { r: WhereResult }) {
@@ -204,7 +224,7 @@ function withLinks(text: string, links: WhereActionLink[]): (string | React.Reac
   return parts;
 }
 
-function MatchRow({ m }: { m: WhereMatch }) {
+function MatchRow({ m, ranged }: { m: WhereMatch; ranged: boolean }) {
   const links = m.actions ?? [];
   const stateLinks = links.filter((a) => a.for === m.state);
   const bins = (m.packages ?? []).map((p) => p.name).filter((n) => n !== m.name);
@@ -220,7 +240,9 @@ function MatchRow({ m }: { m: WhereMatch }) {
           <span className="text-xs tracking-wide text-muted uppercase">{m.what}</span>{" "}
           <span className="font-mono font-medium">{m.name}</span> {m.version && <span className="font-mono text-muted">{m.version}</span>}
           {m.compare && <span className="ml-1 text-xs text-muted">({m.compare} searched version)</span>}
+          {ranged && <RangeBadge m={m} />}
         </p>
+        {m.basis && <p className="text-xs text-warn">{m.basis}</p>}
         {bins.length > 0 && <p className="text-xs break-all text-muted">{bins.join(", ")}</p>}
         {origins.length > 0 && (
           <p className="text-xs text-warn" title={origins.map((o) => o.basis).join("; ")}>

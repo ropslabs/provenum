@@ -15,7 +15,7 @@ import (
 func newWhereCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "where QUERY [VERSION]",
+		Use:   "where QUERY [VERSION | RANGE]",
 		Short: "Where does it run, am I affected? Search hosts and containers",
 		Long: "Search every host and container by package, image, unit or process name, by image\n" +
 			"reference or digest, or by CVE. Each match says where (host, container), what matched,\n" +
@@ -23,12 +23,17 @@ func newWhereCmd() *cobra.Command {
 			"and container gets one state: affected (fix installable, not installable, no fix yet),\n" +
 			"fixed, fixed but restart needed, not affected per Debian, unconfirmed or unknown.\n" +
 			"Hosts without a match are counted; hosts that cannot be told are named, never counted\n" +
-			"as clean. * and ? are wildcards. With a version, installed versions are compared with it.",
+			"as clean. * and ? are wildcards. With a version, installed versions are compared with it;\n" +
+			"with a range (operators <, <=, >, >=, =, bounds separated by a comma; quote it for the\n" +
+			"shell) each match says whether its version is in it. Packages compare by Debian's rules,\n" +
+			"versions an image declares (PHP_VERSION, NODE_VERSION, JAVA_VERSION, …) by upstream's.",
 		Example: "  provenum where php\n" +
 			"  provenum where openssl 3.0.15\n" +
+			"  provenum where php '<8.3.11'\n" +
+			"  provenum where java '>=21,<21.0.6'\n" +
 			"  provenum where 'nginx:1.27*'\n" +
 			"  provenum where CVE-2024-4577",
-		Args: cobra.RangeArgs(1, 2),
+		Args: cobra.RangeArgs(1, 5),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := loadClient(cmd)
 			if err != nil {
@@ -85,6 +90,9 @@ func printWhere(out io.Writer, r api.WhereResponse) {
 	for _, m := range r.Matches {
 		hosts[m.Host] = true
 	}
+	if r.Range != nil {
+		p("%s\n", printable(r.Range.Text))
+	}
 	p("%s: %d %s on %d %s · not installed on %d %s · unknown on %d\n", printable(r.Query), len(r.Matches),
 		plural(len(r.Matches), "match", "matches"), len(hosts), plural(len(hosts), "host", "hosts"),
 		r.NotInstalled, plural(r.NotInstalled, "host", "hosts"), unknownCount(r.Unknown))
@@ -101,7 +109,7 @@ func printWhere(out io.Writer, r api.WhereResponse) {
 			p("\n%s\n", printable(loc))
 			last = loc
 		}
-		p("  %s\n", printable(whereLine(m)))
+		p("  %s\n", printable(whereLine(m, &r)))
 		for _, d := range whereDetails(m) {
 			p("      %s\n", printable(d))
 		}
@@ -118,7 +126,9 @@ func printWhere(out io.Writer, r api.WhereResponse) {
 	}
 }
 
-func whereLine(m where.Match) string {
+// whereLine is a match's first line; r, when given, is the search it
+// belongs to (a range search marks matches without a version).
+func whereLine(m where.Match, r *api.WhereResponse) string {
 	var b strings.Builder
 	switch {
 	case m.State != "":
@@ -134,11 +144,21 @@ func whereLine(m where.Match) string {
 			b.WriteString(" (" + bins + ")")
 		}
 		b.WriteString(originOf(m))
+	case m.What == where.WhatDeclared:
+		b.WriteString(m.Name + " " + m.Version + " (declared by the image)")
 	default:
 		b.WriteString(m.What + " " + m.Name)
 	}
 	if m.Compare != "" {
 		b.WriteString("  [" + m.Compare + " searched version]")
+	}
+	switch {
+	case m.InRange != nil && *m.InRange:
+		b.WriteString("  [in range]")
+	case m.InRange != nil:
+		b.WriteString("  [outside the range]")
+	case r != nil && r.Range != nil:
+		b.WriteString("  [version not known]")
 	}
 	return b.String()
 }
@@ -189,6 +209,9 @@ func whereDetails(m where.Match) []string {
 	}
 	if m.State == "" && m.Detail != "" {
 		out = append(out, m.Detail)
+	}
+	if m.Basis != "" {
+		out = append(out, m.Basis)
 	}
 	for _, a := range m.Actions {
 		out = append(out, fmt.Sprintf("%s → P%d %s: provenum actions show %s", a.For, a.Priority, a.Title, a.ID))

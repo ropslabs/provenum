@@ -485,6 +485,9 @@ func (p *planner) containers() error {
 			if c.Compose != nil {
 				w.ComposeProject, w.ComposeService = c.Compose.Project, c.Compose.Service
 			}
+			for _, m := range c.ImageMeta {
+				w.ImageMeta = append(w.ImageMeta, store.ImageMeta{Kind: m.Kind, Key: m.Key, Value: m.Value})
+			}
 			if old, had := cur[key]; had {
 				w.FirstSeen = old.FirstSeen
 				w.OSID, w.OSVersionID, w.OSCodename, w.InventoryStatus, w.InventoryError = old.OSID, old.OSVersionID, old.OSCodename,

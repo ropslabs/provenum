@@ -135,6 +135,13 @@ Notes:
 - Stopped containers are listed with image reference and digest; their packages can only be
   read while they run (`inventory.status: skipped`). Non-Debian-based containers are recorded with
   their os-release and `inventory.status: unsupported` — packages are never guessed.
+- `containers[].image_meta` holds the versions the container's image declares, from the image
+  inspection that also gives the repository digests (`GET /images/{id}/json`; no other endpoint):
+  only the variables `HTTPD_VERSION`, `JAVA_VERSION`, `MARIADB_VERSION`, `MYSQL_VERSION`,
+  `NGINX_VERSION`, `NODE_VERSION`, `PG_VERSION`, `PHP_VERSION`, `PYTHON_VERSION`, `REDIS_VERSION` and
+  `TOMCAT_VERSION` of the image's configuration with a value that looks like a version, and the
+  labels `org.opencontainers.image.version`, `.title` and `.ref.name`. Every other entry is skipped
+  while the response is decoded: it is never stored, logged or sent ([where.md](where.md#versions-an-image-declares)).
 - `runtime.max_rss_kb` is the peak memory (resident set size, KiB) of the collector process when
   collection finished; writing the JSON afterwards is not included.
 - `processes[]` groups processes by systemd unit, container or `other`. Other processes (no unit,
@@ -147,7 +154,9 @@ Notes:
 ## What is never collected
 
 Command-line arguments of services and processes, container environment variables, file
-contents, and container labels other than the Docker Compose project/service labels.
+contents, the variables of an image's configuration other than the allowlisted version variables
+above, and container and image labels other than the Docker Compose project/service labels and
+the OCI version, title and reference name.
 
 The JSON schema is in [`docs/schema/snapshot.v1.json`](schema/snapshot.v1.json).
 

@@ -376,3 +376,19 @@ by the KEV and backport cases above.
   running containers by state (fixed in Debian, no fix yet, unconfirmed) next to the hosts; stopped
   containers are counted apart and make no alert; for an image entry its containers not assessed
   are named with why, and "no running container of this image" is said, never "no finding".
+- Refined when implementing versions from image metadata (step 2.6, 2026-12-16), within section
+  2a: the allowlist checked against the official Dockerfiles is `PHP_VERSION`, `NODE_VERSION`,
+  `JAVA_VERSION`, `PYTHON_VERSION`, `TOMCAT_VERSION`, `NGINX_VERSION`, `PG_VERSION`,
+  `MARIADB_VERSION`, `MYSQL_VERSION`, `REDIS_VERSION` and `HTTPD_VERSION` (added by the user:
+  Tomcat and the common server images; `GOLANG_VERSION` and `RUBY_VERSION` are left for later,
+  ROADMAP). The variables live in the snapshot model (`model.ImageVersionEnv`), the collector
+  drops every other entry while decoding, and the server maps them to products (one test keeps
+  both in step). The OCI version label counts only when the image's title or reference name is
+  the repository name: labels are inherited, and `ubuntu` sets a version without a title. When
+  the container's package list holds the software, the package is shown instead. The user added
+  **version ranges** to the search (`provenum where php '<8.3.11'`, `'>=8.1,<8.3.11'`): packages
+  compare by Debian's rules, declared versions by upstream's (pre-releases before their release,
+  Java's build number only when searched, Java 8's `8u432` forms), and each host and container is
+  in the range, outside it, or "version not known", never counted as outside. A declared version
+  makes no finding, so it does not feed the watchlist yet: a package entry for software that is
+  only declared (`php` in the php image) saying so is in the ROADMAP.

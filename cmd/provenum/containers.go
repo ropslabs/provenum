@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ropslabs/provenum/internal/server/api"
+	"github.com/ropslabs/provenum/internal/server/declared"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -101,6 +102,9 @@ func printContainers(out io.Writer, list []api.ContainerItem) {
 		}
 		fmt.Fprintln(out)
 		fmt.Fprintf(out, "    %s\n", containerFacts(c, true))
+		if len(c.Declared) > 0 {
+			fmt.Fprintf(out, "    declares %s\n", declaredText(c.Declared))
+		}
 		if a := c.Alert; a != nil {
 			fmt.Fprintf(out, "    P%d  %s\n", a.Priority, printable(a.Title))
 		}
@@ -167,6 +171,10 @@ func printContainer(out io.Writer, d api.ContainerDetail) {
 		}
 	}
 	fmt.Fprintf(out, "  holds   %s\n", containerFacts(c, false))
+	if len(c.Declared) > 0 {
+		fmt.Fprintf(out, "  declares %s\n          (versions the image declares, not confirmed by the distributor: no advisory is matched against them)\n",
+			declaredText(c.Declared))
+	}
 	if a := c.Alert; a != nil {
 		fmt.Fprintf(out, "\nP%d  %s\n    %s\n", a.Priority, printable(a.Title), printable(strings.Join(a.Why, " · ")))
 	}
@@ -184,6 +192,16 @@ func printContainer(out io.Writer, d api.ContainerDetail) {
 		}
 	}
 	fmt.Fprintf(out, "\nPackages: provenum hosts packages %s --container %s\n", printable(c.Host), printable(c.Name))
+}
+
+// declaredText lists the versions an image declares: "java jdk-21.0.5+11
+// (JAVA_VERSION), tomcat 10.1.34 (TOMCAT_VERSION)".
+func declaredText(ds []declared.Decl) string {
+	parts := make([]string, 0, len(ds))
+	for _, d := range ds {
+		parts = append(parts, printable(d.Product+" "+d.Version+" ("+d.Source+")"))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // supportText: "supported until 2028-06-30", "support ends 2027-03-01",
