@@ -200,7 +200,10 @@ const (
 	reasonNoPackages     = "no package list yet (dpkg has not succeeded)"
 	reasonContainerPkgs  = "container packages not collected"
 	reasonContainerUsage = "use inside containers is not recorded"
-	noteNotInUse         = "not in use by a running process"
+	// reasonKernelNotRecorded: matched before the running kernel was
+	// recorded; the server matches every host again at start.
+	reasonKernelNotRecorded = "running kernel not recorded yet"
+	noteNotInUse            = "not in use by a running process"
 )
 
 // host is what the search knows about one active host.

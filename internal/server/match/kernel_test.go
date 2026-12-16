@@ -290,3 +290,40 @@ func TestKernelUnknown(t *testing.T) {
 		t.Errorf("gaps without kernel packages %q", gaps)
 	}
 }
+
+// TestKernelRun: what the match state records of the running kernel for the
+// where search.
+func TestKernelRun(t *testing.T) {
+	k := image("linux-image-6.1.0-57-amd64", "6.1.192-3", "linux-signed-amd64")
+	i := img(k.Name, k.Version, "6.1.0-57-amd64")
+	for _, tc := range []struct {
+		name string
+		in   DebianInput
+		want store.KernelRun
+	}{
+		{"build known", kernelInput("6.1.0-57-amd64", "6.1.192-3", k.Name, []store.Component{k}, i),
+			store.KernelRun{Source: "linux", Version: "6.1.192-3", Exact: true, Image: k.Name}},
+		{"build unknown", kernelInput("6.1.0-57-amd64", "", k.Name, []store.Component{k}, i),
+			store.KernelRun{Source: "linux", Version: "6.1.192-3", Image: k.Name}},
+		{"not from a package", kernelInput("6.1.0-57-amd64", "", "", []store.Component{k}, i),
+			store.KernelRun{Source: "linux", Version: "6.1.192-3", Image: k.Name,
+				Unconfirmed: "the running kernel 6.1.0-57-amd64" + unconfirmedKernel + k.Name + " 6.1.192-3"}},
+		{"WSL with linux-libc-dev only", kernelInput("6.6.87.2-microsoft-standard-WSL2", "", "", nil),
+			store.KernelRun{Unknown: "Kernel not from Debian: kernel not checked"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := kernelOf(tc.in, Installed(tc.in.Components)).run(); got != tc.want {
+				t.Errorf("run() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+	unknownIn := kernelInput("", "", "", []store.Component{k})
+	unknownIn.Kernel, unknownIn.KernelUnknown = nil, KernelUnknown
+	if got := kernelOf(unknownIn, Installed(unknownIn.Components)).run(); got != (store.KernelRun{Unknown: "Kernel unknown: kernel not checked"}) {
+		t.Errorf("collector failed: %+v", got)
+	}
+	none := baseInput()
+	if got := kernelOf(none, Installed(none.Components)).run(); got != (store.KernelRun{Unknown: noKernelPackage}) {
+		t.Errorf("no kernel package: %+v", got)
+	}
+}

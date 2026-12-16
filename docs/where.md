@@ -144,6 +144,19 @@ Hosts where none of the CVE's packages is installed are counted as "not installe
 needs Debian's data for the host's release: a host without it (Ubuntu so far) is named as unknown
 instead. A CVE Debian's tracker does not list is unknown on every host.
 
+**A kernel CVE** (Debian source `linux` or `linux-6.12`) is answered from the running kernel of
+each host alone, as the matcher compares it ([ADR 0010](adr/0010-finding-states-priority-kernel.md)): one line per host
+with the running kernel's version and image package, in use by the running kernel. "fixed" needs
+the build of the running kernel (`uname -v` ends with Debian's package version); when only the
+image package's version is known, a version at or above the fix is unknown, since an in-place
+upgrade may have raised it above the running build. Other packages of the kernel's source say
+nothing about the kernel: `linux-libc-dev` (headers for building programs), an installed image
+that does not run, and every kernel package in a container (a container runs the host's kernel).
+A host whose running kernel cannot be assessed is unknown, never "not installed", with the reason:
+"no Debian kernel package" (a container or WSL used as a host, a custom kernel), "kernel not
+from Debian", "kernel unknown" (the kernel collector failed). Every host runs a kernel, so only a
+host whose running kernel is of another source than the CVE names counts as "not installed".
+
 ## What the search cannot see
 
 The answer names these limits each time:
