@@ -335,3 +335,155 @@ step checks it on a real Debian kernel.
 - [ ] If the snapshot host runs an older kernel than an installed one: the kernel findings fixed in
       the installed image say "fixed kernel … installed, not running: reboot needed"; after a
       reboot and a scan they are `remediated` ("… or newer running").
+
+# M4 step 2 acceptance run (ADR 0015)
+
+The step 2 acceptance of milestone M4 ([ROADMAP](../../../docs/ROADMAP.md), "Step 2 acceptance"),
+with the emergency drill. As above, nothing from the VMs is committed.
+
+VMs: the server, `provenum-debian12` (Docker), `provenum-debian13`, the snapshot host
+`provenum-snapshot12` (snapshot date 20260601, step S) and `provenum-ubuntu2404-a` (the "unknown"
+case, no Docker needed):
+
+```hcl
+ssh_public_key_path = "~/.ssh/provenum_testvm.pub"
+location            = "hel1"
+server              = { name = "provenum-server", image = "debian-12", server_type = "cpx32" }
+targets = {
+  "provenum-debian12"     = { image = "debian-12", server_type = "cpx22", docker = true }
+  "provenum-debian13"     = { image = "debian-13", server_type = "cpx22", docker = false }
+  "provenum-snapshot12"   = { image = "debian-12", server_type = "cpx22", docker = false, snapshot = "20260601" }
+  "provenum-ubuntu2404-a" = { image = "ubuntu-24.04", server_type = "cpx22", docker = false }
+}
+```
+
+`terraform plan` shows `10 to add, 0 to change, 0 to destroy`. Then steps 0 to 3 above (server,
+Ansible role on all four targets, import with host keys, scan) and step S for the snapshot host.
+
+## W1. Containers with official images (provenum-debian12)
+
+Six long-running containers (`docker run -d --restart unless-stopped`; give the images without a
+long-running default command one, such as `sleep infinity`, and PostgreSQL a random
+`POSTGRES_PASSWORD`):
+
+| Name | Image |
+|---|---|
+| `app` | `php:8.3.37-apache` |
+| `api` | `node:22.24.0-bookworm-slim` |
+| `db` | `postgres:17.10-bookworm` |
+| `proxy` | `nginx:1.30.4` |
+| `worker` | `eclipse-temurin:21-jre` |
+| `tomcat` | `tomcat:10.1-jre21` |
+
+## W2. KEV, backport, not affected, unknown
+
+KEV from the VM: cisa.gov refuses it (HTTP 403, as in M3a); import it as a bundle exported on a
+machine that can fetch it (`provenum feeds export`, `provenum feeds import`, docs/feeds.md).
+
+- [ ] **KEV cases, independent of Provenum:** each target's (and each container's) package list as
+      described in `expected-kev.py`, then
+      `python3 -I expected-kev.py kev.json tracker.json LIST... > expected-kev.tsv` (KEV and the
+      tracker's JSON downloaded on the development machine). Every row `P0` is a P0 alert (an
+      upgrade, a refresh of the package lists, or a container alert) and `provenum where CVE-…`
+      names it; every `P1-or-check` row is P1 or "to check"; `no-fix` rows with Debian urgency
+      `unimportant` are unconfirmed ("KEV listed, Debian rates unimportant"), the others "known
+      exploited, no fix".
+- [ ] **Backport cases:** at least 5 CVEs whose bookworm fix is a Debian backport (`+deb12uN`,
+      `~deb12uN`), installed on provenum-debian12 and not on the snapshot host: "fixed (Debian
+      backport to bookworm)" there, "affected" on the snapshot host.
+- [ ] **Not affected:** at least 3 CVEs with bookworm `fixed_version` 0 for an installed source:
+      "not affected per Debian".
+- [ ] **Unknown:** provenum-ubuntu2404-a is "unknown" in every CVE answer, never "not installed".
+
+## W3. Image metadata, packages not from Debian, routine
+
+- [ ] `provenum where php`, `node`, `java`, `tomcat` show the containers with the declared version;
+      ranges (`where php '<8.3.38'`, `where java '>=21,<21.0.99'`, `where tomcat '<10.1.99'`) mark
+      them in range.
+- [ ] The snapshot (`sudo provenum-collect` on provenum-debian12) has in `image_meta` only the
+      allowlisted variables and labels; `POSTGRES_PASSWORD`, `PATH`, `GPG_KEYS`, `PHP_SHA256`,
+      `JAVA_HOME` and the like are absent.
+- [ ] Only list and inspect endpoints of the Docker API are called: run the collector against a
+      logging proxy (`socat -v UNIX-LISTEN:$T/d.sock,fork UNIX-CONNECT:/run/docker.sock`,
+      `provenum-collect -docker-socket $T/d.sock`) and list the request lines: only `GET`.
+- [ ] `where postgresql` and `where nginx`: the PGDG and nginx.org packages in the containers are
+      not assessed against Debian ("from apt.postgresql.org", "another repository").
+- [ ] `provenum hosts updates HOST` lists exactly what `apt list --upgradable` lists, on every
+      Debian target.
+- [ ] Levels 0 and 1 (`provenum actions --summary`, `provenum actions`, their `--json`, the UI's
+      overview): advisory counts only inside alerts; routine lines name packages only.
+
+## W4. Load and search latency (reference VM)
+
+Back up the data directory first (`systemctl stop provenum`, `cp -a /var/lib/provenum …`), so
+that the drill runs on the real hosts afterwards. Then, with real package lists
+(`scripts/loadgen-packages.sh 20260601`):
+
+```sh
+loadgen -server https://10.42.1.10:8443 -ca-file /etc/provenum/ca.pem -hosts 1000 -once \
+  -packages-old old-main,old-security -packages-new new-main,new-security -measure 20 -server-pid "$(pidof provenum)"
+N=20 ./measure-where.sh      # needs ~/.auth.header: "Authorization: Bearer <admin token>", mode 0600
+```
+
+- [ ] Every query of `measure-where.sh` (package, version, range, image, CVE) has p95 < 500 ms;
+      server VmHWM < 500 MB. Record them in `docs/benchmarks.md`.
+- [ ] Restore the data directory and scan.
+
+## W5. Emergency drill
+
+- [ ] **Required: open the web UI in a real browser** (Chrome, Firefox or Safari) through an SSH
+      tunnel to the server (`ssh -N -L 18443:10.42.1.10:8443 dev@$S`, then
+      `https://localhost:18443`), compare the certificate's SHA-256 fingerprint with
+      `openssl x509 -in /etc/provenum/ca.pem -noout -fingerprint -sha256`, and log in. The CLI and
+      `curl` accept certificates that browsers refuse.
+- [ ] The user picks the CVEs (one in CISA KEV, one in software that also runs as a declared
+      image version, such as PHP or Java) once everything else is done. T0: the user names the
+      CVE; T1: the user has written down the complete answer (hosts and containers, version, in
+      use, fix available or installed, what is unknown), using the web UI only. In parallel the
+      CLI is timed on the server (`. ~/drill.sh`, `mark T0`, `d provenum where …`, `mark T1`; the
+      log `~/drill.log` holds times and commands, never output).
+- [ ] T1 − T0 < 5 minutes per CVE, and 0 false statements: afterwards every statement is checked
+      on the hosts themselves (`dpkg-query`, `docker image inspect`, `uname -v`).
+
+## Run 2026-12-16
+
+Server `cpx32`, targets `cpx22`, all in `hel1`. Server first at commit d302d9b, then local builds
+of main with #100 and #101, and later #102 (the three fixes below). Master key encrypted by
+systemd, `systemd-analyze security provenum` 1.4; the Ansible role's second run `changed=0`; the
+four host keys compared with `ssh-keygen -lf` on the hosts. cloud-init without errors on all five VMs;
+the snapshot host's prepare log ends with `snapshot 20260601: prepared`. KEV catalog 2026.12.15
+(bundle), Debian tracker of 2026-12-16 15:17 UTC, EPSS 2026-12-16.
+
+**Met:**
+- KEV: 8 cases with a fix (7 on the snapshot host: brotli, three kernel CVEs, nginx
+  CVE-2023-44487, two in php8.2, all P0 through "Refresh package lists"; brotli in the `proxy`
+  container, a P0 container alert) all found by `provenum where`; ruby3.1 without a fix "known exploited, no fix"; openssh CVE-2026-123158
+  (KEV, Debian `unimportant`, no fix) unconfirmed on three hosts.
+- Backport: 7 CVEs (curl, openssl, glibc, expat, xz-utils, libssh2, pam), fixed on the current
+  Debian hosts and affected on the snapshot host. Not affected: 4
+  (sudo CVE-2025-32463, openssh CVE-2025-26466, openssl CVE-2025-11187, curl CVE-2025-0665). The
+  Ubuntu host unknown everywhere.
+- Image metadata, the Docker API (only `GET`: `/version`, the container list, six container and six
+  image inspections), PGDG and nginx.org, pending updates (2 = 2, 3 = 3, 0 = 0), levels 0 and 1.
+- Search p95 at 1,004 hosts and 4,966 containers between 113 and 478 ms, server peak memory
+  273 MiB during the uploads ([benchmarks.md](../../../docs/benchmarks.md#m4-step-2-acceptance-search-at-1000-hosts-reference-test-vm)).
+
+**Fixed on the way (found by this run):** #100 pending updates and `fix_available` counted
+bookworm-backports (39 pending where apt lists 2); #101 `where` answered a KEV entry Debian rates
+`unimportant` with "mitigate" while the summary counts it unconfirmed; #102 every name search
+took about 8.5 s at 1,000 hosts (the package query did not use the name indexes).
+
+**Open: the emergency drill, to be repeated on the VMs.** The web UI did not open on the VM in
+Chrome (`ERR_SSL_VERSION_OR_CIPHER_MISMATCH`): step 1 above created an Ed25519 certificate, which
+browsers do not support. A P-256 certificate was put in place, but the VMs were destroyed before
+the drill. The user's first pass ran by mistake on the local demo: both CVEs answered in under 2
+minutes each, with these findings, to be fixed before the repeat:
+- kernel CVEs counted `linux-libc-dev` in containers as "fixed" and answered "No action needed";
+  only running host kernels count, and a host whose kernel cannot be assessed is "unknown";
+- red only for action needed: "affected and running" on top in red, "affected, not running"
+  orange, a clear RUNNING badge;
+- the CVE page lacks the versions images declare ("PHP declared in images"), so a second search
+  was needed.
+
+Side findings, not blocking: ROADMAP (M4 "Seen in the M4 step 2 acceptance", ADR 0013 step 2b: one
+upload lost when 1,000 arrive at once).
