@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
+	"github.com/ropslabs/provenum/internal/server/declared"
 )
 
 // TestContainers: the fleet's containers with image, base OS, what they
@@ -27,6 +28,10 @@ func TestContainers(t *testing.T) {
 	}
 	raw, _ := json.Marshal(list)
 	app, old := list.Containers[0], list.Containers[1]
+	if len(app.Declared) != 1 || app.Declared[0] != (declared.Decl{Product: "php", Version: "8.3.10", Source: "PHP_VERSION"}) ||
+		old.Declared == nil || len(old.Declared) != 0 {
+		t.Errorf("declared: %+v %+v", app.Declared, old.Declared)
+	}
 	if app.Name != "app" || app.Host != "web-02" || app.Image != "app:1.0" || app.ImageID != "sha256:c1" || app.ID != "c1" ||
 		!app.Running || app.OS != "debian 12 (bookworm)" || app.Support == nil || !app.Collected || app.Packages != 1 ||
 		app.NotAssessed != "" || app.Advisories != 1 || app.Fixed != 1 || app.Unconfirmed != 0 || len(app.Origins) != 0 {

@@ -54,14 +54,14 @@ page and from each host's containers ([ADR 0015](adr/0015-inventory-first.md), s
 | Container | host and name (links to the container), compose project and service |
 | State | the runtime's state (`running`, `exited`, …) |
 | Base OS | the release from the container's own os-release and its support, decided like a host's from endoflife.date; a paid extended support (ELTS) is not checked in containers, so a release whose LTS ended is "unknown" there, with the reason |
-| Holds | its packages, and those not from the distribution by origin (`apt.postgresql.org`, `another repository`, `Debian backports`); "packages not collected" when the collector could not read them |
+| Holds | its packages, and those not from the distribution by origin (`apt.postgresql.org`, `another repository`, `Debian backports`); "packages not collected" when the collector could not read them; the versions its image declares ("declares php 8.3.37": `PHP_VERSION`, `NODE_VERSION`, `JAVA_VERSION`, …, not confirmed by the distributor, [where.md](where.md#versions-an-image-declares)) |
 | Open findings | open advisories, of them fixed in Debian (pull or rebuild the image) and unconfirmed; "not assessed" with why (not Debian, no data for its release) when the container's packages are not matched: unknown, never "none" |
 | Alert | the [container alert](actions.md#container-alerts) of a running container, P0 or P1 |
 
 ## One container (`/assets/hosts/{host}/containers/{name}`)
 
-The image with its ID and repository digests, the base OS with the support reason, what it holds,
-where its open findings stand, its container alert, the open findings **per source package** (most
+The image with its ID and repository digests, the base OS with the support reason, what it holds
+(with the versions its image declares), where its open findings stand, its container alert, the open findings **per source package** (most
 fixed in Debian first; each links to the search, which lists the advisories), and its packages with
 version, source and origin. A container is found by name or by a prefix of its ID. The container
 alerts on the overview link here.
@@ -82,7 +82,8 @@ provenum containers show web-01 app      # one container: image, base OS, findin
 `GET /api/v1/containers` (scope `read`, `?host=NAME` for one host) lists the containers by image,
 then host and name: `host`, `name`, `id` (short), `runtime`, `state`, `running`, `image`,
 `image_id`, `repo_digests`, `compose_project`, `compose_service`, `os`, `support` (as a host's),
-`collected`, `packages`, `not_assessed` (why its packages are not matched; absent when they are),
+`collected`, `packages`, `declared` (the versions its image declares: `product`, `version`,
+`source`), `not_assessed` (why its packages are not matched; absent when they are),
 `origins` (`origin`, `packages`), `advisories`, `fixed`, `unconfirmed` and `alert` (`priority`,
 `title`, `why`). `GET /api/v1/hosts/{name}/containers/{container}` is one container (name or ID
 prefix; 409 when several match) with `sources` (`source`, `ecosystem`, `advisories`, `fixed`,

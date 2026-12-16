@@ -31,6 +31,23 @@ func TestWhereCmd(t *testing.T) {
 		}
 	}
 
+	// A range: each match in or outside it, counted per host.
+	out, err = cli(t, "", "where", "libssl3", "<3.0.23")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"In range on 4 hosts\nlibssl3 <3.0.23: 4 matches",
+		"\nweb-01\n  openssl " + actiontest.OpenSSLOld + " (libssl3)  [in range]\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if out, _ := cli(t, "", "where", "libssl3", ">=3.0.23"); !strings.Contains(out, "Outside the range on 4 hosts\n") {
+		t.Errorf(">=3.0.23:\n%s", out)
+	}
+
 	out, err = cli(t, "", "where", strings.ToLower(actiontest.LibxmlKEV))
 	if err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,9 @@ type fakeEngine struct {
 	failList bool
 	gone     map[string]bool // container IDs answering 404 on inspect
 	broken   map[string]bool // container IDs answering 500 on inspect
+	// imageAs serves another recorded image under an image ID (the file
+	// name without image_ and .json).
+	imageAs map[string]string
 }
 
 func startFakeEngine(t *testing.T) *fakeEngine {
@@ -104,6 +108,14 @@ func startFakeEngine(t *testing.T) *fakeEngine {
 		}
 	})
 	mux.HandleFunc("GET /{api}/images/{id}/json", func(w http.ResponseWriter, r *http.Request) {
+		fe.mu.Lock()
+		fe.requests = append(fe.requests, r.URL.Path)
+		as := fe.imageAs[r.PathValue("id")]
+		fe.mu.Unlock()
+		if as != "" {
+			_, _ = w.Write(read("image_" + as + ".json"))
+			return
+		}
 		if b := images[r.PathValue("id")]; b != nil {
 			_, _ = w.Write(b)
 			return
@@ -176,6 +188,96 @@ func TestContainersFromRecordedEngine(t *testing.T) {
 	}
 	if strings.Contains(string(b), "fixture-secret-must-not-appear") || strings.Contains(string(b), "PATH=") {
 		t.Fatal("container environment leaked into the snapshot")
+	}
+}
+
+// TestContainersImageVersions: of an image's configuration only the
+// allowlisted version variables and labels reach the snapshot (ROADMAP M4
+// step 2.6), read from the image inspection; nothing else is requested.
+func TestContainersImageVersions(t *testing.T) {
+	fe := startFakeEngine(t)
+	ids := map[string]string{}
+	for _, n := range []string{"debian_12-slim", "debian_12", "ubuntu_24.04"} {
+		b, err := os.ReadFile("../../testdata/docker/image_" + n + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var img struct {
+			ID string `json:"Id"`
+		}
+		_ = json.Unmarshal(b, &img)
+		ids[n] = img.ID
+	}
+	fe.imageAs = map[string]string{ids["debian_12-slim"]: "nginx_1.30.4", ids["debian_12"]: "postgres_17.10-bookworm"}
+	cs, warns, err := collectContainers(t, fe)
+	if err != nil || len(warns) != 0 {
+		t.Fatal(err, warns)
+	}
+	by := map[string]model.Container{}
+	for _, c := range cs {
+		by[c.Name] = c
+	}
+	env := func(k, v string) model.ImageMeta { return model.ImageMeta{Kind: model.ImageMetaEnv, Key: k, Value: v} }
+	label := func(k, v string) model.ImageMeta {
+		return model.ImageMeta{Kind: model.ImageMetaLabel, Key: k, Value: v}
+	}
+	want := map[string][]model.ImageMeta{
+		"demo-web-1":               {env("NGINX_VERSION", "1.30.4")},
+		"provenum-fixture-stopped": {env("PG_VERSION", "17.10-1.pgdg12+1")},
+		"provenum-fixture-ubuntu":  {label("org.opencontainers.image.version", "24.04")},
+	}
+	for name, w := range want {
+		if got := by[name].ImageMeta; !slices.Equal(got, w) {
+			t.Errorf("%s: image meta %+v, want %+v", name, got, w)
+		}
+	}
+	b, err := json.Marshal(cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"fixture-secret-must-not-appear", "PATH", "NJS_VERSION", "PG_MAJOR", "PGDATA", "maintainer", "GOSU"} {
+		if strings.Contains(string(b), s) {
+			t.Errorf("%q reached the snapshot", s)
+		}
+	}
+	// Only the list and inspect endpoints.
+	fe.mu.Lock()
+	defer fe.mu.Unlock()
+	for _, r := range fe.requests {
+		if !strings.HasPrefix(r, "/v1.41/containers/json?") && !strings.HasSuffix(r, "/json") {
+			t.Errorf("request %s", r)
+		}
+		if strings.Count(r, "/") > 4 || strings.Contains(r, "/exec") || strings.Contains(r, "/archive") {
+			t.Errorf("request %s is not a list or inspect", r)
+		}
+	}
+}
+
+func TestImageMetaDecoding(t *testing.T) {
+	var img engineImage
+	in := `{"Id":"sha256:x","Config":{"Env":["PHP_VERSION=8.3.11","PHP_VERSION_X=1","DB_PASSWORD=hunter2","JAVA_VERSION=jdk-21.0.5+11",
+		"NODE_VERSION=$(id)","PYTHON_VERSION",7,null],
+		"Labels":{"org.opencontainers.image.version":"2.1.0","org.opencontainers.image.title":"My App","secret":"x",
+		"org.opencontainers.image.ref.name":"bad\u0001name","n":1}}}`
+	if err := json.Unmarshal([]byte(in), &img); err != nil {
+		t.Fatal(err)
+	}
+	got := img.meta()
+	want := []model.ImageMeta{
+		{Kind: "env", Key: "JAVA_VERSION", Value: "jdk-21.0.5+11"},
+		{Kind: "env", Key: "PHP_VERSION", Value: "8.3.11"},
+		{Kind: "label", Key: "org.opencontainers.image.title", Value: "My App"},
+		{Kind: "label", Key: "org.opencontainers.image.version", Value: "2.1.0"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("meta %+v, want %+v", got, want)
+	}
+	var none engineImage
+	if err := json.Unmarshal([]byte(`{"Config":{"Env":null,"Labels":null}}`), &none); err != nil || none.meta() != nil && len(none.meta()) != 0 {
+		t.Errorf("null: %v %+v", err, none.meta())
+	}
+	if err := json.Unmarshal([]byte(`{"Config":{"Env":{"a":1}}}`), &none); err == nil {
+		t.Error("an object as Env decoded")
 	}
 }
 

@@ -74,9 +74,20 @@ type Workload struct {
 	OSCodename      string // container: VERSION_CODENAME of its os-release
 	InventoryStatus string // container: status of its package inventory
 	InventoryError  string
+	// ImageMeta: container: the versions its image declares (allowlisted
+	// variables and OCI labels, model.ImageMeta).
+	ImageMeta []ImageMeta
 	// FirstSeen is when the workload was first ingested. How current it is
 	// follows from the coverage of its collector (systemd, containers.*).
 	FirstSeen time.Time
+}
+
+// ImageMeta is one version declaration of a container's image: an
+// allowlisted variable of its configuration (kind env) or an OCI label.
+type ImageMeta struct {
+	Kind  string `json:"kind"`
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 // Component is an installed package of the host or of a container.
@@ -273,18 +284,18 @@ func applyInventory(ctx context.Context, tx *sql.Tx, hostID string, ch *Inventor
 		var id int64
 		err := tx.QueryRowContext(ctx, `INSERT INTO workloads (asset_id, kind, key, name, unit_type, state, sub_state, package,
 			runtime, image, image_id, repo_digests, compose_project, compose_service, os_id, os_version_id,
-			inventory_status, inventory_error, first_seen, os_codename)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			inventory_status, inventory_error, first_seen, os_codename, image_meta)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (asset_id, kind, key) DO UPDATE SET name = excluded.name, unit_type = excluded.unit_type,
 			state = excluded.state, sub_state = excluded.sub_state, package = excluded.package, runtime = excluded.runtime,
 			image = excluded.image, image_id = excluded.image_id, repo_digests = excluded.repo_digests,
 			compose_project = excluded.compose_project, compose_service = excluded.compose_service,
 			os_id = excluded.os_id, os_version_id = excluded.os_version_id, inventory_status = excluded.inventory_status,
-			inventory_error = excluded.inventory_error, os_codename = excluded.os_codename
+			inventory_error = excluded.inventory_error, os_codename = excluded.os_codename, image_meta = excluded.image_meta
 			RETURNING id`,
 			hostID, w.Kind, w.Key, w.Name, w.UnitType, w.State, w.SubState, w.Package, w.Runtime, w.Image, w.ImageID,
 			jsonList(w.RepoDigests), w.ComposeProject, w.ComposeService, w.OSID, w.OSVersionID, w.InventoryStatus,
-			w.InventoryError, w.FirstSeen.Unix(), w.OSCodename).Scan(&id)
+			w.InventoryError, w.FirstSeen.Unix(), w.OSCodename, jsonImageMeta(w.ImageMeta)).Scan(&id)
 		if err != nil {
 			return fmt.Errorf("ingest workload %s: %w", w.Name, err)
 		}
@@ -460,7 +471,7 @@ func scanCoverage(row scanner, extra ...any) (Coverage, error) {
 }
 
 const workloadCols = `id, kind, key, name, unit_type, state, sub_state, package, runtime, image, image_id, repo_digests,
-	compose_project, compose_service, os_id, os_version_id, inventory_status, inventory_error, first_seen, os_codename`
+	compose_project, compose_service, os_id, os_version_id, inventory_status, inventory_error, first_seen, os_codename, image_meta`
 
 func queryWorkloads(ctx context.Context, q querier, hostID, kind string) ([]Workload, error) {
 	query := "SELECT " + workloadCols + " FROM workloads WHERE asset_id = ?"
@@ -491,19 +502,33 @@ func queryWorkloads(ctx context.Context, q querier, hostID, kind string) ([]Work
 // scanWorkload scans prefix, then the workloadCols.
 func scanWorkload(row scanner, prefix ...any) (Workload, error) {
 	var w Workload
-	var digests string
+	var digests, meta string
 	var first int64
 	dest := slices.Concat(prefix, []any{&w.ID, &w.Kind, &w.Key, &w.Name, &w.UnitType, &w.State, &w.SubState, &w.Package, &w.Runtime,
 		&w.Image, &w.ImageID, &digests, &w.ComposeProject, &w.ComposeService, &w.OSID, &w.OSVersionID,
-		&w.InventoryStatus, &w.InventoryError, &first, &w.OSCodename})
+		&w.InventoryStatus, &w.InventoryError, &first, &w.OSCodename, &meta})
 	if err := row.Scan(dest...); err != nil {
 		return Workload{}, fmt.Errorf("workloads: %w", err)
 	}
 	if err := json.Unmarshal([]byte(digests), &w.RepoDigests); err != nil {
 		return Workload{}, fmt.Errorf("workload %s digests: %w", w.Name, err)
 	}
+	if err := json.Unmarshal([]byte(meta), &w.ImageMeta); err != nil {
+		return Workload{}, fmt.Errorf("workload %s image meta: %w", w.Name, err)
+	}
+	if len(w.ImageMeta) == 0 {
+		w.ImageMeta = nil
+	}
 	w.FirstSeen = time.Unix(first, 0).UTC()
 	return w, nil
+}
+
+func jsonImageMeta(v []ImageMeta) string {
+	if v == nil {
+		v = []ImageMeta{}
+	}
+	b, _ := json.Marshal(v) // plain strings always marshal
+	return string(b)
 }
 
 func queryComponents(ctx context.Context, q querier, hostID string, scope int64) ([]Component, error) {

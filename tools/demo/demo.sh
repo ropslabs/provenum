@@ -1,7 +1,7 @@
 #!/bin/sh
 # Local demo environment (docs/demo.md): a Provenum server on 127.0.0.1 and
 # four SSH targets in Docker containers, one of them a Docker host that runs
-# the official nginx and postgres images (Docker in Docker). Called by `make demo`,
+# the official nginx, postgres, php and node images (Docker in Docker). Called by `make demo`,
 # `make demo-down` and `make demo-clean`; binaries are built by make.
 #
 #   demo.sh up      start (or restart) everything, add and scan the hosts
@@ -41,10 +41,15 @@ docker|debian:bookworm-$SNAPSHOT|ssh-installed|$((${DEMO_SSH_PORT_BASE:-2201} + 
 # Docker Hub), so their packages have fixes in Debian, nginx.org's nginx
 # and PGDG's PostgreSQL are not from Debian, and the container alerts have
 # something to show. Pulled by digest and tagged with their version, so the
-# containers show the version tag.
-# name | image (tag) | digest | docker run options
+# containers show the version tag. The php and node images (2026-11-24 and
+# 2026-12-09) build PHP and Node.js from source: no package holds them, the
+# images declare their versions (PHP_VERSION, NODE_VERSION), which
+# `provenum where php '<8.3.40'` finds.
+# name | image (tag) | digest | docker run options | command
 CONTAINERS="web|nginx:1.30.4|sha256:d5792f71a9496b833bc08ea834a758c46e2b6a6306c10f4be926f38a656cdc1c|
-db|postgres:17.10-bookworm|sha256:9b18b78397054fce88a9552e9d5a3ad5bb7fd258c5b3cc1c5028e46373d6ea8f|-e POSTGRES_HOST_AUTH_METHOD=trust"
+db|postgres:17.10-bookworm|sha256:9b18b78397054fce88a9552e9d5a3ad5bb7fd258c5b3cc1c5028e46373d6ea8f|-e POSTGRES_HOST_AUTH_METHOD=trust
+app|php:8.3.37-apache|sha256:28e8ffe3a7265b554113c252d42f1367edcc7f2d4d925f87c31b8529e1e58fcd|
+api|node:22.24.0-bookworm-slim|sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070||node -e setInterval(Object,1e9)"
 
 say() { printf '==> %s\n' "$*"; }
 die() {
@@ -197,7 +202,7 @@ The demo is running. Use the CLI with the demo's configuration:
   provenum hosts list
   provenum hosts packages demo-debian12 | head
   provenum hosts workloads demo-debian13
-  provenum hosts workloads demo-docker   # nginx and postgres in Docker on the Docker host
+  provenum hosts workloads demo-docker   # nginx, postgres, php and node in Docker on the Docker host
   provenum journal --host demo-debian13
   provenum feeds           # the Debian tracker is downloaded on the first start (a few minutes)
 
@@ -216,7 +221,7 @@ start_containers() {
 		[ "$i" -lt 60 ] || die "dockerd did not start in $host: docker exec $host cat /var/log/dockerd.log"
 		sleep 1
 	done
-	echo "$CONTAINERS" | while IFS='|' read -r cname ref digest opts; do
+	echo "$CONTAINERS" | while IFS='|' read -r cname ref digest opts command; do
 		repo=${ref%%:*}
 		if ! docker exec "$host" docker image inspect "$ref" >/dev/null 2>&1; then
 			say "pulling $repo@$digest in $host"
@@ -228,8 +233,8 @@ start_containers() {
 		fi
 		docker exec "$host" docker rm -f "$cname" >/dev/null 2>&1 || true
 		say "starting container $cname ($ref) in $host"
-		# shellcheck disable=SC2086 # $opts are docker run options or empty
-		docker exec "$host" docker run -d --name "$cname" $opts "$ref" >/dev/null
+		# shellcheck disable=SC2086 # $opts are docker run options, $command the command's words, or empty
+		docker exec "$host" docker run -d --name "$cname" $opts "$ref" $command >/dev/null
 	done
 }
 

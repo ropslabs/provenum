@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/actions"
+	"github.com/ropslabs/provenum/internal/server/declared"
 	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -50,6 +51,9 @@ type ContainerItem struct {
 	// Collected: its packages were collected; Packages counts them.
 	Collected bool `json:"collected"`
 	Packages  int  `json:"packages"`
+	// Declared: the versions its image declares (PHP_VERSION, the OCI
+	// version label): known, not confirmed by the distributor.
+	Declared []declared.Decl `json:"declared"`
 	// NotAssessed says why its packages are not matched with the
 	// distribution's data; "" when they are. Its findings are then unknown.
 	NotAssessed string `json:"not_assessed,omitempty"`
@@ -157,7 +161,11 @@ func (s *Server) containerFacts(ctx context.Context) (*containerFacts, error) {
 func (f *containerFacts) item(w store.HostWorkload) ContainerItem {
 	c := ContainerItem{Host: f.hosts[w.HostID], Name: w.Name, Runtime: w.Runtime, State: w.State, Running: w.State == "running",
 		Image: w.Image, ImageID: w.ImageID, RepoDigests: w.RepoDigests, ComposeProject: w.ComposeProject,
-		ComposeService: w.ComposeService, Collected: w.InventoryStatus == "ok", Origins: []OriginCount{}}
+		ComposeService: w.ComposeService, Collected: w.InventoryStatus == "ok", Origins: []OriginCount{},
+		Declared: declared.FromImage(w.ImageMeta, w.Image)}
+	if c.Declared == nil {
+		c.Declared = []declared.Decl{}
+	}
 	if c.RepoDigests == nil {
 		c.RepoDigests = []string{}
 	}

@@ -33,7 +33,7 @@ For work on the web UI, `cd web && npm run dev` serves it with hot reload on
 | `demo-debian12` | `debian:bookworm-20260824` | `ssh-installed`: user `provenum`, forced command, sudo only for `provenum-collect` (what the `provenum_target` role sets up) | `127.0.0.1:2201` |
 | `demo-debian13` | `debian:trixie-20260824` | `ssh-installed` | `127.0.0.1:2202` |
 | `demo-ubuntu2404` | `ubuntu:24.04` | `ssh-temporary`: user `demo` with passwordless sudo; the collector is copied for each scan and removed afterwards | `127.0.0.1:2203` |
-| `demo-docker` | `debian:bookworm-20260824` with Debian's `docker.io` | `ssh-installed`; runs its own Docker daemon (Docker in Docker) with two containers | `127.0.0.1:2204` |
+| `demo-docker` | `debian:bookworm-20260824` with Debian's `docker.io` | `ssh-installed`; runs its own Docker daemon (Docker in Docker) with four containers | `127.0.0.1:2204` |
 
 - **Server:** `./bin/provenum server` on `http://127.0.0.1:8090`, with its own database and master
   key in `./demo-data` (log: `demo-data/server.log`). It runs on your machine, not in a container,
@@ -48,12 +48,16 @@ For work on the web UI, `cd web && npm run dev` serves it with hot reload on
   vulnerabilities (CISA KEV). nginx runs in them, so the in-use data has a service to show (a
   process: there is no systemd). In installed mode the collector from `./bin/collectors` is mounted
   read-only at `/usr/bin/provenum-collect`.
-- **The Docker host** (`demo-docker`) runs its own `dockerd` and in it two official images at a
+- **The Docker host** (`demo-docker`) runs its own `dockerd` and in it four official images at a
   fixed digest, pulled by digest and tagged with their version: `web` from `nginx:1.30.4` (trixie,
   built 2026-09-03) and `db` from `postgres:17.10-bookworm` (built 2026-08-05). Both are older than
   Debian's current packages, so their findings are "fixed in Debian: pull or rebuild the image";
   `nginx` from nginx.org and PostgreSQL from PGDG are "not from Debian"; a finding in CISA KEV
-  makes a container alert on the summary ([actions.md](actions.md#container-alerts)). Its own
+  makes a container alert on the summary ([actions.md](actions.md#container-alerts)). `app` from
+  `php:8.3.37-apache` (built 2026-11-24) and `api` from `node:22.24.0-bookworm-slim` (built
+  2026-12-09) build PHP and Node.js from source: no package list holds them, and the images
+  declare their versions (`PHP_VERSION`, `NODE_VERSION`), which the search finds
+  ([where.md](where.md#versions-an-image-declares)). Its own
   `dockerd` needs a **privileged** container (`--privileged`) and keeps `/var/lib/docker` in the
   volume `provenum-demo-docker-lib`, so the images are pulled once. The pulls need network access
   to Docker Hub; without it the host runs no containers.
@@ -74,6 +78,8 @@ Containers:
 ```sh
 provenum hosts workloads demo-docker         # web (nginx:1.30.4) and db (postgres:17.10-bookworm)
 provenum where nginx                         # nginx in the container: from nginx.org, not assessed
+provenum where php '<8.3.40'                 # the php image's PHP 8.3.37, declared by the image: in range
+provenum where node                          # Node.js 22.24.0 in the api container (NODE_VERSION)
 provenum where openssl                       # the containers' openssl: fixed in Debian, pull or rebuild the image
 provenum actions                             # container alerts after the actions (a KEV finding, or one you watch)
 provenum watchlist add --package openssl      # a watched package in a container makes a P1 container alert
