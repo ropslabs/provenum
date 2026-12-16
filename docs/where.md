@@ -123,6 +123,15 @@ counts as unknown:
   is red when action is needed, green when no action is needed and nothing is unknown, amber
   otherwise.
 
+**In the web UI, red is for action needed only.** Below the answer, the matches that need action
+come first, from every host and container: **"Affected and running"**, a card highlighted in red,
+holds those a running process uses, those whose use is unknown (containers, a host without
+`procmaps`: unknown is not absent) and those still running the old code (restart or reboot
+needed); **"Affected, not running"**, in orange, those no running process uses. The other matches
+follow per host and container, without red: fixed green, not affected grey, no fix yet,
+unconfirmed and unknown amber. A match a running process uses carries a **RUNNING** badge, in every
+search. CISA KEV is named in the CVE's header, not in red.
+
 Per host and container, each of the CVE's packages that is installed gets one state:
 
 | State | Meaning |
@@ -194,8 +203,8 @@ demo-docker / container app (php:8.3.37-apache)
   version as **outside the range**.
 - A match without a version that can be compared (an image found by its name that declares no
   version, a unit, a process) counts as **version not known**, never as outside: unknown is not
-  absent. In the UI the line is red when something is in range, green when nothing is and nothing
-  is unknown, amber otherwise.
+  absent. In the UI the line is blue when something is in range (a range says nothing about a fix,
+  so it is never red), green when nothing is and nothing is unknown, amber otherwise.
 - Packages compare by Debian's rules, as with one version (a bound without a Debian revision is
   compared with the upstream part). Versions an image declares compare by upstream's rules:
   release numbers (missing ones are zero, so `8.3` is `8.3.0`; for every 8.3 release write
