@@ -245,6 +245,7 @@ Next decision after step 2: an inventory of the `.jar` files Java processes have
 - [ ] Dark mode (the first stage follows the light design only), keyboard navigation, responsive
 - [ ] Ecosystems, states, reasons and data source credits come from the API, not fixed Debian cases, so that M3b adds Ubuntu without rework (ADR 0012)
 - [ ] Watchlist and declared versions (from step 2.6, 2026-12-16): a package entry for software that runs only as a version an image declares (`php` in the php image) says so ("declared in 2 running containers, not assessed") instead of counting nothing; more version variables after checking the official Dockerfiles (`GOLANG_VERSION`, `RUBY_VERSION`, Bitnami's `APP_VERSION`)
+- [ ] Seen in the M4 step 2 acceptance (2026-12-16), not blocking it: (a) `provenum hosts updates` and the UI's pending updates say "up to date" for a host whose apt lists are 198 days old (the M3a snapshot host); the routine line already says "refresh package lists, then apt upgrade" (`routine[].sources`), so the per-host list should say the same instead of "up to date" (principle 8). (b) A unit whose `ExecStart` is a trivial binary is shown "from package coreutils" (`postgresql.service`, `ExecStart=/bin/true`); the collector already reports the unit file's package (`unit_file_package`, postgresql-common), which the server does not store yet. (c) Under a CVE the second line ("8 matches on 4 hosts · not installed on 0 hosts · unknown on 0") counts the inventory and says "unknown on 0" while the answer line above names an unknown host (no data for Ubuntu): name it "inventory unknown" or drop it under a CVE. (d) The P0 "Refresh package lists" reasons list KEV dates without saying what they belong to ("in CISA KEV since 2023-10-10"): name the source package with each.
 
 **Acceptance:** met on Debian hosts. A new user answers "what do I do today and why?" from the home screen without clicking, and "where does X run, am I affected?" from the search in under a minute (ADR 0015); install-to-first-action in < 15 minutes following the README on a fresh Debian 12 VM, **without installing anything on the scanned hosts** (SSH temporary mode).
 
@@ -267,6 +268,11 @@ kept for a restart.
 - [ ] Steps 3 (incremental rematch) and 4 (rest of the SQL aggregation) of ADR 0013, if a
       measurement still needs them
 - [ ] Measured with loadgen before and after (1,000 hosts, same targets as step 2a)
+- [ ] Seen in the M4 step 2 acceptance (2026-12-16, reference VM, all 1,000 uploads at once): 999
+      stored, **1 refused on every attempt** (M3a: all 1,000 stored), 387 retried, upload p50 15 s
+      (M3a 5.1 s), full rematch 45 s (M3a 19 s). Container package matching (step 2.5) makes each
+      upload heavier. Spread over 15 minutes (the realistic case) not measured this time; measure
+      both again with step 2b, and an upload must never be lost after its retries
 
 ---
 
