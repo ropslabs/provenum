@@ -77,6 +77,8 @@ provenum where nginx                         # nginx in the container: from ngin
 provenum where openssl                       # the containers' openssl: fixed in Debian, pull or rebuild the image
 provenum actions                             # container alerts after the actions (a KEV finding, or one you watch)
 provenum watchlist add --package openssl      # a watched package in a container makes a P1 container alert
+provenum watchlist add --image postgres       # every open finding in the postgres containers, P1
+provenum watchlist list                       # where each entry stands, on hosts and in containers
 ```
 
 ## Things to try

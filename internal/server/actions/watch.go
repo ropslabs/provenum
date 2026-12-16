@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ropslabs/provenum/internal/server/imageref"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -21,10 +22,10 @@ import (
 // rename them (libssl3 on bookworm, libssl3t64 on trixie). A binary entry
 // watches one binary package (or a pattern of binary names) only; the API
 // turns a package entry that names a binary package into its source
-// (ResolveWatch), so a binary entry is always chosen explicitly. An image entry is
-// a reference pattern ("php:*"); container findings come with container
-// package matching (ROADMAP M4 step 2.5), so image entries match nothing
-// yet and say so.
+// (ResolveWatch), so a binary entry is always chosen explicitly. An image
+// entry is a name, reference pattern or digest ("nginx", "php:*",
+// "sha256:…") and watches every open finding in the containers of a
+// matching image, by the search's rules (imageref.Pattern).
 
 var (
 	cveRE     = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,19}$`)
@@ -130,6 +131,12 @@ type Watchlist struct {
 	cves    map[string][]int // CVE ID -> index into entries
 	pkgs    []watchPattern   // source packages
 	bins    []watchPattern   // binary packages
+	images  []imagePattern
+}
+
+type imagePattern struct {
+	i int
+	p imageref.Pattern
 }
 
 type watchPattern struct {
@@ -152,6 +159,8 @@ func NewWatchlist(entries []store.WatchEntry) *Watchlist {
 			w.pkgs = append(w.pkgs, newWatchPattern(i, e.Value))
 		case store.WatchBinary:
 			w.bins = append(w.bins, newWatchPattern(i, e.Value))
+		case store.WatchImage:
+			w.images = append(w.images, imagePattern{i: i, p: imageref.Compile(e.Value)})
 		}
 	}
 	return w
@@ -180,13 +189,45 @@ func (w *Watchlist) Entries() []store.WatchEntry {
 	return w.entries
 }
 
-// Match returns the entries a finding matches, in list order: its
+// Match returns the entries a host's finding matches, in list order: its
 // advisory, its source package, or one of its binary packages.
 func (w *Watchlist) Match(f store.Finding) []store.WatchEntry {
+	return w.match(f, nil)
+}
+
+// MatchContainer returns the entries a container's finding matches, in
+// list order: as Match, and the image entries of the container's image.
+func (w *Watchlist) MatchContainer(f store.Finding, c ContainerInfo) []store.WatchEntry {
+	return w.match(f, &c)
+}
+
+// MatchImage returns the image entries a container's image matches, in
+// list order.
+func (w *Watchlist) MatchImage(c ContainerInfo) []store.WatchEntry {
+	if w == nil {
+		return nil
+	}
+	var out []store.WatchEntry
+	for _, p := range w.images {
+		if p.p.Match(c.Image, c.ImageID, c.RepoDigests) {
+			out = append(out, w.entries[p.i])
+		}
+	}
+	return out
+}
+
+func (w *Watchlist) match(f store.Finding, c *ContainerInfo) []store.WatchEntry {
 	if w == nil {
 		return nil
 	}
 	var idx []int
+	if c != nil {
+		for _, p := range w.images {
+			if p.p.Match(c.Image, c.ImageID, c.RepoDigests) {
+				idx = append(idx, p.i)
+			}
+		}
+	}
 	idx = append(idx, w.cves[f.Advisory]...)
 	for _, p := range w.pkgs {
 		if p.matches(f.Source) {
@@ -205,7 +246,7 @@ func (w *Watchlist) Match(f store.Finding) []store.WatchEntry {
 	for _, i := range idx {
 		out = append(out, w.entries[i])
 	}
-	// List order: the CVE entries were appended first.
+	// List order: the image and CVE entries were appended first.
 	slices.SortFunc(out, func(a, b store.WatchEntry) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }

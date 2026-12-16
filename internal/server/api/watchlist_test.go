@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
 )
@@ -73,10 +74,10 @@ func TestWatchlist(t *testing.T) {
 	if e := list.Entries[1]; e.Value != actiontest.LibxmlUndetermined || e.Unconfirmed != 4 || status(1) != "open on 4 hosts: unconfirmed on 4" {
 		t.Errorf("undetermined CVE: %+v", e)
 	}
-	if status(2) != "no open finding on the assessed hosts" {
+	if status(2) != "no open finding on the assessed hosts and containers" {
 		t.Errorf("CVE without findings: %q", status(2))
 	}
-	if status(3) != "not assessed yet: container findings are matched, watched images get them in the next step" {
+	if status(3) != "no running container of this image" {
 		t.Errorf("image: %q", status(3))
 	}
 
@@ -160,5 +161,50 @@ func TestWatchBinary(t *testing.T) {
 	f.get(t, "/api/v1/watchlist/entries", &list)
 	if len(list.Entries) != 2 || list.Entries[0].Status != "1 advisory open on 4 hosts: action on 3, fix not installable on 1" {
 		t.Errorf("list: %+v", list.Entries)
+	}
+}
+
+// TestWatchlistImages: an image entry watches the findings in the
+// containers of its image; a stopped container is named, not alerted; a
+// package entry counts containers next to hosts; the container alert says
+// which entries watch it.
+func TestWatchlistImages(t *testing.T) {
+	f := setup(t)
+	fl := f.seed(t)
+	if err := actiontest.SeedContainers(t.Context(), f.st, time.Unix(f.now.Load(), 0).UTC(), fl); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range [][2]string{{"image", "app"}, {"image", "old:*"}, {"image", "redis"}, {"package", "policykit-1"}} {
+		if code, body, _ := f.do(t, http.MethodPost, "/api/v1/watchlist/entries", f.admin, WatchRequest{Kind: e[0], Value: e[1]}); code != http.StatusCreated {
+			t.Fatalf("add %v: %d %v", e, code, body)
+		}
+	}
+	var list WatchlistResponse
+	if code := f.get(t, "/api/v1/watchlist/entries", &list); code != http.StatusOK || len(list.Entries) != 4 {
+		t.Fatalf("list: %d %+v", code, list)
+	}
+	var got []string
+	for _, e := range list.Entries {
+		got = append(got, e.Label+": "+e.Status)
+	}
+	want := []string{
+		"image app: 1 advisory open in 1 container (1 in CISA KEV): pull or rebuild the image of 1 container",
+		"image old:*: no running container of this image; 1 stopped container with open findings (no alert)",
+		"image redis: no running container of this image",
+		"package policykit-1: 1 advisory open on 4 hosts and in 1 container (1 in CISA KEV): action on 3, fix not installable on 1, " +
+			"pull or rebuild the image of 1 container; 1 stopped container with open findings (no alert)",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("statuses:\n got %q\nwant %q", got, want)
+	}
+	if e := list.Entries[0]; e.Containers != 1 || e.ContainerFixed != 1 || e.ImageContainers != 1 || e.ImageNotAssessed != 0 ||
+		e.WithoutAction || e.KEV != 1 {
+		t.Errorf("image app: %+v", e)
+	}
+
+	var s SummaryResponse
+	f.get(t, "/api/v1/summary", &s)
+	if len(s.ContainerAlerts) != 1 || !slices.Contains(s.ContainerAlerts[0].Why, "on the watchlist: image app, package policykit-1") {
+		t.Errorf("container alerts: %+v", s.ContainerAlerts)
 	}
 }

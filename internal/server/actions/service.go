@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -252,7 +253,19 @@ func LoadInput(ctx context.Context, st store.Store, now time.Time) (Input, error
 	if err != nil {
 		return in, fmt.Errorf("containers: %w", err)
 	}
-	in.Containers = ContainerInfos(ws)
+	eol, err := st.EOLReleases(ctx, "debian")
+	if err != nil {
+		return in, fmt.Errorf("debian releases: %w", err)
+	}
+	feedStates, err := st.FeedStates(ctx)
+	if err != nil {
+		return in, fmt.Errorf("feed states: %w", err)
+	}
+	codenames, releases := match.DebianCodenames(eol), feedStates[match.TrackerFeed].Releases
+	in.Containers = ContainerInfos(ws, func(w store.Workload) string {
+		_, why := match.ContainerRelease(w, codenames, releases)
+		return why
+	})
 	return in, nil
 }
 

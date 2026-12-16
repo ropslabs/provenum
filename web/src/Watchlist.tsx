@@ -19,7 +19,7 @@ export function useWatchlist() {
     queryKey: ["watchlist"],
     queryFn: () => api<Watchlist>("/api/v1/watchlist/entries"),
     // An entry just added is computed within seconds.
-    refetchInterval: (q) => (q.state.data?.entries.some((e) => !e.computed && e.kind !== "image") ? 2_000 : 60_000),
+    refetchInterval: (q) => (q.state.data?.entries.some((e) => !e.computed) ? 2_000 : 60_000),
   });
 }
 
@@ -110,13 +110,13 @@ export function WatchlistCard() {
           <option value="image">Image</option>
         </select>
         <label className="sr-only" htmlFor="watch-value">
-          {kind === "cve" ? "CVE ID" : kind === "package" ? "Package name or pattern, watched as its source package" : kind === "binary" ? "Binary package name or pattern" : "Image reference pattern"}
+          {kind === "cve" ? "CVE ID" : kind === "package" ? "Package name or pattern, watched as its source package" : kind === "binary" ? "Binary package name or pattern" : "Image name, reference pattern or digest"}
         </label>
         <input
           id="watch-value"
           value={value}
           onChange={(ev) => setValue(ev.target.value)}
-          placeholder={kind === "cve" ? "CVE-2024-4577" : kind === "package" ? "openssl or php*" : kind === "binary" ? "libssl3" : "php:*"}
+          placeholder={kind === "cve" ? "CVE-2024-4577" : kind === "package" ? "openssl or php*" : kind === "binary" ? "libssl3" : "nginx or php:*"}
           className="min-w-0 flex-1 rounded-lg border border-line px-2.5 py-1.5 font-mono text-sm"
         />
         <button type="submit" disabled={add.isPending} className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
