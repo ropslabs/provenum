@@ -114,9 +114,9 @@ type HostComponent struct {
 
 // ComponentQuery selects packages for the search: by binary or source
 // name (a GLOB pattern when Glob), or by source names. Versioned also
-// selects the name followed by a version ("php" selects php8.2 and
-// postgresql-16 is selected by "postgresql"); the caller checks that the
-// rest is a version.
+// selects the name followed by a version of digits and dots, alone or
+// after a hyphen ("php" selects php8.2, not php8.2-cli; "postgresql"
+// selects postgresql-16).
 type ComponentQuery struct {
 	Name      string
 	Glob      bool
@@ -126,24 +126,8 @@ type ComponentQuery struct {
 
 // WhereComponents implements Store.
 func (s *SQLite) WhereComponents(ctx context.Context, q ComponentQuery) ([]HostComponent, error) {
-	var cond string
-	var args []any
-	switch {
-	case len(q.Sources) > 0:
-		in, a := inList(q.Sources)
-		cond, args = "source_name IN "+in, a
-	case q.Glob:
-		cond, args = "(name GLOB ? OR source_name GLOB ?)", []any{q.Name, q.Name}
-	case q.Versioned:
-		v1, v2 := globQuote(q.Name)+"[0-9]*", globQuote(q.Name)+"-[0-9]*"
-		cond = "(name = ? OR source_name = ? OR name GLOB ? OR source_name GLOB ? OR name GLOB ? OR source_name GLOB ?)"
-		args = []any{q.Name, q.Name, v1, v1, v2, v2}
-	default:
-		cond, args = "(name = ? OR source_name = ?)", []any{q.Name, q.Name}
-	}
-	//nolint:gosec // G202: cond is one of the fixed conditions above, with placeholders only
-	rows, err := s.r.QueryContext(ctx, `SELECT asset_id, scope, kind, name, arch, version, source_name, source_version, status, first_seen
-		FROM components WHERE kind = 'deb' AND `+cond+" AND "+activeHosts+" ORDER BY asset_id, scope, name, arch", args...)
+	query, args := componentsQuery(q)
+	rows, err := s.r.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("components: %w", err)
 	}
@@ -163,6 +147,46 @@ func (s *SQLite) WhereComponents(ctx context.Context, q ComponentQuery) ([]HostC
 		return nil, fmt.Errorf("components: %w", err)
 	}
 	return out, nil
+}
+
+// componentsQuery is WhereComponents' SQL: one SELECT per condition,
+// joined by UNION, so that each uses the index on name or on source_name.
+// Joined by OR in one SELECT, an equality and a GLOB made SQLite read
+// every package row through the index on kind alone: 8 s at 1,000 hosts
+// with their containers (1.6 million rows, M4 step 2 acceptance), 8 ms as
+// a UNION. A GLOB with a literal prefix becomes a range on the index.
+func componentsQuery(q ComponentQuery) (string, []any) {
+	type cond struct {
+		sql  string
+		args []any
+	}
+	var conds []cond
+	switch {
+	case len(q.Sources) > 0:
+		in, a := inList(q.Sources)
+		conds = []cond{{"source_name IN " + in, a}}
+	case q.Glob:
+		conds = []cond{{"name GLOB ?", []any{q.Name}}, {"source_name GLOB ?", []any{q.Name}}}
+	case q.Versioned:
+		// The name followed by digits and dots only: php8.2, not
+		// php8.2-cli (checked on the index entries, before the row is read).
+		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}}}
+		for _, sep := range []string{"", "-"} {
+			v, rest := globQuote(q.Name)+sep+"[0-9]*", globQuote(q.Name)+sep+"[0-9]*[^0-9.]*"
+			conds = append(conds, cond{"name GLOB ? AND name NOT GLOB ?", []any{v, rest}},
+				cond{"source_name GLOB ? AND source_name NOT GLOB ?", []any{v, rest}})
+		}
+	default:
+		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}}}
+	}
+	selects := make([]string, len(conds))
+	var args []any
+	for i, c := range conds {
+		selects[i] = `SELECT asset_id, scope, kind, name, arch, version, source_name, source_version, status, first_seen
+		FROM components WHERE kind = 'deb' AND ` + c.sql + " AND " + activeHosts
+		args = append(args, c.args...)
+	}
+	return strings.Join(selects, "\nUNION ") + "\nORDER BY asset_id, scope, name, arch", args
 }
 
 // globQuote escapes GLOB's special characters in a literal name.
@@ -298,6 +322,54 @@ func (s *SQLite) WhereWorkloads(ctx context.Context, kind string, names []string
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("workloads: %w", err)
+	}
+	return out, nil
+}
+
+// FindingBrief is what the search counts of an open finding: no reasons,
+// binaries or usage, whose JSON made reading the findings of a source on
+// 1,000 hosts take most of a package search (M4 step 2 acceptance).
+type FindingBrief struct {
+	ID          int64
+	HostID      string
+	Scope       int64
+	Ecosystem   string
+	Source      string
+	Advisory    string
+	State       string
+	Unconfirmed string
+	Restart     bool // the fix is installed; something still runs the old code
+	Reboot      bool
+}
+
+// WhereOpenFindingBriefs implements Store.
+func (s *SQLite) WhereOpenFindingBriefs(ctx context.Context, sources []string) ([]FindingBrief, error) {
+	var out []FindingBrief
+	for len(sources) > 0 {
+		n := min(len(sources), 500)
+		in, args := inList(sources[:n])
+		sources = sources[n:]
+		//nolint:gosec // G202: in is a list of placeholders
+		rows, err := s.r.QueryContext(ctx, `SELECT id, asset_id, scope, ecosystem, source, advisory, state, unconfirmed,
+			restart <> '[]', reboot FROM findings WHERE source IN `+in+` AND closed_at IS NULL AND `+activeHosts+
+			` ORDER BY scope, ecosystem, source, advisory`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("findings: %w", err)
+		}
+		for rows.Next() {
+			var f FindingBrief
+			if err := rows.Scan(&f.ID, &f.HostID, &f.Scope, &f.Ecosystem, &f.Source, &f.Advisory, &f.State, &f.Unconfirmed,
+				&f.Restart, &f.Reboot); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("findings: %w", err)
+			}
+			out = append(out, f)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("findings: %w", err)
+		}
 	}
 	return out, nil
 }

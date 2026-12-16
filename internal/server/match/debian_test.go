@@ -159,14 +159,33 @@ func TestFixState(t *testing.T) {
 				lists := append(slices.Clone(in.Apt.Lists), model.AptList{ID: "backports", Codename: "bookworm-backports", NotAutomatic: true, ModifiedAt: t0})
 				in.Apt = NewApt(lists, offered("backports"))
 			},
-			state:   store.FindingFixPublished,
-			reasons: []string{"the configured package sources offer openssl 3.0.22-1~deb12u2 at most (libssl3), older than the fix"},
-			cause:   CauseOlderInSources,
+			state: store.FindingFixPublished,
+			reasons: []string{"the configured package sources offer openssl 3.0.22-1~deb12u2 at most (libssl3), older than the fix",
+				"a fixed version is in bookworm-backports, which apt installs from only on request or for packages installed from there"},
+			cause: CauseOlderInSources,
 		},
-		"NotAutomatic with ButAutomaticUpgrades": {
+		// apt gives backports priority 100 (apt_preferences(5)): it upgrades
+		// a package installed from there, not one whose installed version a
+		// list of priority 500 offers (corrected 2026-12-16, seen on a
+		// Hetzner Debian 12 image with bookworm-backports enabled).
+		"fix only in backports, installed from the release": {
 			change: func(in *DebianInput) {
 				lists := append(slices.Clone(in.Apt.Lists), model.AptList{ID: "backports", Codename: "bookworm-backports", NotAutomatic: true, ButAutomaticUpgrades: true, ModifiedAt: t0})
 				in.Apt = NewApt(lists, offered("backports"))
+			},
+			state: store.FindingFixPublished,
+			reasons: []string{"the configured package sources offer openssl 3.0.22-1~deb12u2 at most (libssl3), older than the fix",
+				"a fixed version is in bookworm-backports, which apt installs from only on request or for packages installed from there"},
+			cause: CauseOlderInSources,
+		},
+		"fix in backports, installed from backports": {
+			change: func(in *DebianInput) {
+				lists := append(slices.Clone(in.Apt.Lists), model.AptList{ID: "backports", Codename: "bookworm-backports", NotAutomatic: true, ButAutomaticUpgrades: true, ModifiedAt: t0})
+				in.Components = []store.Component{deb("libssl3", "amd64", "3.0.22-1~bpo12+1", "openssl", "3.0.22-1~bpo12+1")}
+				in.Apt = NewApt(lists, []model.AvailablePackage{available("libssl3", "amd64",
+					model.AvailableVersion{Version: "3.0.24-1~bpo12+1", Lists: []string{"backports"}},
+					model.AvailableVersion{Version: "3.0.22-1~bpo12+1", Lists: []string{"backports"}},
+					model.AvailableVersion{Version: "3.0.22-1~deb12u2", Lists: []string{"main"}})})
 			},
 			state: store.FindingFixAvailable,
 		},
