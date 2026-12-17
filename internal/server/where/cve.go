@@ -81,9 +81,22 @@ func (s *search) cve(ctx context.Context) error {
 	}
 	byHost := map[string][]store.HostComponent{} // hostID -> host packages of the CVE's sources
 	byContainer := map[int64][]store.HostComponent{}
+	kernelPkgs := map[string][]store.HostComponent{} // hostID -> host packages of the CVE's kernel sources
 	var names []string
 	for _, c := range comps {
-		if !want[match.AdvisorySource(c.SourceName)] || !match.InstalledState(c.Status) {
+		src := match.AdvisorySource(c.SourceName)
+		if !want[src] || !match.InstalledState(c.Status) {
+			continue
+		}
+		if match.KernelSource(src) {
+			// Only the running kernel counts (ADR 0010): an installed
+			// package of the kernel's source (linux-libc-dev, an image
+			// that does not run) is not the kernel, and a container has
+			// none of its own.
+			if c.Scope == 0 {
+				kernelPkgs[c.HostID] = append(kernelPkgs[c.HostID], c)
+				names = append(names, c.Name)
+			}
 			continue
 		}
 		names = append(names, c.Name)
@@ -123,15 +136,24 @@ func (s *search) cve(ctx context.Context) error {
 		}
 	}
 
+	var kernelSources []string
+	for _, src := range sources {
+		if match.KernelSource(src) {
+			kernelSources = append(kernelSources, src)
+		}
+	}
 	for _, h := range s.hosts {
 		inst := installedSources(byHost[h.ID])
+		// Every host runs a kernel: a kernel CVE is never "not installed"
+		// for lack of a kernel package.
+		has := len(inst) > 0 || len(kernelSources) > 0
 		found := false
 		switch {
 		case !h.known:
 			s.addUnknown(h.unknown, h.Name)
-		case len(inst) == 0 && h.stale != "":
+		case !has && h.stale != "":
 			s.addUnknown(h.stale, h.Name)
-		case len(inst) == 0 && (h.state == nil || h.state.Status != store.MatchMatched):
+		case !has && (h.state == nil || h.state.Status != store.MatchMatched):
 			// Which packages hold the CVE on this release is Debian's
 			// answer for Debian only: "not installed" would be a guess.
 			s.addUnknown(notAssessed(h), h.Name)
@@ -143,6 +165,13 @@ func (s *search) cve(ctx context.Context) error {
 					return err
 				}
 				s.res.Matches = append(s.res.Matches, m)
+			}
+			if len(kernelSources) > 0 {
+				said, err := s.kernelOnHost(ctx, h, kernelSources, kernelPkgs[h.ID], tracker, findings)
+				if err != nil {
+					return err
+				}
+				found = found || said
 			}
 		}
 		for _, cid := range inContainers[h.ID] {
@@ -175,17 +204,7 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 	}
 	s.hostUse(&m, h, dedupUsers(us))
 	if f, ok := findings[scopeKey(h.ID, 0, src)]; ok {
-		m.State, m.Detail = s.findingState(f)
-		if m.State == StateNoFix {
-			if why := s.mitigate(f, nil); why != "" {
-				m.Mitigate = true
-				m.Detail += "; mitigate: " + why
-			}
-		}
-		useOfFinding(&m, f.Usage)
-		var err error
-		m.Actions, err = s.findingLinks(ctx, f, m.State)
-		return m, err
+		return m, s.hostFinding(ctx, &m, f)
 	}
 	switch {
 	case h.state == nil:
@@ -214,17 +233,115 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 		m.State, m.Detail = StateNotAffected, "Debian: "+src+" in "+release+" was never affected"
 	case r.Status == "resolved" && allAtLeast(cs, r.FixedVersion):
 		m.State, m.Detail = StateFixed, fixedDetail(r.FixedVersion, release)+"; installed "+m.Version
-	case r.Status == "resolved" && match.KernelSource(src):
-		m.State, m.Detail = StateUnknown, "only the running kernel is matched; an installed kernel package is older than the fix ("+
-			r.FixedVersion+")"
 	case r.Status == "resolved":
 		m.State, m.Detail = StateUnknown, "not matched yet (fixed in "+r.FixedVersion+", installed "+m.Version+")"
-	case match.KernelSource(src):
-		m.State, m.Detail = StateUnknown, "the running kernel was not matched (see the host's coverage gaps)"
 	default:
 		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
 	}
 	return m, nil
+}
+
+// hostFinding is the state of a host match from the open finding.
+func (s *search) hostFinding(ctx context.Context, m *Match, f store.Finding) error {
+	m.State, m.Detail = s.findingState(f)
+	if m.State == StateNoFix {
+		if why := s.mitigate(f, nil); why != "" {
+			m.Mitigate = true
+			m.Detail += "; mitigate: " + why
+		}
+	}
+	useOfFinding(m, f.Usage)
+	var err error
+	m.Actions, err = s.findingLinks(ctx, f, m.State)
+	return err
+}
+
+// kernelOnHost answers a kernel CVE on a host from its running kernel
+// alone (ADR 0010): the open findings of its kernel sources, else the
+// running kernel its latest match recorded. said is false only when the
+// host's running kernel is of a source the CVE does not name.
+func (s *search) kernelOnHost(ctx context.Context, h *host, sources []string, pkgs []store.HostComponent,
+	tracker map[string]store.DebianAdvisory, findings map[string]store.Finding) (said bool, err error) {
+	bySource := installedSources(pkgs)
+	for _, src := range sources {
+		f, ok := findings[scopeKey(h.ID, 0, src)]
+		if !ok {
+			continue
+		}
+		m := Match{Host: h.Name, What: WhatPackage, Name: src, Source: src, Version: f.Installed,
+			Packages: s.orig.packages(findingPackages(bySource[src], f))}
+		if err := s.hostFinding(ctx, &m, f); err != nil {
+			return false, err
+		}
+		s.res.Matches = append(s.res.Matches, m)
+		said = true
+	}
+	if said {
+		return true, nil
+	}
+	switch {
+	case h.state == nil:
+		s.addUnknown("not matched yet", h.Name)
+		return true, nil
+	case h.state.Status != store.MatchMatched:
+		s.addUnknown(notAssessed(h), h.Name)
+		return true, nil
+	}
+	k := h.state.Kernel
+	if k.Source == "" {
+		why := lowerFirst(k.Unknown)
+		if why == "" {
+			why = reasonKernelNotRecorded
+		}
+		s.addUnknown(why, h.Name)
+		return true, nil
+	}
+	if !slices.Contains(sources, k.Source) {
+		return false, nil
+	}
+	var image []store.HostComponent
+	for _, c := range bySource[k.Source] {
+		if c.Name == k.Image {
+			image = append(image, c)
+		}
+	}
+	m := Match{Host: h.Name, What: WhatPackage, Name: k.Source, Source: k.Source, Version: k.Version,
+		Packages: s.orig.packages(image), InUse: UseYes, UsedBy: []string{store.UsageRunningKernel}}
+	release := strings.TrimPrefix(h.state.Ecosystem, "Debian:")
+	r, ok := tracker[release+"\x00"+k.Source]
+	switch {
+	case !ok:
+		m.State, m.Detail = StateUnknown, "Debian's tracker lists "+k.Source+" for this CVE, but not in "+release
+	case r.Status == "resolved" && r.FixedVersion == "0":
+		m.State, m.Detail = StateNotAffected, "Debian: "+k.Source+" in "+release+" was never affected"
+	case r.Status == "resolved" && atLeast(k.Version, r.FixedVersion):
+		switch {
+		case k.Unconfirmed != "":
+			m.State, m.Detail = StateUnknown, k.Unconfirmed+"; its version is at or above the fix ("+r.FixedVersion+")"
+		case !k.Exact:
+			m.State, m.Detail = StateUnknown, "build of the running kernel unknown: its package "+k.Image+" "+k.Version+
+				" is at or above the fix ("+r.FixedVersion+"), the running build may be older"
+		default:
+			m.State, m.Detail = StateFixed, fixedDetail(r.FixedVersion, release)+"; running kernel "+k.Version
+		}
+	case r.Status == "resolved":
+		m.State, m.Detail = StateUnknown, "not matched yet (fixed in "+r.FixedVersion+", running kernel "+k.Version+")"
+	default:
+		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
+	}
+	s.res.Matches = append(s.res.Matches, m)
+	return true, nil
+}
+
+// findingPackages are the packages a finding names, of those installed.
+func findingPackages(cs []store.HostComponent, f store.Finding) []store.HostComponent {
+	var out []store.HostComponent
+	for _, c := range cs {
+		if slices.ContainsFunc(f.Binaries, func(b store.FindingBinary) bool { return b.Name == c.Name }) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // cveInContainer is the state of a CVE in one source package in a
@@ -260,8 +377,6 @@ func (s *search) cveInContainer(ctx context.Context, h *host, w store.HostWorklo
 		m.State, m.Detail = StateNotAffected, "Debian: "+src+" in "+release+" was never affected"
 	case r.Status == "resolved" && allAtLeast(cs, r.FixedVersion):
 		m.State, m.Detail = StateFixed, fixedDetail(r.FixedVersion, release)+"; installed "+m.Version
-	case match.KernelSource(src):
-		m.State, m.Detail = StateUnknown, "kernel packages in containers are not matched"
 	default:
 		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
 	}
@@ -333,6 +448,17 @@ func sourceVersions(cs []store.HostComponent) string {
 }
 
 // allAtLeast reports whether every installed source version has the fix.
+// atLeast reports whether version is at or above fixed; false when either
+// does not parse.
+func atLeast(version, fixed string) bool {
+	v, err := debversion.NewVersion(version)
+	if err != nil {
+		return false
+	}
+	fv, err := debversion.NewVersion(fixed)
+	return err == nil && !v.LessThan(fv)
+}
+
 func allAtLeast(cs []store.HostComponent, fixed string) bool {
 	fv, err := debversion.NewVersion(fixed)
 	if err != nil {

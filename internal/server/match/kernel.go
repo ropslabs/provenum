@@ -168,6 +168,24 @@ func kernelOf(in DebianInput, installed map[string][]store.Component) runningKer
 	return rk
 }
 
+// noKernelPackage: the host has no package of a Debian kernel source, so
+// nothing tells which kernel runs and how it was built.
+const noKernelPackage = "No Debian kernel package: kernel not checked"
+
+// run is the running kernel as the match state records it for the where
+// search; why it was not matched in the words of the host's kernel gap
+// (its Short).
+func (rk runningKernel) run() store.KernelRun {
+	if rk.source == "" {
+		why := noKernelPackage
+		if len(rk.gaps) > 0 {
+			why = rk.gaps[0].Short
+		}
+		return store.KernelRun{Unknown: why}
+	}
+	return store.KernelRun{Source: rk.source, Version: rk.version.s, Exact: rk.exact, Image: rk.image.Name, Unconfirmed: rk.unconfirmed}
+}
+
 // KernelGaps says what limits kernel matching on the host.
 func KernelGaps(in DebianInput) []store.Gap {
 	return kernelOf(in, Installed(in.Components)).gaps
