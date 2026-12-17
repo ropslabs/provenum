@@ -70,10 +70,11 @@ variable "subnet_cidr" {
   default     = "10.42.1.0/24"
 }
 
+# No default: a default such as ~/.ssh/id_ed25519.pub would silently put a
+# personal key on the test VMs. Set the dedicated test key in terraform.tfvars.
 variable "ssh_public_key_path" {
-  description = "Public SSH key used for login."
+  description = "Public SSH key used for login: the dedicated test key, e.g. ~/.ssh/provenum_testvm.pub. Required, never a personal key."
   type        = string
-  default     = "~/.ssh/id_ed25519.pub"
 }
 
 variable "ssh_allowed_cidrs" {
