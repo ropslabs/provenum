@@ -10,6 +10,7 @@ import (
 	debversion "github.com/knqyf263/go-deb-version"
 
 	"github.com/ropslabs/provenum/internal/server/actions"
+	"github.com/ropslabs/provenum/internal/server/declared"
 	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -190,6 +191,63 @@ func (s *search) cve(ctx context.Context) error {
 		if h := byID[c.HostID]; h != nil && c.InventoryStatus != "ok" {
 			s.addUnknown(reasonContainerPkgs, h.Name+"/"+c.Name)
 		}
+	}
+	return s.declaredForCVE(ctx, sources, containers, byID)
+}
+
+// declaredForCVE lists the versions containers' images declare for the
+// CVE's software: a product whose name or alias names one of the CVE's
+// Debian sources, by the rules of a name search ("php" names php8.2,
+// "openjdk" openjdk-17). A container whose packages hold the software is
+// answered by the package match above, as in a name search.
+func (s *search) declaredForCVE(ctx context.Context, sources []string, containers map[int64]store.HostWorkload, byID map[string]*host) error {
+	groups := map[string]*DeclaredGroup{}
+	for _, id := range slices.Sorted(maps.Keys(containers)) {
+		c := containers[id]
+		h := byID[c.HostID]
+		if h == nil {
+			continue
+		}
+		for _, d := range declared.FromImage(c.ImageMeta, c.Image) {
+			names := declared.Names(d.Product)
+			var srcs []string
+			for _, src := range sources {
+				if slices.ContainsFunc(names, func(n string) bool { return packageMatcher(n, false)(src) }) {
+					srcs = append(srcs, src)
+				}
+			}
+			if len(srcs) == 0 {
+				continue
+			}
+			held, err := s.holds(ctx, c.HostID, id, names)
+			if err != nil {
+				return err
+			}
+			if held {
+				continue
+			}
+			g := groups[d.Product]
+			if g == nil {
+				g = &DeclaredGroup{Product: d.Product, Name: declared.Display(d.Product)}
+				groups[d.Product] = g
+			}
+			for _, src := range srcs {
+				if !slices.Contains(g.Sources, src) {
+					g.Sources = append(g.Sources, src)
+				}
+			}
+			m := Match{Host: h.Name, Container: c.Name, Image: c.Image, What: WhatDeclared, Name: d.Product, Version: d.Version,
+				Source: d.Source, Basis: "declared by the image (" + d.Source + "), not confirmed by the distributor: not assessed for " +
+					s.q.Term}
+			containerUse(&m, c)
+			m.Detail = imageDetail(c, true)
+			g.Matches = append(g.Matches, m)
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(groups)) {
+		g := groups[p]
+		slices.Sort(g.Sources)
+		s.res.Declared = append(s.res.Declared, *g)
 	}
 	return nil
 }

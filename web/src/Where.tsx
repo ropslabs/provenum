@@ -101,6 +101,19 @@ function Answer({ r }: { r: WhereResult }) {
           ))}
         </div>
       )}
+      {(r.declared ?? []).map((g) => (
+        <Card key={g.product} title={`${g.name} declared in images`} aside={`not assessed · Debian's ${g.sources.join(", ")}`}>
+          <p className="px-5 pb-3 text-sm text-muted">
+            Containers whose image declares a version of {g.name} it builds or installs itself. No advisory is matched against it, and Debian's
+            fixed versions are for Debian's packages: compare with upstream's.
+          </p>
+          <ul className="divide-y divide-line border-t border-line">
+            {g.matches.map((m, i) => (
+              <MatchRow key={i} m={m} ranged={false} where />
+            ))}
+          </ul>
+        </Card>
+      ))}
       {r.unknown.length > 0 && (
         <Card title="Unknown" aside="never counted as not installed or not affected">
           <ul className="space-y-1 px-5 pb-4 text-sm">

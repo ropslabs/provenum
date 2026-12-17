@@ -321,6 +321,9 @@ export interface WhereResult {
   hosts: number;
   not_installed: number;
   unknown: { reason: string; where: string[] }[];
+  // For a CVE: the versions containers' images declare for its software,
+  // per product; not assessed, so never "no action needed".
+  declared?: { product: string; name: string; sources: string[]; matches: WhereMatch[] }[];
   limits: string[];
 }
 

@@ -83,8 +83,23 @@ type Result struct {
 	NotInstalled int `json:"not_installed"`
 	// Unknown: hosts (and containers) where it cannot be told, by reason.
 	Unknown []UnknownGroup `json:"unknown"`
+	// Declared: for a CVE, the versions containers' images declare for the
+	// CVE's software (the php image's PHP for a CVE in php8.2), per
+	// product. Not assessed and not counted in the answer: shown so that
+	// no second search is needed.
+	Declared []DeclaredGroup `json:"declared,omitempty"`
 	// Limits say what the search cannot see.
 	Limits []string `json:"limits"`
+}
+
+// DeclaredGroup holds the containers whose images declare a version of
+// one product.
+type DeclaredGroup struct {
+	Product string `json:"product"` // php, node, java, … (declared.Decl)
+	Name    string `json:"name"`    // for people: PHP, Node.js, Java
+	// Sources: the CVE's Debian source packages the product stands for.
+	Sources []string `json:"sources"`
+	Matches []Match  `json:"matches"`
 }
 
 // Match is one thing found on a host or in one of its containers.
@@ -190,8 +205,9 @@ var (
 	limitDeclared = "Software an image builds from source or installs from its own repository (the php image's PHP, the node " +
 		"image's Node.js) is known by the version the image declares (PHP_VERSION, the OCI version label): not confirmed by the " +
 		"distributor, and no advisory is matched against it. An image that declares nothing shows no version."
-	limitDeclaredCVE = "Software an image builds from source (the php image's PHP) is not matched against CVEs: search its name " +
-		"with a version range (php '<8.3.11') to find the containers that declare an affected version."
+	limitDeclaredCVE = "Software an image builds from source or installs from its own repository (the php image's PHP) is not " +
+		"matched against CVEs: the versions images declare for the CVE's software are listed, not assessed; Debian's fixed " +
+		"versions are for Debian's packages, not for upstream's."
 )
 
 // Reasons for unknown.
