@@ -220,6 +220,8 @@ where, or to act quickly on an important vulnerability?** If not, it goes here f
 
 **Step 2 acceptance (ADR 0015):** KEV cases: an independently prepared list (KEV × tracker × installed sources) shown completely as P0 alerts and found by `provenum where CVE-…`, KEV entries Debian rates `unimportant` as P1 or "to check". Backport cases: at least 5 CVEs fixed by a Debian backport answered "fixed (backport)" where installed and "affected" where not; at least 3 "not affected per Debian" and 1 "unknown". Search p95 < 500 ms for package, version, image and CVE queries at 1,000 hosts with real package lists and their containers, server RSS < 500 MB, on the reference VM. Image metadata: `where php`/`where node` show official images with their declared version; no environment variable outside the allowlist in the snapshot; only list and inspect endpoints called. PGDG and nginx.org packages "not from Debian, not assessed". Routine: pending updates equal `apt list --upgradable`; no advisory counts outside alerts at levels 0 and 1 (UI, CLI, JSON).
 
+*Acceptance run 2026-12-16 (`tools/testvm/hetzner/ACCEPTANCE.md`, "M4 step 2 acceptance run"; numbers in [benchmarks.md](benchmarks.md#m4-step-2-acceptance-search-at-1000-hosts-reference-test-vm)): every item above met, after three fixes found by the run (#100 backports as apt candidates, #101 KEV entries Debian rates unimportant in the search, #102 name searches 8.5 s at 1,000 hosts). **Open: the emergency drill**, to be repeated on the VMs in a real browser: the web UI did not open on the VM (Ed25519 certificate), and the user's first pass on the local demo (under 2 minutes per CVE) found three issues to fix first: kernel CVEs counting `linux-libc-dev` in containers, the colours of the CVE answer (red only for action needed, RUNNING badge), and the versions images declare missing on the CVE page.*
+
 Next decision after step 2: an inventory of the `.jar` files Java processes have open ([ADR 0016](adr/0016-java-archive-inventory.md), proposed).
 
 **After step 1:**
@@ -245,6 +247,7 @@ Next decision after step 2: an inventory of the `.jar` files Java processes have
 - [ ] Dark mode (the first stage follows the light design only), keyboard navigation, responsive
 - [ ] Ecosystems, states, reasons and data source credits come from the API, not fixed Debian cases, so that M3b adds Ubuntu without rework (ADR 0012)
 - [ ] Watchlist and declared versions (from step 2.6, 2026-12-16): a package entry for software that runs only as a version an image declares (`php` in the php image) says so ("declared in 2 running containers, not assessed") instead of counting nothing; more version variables after checking the official Dockerfiles (`GOLANG_VERSION`, `RUBY_VERSION`, Bitnami's `APP_VERSION`)
+- [ ] Seen in the M4 step 2 acceptance (2026-12-16), not blocking it: (a) `provenum hosts updates` and the UI's pending updates say "up to date" for a host whose apt lists are 198 days old (the M3a snapshot host); the routine line already says "refresh package lists, then apt upgrade" (`routine[].sources`), so the per-host list should say the same instead of "up to date" (principle 8). (b) A unit whose `ExecStart` is a trivial binary is shown "from package coreutils" (`postgresql.service`, `ExecStart=/bin/true`); the collector already reports the unit file's package (`unit_file_package`, postgresql-common), which the server does not store yet. (c) Under a CVE the second line ("8 matches on 4 hosts · not installed on 0 hosts · unknown on 0") counts the inventory and says "unknown on 0" while the answer line above names an unknown host (no data for Ubuntu): name it "inventory unknown" or drop it under a CVE. (d) The P0 "Refresh package lists" reasons list KEV dates without saying what they belong to ("in CISA KEV since 2023-10-10"): name the source package with each.
 
 **Acceptance:** met on Debian hosts. A new user answers "what do I do today and why?" from the home screen without clicking, and "where does X run, am I affected?" from the search in under a minute (ADR 0015); install-to-first-action in < 15 minutes following the README on a fresh Debian 12 VM, **without installing anything on the scanned hosts** (SSH temporary mode).
 
@@ -267,6 +270,11 @@ kept for a restart.
 - [ ] Steps 3 (incremental rematch) and 4 (rest of the SQL aggregation) of ADR 0013, if a
       measurement still needs them
 - [ ] Measured with loadgen before and after (1,000 hosts, same targets as step 2a)
+- [ ] Seen in the M4 step 2 acceptance (2026-12-16, reference VM, all 1,000 uploads at once): 999
+      stored, **1 refused on every attempt** (M3a: all 1,000 stored), 387 retried, upload p50 15 s
+      (M3a 5.1 s), full rematch 45 s (M3a 19 s). Container package matching (step 2.5) makes each
+      upload heavier. Spread over 15 minutes (the realistic case) not measured this time; measure
+      both again with step 2b, and an upload must never be lost after its retries
 
 ---
 
