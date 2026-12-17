@@ -135,6 +135,26 @@ type MatchState struct {
 	// UsageUnknown says why the use of the host's packages is unknown, ""
 	// when package_users holds it (the where search).
 	UsageUnknown string
+	// Kernel is the running kernel the kernel advisories were matched
+	// against (the where search).
+	Kernel KernelRun
+}
+
+// KernelRun is the running kernel of a host's latest match. Source is ""
+// when its advisories were not matched; Unknown then says why ("" for a
+// host matched before it was recorded).
+type KernelRun struct {
+	Source string `json:"source,omitempty"` // advisory source: linux, linux-6.12
+	// Version is the build of the running kernel when Exact, otherwise the
+	// version of its image package, which an in-place upgrade may have
+	// raised above the running build.
+	Version string `json:"version,omitempty"`
+	Exact   bool   `json:"exact,omitempty"`
+	Image   string `json:"image,omitempty"` // the running image package, or the newest installed one
+	// Unconfirmed: the running kernel is not from a package and the newest
+	// installed image stands in for it.
+	Unconfirmed string `json:"unconfirmed,omitempty"`
+	Unknown     string `json:"unknown,omitempty"`
 }
 
 // Gap is something Provenum does not know about a host (CLAUDE.md,
@@ -421,11 +441,15 @@ func (s *SQLite) MatchHost(ctx context.Context, hostID string, fn func(MatchView
 		if err != nil {
 			return fmt.Errorf("match state: %w", err)
 		}
+		kernel, err := json.Marshal(st.Kernel)
+		if err != nil {
+			return fmt.Errorf("match state: %w", err)
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO match_state (asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, pending,
-			usage_unknown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (asset_id) DO UPDATE SET computed_at = excluded.computed_at,
+			usage_unknown, kernel) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (asset_id) DO UPDATE SET computed_at = excluded.computed_at,
 			status = excluded.status, ecosystem = excluded.ecosystem, feed_gen = excluded.feed_gen, gaps = excluded.gaps,
-			os_support = excluded.os_support, pending = excluded.pending, usage_unknown = excluded.usage_unknown`,
-			hostID, st.ComputedAt.Unix(), st.Status, st.Ecosystem, st.FeedGen, gaps, string(support), string(pending), st.UsageUnknown)
+			os_support = excluded.os_support, pending = excluded.pending, usage_unknown = excluded.usage_unknown, kernel = excluded.kernel`,
+			hostID, st.ComputedAt.Unix(), st.Status, st.Ecosystem, st.FeedGen, gaps, string(support), string(pending), st.UsageUnknown, string(kernel))
 		if err != nil {
 			return fmt.Errorf("match state: %w", err)
 		}
@@ -847,7 +871,7 @@ func (s *SQLite) MatchStatesBrief(ctx context.Context) (map[string]MatchState, e
 
 // selectMatchStates reads match states; pending is the column (or '{}').
 func selectMatchStates(ctx context.Context, q querier, pending, where string, args ...any) ([]MatchState, error) {
-	rows, err := q.QueryContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, usage_unknown, "+pending+" FROM match_state "+
+	rows, err := q.QueryContext(ctx, "SELECT asset_id, computed_at, status, ecosystem, feed_gen, gaps, os_support, usage_unknown, kernel, "+pending+" FROM match_state "+
 		where+" ORDER BY asset_id", args...)
 	if err != nil {
 		return nil, fmt.Errorf("match state: %w", err)
@@ -857,8 +881,8 @@ func selectMatchStates(ctx context.Context, q querier, pending, where string, ar
 	for rows.Next() {
 		var m MatchState
 		var at int64
-		var gaps, support, pending string
-		if err := rows.Scan(&m.HostID, &at, &m.Status, &m.Ecosystem, &m.FeedGen, &gaps, &support, &m.UsageUnknown, &pending); err != nil {
+		var gaps, support, kernel, pending string
+		if err := rows.Scan(&m.HostID, &at, &m.Status, &m.Ecosystem, &m.FeedGen, &gaps, &support, &m.UsageUnknown, &kernel, &pending); err != nil {
 			return nil, fmt.Errorf("match state: %w", err)
 		}
 		if err := json.Unmarshal([]byte(gaps), &m.Gaps); err != nil {
@@ -869,6 +893,9 @@ func selectMatchStates(ctx context.Context, q querier, pending, where string, ar
 		}
 		if err := json.Unmarshal([]byte(pending), &m.Pending); err != nil {
 			return nil, fmt.Errorf("match state pending: %w", err)
+		}
+		if err := json.Unmarshal([]byte(kernel), &m.Kernel); err != nil {
+			return nil, fmt.Errorf("match state kernel: %w", err)
 		}
 		m.ComputedAt = time.Unix(at, 0).UTC()
 		out = append(out, m)

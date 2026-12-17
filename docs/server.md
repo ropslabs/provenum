@@ -101,7 +101,7 @@ Unknown keys are an error. Environment variables override the file.
 | `listen` | `PROVENUM_LISTEN` | `127.0.0.1:8080` | Address to listen on |
 | `data_dir` | `PROVENUM_DATA_DIR` | `/var/lib/provenum` | Database, and the last good download of each feed in `feeds/` |
 | `master_key_file` | `PROVENUM_MASTER_KEY_FILE` | `/etc/provenum/master.key` | Master key outside systemd credentials; never inside `data_dir` |
-| `tls_cert`, `tls_key` | `PROVENUM_TLS_CERT`, `PROVENUM_TLS_KEY` | — | Serve HTTPS (TLS 1.2 or later) |
+| `tls_cert`, `tls_key` | `PROVENUM_TLS_CERT`, `PROVENUM_TLS_KEY` | — | Serve HTTPS with this certificate (PEM) and key: a key every browser accepts, ECDSA P-256 recommended ([TLS](#tls)) |
 | `insecure_http` | `PROVENUM_INSECURE_HTTP` | `false` | Allow plain HTTP on a non-loopback address |
 | `scan_interval` | `PROVENUM_SCAN_INTERVAL` | `15m` | Scan every host this often (at least `1m`; `0` only on request) |
 | `scan_workers` | `PROVENUM_SCAN_WORKERS` | `32` | Hosts collected at the same time |
@@ -128,6 +128,36 @@ The server listens on loopback by default. Plain HTTP is allowed **only on loopb
 It also checks the address it actually bound to, in case `localhost` resolves elsewhere.
 `insecure_http: true` is the explicit exception for a TLS-terminating proxy in front of it,
 such as a reverse proxy container on a Docker network; the server then warns at every start.
+
+### TLS
+
+The web UI runs in a browser, so the certificate must be one Chrome, Firefox and Safari accept:
+an **ECDSA P-256** key (recommended), ECDSA P-384, or RSA with at least 2,048 bits. The server
+checks this at start and refuses to start otherwise, naming the browsers that would refuse the
+key. Ed25519 is refused: the CLI, `curl` and loadgen accept an Ed25519 certificate, but no browser
+does, and the web UI would fail with `ERR_SSL_VERSION_OR_CIPHER_MISMATCH` (Chrome) or
+`SSL_ERROR_NO_CYPHER_OVERLAP` (Firefox). ECDSA P-521 is refused because Chrome does not support it.
+
+A self-signed certificate for a server on a private network (replace the address and name):
+
+```sh
+sudo install -d -m 750 -o root -g provenum /etc/provenum/tls
+sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -days 365 -nodes \
+  -subj /CN=provenum -addext subjectAltName=IP:10.0.0.5,DNS:provenum.internal \
+  -keyout /etc/provenum/tls/key.pem -out /etc/provenum/tls/cert.pem
+sudo chgrp provenum /etc/provenum/tls/key.pem && sudo chmod 640 /etc/provenum/tls/key.pem
+openssl x509 -in /etc/provenum/tls/cert.pem -noout -fingerprint -sha256   # compare in the browser
+```
+
+Every name and address clients use must be in `subjectAltName`; browsers ignore the common name.
+Clients trust such a certificate by taking it as their CA: `provenum login --ca-file`, the
+Ansible role's `provenum_target_ca_file` (`curl --cacert` on the hosts), and loadgen's
+`-ca-file`. A browser asks once; check the SHA-256 fingerprint it shows against the one above
+before accepting it.
+
+The server speaks TLS 1.2 and 1.3. In TLS 1.2 it accepts only the ECDHE cipher suites with
+AES-GCM or ChaCha20-Poly1305 that every current browser offers (Mozilla's "intermediate"
+configuration); TLS 1.3 has only such suites. TLS 1.0 and 1.1 are refused.
 
 On SIGINT or SIGTERM the server stops accepting connections and waits up to 15 s for running
 requests.

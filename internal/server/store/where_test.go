@@ -151,3 +151,33 @@ func TestWhereOpenFindingBriefs(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// TestMatchStateKernel: the running kernel of the latest match is kept for
+// the where search; a host matched before it was recorded reads as zero.
+func TestMatchStateKernel(t *testing.T) {
+	ctx := t.Context()
+	s, _ := openTest(t)
+	addAsset(t, s, "web-01", "debian", "bookworm")
+	addAsset(t, s, "web-02", "debian", "bookworm")
+	k := KernelRun{Source: "linux", Version: "6.1.170-1", Exact: true, Image: "linux-image-6.1.0-49-amd64"}
+	for id, kr := range map[string]KernelRun{"id-web-01": k, "id-web-02": {Unknown: "No Debian kernel package: kernel not checked"}} {
+		if err := s.MatchHost(ctx, id, func(MatchView) (*FindingChanges, error) {
+			return &FindingChanges{State: MatchState{HostID: id, ComputedAt: t0, Status: MatchMatched, Kernel: kr}}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	states, err := s.MatchStatesBrief(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if states["id-web-01"].Kernel != k || states["id-web-02"].Kernel.Unknown != "No Debian kernel package: kernel not checked" {
+		t.Errorf("kernels %+v, %+v", states["id-web-01"].Kernel, states["id-web-02"].Kernel)
+	}
+	if _, err := s.w.ExecContext(ctx, "UPDATE match_state SET kernel = '{}' WHERE asset_id = 'id-web-02'"); err != nil {
+		t.Fatal(err)
+	}
+	if states, _ := s.MatchStatesBrief(ctx); states["id-web-02"].Kernel != (KernelRun{}) {
+		t.Errorf("before it was recorded: %+v", states["id-web-02"].Kernel)
+	}
+}

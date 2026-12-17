@@ -16,7 +16,7 @@ as cx33 and cx23. Type and location can be set per VM in `terraform.tfvars` (see
 `terraform.tfvars.example`), for example `server_type = "cax11"` for an arm64 target once cax has
 capacity. `terraform output placement` shows what was created; note it with every benchmark.
 
-Every VM has the user `dev` (passwordless sudo, your key).
+Every VM has the user `dev` (passwordless sudo, the test key `~/.ssh/provenum_testvm`).
 
 **Access through the server (jump host).** Only `provenum-server` accepts SSH from the internet,
 from any address (`0.0.0.0/0`, `::/0`), so a changing home IP needs no `apply`. The targets accept
@@ -47,8 +47,11 @@ machine.
 
 1. In the Hetzner Console, create a project (for example "Provenum") and an API token with
    **Read & Write** (Project → Security → API tokens).
-2. `cp terraform.tfvars.example terraform.tfvars`. Set `ssh_public_key_path` if your key is not
-   `~/.ssh/id_ed25519.pub`. `ssh_allowed_cidrs` is optional (see above).
+2. Create a key used only for these VMs: `ssh-keygen -t ed25519 -f ~/.ssh/provenum_testvm`.
+3. `cp terraform.tfvars.example terraform.tfvars`. It must contain the line
+   `ssh_public_key_path = "~/.ssh/provenum_testvm.pub"`: the variable has no default, so Terraform
+   never falls back to a personal key such as `~/.ssh/id_ed25519.pub`. `ssh_allowed_cidrs` is
+   optional (see above).
 
 ## Usage
 

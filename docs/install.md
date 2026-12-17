@@ -24,7 +24,8 @@ public SSH key for the hosts. [server.md](server.md) explains the master key (sy
 or `/etc/provenum/master.key`), backups, TLS and every setting in `/etc/provenum/server.yaml`.
 
 The server listens on `127.0.0.1:8080`. For another address, configure `tls_cert` and `tls_key`
-(or `insecure_http: true` behind a TLS proxy). For a port below 1024, add
+with a key every browser accepts, such as ECDSA P-256 ([server.md](server.md#tls) shows how to
+create one), or `insecure_http: true` behind a TLS proxy. For a port below 1024, add
 `AmbientCapabilities=CAP_NET_BIND_SERVICE` and `CapabilityBoundingSet=CAP_NET_BIND_SERVICE` in a
 drop-in (`systemctl edit provenum`).
 
