@@ -17,8 +17,8 @@ const writeTimeout = 60 * time.Second
 
 // ServeOptions configure the listener.
 type ServeOptions struct {
-	Listener        net.Listener // already bound
-	TLSCert, TLSKey string       // both empty: plain HTTP
+	Listener        net.Listener     // already bound
+	TLS             *tls.Certificate // nil: plain HTTP; from LoadCertificate
 	ShutdownTimeout time.Duration
 }
 
@@ -33,14 +33,14 @@ func Serve(ctx context.Context, log *slog.Logger, h http.Handler, o ServeOptions
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
+		TLSConfig:         tlsConfig(o.TLS),
 		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
 	}
 	errc := make(chan error, 1)
 	go func() {
 		var err error
-		if o.TLSCert != "" {
-			err = srv.ServeTLS(o.Listener, o.TLSCert, o.TLSKey)
+		if o.TLS != nil {
+			err = srv.ServeTLS(o.Listener, "", "")
 		} else {
 			err = srv.Serve(o.Listener)
 		}

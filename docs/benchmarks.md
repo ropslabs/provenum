@@ -205,6 +205,49 @@ Both runs end at the same state: 209 open actions (4 P0, 3 P1, 202 P2) on 958 ho
 ADR 0013 targets hold on the reference VM: memory under 500 MB (here at most 232 MiB = 243 MB), summary and action queue under
 200 ms at p95, full rematch under 5 minutes.
 
+### M4 step 2 acceptance: search at 1,000 hosts (reference, test VM)
+
+Server VM `cpx32` in `hel1`, Debian 12, installed package (`provenum.service`, `GOMEMLIMIT=400MiB`),
+TLS on the private network, 2026-12-16. On top of the 4 real test hosts, loadgen on the same VM
+with real Debian 12 package lists (`scripts/loadgen-packages.sh 20260601`), seed 1: 1,000 hosts,
+4,966 containers, 989 host packages per host on average. Feeds:
+Debian tracker of 2026-12-16 15:17 UTC, KEV 2026.12.15, EPSS 2026-12-16.
+
+```sh
+loadgen -server https://10.42.1.10:8443 -ca-file /etc/provenum/ca.pem -hosts 1000 -once \
+  -packages-old old-main,old-security -packages-new new-main,new-security -measure 20 -server-pid "$(pidof provenum)"
+N=20 tools/testvm/hetzner/measure-where.sh   # on the server, after the matcher settled
+```
+
+Uploads, all at once (build of main with #100 and #101): 1,000 uploads in 9 min 13 s, 999 stored, 1 refused on every
+attempt (`http503=1`), 387 retried; upload p50 / p95 / p99 15.4 s / 2 min 1 s / 3 min 22 s; server
+peak memory 273 MiB; summary p95 76 ms, action queue p95 73 ms; full rematch after a restart
+45 s (1,004 hosts). M3a, same command: all stored, 183 retried, p50 5.1 s, rematch 19 s (ROADMAP, ADR 0013
+step 2b).
+
+`GET /api/v1/where`, 20 requests per query, after the matcher settled (main with #100, #101 and #102):
+
+| Query | p95 |
+|---|---|
+| `openssl` | **180 ms** |
+| `libc6` | **333 ms** |
+| `nginx` | **222 ms** |
+| `openssl 3.0.15` | **175 ms** |
+| `libc6 2.36-9+deb12u7` | **316 ms** |
+| `openssl <3.0.16` | **171 ms** |
+| `php >=8.2,<8.3` (660 matches) | **478 ms** |
+| `nginx:1.27` | **117 ms** |
+| `postgres:*` | **143 ms** |
+| `registry.example.org/app/api:2.3` | **113 ms** |
+| `CVE-2023-44487` | **218 ms** |
+| `CVE-2026-111497` | **188 ms** |
+| `CVE-2026-115819` | **224 ms** |
+
+Before #102 every name search took about 8.5 s (p95 `openssl` 8,982 ms, `libc6` 8,954 ms, a name
+without any match 8.6 s): the package query read every package row. Image searches took about
+130 ms and CVE searches about 225 ms then, as after. Server peak memory during the searches 218 MiB. All queries are under the
+500 ms target of the step 2 acceptance; the largest range search is the closest.
+
 ## Snapshot host: findings → actions
 
 The M3a snapshot host (`tools/testvm/hetzner/ACCEPTANCE.md`, steps S, E, M): Debian 12, `cpx22` in

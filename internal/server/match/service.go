@@ -518,6 +518,7 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 		list = slices.DeleteFunc(list, func(c store.Component) bool { _, ok := foreign[c.Ref()]; return ok })
 	}
 	rk := kernelOf(in, installed)
+	ch.State.Kernel = rk.run()
 	in.Release, in.Components, in.Advisories = release, list, s.assess.relevantRows(srcs, installed, rk, open, uncertain)
 	dpkgOK := dpkg.Status == string(model.StatusOK)
 	l := lifecycle{now: now, ecosystem: Ecosystem(release), release: release, dpkgOK: dpkgOK,

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"fmt"
 	"net"
 	"os"
@@ -43,6 +44,14 @@ func newServerCmd() *cobra.Command {
 			}
 			ctx := cmd.Context()
 
+			// Checked before anything else starts: a certificate the
+			// browsers refuse would otherwise show only in the web UI.
+			var cert *tls.Certificate
+			if cfg.TLS() {
+				if cert, err = api.LoadCertificate(cfg.TLSCert, cfg.TLSKey); err != nil {
+					return err
+				}
+			}
 			if _, err := os.Stat(cfg.DatabasePath()); err != nil {
 				return fmt.Errorf("no database at %s: run `provenum init` first", cfg.DatabasePath())
 			}
@@ -152,7 +161,7 @@ func newServerCmd() *cobra.Command {
 				ClockSkewTolerance: cfg.ClockSkewTolerance, Ingest: ingester, ScanHistory: cfg.ScanHistory,
 				Feeds: feedSvc, HostChanged: matcher.HostChanged, HostsChanged: actionSvc.Changed, UI: ui, Alerts: policy,
 			}).Handler(), api.ServeOptions{
-				Listener: ln, TLSCert: cfg.TLSCert, TLSKey: cfg.TLSKey, ShutdownTimeout: 15 * time.Second,
+				Listener: ln, TLS: cert, ShutdownTimeout: 15 * time.Second,
 			})
 			scans.Wait() // running collections end with the context
 			<-feedsDone
