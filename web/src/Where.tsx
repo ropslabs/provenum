@@ -5,6 +5,7 @@ import { Card, Problem } from "./App";
 import { plural } from "./format";
 import { Link, path } from "./router";
 import type { WhereActionLink, WhereMatch, WhereResult } from "./types";
+import { running, urgency, type Urgency } from "./urgency";
 
 // "Where does it run, am I affected?" (ADR 0015, section 2): one search
 // over hosts and containers by package, image, unit or process name, image
@@ -56,9 +57,13 @@ export function WhereResults({ q, back }: { q: string; back: React.ReactNode }) 
 function Answer({ r }: { r: WhereResult }) {
   const hosts = new Set(r.matches.map((m) => m.host)).size;
   const unknown = r.unknown.reduce((n, u) => n + u.where.length, 0);
-  // Group by host, then container.
+  // For a CVE, what needs action comes first: running in red, not running
+  // in orange (urgency.ts); the rest by host, then container.
+  const hot = r.cve ? r.matches.filter((m) => urgency(m) === "running") : [];
+  const idle = r.cve ? r.matches.filter((m) => urgency(m) === "idle") : [];
+  const rest = r.cve ? r.matches.filter((m) => urgency(m) === null) : r.matches;
   const groups: { where: string; image?: string; matches: WhereMatch[] }[] = [];
-  for (const m of r.matches) {
+  for (const m of rest) {
     const where = m.container ? `${m.host} / ${m.container}` : m.host;
     const last = groups[groups.length - 1];
     if (last && last.where === where) {
@@ -81,6 +86,8 @@ function Answer({ r }: { r: WhereResult }) {
           {plural(r.hosts, "host")} searched
         </p>
       </div>
+      {hot.length > 0 && <UrgentCard tone="running" matches={hot} />}
+      {idle.length > 0 && <UrgentCard tone="idle" matches={idle} />}
       {groups.length > 0 && (
         <div className="space-y-3">
           {groups.map((g) => (
@@ -125,11 +132,12 @@ function AnswerLine({ a }: { a: NonNullable<WhereResult["answer"]> }) {
   return <p className={`mt-2 inline-block rounded-lg border px-3 py-1.5 text-[15px] font-medium ${tone}`}>{a.text}</p>;
 }
 
-// RangeLine says where a searched version range applies: red when it does
-// somewhere, green when nowhere and nothing is unknown, amber otherwise
-// (a version not known, a host that cannot be searched).
+// RangeLine says where a searched version range applies: blue when it does
+// somewhere (red is for action needed only, and a range says nothing about
+// a fix), green when nowhere and nothing is unknown, amber otherwise (a
+// version not known, a host that cannot be searched).
 function RangeLine({ a }: { a: NonNullable<WhereResult["range"]> }) {
-  const tone = a.level === "in" ? "border-p0/30 bg-p0-soft text-p0-ink" : a.level === "none" ? "border-ok/20 bg-brand-soft text-ok" : "border-p1/30 bg-p1-soft text-warn";
+  const tone = a.level === "in" ? "border-p2/30 bg-p2-soft text-p2-ink" : a.level === "none" ? "border-ok/20 bg-brand-soft text-ok" : "border-p1/30 bg-p1-soft text-warn";
   return <p className={`mt-2 inline-block rounded-lg border px-3 py-1.5 text-[15px] font-medium ${tone}`}>{a.text}</p>;
 }
 
@@ -138,7 +146,7 @@ function RangeLine({ a }: { a: NonNullable<WhereResult["range"]> }) {
 function RangeBadge({ m }: { m: WhereMatch }) {
   if (m.in_range === undefined) return <span className="ml-1 rounded-md bg-p1-soft px-1.5 py-0.5 text-xs text-warn">version not known</span>;
   return m.in_range ? (
-    <span className="ml-1 rounded-md bg-p0-soft px-1.5 py-0.5 text-xs font-medium text-p0-ink">in range</span>
+    <span className="ml-1 rounded-md bg-p2-soft px-1.5 py-0.5 text-xs font-medium text-p2-ink">in range</span>
   ) : (
     <span className="ml-1 rounded-md bg-p3-soft px-1.5 py-0.5 text-xs text-p3-ink">outside the range</span>
   );
@@ -150,7 +158,7 @@ function CVEHead({ r }: { r: WhereResult }) {
     <div className="mt-2 space-y-2 text-sm">
       <div className="flex flex-wrap gap-2">
         {c.kev && (
-          <span className="rounded-md bg-p0-soft px-2 py-0.5 font-medium text-p0-ink">
+          <span className="rounded-md border border-ink/25 bg-white px-2 py-0.5 font-medium text-ink">
             In CISA KEV since {c.kev.date_added}
             {c.kev.ransomware && " · used by ransomware"}
           </span>
@@ -179,16 +187,50 @@ function CVEHead({ r }: { r: WhereResult }) {
   );
 }
 
-// stateTone colours a CVE state: affected red or amber (no fix yet red only
-// when it is to be mitigated: in KEV or watched), fixed green, unconfirmed
-// and unknown amber, not affected grey.
-function stateTone(state: string, mitigate?: boolean): string {
-  if (state.startsWith("affected, fix installable") || mitigate) return "bg-p0-soft text-p0-ink";
-  if (state.startsWith("affected")) return "bg-p1-soft text-p1-ink";
-  if (state.startsWith("fixed,")) return "bg-p1-soft text-p1-ink";
-  if (state === "fixed") return "bg-brand-soft text-ok";
-  if (state === "not affected per Debian") return "bg-p3-soft text-p3-ink";
-  return "bg-p1-soft text-warn";
+// stateTone colours a CVE state. Red only for action needed where it runs,
+// orange for action needed where it does not (urgency.ts); fixed green, not
+// affected grey; no fix yet, unconfirmed and unknown amber on grey.
+function stateTone(m: WhereMatch): string {
+  const u = urgency(m);
+  if (u === "running") return "bg-p0-soft text-p0-ink";
+  if (u === "idle") return "bg-p1-soft text-p1-ink";
+  if (m.state === "fixed") return "bg-brand-soft text-ok";
+  if (m.state === "not affected per Debian") return "bg-p3-soft text-p3-ink";
+  return "bg-p3-soft text-warn";
+}
+
+// UrgentCard holds the matches of a CVE that need action, from every host
+// and container: "running" highlighted in red on top, "idle" in orange
+// below.
+function UrgentCard({ tone, matches }: { tone: NonNullable<Urgency>; matches: WhereMatch[] }) {
+  const red = tone === "running";
+  const title = red ? "Affected and running" : "Affected, not running";
+  const hosts = new Set(matches.filter((m) => !m.container).map((m) => m.host)).size;
+  const containers = new Set(matches.filter((m) => m.container).map((m) => `${m.host}/${m.container}`)).size;
+  const on = [hosts > 0 && plural(hosts, "host"), containers > 0 && plural(containers, "container")].filter(Boolean).join(" and ");
+  return (
+    <section aria-label={title} className={`overflow-hidden rounded-xl border-2 ${red ? "border-p0 bg-p0-soft" : "border-p1 bg-p1-soft"}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 pt-4 pb-3">
+        <h2 className={`text-base font-semibold ${red ? "text-p0-ink" : "text-p1-ink"}`}>
+          {title} · {on}
+        </h2>
+        <span className="text-xs text-muted">
+          {red ? "action needed · in use by a running process, or use unknown" : "action needed · not in use by a running process"}
+        </span>
+      </div>
+      <ul className="divide-y divide-line border-t border-line bg-white">
+        {matches.map((m, i) => (
+          <MatchRow key={i} m={m} ranged={false} where />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// RunningBadge: a running process uses it (or, after a fix, still the old
+// code: restart or reboot needed).
+function RunningBadge() {
+  return <span className="ml-1 rounded bg-ink px-1.5 py-0.5 align-[1px] text-[11px] font-bold tracking-wider text-white uppercase">Running</span>;
 }
 
 // ActionLink opens the action a phrase of a match belongs to.
@@ -224,7 +266,9 @@ function withLinks(text: string, links: WhereActionLink[]): (string | React.Reac
   return parts;
 }
 
-function MatchRow({ m, ranged }: { m: WhereMatch; ranged: boolean }) {
+// MatchRow is one match; where: name its host and container, for a card
+// that holds matches of several.
+function MatchRow({ m, ranged, where }: { m: WhereMatch; ranged: boolean; where?: boolean }) {
   const links = m.actions ?? [];
   const stateLinks = links.filter((a) => a.for === m.state);
   const bins = (m.packages ?? []).map((p) => p.name).filter((n) => n !== m.name);
@@ -236,10 +280,17 @@ function MatchRow({ m, ranged }: { m: WhereMatch; ranged: boolean }) {
   return (
     <li className="grid gap-1 px-5 py-3 text-sm sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-4">
       <div className="min-w-0">
+        {where && (
+          <p className="font-medium break-all">
+            {m.container ? `${m.host} / ${m.container}` : m.host}
+            {m.container && m.image && <span className="ml-2 text-xs font-normal text-muted">{m.image}</span>}
+          </p>
+        )}
         <p className="break-all">
           <span className="text-xs tracking-wide text-muted uppercase">{m.what}</span>{" "}
           <span className="font-mono font-medium">{m.name}</span> {m.version && <span className="font-mono text-muted">{m.version}</span>}
           {m.compare && <span className="ml-1 text-xs text-muted">({m.compare} searched version)</span>}
+          {running(m) && <RunningBadge />}
           {ranged && <RangeBadge m={m} />}
         </p>
         {m.basis && <p className="text-xs text-warn">{m.basis}</p>}
@@ -253,7 +304,7 @@ function MatchRow({ m, ranged }: { m: WhereMatch; ranged: boolean }) {
       <div className="min-w-0 space-y-0.5">
         {m.state && (
           <p className="flex flex-wrap items-baseline gap-2">
-            <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${stateTone(m.state, m.mitigate)}`}>{m.state}</span>
+            <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-medium ${stateTone(m)}`}>{m.state}</span>
             {stateLinks.map((a) => (
               <ActionLink key={a.id} a={a}>
                 P{a.priority} · {a.title}
