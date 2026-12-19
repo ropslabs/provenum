@@ -38,9 +38,11 @@ and `ACCEPTANCE.md`. This skill has the rules for operating on them.
   browser handshake yourself before handing the URL over (ACCEPTANCE step 1).
 - Run the Ansible role from a disposable `debian:12` container on WSL; a second run must report
   `changed=0`.
-- The admin token goes straight from the credentials file into the command, never to the
-  terminal: `sudo awk '/^admin_token:/{print $2}' /root/provenum-init-credentials.txt | provenum login …`.
-  Do not otherwise read the file.
+- The admin token goes straight from the credentials file into the command that needs it: the
+  one exception to "do not read credential files" in `CLAUDE.md`. With pipefail, and awk fails
+  when the line is missing, so an error never passes as an empty token:
+  `set -o pipefail && sudo awk '/^admin_token:/{print $2; f=1} END{exit !f}' /root/provenum-init-credentials.txt | provenum login …`.
+  Never show, search or store the file or the token (no field names, no variables, no temp files).
 - cisa.gov refuses the VMs (HTTP 403): bring KEV as an offline bundle (`provenum feeds export`
   on a machine that can sync, `feeds import` on the server). An older EPSS bundle is refused,
   correctly; then sync EPSS directly.

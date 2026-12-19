@@ -125,11 +125,9 @@ make run-server # runs a local dev server with ./dev-data (initialised on first 
   (`gh pr merge N --merge --delete-branch`). Details, including stacked PRs: skill `pr-workflow`.
 - Improvements that do not block the next visible step go into `docs/ROADMAP.md` instead of
   being built now. Ask only about decisions that change the direction.
-- The maintainer restarts the session after every finished PR: everything the next task needs
-  (follow-ups, decisions, measurements) goes into ROADMAP, an ADR or the PR, never only the chat.
-- Reports to the maintainer are short and in German: what changed, what to decide, CI/test
-  status. Details belong in the PR description, not repeated in the chat. Everything in the
-  repository is in English.
+- **After every finished PR the maintainer restarts the session with `/clear`**: everything the next task needs belongs in the ROADMAP, an ADR or the PR, never only in the chat.
+- **Report format** to the maintainer (in German): changed / to decide / CI status. Details are in the PR description, not repeated in the chat.
+- Everything in the repository is in English.
 - **Tests are mandatory** for collectors, version comparison, matching and action grouping.
   Use real-world fixtures in `testdata/` (e.g. real `/var/lib/dpkg/status` excerpts) and
   table-driven tests. Golden files for matcher output.
@@ -151,8 +149,11 @@ make run-server # runs a local dev server with ./dev-data (initialised on first 
   show recorded host data (Docker API, D-Bus, dpkg) to the maintainer before committing it.
 - The agent must never log full file contents or environment variables of containers.
 - **Secrets** (passwords, tokens, keys) never appear in any output, not even partially or
-  masked. Do not read, print or filter credential files, not even their field names; pass
-  values straight into commands via a file, stdin or an environment variable.
+  masked. Do not read, show, search or filter credential files, not even their field names;
+  pass values into commands via a file, stdin or an environment variable.
+  **Only exception:** a secret may be piped straight into the command that needs it, with
+  `set -o pipefail`, with no output on the terminal and without storing it anywhere in between
+  (example in skill `testvm`).
 - **No data from test VMs** in the repository, skills or notes: no public IPs, host key or
   certificate fingerprints, passwords, apt source URIs or personal data. Test names (VM names,
   the private 10.42.x addresses of `tools/testvm`) are fine. Never read `terraform.tfvars`.
