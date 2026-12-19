@@ -7,7 +7,7 @@ and are not a reference.
 
 **Machines.** The M2 reference numbers are measured on Regular Performance VMs in `hel1`: server
 `cpx32` (4 vCPU, 8 GB), targets `cpx22` (2 vCPU, 4 GB, x86). Hetzner had no Cost-Optimized (cx,
-cax) capacity in December 2026. The M1 collector numbers (ROADMAP, M1 acceptance) were measured on
+cax) capacity in December 2026. The M1 collector numbers ([roadmap-archive.md](roadmap-archive.md), M1 acceptance) were measured on
 a `cx23` in `nbg1`. Same size, but a different CPU class and location, so the run times are not
 directly comparable with the M2 numbers.
 
