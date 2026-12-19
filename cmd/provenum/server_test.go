@@ -61,6 +61,14 @@ func TestInitThenServe(t *testing.T) {
 	if token == nil || password == nil {
 		t.Fatalf("credentials file:\n%s", creds)
 	}
+	// The token alone, next to the credentials file, for login < FILE.
+	tokenFile := filepath.Join(filepath.Dir(credsFile), "provenum-init-token.txt")
+	if b, err := os.ReadFile(tokenFile); err != nil || string(b) != token[1]+"\n" {
+		t.Errorf("token file %s: want only the token, err %v", tokenFile, err)
+	}
+	if !strings.Contains(out, tokenFile) {
+		t.Errorf("init output does not name the token file:\n%s", out)
+	}
 	// Not a terminal: the output names the file but carries no secret.
 	if !strings.Contains(out, credsFile) || !strings.Contains(out, keyFile) || !strings.Contains(out, `restrict,command="sudo /usr/bin/provenum-collect" ssh-ed25519 `) {
 		t.Fatalf("init output:\n%s", out)

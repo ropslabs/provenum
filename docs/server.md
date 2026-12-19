@@ -32,7 +32,9 @@ make run-server          # init on first run (database in ./dev-data/data, key i
 5. creates the server's **SSH key** (Ed25519), sealed with the master key;
 6. writes the generated admin password and the token to a **new file with mode `0600`**
    (`--credentials-file`, default `~/provenum-init-credentials.txt`, never inside the data
-   directory) and prints its path. A password you chose is not written. The secrets themselves
+   directory) and prints its path. The token alone also goes into its own new `0600` file
+   (`--token-file`, default `provenum-init-token.txt` next to the credentials file), so that
+   `provenum login --server URL < FILE` needs no filtering. A password you chose is not written. The secrets themselves
    are printed only when standard output is a terminal, so they never end up in a pipe, a log
    or a CI transcript. Move them into a password manager and delete the file. The database
    stores only hashes and sealed values.
@@ -269,6 +271,7 @@ CLI commands that call the server (`whoami`, `hosts`, `scan`, …) find it like 
 
 ```sh
 provenum login --server https://provenum.example:8443   # asks for the token without echo
+provenum login --server https://provenum.example:8443 < token.txt   # or reads the file's first line
 provenum whoami
 ```
 

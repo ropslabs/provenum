@@ -67,8 +67,8 @@ For work on the web UI, `cd web && npm run dev` serves it with hot reload on
 - **Host keys are not trusted on first use**, as with real hosts: the script reads each container's
   fingerprint with `docker exec` (on the host itself) and passes it to `provenum hosts add
   --fingerprint`. The host keys are kept in Docker volumes, so recreated containers keep them.
-- **CLI:** logged in as the admin user with the token from `demo-data/init-credentials.txt`; the
-  token is never printed. `. demo-data/env` sets `XDG_CONFIG_HOME` to `demo-data/config`, so your
+- **CLI:** logged in as the admin user with the token from `demo-data/provenum-init-token.txt`
+  (`provenum login < FILE`); the token is never printed. `. demo-data/env` sets `XDG_CONFIG_HOME` to `demo-data/config`, so your
   own `~/.config/provenum/cli.yaml` is not touched.
 
 Ports: `DEMO_PORT=8091 make demo` moves the server, `DEMO_SSH_PORT_BASE=2301` the targets.
