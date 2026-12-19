@@ -68,10 +68,12 @@ type SourceCount struct {
 // routineHost computes a host's routine line from its match state and its
 // host-level actions (service-restart, host-reboot, apt-sources); ok is
 // false when it has nothing to do or nothing is known (no package
-// inventory, not a Debian host: a coverage gap says so).
+// inventory, not a Debian host: a coverage gap says so). A host that is
+// not Debian has its pending updates in the Assets view, but no routine
+// line: without advisory data nothing tells routine from urgent.
 func routineHost(in Input, hostID string, acts []store.Action) (RoutineHost, bool) {
 	st, ok := in.States[hostID]
-	if !ok || st.Pending.Updates == nil {
+	if !ok || st.Pending.Updates == nil || in.Assets[hostID].OSID != "debian" {
 		return RoutineHost{}, false
 	}
 	u := st.Pending.Updates

@@ -31,6 +31,9 @@ type env struct {
 	now time.Time
 	// release is the host's Debian codename in the next scan (bookworm).
 	release string
+	// os replaces the Debian os-release of the next scan (Ubuntu); its
+	// codename should be release, which names the apt lists.
+	os *model.OSRelease
 	// kernel is the next scan's kernel; nil: the kernel collector did not run.
 	kernel *model.Kernel
 	// lists are added to the next scan's apt lists; listAge is how old its
@@ -122,6 +125,9 @@ func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
 		Available: offered,
 	}
 	snap.AptLists = append(snap.AptLists, e.lists...)
+	if e.os != nil {
+		snap.Host.OS = e.os
+	}
 	if e.containers != nil {
 		snap.Collectors = append(snap.Collectors, ok("containers.docker"), ok("containerpkgs"))
 		snap.Containers = e.containers
@@ -636,6 +642,40 @@ func TestPendingUpdatesWithOutdatedLists(t *testing.T) {
 	}
 	if l, err := ListUpdates(t.Context(), e.st, hostID); err != nil || l.ListsOutdated != "" {
 		t.Errorf("fresh list: %+v %v", l, err)
+	}
+}
+
+// A host that is not Debian has no advisory data, but its pending updates
+// are what apt upgrade would install all the same (ROADMAP M4 2.3): counted
+// in the match state for the Assets view, unknown with the cause when its
+// lists are outdated.
+func TestPendingUpdatesNotDebian(t *testing.T) {
+	e := newEnv(t)
+	e.release = "noble"
+	e.os = &model.OSRelease{ID: "ubuntu", VersionID: "24.04", VersionCodename: "noble", PrettyName: "Ubuntu 24.04.3 LTS"}
+	installed := []model.Package{pkg("libssl3t64", "openssl", "3.0.13-0ubuntu3.5"), pkg("curl", "curl", "8.5.0-2ubuntu10.6")}
+	newer := available("libssl3t64", "amd64", model.AvailableVersion{Version: "3.0.13-0ubuntu3.6", Lists: []string{"security"}})
+	e.scan(installed, newer)
+	e.match()
+	st := e.state()
+	if st.Status != store.MatchNoAdvisoryData || !strings.Contains(st.Gaps[0].Detail, "no advisory data for Ubuntu") {
+		t.Fatalf("state: %+v", st)
+	}
+	if u := st.Pending.Updates; u == nil || u.Packages != 1 || u.ListsOutdated != "" || u.Unknown != "" {
+		t.Fatalf("updates: %+v", u)
+	}
+	l, err := ListUpdates(t.Context(), e.st, hostID)
+	if err != nil || len(l.Updates) != 1 || l.Updates[0].Candidate != "3.0.13-0ubuntu3.6" || l.SecurityUnknown == "" {
+		t.Errorf("list: %+v %v", l, err)
+	}
+
+	// noble-security is the security suite, as bookworm-security is
+	// Debian's: lists 199 days old are the cause, never "up to date".
+	e.listAge = 199 * 24 * time.Hour
+	e.scan(installed)
+	e.match()
+	if u := e.state().Pending.Updates; u == nil || u.Packages != 0 || u.ListsOutdated != "apt lists 199 days old" {
+		t.Errorf("outdated lists: %+v", u)
 	}
 }
 

@@ -14,10 +14,13 @@ func TestRoutine(t *testing.T) {
 	security := store.AptIssue{Variant: store.AptAddSecurity, Suite: "bookworm-security",
 		Reason: "security repository not configured (no package list for bookworm-security)"}
 	hosts := map[string]store.Host{}
-	for _, n := range []string{"web-01", "web-02", "db-01", "old-01", "new-01", "ctr-01", "none-01", "boot-01"} {
+	assets := map[string]store.Asset{}
+	for _, n := range []string{"web-01", "web-02", "db-01", "old-01", "new-01", "ctr-01", "none-01", "boot-01", "ubu-01"} {
 		hosts["id-"+n] = store.Host{ID: "id-" + n, Name: n}
+		assets["id-"+n] = store.Asset{HostID: "id-" + n, OSID: "debian"}
 	}
-	in := Input{Hosts: hosts, States: map[string]store.MatchState{
+	assets["id-ubu-01"] = store.Asset{HostID: "id-ubu-01", OSID: "ubuntu"}
+	in := Input{Hosts: hosts, Assets: assets, States: map[string]store.MatchState{
 		"id-web-01": {Pending: store.HostPending{Updates: &store.HostUpdates{Packages: 41, Restart: []string{"nginx.service"}},
 			Restarts: []store.PendingRestart{{Target: "cron.service"}}}},
 		// A restart an alert waits for is the alert's, not routine.
@@ -30,6 +33,9 @@ func TestRoutine(t *testing.T) {
 		"id-ctr-01":  {Pending: store.HostPending{Updates: &store.HostUpdates{Unknown: "package lists unknown (aptsources failed)"}}},
 		"id-none-01": {}, // no package inventory: a coverage gap, no line
 		"id-boot-01": {Pending: store.HostPending{Updates: &store.HostUpdates{}, Reboot: "/run/reboot-required"}},
+		// Not Debian: its pending updates are in the Assets view, but
+		// without advisory data nothing tells routine from urgent.
+		"id-ubu-01": {Pending: store.HostPending{Updates: &store.HostUpdates{Packages: 7}}},
 	}}
 	acts := map[string][]store.Action{
 		"id-web-02": {{Kind: store.ActionServiceRestart, Priority: P0}},

@@ -233,7 +233,9 @@ Routine updates (apt upgrade), 4 hosts:
   as up to date (principle 8). A host whose lists are outdated gets "refresh package lists, then
   apt upgrade"; its pending updates in the Assets view are "unknown" with the cause when none are
   pending ([assets.md](assets.md)). Hosts without a package inventory, and hosts that are not Debian,
-  have no routine line; their coverage gaps say why.
+  have no routine line; their coverage gaps say why. A host that is not Debian (Ubuntu so far) has
+  its pending updates in the Assets view, but no routine line: without advisory data nothing tells
+  a routine update from an urgent one.
 
 The JSON of a line has `packages`, `first` and `sources`, `restart` (with `restart_unknown` when
 use is not known), `reboot`, `unknown` and `incomplete` (lists that could not be read).

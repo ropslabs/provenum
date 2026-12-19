@@ -432,12 +432,6 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 				": not matched until dpkg succeeds again"}}
 		return ch, nil
 	}
-	if asset.OSID != "debian" {
-		ch.State.Status = store.MatchNoAdvisoryData
-		ch.State.Gaps = []store.Gap{{Short: "No vulnerability data for " + osName(asset) + " yet",
-			Detail: "no advisory data for " + osName(asset) + ": Provenum matches Debian hosts so far"}}
-		return ch, nil
-	}
 	components, err := v.Components(0)
 	if err != nil {
 		return nil, err
@@ -446,11 +440,18 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 	for _, c := range components {
 		list = append(list, c)
 	}
-	// What apt upgrade would install does not need advisory data; how old
-	// the release's lists are is measured even without it.
+	// What apt upgrade would install needs no advisory data, on any host
+	// with dpkg and apt (Ubuntu too, ROADMAP M4 2.3); how old the
+	// release's lists are is measured even without it.
 	withRelease := in
 	withRelease.Release = asset.OSCodename
 	updates = hostUpdates(list, withRelease)
+	if asset.OSID != "debian" {
+		ch.State.Status = store.MatchNoAdvisoryData
+		ch.State.Gaps = []store.Gap{{Short: "No vulnerability data for " + osName(asset) + " yet",
+			Detail: "no advisory data for " + osName(asset) + ": Provenum matches Debian hosts so far"}}
+		return ch, nil
+	}
 	feed, err := v.FeedState(TrackerFeed)
 	if err != nil {
 		return nil, err
