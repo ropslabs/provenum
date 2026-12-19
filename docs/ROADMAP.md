@@ -140,6 +140,24 @@ kept for a restart.
 
 ---
 
+## Exposure signal within alerts (after M3b, not a v0.1 condition; ADR 0017)
+
+[ADR 0017](adr/0017-exposure-signal.md) accepted 2026-12-19: only the order of the targets within
+one alert, never an alert's class, priority or visibility; UDP included; `unknown` before
+`loopback`. Released with v0.1 if done by then, otherwise v0.2.
+
+- [x] ADR 0017 decided (2026-12-19)
+- [ ] Collector `listeners` (`/proc/net/{tcp,tcp6,udp,udp6}`, sockets attributed through
+      `/proc/<pid>/fd` in the `procmaps` pass), with tests on a fake `/proc`; runtime measured with
+      120 containers. The process → package attribution (libraries from `/proc/<pid>/maps`) is the
+      one `procmaps` builds and the M3b restart gap uses: one attribution, not two
+- [ ] Container port bindings and network mode from the Engine API's inspect (format checked,
+      real anonymised response shown before committing)
+- [ ] Exposure per alert target at levels 2 and 3 in API, CLI and UI, always marked as an
+      approximation; `unknown` for snapshots without the collector
+
+---
+
 ## v0.1 release (after M3a, M4 and M3b, ADR 0012)
 
 Released only when M3a, M4 and M3b are complete, each with its acceptance.
