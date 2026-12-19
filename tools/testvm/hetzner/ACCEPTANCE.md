@@ -495,3 +495,64 @@ minutes each, with these findings, to be fixed before the repeat:
 
 Side findings, not blocking: ROADMAP (M4 "Seen in the M4 step 2 acceptance", ADR 0013 step 2b: one
 upload lost when 1,000 arrive at once).
+
+## Run 2026-12-17: emergency drill, repeated on the VMs
+
+VMs recreated as in the run of 2026-12-16 (same `terraform.tfvars`, `10 to add`). Server package
+of main at b3745ea (#103–#107), certificate ECDSA P-256 from step 1. KEV again as a bundle (cisa.gov:
+HTTP 403); the bundle's older EPSS was refused, as it should be. cloud-init clean on all five
+VMs, the role's second run `changed=0`, four host keys compared, all scans `ok`. Before the
+drill, a handshake with Chrome's settings through the tunnel (TLS 1.3 with Chrome's signature
+schemes, TLS 1.2 with Chrome's cipher suites) worked; the same check against an Ed25519
+certificate failed with `handshake failure`, as Chrome did in the first run.
+
+**Result: met.** The user answered three CVEs of their choice in the real browser on the VM's
+web UI. The answers were right, with one correction (below); 0 false statements by Provenum.
+
+**Deviations, to avoid next time:**
+- No T0: the user did not announce the start, so there was no parallel CLI measurement, and the
+  times are the user's estimates from reading the CVE to the answer. Next time the user sends
+  "T0 now" first.
+- The VMs were destroyed before the check on the hosts was finished (token limit). The host facts
+  had been collected, and `provenum where` had been run once per CVE by CLI on the server (0.07 s
+  each); the comparison with the fixed versions was done afterwards against the sources below.
+
+| CVE | User's answer | Time (estimate) |
+|---|---|---|
+| CVE-2026-52910 (Linux kernel, CISA KEV since 2026-12-09) | action needed only on provenum-snapshot12 (6.1.174, fix 6.1.176): refresh the package lists, then upgrade the kernel and reboot; debian12 and debian13 fixed; Ubuntu unknown, to check by hand | 3 min |
+| CVE-2026-129289 (PHP-FPM request smuggling) | snapshot12 has php8.2 8.2.31, affected, not running: upgrade with the same refresh; the container app has 8.3.37 = the fixed version, not affected | 2 min |
+| CVE-2026-65182 (Apache Tomcat) | not installed on any Debian host; the container tomcat has 10.1.63, outside the affected range, not affected; Ubuntu unknown | 5 min, including the detours via "CVSS 9.1" and "Apache Tomcat" (search errors, below) |
+
+**Check against the hosts and the sources:**
+- Host facts, collected on the VMs: running kernels (`uname -v`) debian12 6.1.194-1, debian13
+  6.12.121-1, snapshot12 6.1.174-1, Ubuntu 6.8.0-155 (no Debian data); snapshot12's newest
+  `InRelease` dated 2026-05-31 20:07 UTC (199 days); php8.2-cli and -common 8.2.31-1~deb12u1 on
+  snapshot12, no PHP or Apache process there; `PHP_VERSION=8.3.37` and `php -v` 8.3.37 in app;
+  `TOMCAT_VERSION=10.1.63` and `version.sh` 10.1.63.0 in tomcat (running); no `php*` or
+  `tomcat*` package from dpkg on debian12, debian13, Ubuntu or in the containers app, tomcat and
+  worker.
+- Debian Security Tracker (pages of 2026-12-19, the same fixed versions as the server's data of
+  2026-12-17): linux bookworm 6.1.176-1, trixie 6.12.94-1; php8.2 bookworm 8.2.36-1~deb12u1,
+  php8.4 trixie 8.4.28-1~deb13u1; tomcat10 bookworm 10.1.60-1~deb12u1, tomcat9 9.0.70-2 ("no
+  longer ships the server stack"), tomcat11 trixie open.
+- Upstream: php.net ChangeLog lists the CVE as fixed in 8.2.36, 8.3.37, 8.4.28 and 8.5.13 (19 Nov
+  2026). The CVE record and tomcat.apache.org (security-9, -10, -11) give the affected ranges
+  11.0.0-M1 to 11.0.24, 10.1.0-M1 to 10.1.57, 9.0.0.M1 to 9.0.120 (the CVE record adds 8.5.0 to
+  8.5.100 and 7.0.0 to 7.0.109); the user's range is right. Apache lists the 10.1 fix under
+  10.1.59, the CVE record recommends 10.1.58.
+- `provenum where` (CLI, 2026-12-17) said the same: kernel affected on snapshot12 only (fix not
+  installable, apt lists 199 days old), fixed on debian12 and debian13, Ubuntu unknown; php8.2
+  affected on snapshot12, not in use, PHP 8.3.37 declared by app (not assessed); Tomcat not
+  installed on the three Debian hosts, 10.1.63 declared by tomcat (not assessed), Ubuntu unknown.
+
+**Correction of the answer:** on snapshot12, refreshing the package lists does not bring either
+fix: its sources are the frozen snapshot.debian.org of 2026-06-01 (step S), which offers linux
+6.1.174-1 and php8.2 8.2.31-1~deb12u1 at most. The sources have to change first (the fixes are in
+bookworm-security: linux 6.1.195-1, php8.2 8.2.37-1~deb12u1). Provenum said "Refresh package
+lists", which is the known open item "Fix package sources instead of Refresh package lists"
+(ROADMAP M4).
+
+**Findings of the drill** (ROADMAP M4, items of 2026-12-17): pending updates "up to date" with
+lists 199 days old; a search with a word that is not a version ("Apache Tomcat", "CVSS 9.1")
+fails; "No action needed" in the answer line next to unknown and declared; a note under range
+searches about release branches; where the priority of a linked action comes from.
