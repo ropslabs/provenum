@@ -172,6 +172,7 @@ func TestInitRemovesCredentialsOnFailure(t *testing.T) {
 	if err := secrets.WriteKeyFile(o.KeyFile, secrets.GenerateKey(), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The leftover key makes init fail after both files were written.
 	if _, err := Init(context.Background(), o); err == nil {
 		t.Fatal("init succeeded over a leftover key")
 	}
@@ -189,8 +190,8 @@ func TestInitTokenFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := Init(context.Background(), o)
-		if err == nil || !strings.Contains(err.Error(), "--token-file") {
-			t.Fatalf("err = %v, want the existing token file named", err)
+		if err == nil || !strings.Contains(err.Error(), o.TokenFile+" already exists; move it away or name another with --token-file") {
+			t.Fatalf("err = %v, want the existing file named and what to do", err)
 		}
 		if b, _ := os.ReadFile(o.TokenFile); string(b) != "old\n" {
 			t.Error("existing token file changed")

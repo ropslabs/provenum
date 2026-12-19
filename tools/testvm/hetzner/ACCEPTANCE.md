@@ -90,8 +90,9 @@ Check:
 - [ ] `systemd-analyze security provenum.service` reports at most 2.5.
 - [ ] `provenum login --server https://10.42.1.10:8443 --ca-file /etc/provenum/ca.pem` works with
       the token file init wrote (`/root/provenum-init-token.txt`, only the token), and so does
-      `provenum whoami`. As `dev`, without reading the file:
-      `sudo install -m 600 -o dev -g dev /root/provenum-init-token.txt ~/token.txt && provenum login … < ~/token.txt && rm -- ~/token.txt`.
+      `provenum whoami`. As `dev`, without reading the file (the copy is removed even if the
+      login fails; the login's exit status is kept):
+      `sudo install -m 600 -o dev -g dev /root/provenum-init-token.txt ~/token.txt && { provenum login … < ~/token.txt; rc=$?; rm -f -- ~/token.txt; test "$rc" -eq 0; }`.
 - [ ] **Required: the web UI opens in a real browser** (Chrome, Firefox or Safari; the CLI and
       `curl` accept certificates that browsers refuse). From the development machine, through a
       tunnel: `ssh -i "$KEY" -N -L 18443:10.42.1.10:8443 dev@$S`, then `https://localhost:18443`.

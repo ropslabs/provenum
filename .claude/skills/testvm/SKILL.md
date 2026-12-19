@@ -40,7 +40,11 @@ and `ACCEPTANCE.md`. This skill has the rules for operating on them.
   `changed=0`.
 - Login with the token file `init` writes (`/root/provenum-init-token.txt`: only the token,
   0600); nothing is filtered. As `dev`, which cannot read root's file:
-  `sudo install -m 600 -o dev -g dev /root/provenum-init-token.txt ~/token.txt && provenum login … < ~/token.txt && rm -- ~/token.txt`.
+  ```
+  sudo install -m 600 -o dev -g dev /root/provenum-init-token.txt ~/token.txt &&
+  { provenum login … < ~/token.txt; rc=$?; rm -f -- ~/token.txt; test "$rc" -eq 0; }
+  ```
+  The copy is removed whether the login succeeds or fails, and the login's exit status is kept.
   `provenum login` refuses empty input. Never show, search or filter the token file or the
   credentials file (no `cat`, `grep`, `awk`, field names or variables).
 - cisa.gov refuses the VMs (HTTP 403): bring KEV as an offline bundle (`provenum feeds export`
