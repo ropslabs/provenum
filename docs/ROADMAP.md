@@ -31,8 +31,8 @@ step 2, the `where` search (2.4) comes before the assets view (2.3) (decided 202
 1. The two drill findings in the v0.1 section, one PR each:
    a) ~~assets: "unknown: package lists N days old" instead of "up to date" when the package lists
       are stale~~ (done 2026-12-19);
-   b) the answer line "No action needed" only for the hosts it covers, never while hosts are
-      unknown or images are not assessed.
+   b) ~~the answer line "No action needed" only for the hosts it covers, never while hosts are
+      unknown or images are not assessed~~ (done 2026-12-19);
 2. Then 2.3 (pending updates for non-Debian hosts).
 
 Why: both findings show something wrong, which weighs more than a missing feature.
@@ -158,7 +158,7 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance.
 - [ ] arm64 on real hardware (ADR 0008): an arm64 target in SSH installed mode (arm64 `.deb` via the role) and in temporary mode with `/tmp` noexec, steps 2–4 of `tools/testvm/hetzner/ACCEPTANCE.md`; the arm64 server package installed, initialised and started, with login and one scan
 - [x] Pending updates never "up to date" with stale package lists (drill 2026-12-17, moved to v0.1 on 2026-12-19: it can falsely reassure in an emergency, also item (a) below): snapshot12 with lists 199 days old showed "up to date" in the assets view; it must read "unknown: package lists N days old" (same rule in `provenum hosts updates`, API and UI) *Done 2026-12-19 ([assets.md](assets.md)): the match state's pending updates carry `lists_outdated`, the cause of "refresh package lists" (lists older than `apt_lists_max_age`, none for the release or its security suite), measured also before advisory data is loaded; `GET /api/v1/hosts/{name}/updates` takes it from the match state. None pending with it is "unknown: apt lists 199 days old" in the host list, the host page and `provenum hosts updates` ("refresh package lists, then scan again"); with packages pending, "or more" and a note that more may be pending. The wording stays "apt lists N days old", as in the routine line and the refresh action.*
 - [ ] "Refresh package lists" also without advisory data (seen 2026-12-19 while fixing the item above, v0.1 as the same topic): for a host whose release has no advisory data (tracker not loaded, release not imported) the routine line and `pending.apt_sources` get no "refresh package lists", although its pending updates say "unknown: apt lists N days old". `aptIssues` needs `in.Release`, which `match.Service.plan` sets only after the tracker check; measure the package sources with the asset's codename before it, as the pending updates already are, and test the routine line without tracker data
-- [ ] CVE answer line: never "No action needed: …" while unknown or "declared by images (not assessed)" remain (drill 2026-12-17, moved to v0.1 on 2026-12-19: it can falsely reassure in an emergency). Limit the statement to the hosts it covers, e.g. "No action needed on 3 hosts · unknown on 1 · declared by images (not assessed) on 1 container"
+- [x] CVE answer line: never "No action needed: …" while unknown or "declared by images (not assessed)" remain (drill 2026-12-17, moved to v0.1 on 2026-12-19: it can falsely reassure in an emergency). Limit the statement to the hosts it covers, e.g. "No action needed on 3 hosts · unknown on 1 · declared by images (not assessed) on 1 container" *Done 2026-12-19 ([where.md](where.md#a-cve)): "No action needed on N hosts and M containers: …" counts the hosts and containers it covers, as "Action needed on …" does, with one state named in the head ("No action needed on 1 host: not installed · declared by images (not assessed) on 2 containers"); also when nothing is unknown, so the line always says how far it reaches. API level and colours unchanged*
 - [ ] `aptsources` dominates the collector runtime (M1 open point, 2026-12-03: 1.4–1.9 s with 50 containers, 2.6 s with 120) because it reads every apt list in full on each run. Candidate fix: cache the parsed result per list, keyed by file size and mtime (lists change only on `apt-get update`). The container chain (`containers.docker` → `containerpkgs`, about 2.3 s with 120 containers) scales linearly with running containers; measure both again before v0.1
 
 **Acceptance:** arm64 packages are released only after the run on real arm64 hardware has passed (ADR 0008); otherwise v0.1 ships amd64 only.
@@ -224,6 +224,7 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance.
 - Kubernetes; language-package scanning; plugin interface
 - Notifications (Matrix/Slack, webhooks) for new P0 actions
 - Signed offline bundles: the exporting server signs a bundle with its own key, and an offline server accepts only bundles signed by keys it was given (decided 2026-12-07). Today's SHA-256 sums detect damage, not a rewritten manifest
+- Fuzz target for the Debian version comparison in the matcher (epoch, tilde, backports suffixes such as `~bpo12+1`, `+deb12u5`, `~deb12u1`) (requested 2026-12-19, no milestone)
 - `listen` on a unix socket, for a TLS proxy on the same host (`insecure_http` stays for proxies elsewhere)
 - Cleanup of containers whose runtime is no longer installed (collector `skipped`): today they stay as stale rows (ADR 0007). Either a command (`provenum hosts forget-containers HOST --runtime docker`, journaled as removed with the reason and audited) or a rule (drop them after the runtime was reported `skipped` for N days, journaled as removed with that reason)
 

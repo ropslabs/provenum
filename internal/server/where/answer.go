@@ -25,7 +25,8 @@ const (
 // Answer says whether a CVE needs action, without reading the matches:
 // "Action needed on 2 hosts: fix installable · fixed on 1 · unknown on 1".
 // Unknown and unconfirmed never count as no action needed: they are named
-// on their own.
+// on their own, and "No action needed on 3 hosts: …" names the hosts and
+// containers it covers, never the whole fleet while some are unknown.
 type Answer struct {
 	Level string `json:"level"`
 	Text  string `json:"text"`
@@ -35,7 +36,7 @@ type Answer struct {
 const (
 	kindNeeded = iota // "Action needed on …"
 	kindNoFix         // "no fix yet on …", neither needed nor fine
-	kindFine          // "No action needed: …"
+	kindFine          // "No action needed on …"
 	kindOpen          // unknown, unconfirmed: always on their own
 )
 
@@ -133,8 +134,8 @@ func answer(r *Result) *Answer {
 	}
 	counts[rank(stateNotInstalled)].hosts += r.NotInstalled
 
-	var needed, neededNames, fine, open []string
-	var need, noFix count
+	var needed, neededNames, fine, fineNames, open []string
+	var need, noFix, ok count
 	for i, v := range verdicts {
 		c := counts[i]
 		if c.hosts+c.containers == 0 {
@@ -151,6 +152,9 @@ func answer(r *Result) *Answer {
 			noFix = c
 		case kindFine:
 			fine = append(fine, part)
+			fineNames = append(fineNames, v.name)
+			ok.hosts += c.hosts
+			ok.containers += c.containers
 		default:
 			open = append(open, part)
 		}
@@ -178,8 +182,16 @@ func answer(r *Result) *Answer {
 	}
 	if len(fine) > 0 {
 		if len(segs) == 0 {
+			// Scoped to the hosts and containers it covers, as the head
+			// of "Action needed on …": the unknown follow on their own.
 			a.Level = AnswerNone
-			segs = append(segs, "No action needed: "+strings.Join(fine, ", "))
+			head := "No action needed on " + onWhere(ok.hosts, ok.containers, true) + ": "
+			if len(fine) == 1 {
+				head += fineNames[0]
+			} else {
+				head += strings.Join(fine, ", ")
+			}
+			segs = append(segs, head)
 		} else {
 			segs = append(segs, strings.Join(fine, ", "))
 		}

@@ -88,7 +88,7 @@ func TestPrintWhereDeclared(t *testing.T) {
 	var b strings.Builder
 	printWhere(&b, api.WhereResponse{Query: "CVE-2099-2001", Kind: where.KindCVE, Hosts: 1, NotInstalled: 1,
 		CVE:    &where.CVEInfo{ID: "CVE-2099-2001", Debian: []where.DebianRow{}},
-		Answer: &where.Answer{Level: where.AnswerOpen, Text: "No action needed: not installed on 1 · declared by images (not assessed) on 1 container"},
+		Answer: &where.Answer{Level: where.AnswerOpen, Text: "No action needed on 1 host: not installed · declared by images (not assessed) on 1 container"},
 		Declared: []where.DeclaredGroup{{Product: "php", Name: "PHP", Sources: []string{"php8.2", "php8.4"}, Matches: []where.Match{{
 			Host: "docker-01", Container: "app", Image: "php:8.3.37-apache", What: where.WhatDeclared, Name: "php", Version: "8.3.37",
 			InUse: where.UseYes, UsedBy: []string{"container running"},

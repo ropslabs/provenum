@@ -357,12 +357,12 @@ func TestSearchCVE(t *testing.T) {
 					t.Errorf("detail %q", d)
 				}
 				// Unknown is never "no action needed".
-				wantAnswer(t, r, AnswerOpen, "No action needed: fixed on 4 hosts and 1 container · unknown on 2 hosts and 1 container")
+				wantAnswer(t, r, AnswerOpen, "No action needed on 4 hosts and 1 container: fixed · unknown on 2 hosts and 1 container")
 			}},
 		{actiontest.OpenSSLNotAffected, []string{"app-01 package openssl: " + StateNotAffected, "db-01 package openssl: " + StateNotAffected,
 			"ubuntu-01 package openssl: " + StateUnknown, "ubuntu-01/web package openssl: " + StateNotAffected, "web-01 package openssl: " + StateNotAffected,
 			"web-02 package openssl: " + StateNotAffected}, func(t *testing.T, r Result) {
-			wantAnswer(t, r, AnswerOpen, "No action needed: not affected on 4 hosts and 1 container · unknown on 2 hosts and 1 container")
+			wantAnswer(t, r, AnswerOpen, "No action needed on 4 hosts and 1 container: not affected · unknown on 2 hosts and 1 container")
 		}},
 		{actiontest.LibxmlUndetermined, []string{"app-01 package libxml2: " + StateUnconfirmed, "db-01 package libxml2: " + StateUnconfirmed,
 			"web-01 package libxml2: " + StateUnconfirmed, "web-02 package libxml2: " + StateUnconfirmed}, func(t *testing.T, r Result) {
@@ -480,13 +480,18 @@ func TestAnswer(t *testing.T) {
 		text  string
 	}{
 		{"fine", Result{Matches: []Match{m("a", "", StateFixed), m("b", "", StateNotAffected)}, NotInstalled: 3},
-			AnswerNone, "No action needed: not affected on 1, fixed on 1, not installed on 3"},
-		{"not installed anywhere", Result{NotInstalled: 2}, AnswerNone, "No action needed: not installed on 2"},
+			AnswerNone, "No action needed on 5 hosts: not affected on 1, fixed on 1, not installed on 3"},
+		{"not installed anywhere", Result{NotInstalled: 2}, AnswerNone, "No action needed on 2 hosts: not installed"},
 		{"no hosts", Result{}, AnswerNone, "No hosts to search"},
 		// A host counts with its most urgent state: one unknown package
 		// keeps it from "fixed".
 		{"worst per host", Result{Matches: []Match{m("a", "", StateFixed), m("a", "", StateUnknown), m("b", "", StateFixed)}},
-			AnswerOpen, "No action needed: fixed on 1 · unknown on 1"},
+			AnswerOpen, "No action needed on 1 host: fixed · unknown on 1"},
+		// "No action needed" names the hosts and containers it covers,
+		// never the fleet while some are unknown (drill 2026-12-17).
+		{"scoped", Result{Matches: []Match{m("a", "", StateFixed), m("a", "web", StateNotAffected), m("a", "db", StateUnknown), m("b", "", StateUnconfirmed)},
+			NotInstalled: 2},
+			AnswerOpen, "No action needed on 3 hosts and 1 container: not affected on 1 container, fixed on 1, not installed on 2 · unconfirmed on 1, unknown on 1 container"},
 		{"restart", Result{Matches: []Match{m("a", "", StateRestartNeeded), m("a", "", StateFixed), m("b", "", StateRebootNeeded)},
 			Unknown: []UnknownGroup{{Reason: "x", Where: []string{"c", "a/db"}}}},
 			AnswerAction, "Action needed on 2 hosts: reboot needed on 1, restart needed on 1 · unknown on 1 host and 1 container"},

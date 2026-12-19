@@ -116,8 +116,11 @@ counts as unknown:
 - **No fix yet on N hosts**: affected, without a fix, neither in KEV nor watched. It is neither
   "action needed" nor "no action needed", so an old, unimportant CVE (nginx CVE-2009-4487) does not
   turn the answer red: amber in the UI.
-- **No action needed**: the rest is not affected, fixed or not installed ("No action needed: not
-  affected on 1, fixed on 1").
+- **No action needed on N hosts**: the rest is not affected, fixed or not installed ("No action
+  needed on 5 hosts: not affected on 1, fixed on 1, not installed on 3"; with one state "No action
+  needed on 2 hosts: not installed"). The count is the hosts and containers the statement covers,
+  never the whole fleet while some are unknown: "No action needed on 3 hosts: not installed ·
+  unknown on 1 · declared by images (not assessed) on 1 container".
 - **Unknown and unconfirmed are always named on their own** ("· unknown on 1"), never counted as no
   action needed. When nothing else is known: "Cannot tell yet: unknown on 3". In the UI the line
   is red when action is needed, green when no action is needed and nothing is unknown, amber

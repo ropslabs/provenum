@@ -130,9 +130,9 @@ func TestSearchCVEDeclared(t *testing.T) {
 	if legacy := g.Matches[1]; legacy.InUse != UseNo {
 		t.Errorf("a stopped container is not in use: %+v", legacy)
 	}
-	// Not "No action needed": the host has no php8.2, the containers'
-	// PHP is not assessed.
-	wantAnswer(t, r, AnswerOpen, "No action needed: not installed on 1 · declared by images (not assessed) on 2 containers")
+	// "No action needed" only on the host, which has no php8.2: the
+	// containers' PHP is not assessed and named on its own.
+	wantAnswer(t, r, AnswerOpen, "No action needed on 1 host: not installed · declared by images (not assessed) on 2 containers")
 
 	// Java by its alias openjdk; the source names the CVE's package.
 	if got := declared(run(t, st, javaCVE)); !slices.Equal(got, []string{"Java java openjdk-17: worker jdk-21.0.13+11"}) {
