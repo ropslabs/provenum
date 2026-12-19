@@ -1,6 +1,6 @@
 # ADR 0017: listening sockets and published ports as an exposure signal within alerts
 
-- Status: proposed (2026-12-19), to be decided by the maintainer before implementation
+- Status: accepted (2026-12-19; proposed and decided the same day, answers below)
 - Date: 2026-12-19
 
 ## Context
@@ -108,9 +108,16 @@ CVSS data, ADR 0010).
 - Limits as for the other collectors (sockets per host, fd entries per process), so a host with
   very many sockets cannot make the snapshot unbounded.
 
-## Open questions for the decision
+## Decision (2026-12-19)
 
-1. Placement in the roadmap (proposal: after M3b, not a v0.1 condition; released with v0.1 if done
-   by then, otherwise v0.2).
-2. UDP included (proposal: yes, DNS, NTP and VPN daemons are attacked over UDP).
-3. `unknown` before `loopback` in the order (proposal: yes, principle 8).
+Accepted as proposed, with these answers and one addition:
+
+1. **Placement:** after M3b, not a v0.1 condition.
+2. **UDP:** included.
+3. **Order:** `unknown` before `loopback`.
+4. **One process → package attribution, shared:** the attribution of a process to the packages it
+   uses must include libraries, read from `/proc/<pid>/maps` (`libssl3` loaded by nginx counts for
+   nginx, not only nginx's own binary). It is built once and used by both this signal and the
+   restart gap of M3b (PR 6, process start times and `/var/log/dpkg.log`). Today this attribution
+   is `procmaps` (maps and exe → `dpkgfiles`, with unit or container from the cgroup); `listeners`
+   and the restart gap extend that pass and its result instead of building a second one.
