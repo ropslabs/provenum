@@ -1,7 +1,13 @@
 # CLAUDE.md — Provenum
 
-This file tells Claude Code how to work in this repository. Read it fully before every task,
-then read `docs/ARCHITECTURE.md` and `docs/ROADMAP.md`.
+This file tells Claude Code how to work in this repository. Read it fully before every task.
+Then always read, and nothing more by default:
+- the section of the current milestone in `docs/ROADMAP.md`, and its "Explicitly not planned";
+- the titles of the ADRs (`ls docs/adr`).
+
+Before a design decision, search `docs/ARCHITECTURE.md` and `docs/adr/` for the terms it
+touches and read the hits. Processes have skills in `.claude/skills/`: `pr-workflow` (branches,
+PRs, CI, merging), `testvm` (Hetzner test VMs) and `drill` (emergency drill and its record).
 
 ## What Provenum is
 
@@ -27,7 +33,7 @@ or to act quickly on an important vulnerability?** If not, note it in `docs/ROAD
 instead of building it now.
 
 Provenum is a **clean rebuild** of the earlier project `x3f` (github.com/ropslabs/x3f).
-Do not port x3f wholesale. If x3f code is available, individual pieces may be reused after review.
+Do not port x3f wholesale. x3f may be cloned read-only; reuse individual pieces only after review and after asking.
 
 ## Core principles (do not violate)
 
@@ -80,30 +86,11 @@ new direct dependency in the PR/commit message.
 
 ## Repository layout
 
-```
-cmd/provenum/            server and admin CLI — main.go wires the subcommands
-cmd/provenum-collect/    collector binary for inventoried hosts (flags only, minimal dependencies)
-internal/model/          shared domain types (Asset, Workload, Component, Finding, Action, Operation)
-internal/collect/        collectors (shared by all modes via `provenum-collect`): osrelease, dpkg, dpkgfiles,
-                         aptsources, kernel, systemd, containers, containerpkgs, procmaps
-internal/server/providers/ how snapshots arrive: ssh (pull), upload (push of a snapshot), agent (later)
-internal/agent/          optional agent runtime (enroll, schedule, push, job loop) — later milestone
-internal/agent/executor/ remediation executor (separate process; verifies jobs itself) — later milestone
-internal/server/api/     HTTP handlers (UI API, agent API, MCP-facing API)
-internal/server/store/   storage interface + sqlite implementation + migrations
-internal/server/feeds/   feed sync: OSV (Debian/Ubuntu), KEV, EPSS, endoflife.date, registries
-internal/server/match/   matching engine: components × advisories → findings
-internal/server/actions/ grouping findings into actions, priority scoring
-internal/server/ops/     operations: plans, approvals, execution state machine
-internal/server/events/  event bus + SSE stream
-internal/mcp/            MCP server (stdio) talking to the server API
-internal/watch/          `provenum watch` terminal client
-internal/version/        build info
-web/                     frontend
-docs/                    ARCHITECTURE.md, ROADMAP.md, adr/
-testdata/                real-world fixtures (dpkg status files, os-release, feed samples)
-tools/loadgen/           simulated agents for scale tests
-```
+`cmd/provenum` (server and admin CLI), `cmd/provenum-collect` (collector binary), `internal/model`
+(domain types), `internal/collect` (collectors), `internal/server/...` (providers, api, store,
+feeds, match, actions, where, ops, events), `internal/mcp`, `internal/watch`, `web/` (frontend),
+`docs/` (ARCHITECTURE, ROADMAP, adr), `testdata/` (anonymised real-world fixtures), `tools/`
+(demo, loadgen, testvm, testreport). Optional agent and executor: `internal/agent/` (later).
 
 ## Commands
 
@@ -127,9 +114,20 @@ make run-server # runs a local dev server with ./dev-data (initialised on first 
   milestone before the current one meets its acceptance criteria.
 - At the start of a task, state which roadmap item you are working on. At the end, tick the
   checkbox in `docs/ROADMAP.md` and summarise what changed.
-- Small, focused commits with descriptive messages. Each commit builds and passes tests:
-  run `make check` before every commit (the pre-commit hook from `make hooks` enforces it), and
-  chain commands only with `&&`, never with `;`, so that a failing step stops everything after it.
+- One branch and one PR per change; never push to `main`. Small, focused commits with
+  descriptive messages. Each commit builds and passes tests: run `make check` before every
+  commit (the pre-commit hook enforces it; never `--no-verify`), redirected to a file
+  (`make check > log 2>&1`). Chain commands only with `&&`, never with `;`, so that a failing
+  step stops everything after it.
+- **After every commit, `git status` must be clean.** Otherwise the commit is incomplete: check
+  `git show --stat HEAD` and add what is missing.
+- Merge only when CI is green **and** the maintainer approved that PR in the chat
+  (`gh pr merge N --merge --delete-branch`). Details, including stacked PRs: skill `pr-workflow`.
+- Improvements that do not block the next visible step go into `docs/ROADMAP.md` instead of
+  being built now. Ask only about decisions that change the direction.
+- **After every finished PR the maintainer restarts the session with `/clear`**: everything the next task needs belongs in the ROADMAP, an ADR or the PR, never only in the chat.
+- **Report format** to the maintainer (in German): changed / to decide / CI status. Details are in the PR description, not repeated in the chat.
+- Everything in the repository is in English.
 - **Tests are mandatory** for collectors, version comparison, matching and action grouping.
   Use real-world fixtures in `testdata/` (e.g. real `/var/lib/dpkg/status` excerpts) and
   table-driven tests. Golden files for matcher output.
@@ -147,8 +145,31 @@ make run-server # runs a local dev server with ./dev-data (initialised on first 
 - Never run commands that modify the developer's host system (package installs, service
   restarts, docker prune, etc.) as part of tests or tooling. Integration tests that need a
   real distro run inside disposable containers.
-- Never commit secrets, real hostnames, IPs or customer data. Fixtures must be anonymised.
+- Never commit secrets, real hostnames, IPs or customer data. Fixtures must be anonymised;
+  show recorded host data (Docker API, D-Bus, dpkg) to the maintainer before committing it.
 - The agent must never log full file contents or environment variables of containers.
+- **Secrets** (passwords, tokens, keys) never appear in any output, not even partially or
+  masked. Do not read, show, search or filter credential files, not even their field names;
+  pass values into commands via a file, stdin or an environment variable.
+  **Only exception:** a secret may be piped straight into the command that needs it, with
+  `set -o pipefail`, with no output on the terminal and without storing it anywhere in between
+  (example in skill `testvm`).
+- **No data from test VMs** in the repository, skills or notes: no public IPs, host key or
+  certificate fingerprints, passwords, apt source URIs or personal data. Test names (VM names,
+  the private 10.42.x addresses of `tools/testvm`) are fine. Never read `terraform.tfvars`.
+- Never commit `terraform.tfvars`, Terraform state or `.terraform/`. Never delete git-ignored
+  files (`terraform.tfvars`, `*.tfstate`, `dev-data/`, `demo-data/`).
+- `terraform apply` and `destroy` are done by the maintainer only.
+- Quote shell variables and check them for empty before destructive commands (`rm`,
+  `docker rm`, `find -delete`); use fixed paths in removal rules. Stop only processes you
+  started, by verified PID or task ID (never `pkill -f`).
+- Pipes only with `set -o pipefail` when the exit status matters (never `make check | tail`).
+- Never bypass a lock or check: no merging past branch protection (rerun a hanging check
+  instead), no working around a refused command; say what was refused.
+- `--delete-branch` only when no open PR builds on the branch (check in skill `pr-workflow`).
+- No contact with outside parties: Claude drafts mails or posts in English, the maintainer
+  sends them. Never send the maintainer's name, e-mail or other personal data to outside
+  services.
 
 ## Code style
 
@@ -156,3 +177,4 @@ make run-server # runs a local dev server with ./dev-data (initialised on first 
 - Context-aware APIs (`context.Context` first param) for anything doing I/O.
 - No global mutable state; dependencies passed explicitly.
 - Public behaviour documented in `docs/`; user-facing strings in clear, plain English.
+- British spelling (the misspell linter enforces it). No Prettier; keep the existing format.
