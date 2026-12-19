@@ -140,6 +140,22 @@ kept for a restart.
 
 ---
 
+## Exposure signal within alerts (ADR 0017, proposed 2026-12-19)
+
+Placement to be decided with the ADR (proposal: after M3b, not a v0.1 condition). Nothing is built
+before the ADR is accepted.
+
+- [ ] ADR 0017 decided: wording, origin of the signal, effect on priority (only the order of the
+      targets within one alert, never an alert's class, priority or visibility)
+- [ ] Collector `listeners` (`/proc/net/{tcp,tcp6,udp,udp6}`, sockets attributed through
+      `/proc/<pid>/fd`), with tests on a fake `/proc`; runtime measured with 120 containers
+- [ ] Container port bindings and network mode from the Engine API's inspect (format checked,
+      real anonymised response shown before committing)
+- [ ] Exposure per alert target at levels 2 and 3 in API, CLI and UI, always marked as an
+      approximation; `unknown` for snapshots without the collector
+
+---
+
 ## v0.1 release (after M3a, M4 and M3b, ADR 0012)
 
 Released only when M3a, M4 and M3b are complete, each with its acceptance.
