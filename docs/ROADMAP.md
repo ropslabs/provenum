@@ -27,6 +27,16 @@ for important vulnerabilities, "where does it run?" search. Order: step 1, the i
 already done, then **step 2**, then the remaining M4 items (the router before step 2.3). Within
 step 2, the `where` search (2.4) comes before the assets view (2.3) (decided 2026-12-14).
 
+**Next, in this order (decided 2026-12-19):**
+1. The two drill findings in the v0.1 section, one PR each:
+   a) assets: "unknown: package lists N days old" instead of "up to date" when the package lists
+      are stale;
+   b) the answer line "No action needed" only for the hosts it covers, never while hosts are
+      unknown or images are not assessed.
+2. Then 2.3 (pending updates for non-Debian hosts).
+
+Why: both findings show something wrong, which weighs more than a missing feature.
+
 The question for every change (decided 2026-12-14, ADR 0015): **does it help to know what runs
 where, or to act quickly on an important vulnerability?** If not, it goes here for later.
 
