@@ -15,7 +15,7 @@ One row per active host:
 | Kernel | the running kernel; "reboot needed" when a newer one is installed or `/run/reboot-required` exists |
 | Last scan | when, and its outcome; "inventory stale" when the host has not been collected for longer than `asset_stale_after` |
 | Coverage | collectors ok, or how many failed or are stale |
-| Pending updates | how many packages `apt upgrade` would install, "then reboot" for a kernel, "unknown" when the package lists are unknown, "up to date" |
+| Pending updates | how many packages `apt upgrade` would install, "then reboot" for a kernel, "unknown" when the package lists are unknown, "unknown" with the cause when they are older than `apt_lists_max_age` (default 48 hours, at least 1 hour, set in the server configuration or `PROVENUM_APT_LISTS_MAX_AGE`, [server.md](server.md)) or missing ("apt lists 199 days old": old lists offer nothing newer), "or more" with the cause when some are pending from such lists, "up to date" |
 | Open actions | the most urgent priority, alerts (P0, P1) and planned actions (P2, P3); each count links to the host's action list filtered to it |
 | What runs | running and all containers, active service units, and processes outside units that use the host's packages (procmaps, e.g. "nginx, sshd" on a host without systemd); "—" only when none of them was recorded |
 
@@ -33,7 +33,10 @@ A value that was not collected is "—", never zero or "none": a host without vu
 - **Pending updates** (level 2 of the host's routine updates): each package with installed and
   candidate version, the open advisories of its source the upgrade closes (KEV marked), and what
   to restart or whether to reboot afterwards. "Only packages with security fixes" filters. On a
-  host without advisory data the security column says "unknown", never "—".
+  host without advisory data the security column says "unknown", never "—". With package lists
+  older than `apt_lists_max_age` or missing, an empty list is "Unknown: apt lists 199 days old",
+  never "up to date"; a list with packages says more may be pending. The same in
+  `provenum hosts updates`.
 - **Containers** (image, state, compose project, base OS, whether its packages were collected) and
   **service units** (state, owning package), and the processes running outside units.
 - **Packages**, loaded on request, filtered by package or source name, with their origin: "Debian",
@@ -91,7 +94,7 @@ prefix; 409 when several match) with `sources` (`source`, `ecosystem`, `advisori
 
 `GET /api/v1/hosts` and `GET /api/v1/hosts/{name}` carry, for active hosts that were matched,
 `support` (`status`, `product`, `cycle`, `ends`, `reason`), `updates` (`packages`, `unknown`,
-`incomplete`, `restart`, `restart_unknown`, `reboot`), `counts` (`containers`, `running`,
+`incomplete`, `lists_outdated`, `restart`, `restart_unknown`, `reboot`), `counts` (`containers`, `running`,
 `services`, `processes`: the processes outside units that use the host's packages; absent when
 neither a workload nor a process was recorded) and `actions` (`alerts`, `planned`, `top`: the
 most urgent priority, -1 for none; absent when the host was not assessed).
@@ -111,5 +114,9 @@ latest snapshot:
 
 `unknown` says why the candidates are unknown (the list is then empty), `security_unknown` why
 the security fixes cannot be told (no advisory data for the release), `incomplete` which apt lists
-could not be read, `restart_unknown` why the use of the packages is unknown. Pins are not
-evaluated, as for findings.
+could not be read, `restart_unknown` why the use of the packages is unknown. `lists_outdated`
+says why apt's lists may not offer every update: the newest list of the release was older than
+`apt_lists_max_age` (default 48 hours) when the snapshot was collected, or there is no list for the
+release or its security suite ("apt lists 199 days old", the cause of "refresh package lists",
+taken from the host's match state); with an empty list the pending updates are unknown, never up
+to date, with packages more may be pending. Pins are not evaluated, as for findings.

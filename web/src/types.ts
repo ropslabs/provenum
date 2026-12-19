@@ -157,7 +157,15 @@ export interface HostInfo {
   security_support?: { source: string; status: string; ends?: string; last_version?: string; details?: string }[];
   // The Assets view (absent until the host was matched).
   support?: OSSupport;
-  updates?: { packages: number; unknown?: string; incomplete?: string; restart?: string[]; restart_unknown?: string; reboot?: boolean };
+  updates?: {
+    packages: number;
+    unknown?: string;
+    incomplete?: string;
+    lists_outdated?: string;
+    restart?: string[];
+    restart_unknown?: string;
+    reboot?: boolean;
+  };
   counts?: { containers: number; running: number; services: number; processes?: string[] };
   actions?: { alerts: number; planned: number; top: number };
   archived_at?: string;
@@ -178,6 +186,7 @@ export interface UpdateList {
   }[];
   unknown?: string;
   incomplete?: string;
+  lists_outdated?: string; // "apt lists 199 days old": none pending is unknown, some: more may be
   restart_unknown?: string;
   restart?: string[];
   reboot?: boolean;
