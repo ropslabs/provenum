@@ -6,6 +6,9 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
+	"github.com/ropslabs/provenum/internal/server/api"
+	"github.com/ropslabs/provenum/internal/server/match"
+	"github.com/ropslabs/provenum/internal/server/store"
 )
 
 func TestHostsUpdatesCmd(t *testing.T) {
@@ -36,5 +39,27 @@ func TestHostsUpdatesCmd(t *testing.T) {
 	}
 	if out, err := cli(t, "", "hosts", "updates", "--json", "web-01"); err != nil || !strings.Contains(out, `"security": 2`) {
 		t.Errorf("json: %v %s", err, out)
+	}
+}
+
+// Outdated package lists offer nothing newer: no pending updates is
+// unknown, never "up to date"; with some, more may be pending (drill
+// 2026-12-17).
+func TestPrintUpdatesOutdatedLists(t *testing.T) {
+	var b strings.Builder
+	l := api.UpdatesResponse{Updates: []match.Update{}, ListsOutdated: "apt lists 199 days old"}
+	if err := printUpdates(&b, "snapshot12", l, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "snapshot12: pending updates unknown: apt lists 199 days old; refresh package lists, then scan again.\n"; b.String() != want {
+		t.Errorf("none pending:\n%s", b.String())
+	}
+	b.Reset()
+	l.Updates = []match.Update{{PendingUpdate: store.PendingUpdate{Name: "tzdata", Arch: "all", Installed: "2025a-1", Candidate: "2025b-1"}}}
+	if err := printUpdates(&b, "snapshot12", l, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Note: apt lists 199 days old: more updates may be pending; refresh package lists, then scan again.\n"; !strings.Contains(b.String(), want) {
+		t.Errorf("some pending:\n%s", b.String())
 	}
 }

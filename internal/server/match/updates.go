@@ -54,7 +54,7 @@ func hostUpdates(components []store.Component, in DebianInput) *store.HostUpdate
 		return &store.HostUpdates{Unknown: in.AptUnknown}
 	}
 	pending := PendingUpdates(components, in.Apt)
-	u := &store.HostUpdates{Packages: len(pending), Incomplete: in.Apt.Unreadable()}
+	u := &store.HostUpdates{Packages: len(pending), Incomplete: in.Apt.Unreadable(), ListsOutdated: listsOutdated(in)}
 	for _, p := range pending {
 		if strings.HasPrefix(p.Name, "linux-image-") {
 			u.Reboot = true
@@ -70,6 +70,18 @@ func hostUpdates(components []store.Component, in DebianInput) *store.HostUpdate
 		u.RestartUnknown = in.Usage.procUnknown
 	}
 	return u
+}
+
+// listsOutdated says why apt's lists may not offer every update: the
+// cause of a refresh-package-lists action (lists older than MaxListAge,
+// or none for the release or its security suite), "" if there is none.
+func listsOutdated(in DebianInput) string {
+	for _, is := range aptIssues(in) {
+		if is.Variant == store.AptRefresh {
+			return is.Short
+		}
+	}
+	return ""
 }
 
 // UpdateStore is what ListUpdates reads (store.Store implements it).
@@ -91,6 +103,11 @@ type UpdateList struct {
 	Unknown string `json:"unknown,omitempty"`
 	// Incomplete names apt lists that could not be read.
 	Incomplete string `json:"incomplete,omitempty"`
+	// ListsOutdated says why apt's lists may not offer every update
+	// ("apt lists 199 days old"), from the host's match state: with no
+	// pending updates the host is unknown, never up to date; with some,
+	// more may be pending.
+	ListsOutdated string `json:"lists_outdated,omitempty"`
 	// RestartUnknown says why what uses the packages is unknown.
 	RestartUnknown string `json:"restart_unknown,omitempty"`
 	// Restart: everything that uses an upgrading package; Reboot: a
@@ -153,7 +170,13 @@ func ListUpdates(ctx context.Context, st UpdateStore, hostID string) (UpdateList
 	if err != nil {
 		return UpdateList{}, fmt.Errorf("kev: %w", err)
 	}
-	switch state, err := st.MatchStateByHost(ctx, hostID); {
+	state, err := st.MatchStateByHost(ctx, hostID)
+	if err == nil && state.Pending.Updates != nil {
+		// Its age is measured when the host is matched, against the
+		// configured apt_lists_max_age.
+		out.ListsOutdated = state.Pending.Updates.ListsOutdated
+	}
+	switch {
 	case errors.Is(err, store.ErrNotFound):
 		out.SecurityUnknown = "not matched yet"
 	case err != nil:

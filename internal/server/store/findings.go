@@ -219,6 +219,12 @@ type HostUpdates struct {
 	// Incomplete says which lists apt upgrades from could not be read: a
 	// newer version may be in them.
 	Incomplete string `json:"incomplete,omitempty"`
+	// ListsOutdated says why apt's lists may not offer every update: they
+	// are older than apt_lists_max_age or missing ("apt lists 199 days
+	// old", the cause of the refresh-package-lists action). With no pending
+	// updates the host is then unknown, never up to date (principle 8);
+	// with some, more may be pending.
+	ListsOutdated string `json:"lists_outdated,omitempty"`
 	// Restart: what uses packages that upgrade (units, process names,
 	// "other processes"), sorted; RestartUnknown says why use is not known.
 	Restart        []string `json:"restart,omitempty"`

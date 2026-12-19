@@ -168,10 +168,18 @@ function Updates({ h }: { h: HostInfo }) {
   const u = h.updates;
   if (!u) return <span className="text-muted">—</span>;
   if (u.unknown) return <span className="text-warn">unknown</span>;
+  // Old package lists offer nothing newer: unknown, never up to date.
+  if (u.packages === 0 && u.lists_outdated)
+    return (
+      <span className="text-warn">
+        unknown<span className="block text-xs">{u.lists_outdated}</span>
+      </span>
+    );
   if (u.packages === 0) return <span className="text-ok">up to date</span>;
   return (
     <span>
       {plural(u.packages, "package")}
+      {u.lists_outdated && <span className="block text-xs text-warn">or more: {u.lists_outdated}</span>}
       {u.reboot && <span className="block text-xs text-warn">then reboot</span>}
     </span>
   );
@@ -392,14 +400,19 @@ function RoutineUpdates({ name }: { name: string }) {
   if (q.isPending) return null;
   if (q.isError) return <Problem message={`The pending updates could not be loaded: ${q.error.message}`} />;
   const l = q.data;
-  if (l.unknown) {
+  if (l.unknown || (l.updates.length === 0 && l.lists_outdated)) {
     return (
-      <Card title="Pending updates">
-        <p className="px-5 pb-4 text-sm text-warn">Unknown: {l.unknown}.</p>
+      <Card title="Pending updates" aside="unknown">
+        <p className="px-5 pb-4 text-sm text-warn">
+          {l.unknown
+            ? `Unknown: ${l.unknown}.`
+            : `Unknown: ${l.lists_outdated}. Refresh package lists, then scan again.`}
+        </p>
       </Card>
     );
   }
   const shown = securityOnly ? l.updates.filter((u) => (u.advisories?.length ?? 0) > 0) : l.updates;
+  const outdated = l.lists_outdated ? `${l.lists_outdated}: more updates may be pending. Refresh package lists, then scan again.` : undefined;
   const after = [l.restart && l.restart.length > 0 && `restart ${names(l.restart, 6)}`, l.reboot && "reboot (a new kernel)"].filter(Boolean);
   const aside =
     l.updates.length === 0
@@ -412,7 +425,7 @@ function RoutineUpdates({ name }: { name: string }) {
       <div className="space-y-1 px-5 pb-3 text-sm">
         {l.security_unknown && <p className="text-warn">Which bring security fixes is unknown: {l.security_unknown}.</p>}
         {after.length > 0 && <p>Afterwards: {after.join("; ")}.</p>}
-        {[l.restart_unknown, l.incomplete].filter(Boolean).map((n) => (
+        {[outdated, l.restart_unknown, l.incomplete].filter(Boolean).map((n) => (
           <p key={n} className="text-warn">
             {n}
           </p>

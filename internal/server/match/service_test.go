@@ -1,6 +1,7 @@
 package match
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,8 +33,10 @@ type env struct {
 	release string
 	// kernel is the next scan's kernel; nil: the kernel collector did not run.
 	kernel *model.Kernel
-	// lists are added to the next scan's apt lists.
-	lists []model.AptList
+	// lists are added to the next scan's apt lists; listAge is how old its
+	// Debian lists are (0: an hour).
+	lists   []model.AptList
+	listAge time.Duration
 	// processes are the next scan's procmaps data; procmaps is its status
 	// ("": ok, "-": not collected).
 	processes []model.ProcessGroup
@@ -105,6 +108,7 @@ func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
 	e.t.Helper()
 	e.now = e.now.Add(time.Hour)
 	ok := func(name string) model.CollectorRun { return model.CollectorRun{Name: name, Status: model.StatusOK} }
+	listAge := cmp.Or(e.listAge, time.Hour)
 	snap := model.Snapshot{Schema: model.SnapshotSchemaVersion, CollectedAt: e.now,
 		Agent:      model.Agent{Name: "provenum-collect", Version: "test", Root: true},
 		Collectors: []model.CollectorRun{ok("osrelease"), ok("dpkg"), ok("aptsources")},
@@ -112,8 +116,8 @@ func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
 			VersionCodename: e.release, PrettyName: "Debian GNU/Linux " + debianVersion[e.release] + " (" + e.release + ")"}},
 		Packages: pkgs,
 		AptLists: []model.AptList{
-			{ID: "main", Codename: e.release, ModifiedAt: e.now.Add(-time.Hour)},
-			{ID: "security", Codename: e.release + "-security", ModifiedAt: e.now.Add(-time.Hour)},
+			{ID: "main", Codename: e.release, ModifiedAt: e.now.Add(-listAge)},
+			{ID: "security", Codename: e.release + "-security", ModifiedAt: e.now.Add(-listAge)},
 		},
 		Available: offered,
 	}
@@ -601,6 +605,37 @@ func TestMatchStates(t *testing.T) {
 	e.wantState("CVE-2099-0001", store.FindingFixAvailable)
 	if _, ok := e.findings()["CVE-2099-0002"]; ok {
 		t.Error("kernel advisory matched")
+	}
+}
+
+// Package lists older than apt_lists_max_age offer nothing newer: the
+// host's pending updates are then unknown, never "up to date" (drill
+// 2026-12-17, principle 8), in the match state and in the level 2 list,
+// also before advisory data is loaded.
+func TestPendingUpdatesWithOutdatedLists(t *testing.T) {
+	e := newEnv(t)
+	e.listAge = 199 * 24 * time.Hour
+	installed := pkg("libssl3", "openssl", "3.0.22-1~deb12u2")
+	asOld := available("libssl3", "amd64", model.AvailableVersion{Version: "3.0.22-1~deb12u2", Lists: []string{"main"}})
+	e.scan([]model.Package{installed}, asOld)
+	e.match()
+	st := e.state()
+	if st.Pending.Updates == nil || st.Pending.Updates.Packages != 0 || st.Pending.Updates.ListsOutdated != "apt lists 199 days old" {
+		t.Fatalf("outdated lists: %+v", st.Pending.Updates)
+	}
+	l, err := ListUpdates(t.Context(), e.st, hostID)
+	if err != nil || len(l.Updates) != 0 || l.ListsOutdated != "apt lists 199 days old" {
+		t.Errorf("list: %+v %v", l, err)
+	}
+
+	e.listAge = 0
+	e.scan([]model.Package{installed}, asOld)
+	e.match()
+	if u := e.state().Pending.Updates; u == nil || u.Packages != 0 || u.ListsOutdated != "" {
+		t.Errorf("fresh lists, up to date: %+v", u)
+	}
+	if l, err := ListUpdates(t.Context(), e.st, hostID); err != nil || l.ListsOutdated != "" {
+		t.Errorf("fresh list: %+v %v", l, err)
 	}
 }
 

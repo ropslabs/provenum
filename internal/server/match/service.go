@@ -446,8 +446,11 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 	for _, c := range components {
 		list = append(list, c)
 	}
-	// What apt upgrade would install does not need advisory data.
-	updates = hostUpdates(list, in)
+	// What apt upgrade would install does not need advisory data; how old
+	// the release's lists are is measured even without it.
+	withRelease := in
+	withRelease.Release = asset.OSCodename
+	updates = hostUpdates(list, withRelease)
 	feed, err := v.FeedState(TrackerFeed)
 	if err != nil {
 		return nil, err

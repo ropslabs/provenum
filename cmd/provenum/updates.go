@@ -58,6 +58,11 @@ func printUpdates(out io.Writer, host string, l api.UpdatesResponse, security bo
 	}
 	n := len(l.Updates)
 	switch {
+	case n == 0 && l.ListsOutdated != "":
+		// Old lists offer nothing newer: unknown, not up to date.
+		fmt.Fprintf(out, "%s: pending updates unknown: %s; refresh package lists, then scan again.\n",
+			printable(host), printable(l.ListsOutdated))
+		return nil
 	case n == 0 && security:
 		fmt.Fprintf(out, "%s: no pending update brings a security fix.\n", printable(host))
 	case n == 0:
@@ -104,7 +109,11 @@ func printUpdates(out io.Writer, host string, l api.UpdatesResponse, security bo
 	if len(after) > 0 {
 		fmt.Fprintf(out, "\nAfterwards: %s.\n", printable(strings.Join(after, "; ")))
 	}
-	for _, note := range []string{l.RestartUnknown, l.Incomplete} {
+	outdated := ""
+	if l.ListsOutdated != "" {
+		outdated = l.ListsOutdated + ": more updates may be pending; refresh package lists, then scan again"
+	}
+	for _, note := range []string{outdated, l.RestartUnknown, l.Incomplete} {
 		if note != "" {
 			fmt.Fprintf(out, "Note: %s.\n", printable(note))
 		}

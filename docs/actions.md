@@ -230,7 +230,9 @@ Routine updates (apt upgrade), 4 hosts:
   what still uses replaced files, and a reboot for a kernel upgrade or one already pending. A
   restart or reboot an alert waits for is that alert's action, not part of the routine line.
 - **Unknown**: a host whose package lists are unknown (aptsources failed) is counted apart, never
-  as up to date (principle 8). Hosts without a package inventory, and hosts that are not Debian,
+  as up to date (principle 8). A host whose lists are outdated gets "refresh package lists, then
+  apt upgrade"; its pending updates in the Assets view are "unknown" with the cause when none are
+  pending ([assets.md](assets.md)). Hosts without a package inventory, and hosts that are not Debian,
   have no routine line; their coverage gaps say why.
 
 The JSON of a line has `packages`, `first` and `sources`, `restart` (with `restart_unknown` when
