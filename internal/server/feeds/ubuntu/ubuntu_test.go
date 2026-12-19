@@ -84,20 +84,35 @@ func fixtureTar(t testing.TB) []byte {
 
 func parseAll(t testing.TB, data []byte, keep func(string) bool) ([]store.UbuntuAdvisory, Result, error) {
 	t.Helper()
-	var rows []store.UbuntuAdvisory
-	res, err := Parse(bytes.NewReader(data), keep, func(a store.UbuntuAdvisory) error {
-		rows = append(rows, a)
-		return nil
-	})
+	rows, _, res, err := parseBoth(t, data, keep)
 	return rows, res, err
 }
 
+func parseBoth(t testing.TB, data []byte, keep func(string) bool) ([]store.UbuntuAdvisory, []store.UbuntuKernelAdvisory, Result, error) {
+	t.Helper()
+	var rows []store.UbuntuAdvisory
+	var kernel []store.UbuntuKernelAdvisory
+	res, err := Parse(bytes.NewReader(data), keep, collect(&rows, &kernel))
+	return rows, kernel, res, err
+}
+
+func collect(rows *[]store.UbuntuAdvisory, kernel *[]store.UbuntuKernelAdvisory) Emit {
+	return Emit{
+		Row:    func(a store.UbuntuAdvisory) error { *rows = append(*rows, a); return nil },
+		Kernel: func(a store.UbuntuKernelAdvisory) error { *kernel = append(*kernel, a); return nil },
+	}
+}
+
+func discard() Emit {
+	return Emit{Row: func(store.UbuntuAdvisory) error { return nil }, Kernel: func(store.UbuntuKernelAdvisory) error { return nil }}
+}
+
 func TestParseFixtures(t *testing.T) {
-	rows, res, err := parseAll(t, fixtureTar(t), Only(lts))
+	rows, kernel, res, err := parseBoth(t, fixtureTar(t), Only(lts))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Result{Records: 12, Skipped: 9, Files: 6, Withdrawn: 1, Releases: lts}
+	want := Result{Records: 12, Kernel: 1, Variants: 1, Skipped: 9, Files: 6, Withdrawn: 1, Releases: lts}
 	if !reflect.DeepEqual(res, want) {
 		t.Errorf("result %+v, want %+v", res, want)
 	}
@@ -113,8 +128,6 @@ func TestParseFixtures(t *testing.T) {
 		// Unfixed: no fixed version.
 		{Release: "20.04", Source: "db4o", Advisory: "CVE-2014-1869", Priority: "negligible"},
 		{Release: "22.04", Source: "db4o", Advisory: "CVE-2014-1869", Priority: "negligible"},
-		// A kernel variant; the Realtime kernel is not imported.
-		{Release: "24.04", Source: "linux-gcp-6.14", Advisory: "CVE-2025-37818", FixedVersion: "6.14.0-1011.11~24.04.1", Priority: "medium"},
 		// FIPS and the interim 25.10 are not imported.
 		{Release: "24.04", Source: "gnutls28", Advisory: "CVE-2026-5419", FixedVersion: "3.8.3-1.1ubuntu3.6", Priority: "medium"},
 		{Release: "26.04", Source: "gnutls28", Advisory: "CVE-2026-5419", FixedVersion: "3.8.12-2ubuntu1.1", Priority: "medium"},
@@ -127,6 +140,57 @@ func TestParseFixtures(t *testing.T) {
 	}
 	if !reflect.DeepEqual(rows, wantRows) {
 		t.Errorf("rows:\n%+v\nwant:\n%+v", rows, wantRows)
+	}
+	// A kernel variant, as a kernel row; the Realtime kernel is not
+	// imported.
+	wantKernel := []store.UbuntuKernelAdvisory{{Release: "24.04", Advisory: "CVE-2025-37818", Priority: "medium",
+		Variants: map[string]store.UbuntuKernelFix{"linux-gcp-6.14": {FixedVersion: "6.14.0-1011.11~24.04.1"}}}}
+	if !reflect.DeepEqual(kernel, wantKernel) {
+		t.Errorf("kernel rows:\n%+v\nwant:\n%+v", kernel, wantKernel)
+	}
+}
+
+// kernelEntry is an affected entry of a source that builds linux-image-*.
+func kernelEntry(ecosystem, name, events, extra string) string {
+	return `{"package": {"ecosystem": "` + ecosystem + `", "name": "` + name + `"},
+		"ranges": [{"type": "ECOSYSTEM", "events": [` + events + `]}],
+		"ecosystem_specific": {` + extra + `"binaries": [{"binary_name": "linux-image-6.8.0-90-generic", "binary_version": "6.8.0-90.91"}]}}`
+}
+
+// All kernel variants of one advisory, release and archive form one kernel
+// row; a source named linux-… that builds no kernel image stays a row.
+func TestParseKernelRows(t *testing.T) {
+	unfixed := `{"introduced": "0"}`
+	fixed := `{"introduced": "0"}, {"fixed": "6.8.0-90.91"}`
+	affected := strings.Join([]string{
+		kernelEntry("Ubuntu:24.04:LTS", "linux", fixed, ""),
+		kernelEntry("Ubuntu:24.04:LTS", "linux-aws", unfixed, `"ubuntu_priority": "low", `),
+		kernelEntry("Ubuntu:24.04:LTS", "linux-aws", unfixed, ""), // twice: dropped
+		kernelEntry("Ubuntu:Pro:24.04:LTS", "linux-azure-fips", fixed, ""),
+		kernelEntry("Ubuntu:22.04:LTS", "linux-hwe-6.8", unfixed, ""),
+		`{"package": {"ecosystem": "Ubuntu:24.04:LTS", "name": "linux-firmware"},
+			"ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}]}],
+			"ecosystem_specific": {"binaries": [{"binary_name": "linux-firmware", "binary_version": "20240318.git3b128b60-0ubuntu2"}]}}`,
+	}, ",")
+	rows, kernel, res, err := parseBoth(t, tarOf(t, rec("UBUNTU-CVE-2026-0001", affected)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Source != "linux-firmware" {
+		t.Errorf("rows %+v", rows)
+	}
+	want := []store.UbuntuKernelAdvisory{
+		{Release: "22.04", Advisory: "CVE-2026-0001", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux-hwe-6.8": {}}},
+		{Release: "24.04", Advisory: "CVE-2026-0001", Priority: "high", Variants: map[string]store.UbuntuKernelFix{
+			"linux": {FixedVersion: "6.8.0-90.91"}, "linux-aws": {Priority: "low"}}},
+		{Release: "24.04", Advisory: "CVE-2026-0001", Pro: true, Priority: "high", Variants: map[string]store.UbuntuKernelFix{
+			"linux-azure-fips": {FixedVersion: "6.8.0-90.91"}}},
+	}
+	if !reflect.DeepEqual(kernel, want) {
+		t.Errorf("kernel rows:\n%+v\nwant:\n%+v", kernel, want)
+	}
+	if res.Records != 4 || res.Kernel != 3 || res.Variants != 4 || res.Dropped != 1 {
+		t.Errorf("result %+v", res)
 	}
 }
 
@@ -220,17 +284,16 @@ func TestParsePriority(t *testing.T) {
 
 func TestParseLimits(t *testing.T) {
 	big := rec("UBUNTU-CVE-2026-0001", fixedOpenSSL)
-	_, err := parse(bytes.NewReader(tarOf(t, big)), nil, func(store.UbuntuAdvisory) error { return nil },
-		limits{file: int64(len(big.body)) - 1, records: 10, rows: 10})
+	_, err := parse(bytes.NewReader(tarOf(t, big)), nil, discard(), limits{file: int64(len(big.body)) - 1, records: 10, rows: 10})
 	if err == nil || !strings.Contains(err.Error(), "bytes, more than") {
 		t.Errorf("file limit: %v", err)
 	}
 	two := tarOf(t, big, rec("UBUNTU-CVE-2026-0002", fixedOpenSSL))
-	_, err = parse(bytes.NewReader(two), nil, func(store.UbuntuAdvisory) error { return nil }, limits{file: 1 << 20, records: 1, rows: 10})
+	_, err = parse(bytes.NewReader(two), nil, discard(), limits{file: 1 << 20, records: 1, rows: 10})
 	if err == nil || !strings.Contains(err.Error(), "more than 1 records") {
 		t.Errorf("record limit: %v", err)
 	}
-	_, err = parse(bytes.NewReader(two), nil, func(store.UbuntuAdvisory) error { return nil }, limits{file: 1 << 20, records: 10, rows: 1})
+	_, err = parse(bytes.NewReader(two), nil, discard(), limits{file: 1 << 20, records: 10, rows: 1})
 	if err == nil || !strings.Contains(err.Error(), "more than 1 rows") {
 		t.Errorf("row limit: %v", err)
 	}
@@ -252,26 +315,51 @@ func FuzzParse(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Add("UBUNTU-CVE-2026-0001", []byte(rec("UBUNTU-CVE-2026-0001", fixedOpenSSL).body))
+	f.Add("UBUNTU-CVE-2026-0002", []byte(rec("UBUNTU-CVE-2026-0002", kernelEntry("Ubuntu:24.04:LTS", "linux", `{"introduced": "0"}`, "")).body))
 	f.Fuzz(func(t *testing.T, id string, body []byte) {
 		data, err := tarBytes(file{name: "osv/cve/2026/" + id + ".json", body: string(body)})
 		if err != nil {
 			t.Skip("not a name tar can hold")
 		}
-		var n int64
-		res, err := parse(bytes.NewReader(data), Only(lts), func(a store.UbuntuAdvisory) error {
-			n++
-			if !sourcePattern.MatchString(a.Source) || len(a.Source) > maxNameLen || !strings.HasPrefix(a.Advisory, "CVE-") ||
-				"UBUNTU-"+a.Advisory != id || !slices.Contains(lts, a.Release) {
-				t.Fatalf("invalid row emitted: %+v", a)
+		var n, nk, nv int64
+		valid := func(release, advisory string) {
+			if !strings.HasPrefix(advisory, "CVE-") || "UBUNTU-"+advisory != id || !slices.Contains(lts, release) {
+				t.Fatalf("invalid advisory or release: %s %s", release, advisory)
 			}
-			if a.FixedVersion != "" && !validVersion(a.FixedVersion) {
-				t.Fatalf("invalid fixed version: %+v", a)
+		}
+		validFix := func(source, fixed, priority string) {
+			if !sourcePattern.MatchString(source) || len(source) > maxNameLen || (fixed != "" && !validVersion(fixed)) ||
+				(priority != "" && !slices.Contains(Priorities, priority)) {
+				t.Fatalf("invalid source, fixed version or priority: %q %q %q", source, fixed, priority)
 			}
-			if a.Priority != "" && !slices.Contains(Priorities, a.Priority) {
-				t.Fatalf("invalid priority: %+v", a)
-			}
-			return nil
+		}
+		res, err := parse(bytes.NewReader(data), Only(lts), Emit{
+			Row: func(a store.UbuntuAdvisory) error {
+				n++
+				valid(a.Release, a.Advisory)
+				validFix(a.Source, a.FixedVersion, a.Priority)
+				return nil
+			},
+			Kernel: func(a store.UbuntuKernelAdvisory) error {
+				n++
+				nk++
+				nv += int64(len(a.Variants))
+				valid(a.Release, a.Advisory)
+				if len(a.Variants) == 0 {
+					t.Fatalf("kernel row without variants: %+v", a)
+				}
+				for name, f := range a.Variants {
+					validFix(name, f.FixedVersion, f.Priority)
+				}
+				if a.Priority != "" && !slices.Contains(Priorities, a.Priority) {
+					t.Fatalf("invalid priority: %+v", a)
+				}
+				return nil
+			},
 		}, limits{file: 1 << 20, records: 10, rows: 1000})
+		if res.Kernel != nk || res.Variants != nv {
+			t.Fatalf("result %+v, %d kernel rows, %d variants emitted", res, nk, nv)
+		}
 		if res.Records != n || res.Records+res.Dropped+res.Skipped > 1000 {
 			t.Fatalf("result %+v, %d rows emitted", res, n)
 		}

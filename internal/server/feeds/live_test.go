@@ -14,12 +14,12 @@ import (
 // liveMinimum is far below what each source had when its parser was
 // written (docs/feeds.md); less means the source changed shape.
 var liveMinimum = map[string]int64{
-	"kev":                     1_000,     // 1,815 on 2026-12-08
-	"debian-tracker":          50_000,    // 151,175 rows for bookworm and trixie on 2026-12-07
-	EOLFeed:                   5_000,     // 9,506 release cycles on 2026-12-07
-	"epss":                    200_000,   // 420,485 on 2026-12-07
-	"debian-security-support": 100,       // 162 on 2026-12-08
-	UbuntuFeed:                1_000_000, // 2,842,123 rows for 20.04 to 26.04 on 2026-12-18
+	"kev":                     1_000,   // 1,815 on 2026-12-08
+	"debian-tracker":          50_000,  // 151,175 rows for bookworm and trixie on 2026-12-07
+	EOLFeed:                   5_000,   // 9,506 release cycles on 2026-12-07
+	"epss":                    200_000, // 420,485 on 2026-12-07
+	"debian-security-support": 100,     // 162 on 2026-12-08
+	UbuntuFeed:                100_000, // 208,641 rows for 20.04 to 26.04 on 2026-12-18
 }
 
 // TestLiveFeeds syncs every default feed from its real source, with the

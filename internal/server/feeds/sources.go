@@ -87,11 +87,12 @@ func Defaults() []Source {
 		},
 		{
 			// 73 MB tar.xz holding 15.1 GB of JSON (72,092 UBUNTU-CVE
-			// records) on 2026-12-18, with an ETag; 2,851,364 rows for the
-			// default releases, 95 % of them kernel sources. The size
-			// limits are not four times the size: 320 MiB download, 32 GiB
-			// decompressed (decided 2026-12-19); each record file is
-			// bounded by ubuntu.MaxFileSize.
+			// records) on 2026-12-18, with an ETag; 119,739 rows and 88,902
+			// kernel rows for the default releases, about 2 minutes and
+			// 100 MB per import. The size limits are not four times the
+			// size: 320 MiB download, 32 GiB decompressed (decided
+			// 2026-12-19); each record file is bounded by
+			// ubuntu.MaxFileSize.
 			Name: UbuntuFeed, Title: "Ubuntu security data (Canonical OSV)", URL: ubuntu.URL,
 			Attribution: "Ubuntu security data in OSV format, Canonical Ltd., security-metadata.canonical.com (CC BY-SA 4.0)",
 			Interval:    6 * time.Hour, StaleAfter: 48 * time.Hour, Timeout: 10 * time.Minute,
@@ -217,13 +218,25 @@ func importUbuntu(ctx context.Context, in ImportInput) (Imported, error) {
 		return Imported{}, err
 	}
 	b := newBatcher(ctx, 5000, func(rows []store.UbuntuAdvisory) error { return in.Store.InsertUbuntuAdvisories(ctx, in.Gen, rows) })
+	kb := newBatcher(ctx, 1000, func(rows []store.UbuntuKernelAdvisory) error {
+		return in.Store.InsertUbuntuKernelAdvisories(ctx, in.Gen, rows)
+	})
 	counts := map[string]int64{}
-	res, err := ubuntu.Parse(r, ubuntu.Only(releases), func(a store.UbuntuAdvisory) error {
-		counts[a.Release]++
-		return b.add(a)
+	res, err := ubuntu.Parse(r, ubuntu.Only(releases), ubuntu.Emit{
+		Row: func(a store.UbuntuAdvisory) error {
+			counts[a.Release]++
+			return b.add(a)
+		},
+		Kernel: func(a store.UbuntuKernelAdvisory) error {
+			counts[a.Release]++
+			return kb.add(a)
+		},
 	})
 	if err == nil {
 		err = b.flush()
+	}
+	if err == nil {
+		err = kb.flush()
 	}
 	if err != nil {
 		return Imported{}, err

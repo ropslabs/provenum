@@ -38,6 +38,17 @@
 // BlueField (Ubuntu:Nvidia-BlueField…) kernels (decided 2026-12-19; hosts
 // running them get a coverage gap, ROADMAP M3b).
 //
+// Kernel sources are kept apart (option B, decided 2026-12-19): a kernel CVE
+// is listed for every kernel variant of a release (up to 54 for 24.04), which
+// gave 2.72 million of 2.84 million rows. Parse passes them as one
+// store.UbuntuKernelAdvisory per release, advisory and archive, with every
+// variant listed. A source is a kernel when it builds a linux-image-*
+// package (ecosystem_specific.binaries): checked against all records of
+// 2026-12-18, that holds for exactly the 139 kernel sources, while the
+// prefix "linux" would also take linux-firmware, linuxptp, linux-entra-sso
+// and linuxcnc. A variant missing from an advisory's list has no data for
+// it: unknown, never "not affected" (decided 2026-12-19, ROADMAP M3b PR 3).
+//
 // The advisory ID is the CVE ID ("UBUNTU-CVE-2026-5419" → "CVE-2026-5419").
 // Withdrawn records (rejected CVEs, 185 of the 2024 records) are skipped
 // and counted.
@@ -53,6 +64,7 @@ package ubuntu
 
 import (
 	"archive/tar"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,7 +85,8 @@ const URL = "https://security-metadata.canonical.com/osv/osv-all.tar.xz"
 
 // Limits: the largest record had 3.1 MB on 2026-12-18 (a kernel CVE listing
 // every binary package of every kernel variant); 72,092 records gave
-// 2,851,364 rows for 20.04, 22.04, 24.04 and 26.04.
+// 2,842,123 affected entries for 20.04, 22.04, 24.04 and 26.04 (MaxRows
+// bounds those), stored as 119,739 rows and 88,902 kernel rows.
 const (
 	MaxFileSize = 16 << 20
 	MaxRecords  = 1_000_000
@@ -118,14 +131,27 @@ type affected struct {
 		Type   string            `json:"type"`
 		Events []json.RawMessage `json:"events"`
 	} `json:"ranges"`
-	EcosystemSpecific struct {
-		UbuntuPriority string `json:"ubuntu_priority"`
-	} `json:"ecosystem_specific"`
+	// EcosystemSpecific is kept raw: its binaries list (up to megabytes for
+	// a kernel) is only searched for linux-image-, not decoded.
+	EcosystemSpecific json.RawMessage `json:"ecosystem_specific"`
+}
+
+var (
+	kernelBinary   = []byte(`"linux-image-`)
+	priorityMarker = []byte(`"ubuntu_priority"`)
+)
+
+// Emit receives what Parse reads.
+type Emit struct {
+	Row    func(store.UbuntuAdvisory) error       // a source package that is not a kernel
+	Kernel func(store.UbuntuKernelAdvisory) error // all kernel variants of one advisory, release and archive
 }
 
 // Result counts what Parse read.
 type Result struct {
-	Records   int64 // rows passed to emit
+	Records   int64 // rows and kernel rows passed to Emit
+	Kernel    int64 // of those, kernel rows
+	Variants  int64 // kernel variants in the kernel rows
 	Dropped   int64 // invalid records and rows of selected releases, duplicate records
 	Skipped   int64 // rows of ecosystems or releases not imported
 	Files     int64 // UBUNTU-CVE records read
@@ -138,8 +164,9 @@ type Result struct {
 // Parse reads the tarball's tar stream (already decompressed) from r and
 // passes every valid row of the releases that keep selects (all if keep is
 // nil) to emit. It fails on a broken tar stream, on a record file larger
-// than MaxFileSize and on more than MaxRecords records or MaxRows rows.
-func Parse(r io.Reader, keep func(release string) bool, emit func(store.UbuntuAdvisory) error) (Result, error) {
+// than MaxFileSize and on more than MaxRecords records or MaxRows affected
+// entries.
+func Parse(r io.Reader, keep func(release string) bool, emit Emit) (Result, error) {
 	return parse(r, keep, emit, limits{file: MaxFileSize, records: MaxRecords, rows: MaxRows})
 }
 
@@ -150,7 +177,7 @@ func Only(releases []string) func(string) bool {
 
 type limits struct{ file, records, rows int64 }
 
-func parse(r io.Reader, keep func(string) bool, emit func(store.UbuntuAdvisory) error, lim limits) (Result, error) {
+func parse(r io.Reader, keep func(string) bool, emit Emit, lim limits) (Result, error) {
 	if keep == nil {
 		keep = func(string) bool { return true }
 	}
@@ -195,7 +222,7 @@ func parse(r io.Reader, keep func(string) bool, emit func(store.UbuntuAdvisory) 
 
 type parser struct {
 	keep     func(string) bool
-	emit     func(store.UbuntuAdvisory) error
+	emit     Emit
 	lim      limits
 	res      Result
 	seen     map[string]bool // advisory IDs read
@@ -231,7 +258,12 @@ func (p *parser) record(file string, b []byte) error {
 		release, source string
 		pro             bool
 	}
+	type kernelKey struct {
+		release string
+		pro     bool
+	}
 	keys := map[key]bool{}
+	kernel := map[kernelKey]map[string]store.UbuntuKernelFix{}
 	for _, a := range rec.Affected {
 		em := ecosystemPattern.FindStringSubmatch(a.Package.Ecosystem)
 		if em == nil || !p.keep(em[2]) {
@@ -253,11 +285,50 @@ func (p *parser) record(file string, b []byte) error {
 		if err := p.count(); err != nil {
 			return err
 		}
-		if err := p.emit(row); err != nil {
+		if bytes.Contains(a.EcosystemSpecific, kernelBinary) {
+			kk := kernelKey{row.Release, row.Pro}
+			if kernel[kk] == nil {
+				kernel[kk] = map[string]store.UbuntuKernelFix{}
+			}
+			fix := store.UbuntuKernelFix{FixedVersion: row.FixedVersion}
+			if row.Priority != priority {
+				fix.Priority = row.Priority
+			}
+			kernel[kk][row.Source] = fix
+			continue
+		}
+		if err := p.emit.Row(row); err != nil {
 			return err
 		}
 		p.res.Records++
 		p.releases[row.Release] = true
+	}
+	// In a stable order: by release, the standard archive first.
+	kks := make([]kernelKey, 0, len(kernel))
+	for kk := range kernel {
+		kks = append(kks, kk)
+	}
+	slices.SortFunc(kks, func(a, b kernelKey) int {
+		if a.release != b.release {
+			return strings.Compare(a.release, b.release)
+		}
+		if a.pro == b.pro {
+			return 0
+		}
+		if b.pro {
+			return -1
+		}
+		return 1
+	})
+	for _, kk := range kks {
+		ka := store.UbuntuKernelAdvisory{Release: kk.release, Advisory: advisory, Pro: kk.pro, Priority: priority, Variants: kernel[kk]}
+		if err := p.emit.Kernel(ka); err != nil {
+			return err
+		}
+		p.res.Records++
+		p.res.Kernel++
+		p.res.Variants += int64(len(ka.Variants))
+		p.releases[kk.release] = true
 	}
 	return nil
 }
@@ -286,11 +357,14 @@ func convert(advisory, release string, pro bool, priority string, a affected) (s
 	if len(row.Source) > maxNameLen || !sourcePattern.MatchString(row.Source) || len(a.Ranges) != 1 || a.Ranges[0].Type != "ECOSYSTEM" {
 		return row, false
 	}
-	if p := a.EcosystemSpecific.UbuntuPriority; p != "" {
-		if !slices.Contains(Priorities, p) {
+	if bytes.Contains(a.EcosystemSpecific, priorityMarker) {
+		var es struct {
+			UbuntuPriority string `json:"ubuntu_priority"`
+		}
+		if json.Unmarshal(a.EcosystemSpecific, &es) != nil || !slices.Contains(Priorities, es.UbuntuPriority) {
 			return row, false
 		}
-		row.Priority = p
+		row.Priority = es.UbuntuPriority
 	}
 	events := a.Ranges[0].Events
 	if len(events) == 0 || len(events) > 2 {

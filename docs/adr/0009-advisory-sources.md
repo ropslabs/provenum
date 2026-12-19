@@ -123,10 +123,18 @@ Checked on 2026-12-18/19 against `osv-all.tar.xz` and Canonical's OSV documentat
   disk. Limits: 320 MiB download, 32 GiB decompressed, 16 MiB per record file (decided
   2026-12-19). xz is decompressed with `github.com/ulikunitz/xz` (pure Go, BSD-3-Clause, server
   only; the standard library has no xz).
-- **Rows.** 2,842,123 rows for 20.04, 22.04, 24.04 and 26.04, 95 % of them kernel sources (each
-  kernel CVE for each of up to 54 kernel variants per release). Stored as they are, in the shape
-  of the Debian table (option A, decided 2026-12-19; option B, kernel rows compacted per release
-  and CVE, stays the way out if the size or import time is too much).
+- **Rows.** One row per source would give 2,842,123 rows for 20.04, 22.04, 24.04 and 26.04, 95 %
+  of them kernel sources (each kernel CVE for each of up to 54 kernel variants per release).
+  Stored like that (option A), an import took 7–8 minutes and the database 600 MB on the
+  development machine. **Option B, decided 2026-12-19:** every source that is not a kernel keeps
+  one row per release, source, CVE and archive (119,739 rows); the kernel gets one row per release,
+  CVE and archive with every variant listed and its fixed version (88,902 rows). An import then
+  takes about 2 minutes, the data about 100 MB per generation (docs/benchmarks.md). A source is a
+  kernel when it builds a `linux-image-*` package: true for exactly the 139 kernel sources in the
+  data of 2026-12-18, while the prefix `linux` would also take `linux-firmware`, `linuxptp`,
+  `linux-entra-sso` and `linuxcnc`. **A host's kernel variant missing from a CVE's list is "no
+  data" (unknown), never "not affected"** (decided 2026-12-19; tested with the kernel matching,
+  M3b PR 3).
 - **Ecosystems.** `Ubuntu:<release>:LTS` (standard archive) and `Ubuntu:Pro:<release>:LTS` (ESM),
   both kept per row (`pro`). 20.04 is matched with both: its standard archive still holds the
   fixes released before its standard maintenance ended. FIPS, Realtime and NVIDIA BlueField

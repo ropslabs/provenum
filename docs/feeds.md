@@ -48,10 +48,11 @@ get a visible coverage gap, never "up to date" (ROADMAP M3b).
 
 The download is a 73 MB `tar.xz` that holds **15 GB** of JSON (2026-12-18), almost all of it kernel
 CVEs listing every binary package of every kernel variant. It is read as a stream and never
-unpacked to disk. The default releases give about 2.84 million rows, 95 % of them kernel sources
-(each kernel CVE for each of up to 54 kernel variants per release). See
-[Disk space](#disk-space) for what that costs. The server imports it only when it changed
-(`ETag`).
+unpacked to disk, and imported only when it changed (`ETag`); an import takes about two minutes
+of one core. The kernel is kept as one row per release, CVE and archive with every kernel variant
+Canonical lists for it (`linux`, `linux-aws`, `linux-hwe-6.8`, …; a source counts as a kernel when
+it builds a `linux-image-*` package). A variant missing from a CVE's list means no data for it,
+never "not affected". The default releases give about 120,000 rows and 89,000 kernel rows.
 
 ### debian-security-support
 
@@ -252,7 +253,7 @@ Only the current generation of a feed is kept. The previous one is deleted after
 import, and a rejected import is deleted right away. During an import, the database holds two
 generations of the feed; SQLite reuses the freed space for the next import, so the database does
 not grow with every import. With bookworm and trixie, the Debian tracker takes about 17 MB.
-`ubuntu-osv` with its default releases takes about 300 MB, and about twice that during an import
+`ubuntu-osv` with its default releases takes about 100 MB, and about twice that during an import
 (measurements in [benchmarks.md](benchmarks.md#ubuntu-advisory-import)).
 
 ## Configuration

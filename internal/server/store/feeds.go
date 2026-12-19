@@ -141,6 +141,27 @@ type UbuntuAdvisory struct {
 	Priority string
 }
 
+// UbuntuKernelAdvisory is one advisory of the Ubuntu kernel in one release
+// and archive, with every kernel variant Canonical lists for it (ADR 0009
+// amendment, option B).
+type UbuntuKernelAdvisory struct {
+	Release  string // VERSION_ID, e.g. 24.04
+	Advisory string // CVE-…
+	Pro      bool   // from an Ubuntu Pro ecosystem (ESM)
+	Priority string // Ubuntu's priority of the advisory, "" if none
+	// Variants maps each kernel source package listed for the advisory
+	// (linux, linux-aws, linux-hwe-6.8, …) to its state. A variant that is
+	// not in the map has no data for the advisory: unknown, never "not
+	// affected" (decided 2026-12-19).
+	Variants map[string]UbuntuKernelFix
+}
+
+// UbuntuKernelFix is one kernel variant's state for an advisory.
+type UbuntuKernelFix struct {
+	FixedVersion string // "" while unfixed
+	Priority     string // Canonical's priority for this variant when it differs, "" if not
+}
+
 // EOLRelease is one release cycle of a product on endoflife.date. Dates are
 // YYYY-MM-DD, "" when unknown or not applicable.
 type EOLRelease struct {
@@ -168,7 +189,7 @@ var feedTables = map[string][]string{
 	"endoflife":               {"feed_eol"},
 	"epss":                    {"feed_epss"},
 	"debian-security-support": {"feed_security_support"},
-	"ubuntu-osv":              {"feed_ubuntu"},
+	"ubuntu-osv":              {"feed_ubuntu", "feed_ubuntu_kernel"},
 }
 
 func tablesOf(feed string) ([]string, error) {
@@ -356,9 +377,12 @@ func nonNil(s []string) []string {
 
 // releaseTables are the feed tables with a release column, and their
 // columns after gen, for CarryFeedReleases.
-var releaseTables = map[string]struct{ table, cols string }{
-	"debian-tracker": {"feed_debian", "release, source, advisory, status, fixed_version, urgency, nodsa, nodsa_reason, next_point_update, repo_version"},
-	"ubuntu-osv":     {"feed_ubuntu", "release, source, advisory, pro, fixed_version, priority"},
+var releaseTables = map[string][]struct{ table, cols string }{
+	"debian-tracker": {{"feed_debian", "release, source, advisory, status, fixed_version, urgency, nodsa, nodsa_reason, next_point_update, repo_version"}},
+	"ubuntu-osv": {
+		{"feed_ubuntu", "release, source, advisory, pro, fixed_version, priority"},
+		{"feed_ubuntu_kernel", "release, advisory, pro, priority, variants"},
+	},
 }
 
 // pruneKeys are the keys of feed tables without a rowid, for PruneFeed;
@@ -369,21 +393,25 @@ var pruneKeys = map[string]string{
 
 // CarryFeedReleases implements Store.
 func (s *SQLite) CarryFeedReleases(ctx context.Context, feed string, from, to int64, releases []string) (map[string]int64, error) {
-	t, ok := releaseTables[feed]
+	tables, ok := releaseTables[feed]
 	if !ok {
 		return nil, fmt.Errorf("feed %s has no releases", feed)
 	}
 	out := map[string]int64{}
 	for _, r := range releases {
 		err := s.tx(ctx, func(tx *sql.Tx) error {
-			//nolint:gosec // G202: table and columns come from releaseTables, never from input
-			res, err := tx.ExecContext(ctx, `INSERT INTO `+t.table+` (gen, `+t.cols+`) SELECT ?, `+t.cols+` FROM `+t.table+`
-				WHERE gen = ? AND release = ?`, to, from, r)
-			if err != nil {
-				return fmt.Errorf("feed %s: keep release %s: %w", feed, r, err)
-			}
-			if out[r], err = res.RowsAffected(); err != nil {
-				return fmt.Errorf("feed %s: keep release %s: %w", feed, r, err)
+			for _, t := range tables {
+				//nolint:gosec // G202: table and columns come from releaseTables, never from input
+				res, err := tx.ExecContext(ctx, `INSERT INTO `+t.table+` (gen, `+t.cols+`) SELECT ?, `+t.cols+` FROM `+t.table+`
+					WHERE gen = ? AND release = ?`, to, from, r)
+				if err != nil {
+					return fmt.Errorf("feed %s: keep release %s: %w", feed, r, err)
+				}
+				n, err := res.RowsAffected()
+				if err != nil {
+					return fmt.Errorf("feed %s: keep release %s: %w", feed, r, err)
+				}
+				out[r] += n
 			}
 			return nil
 		})
@@ -690,8 +718,7 @@ func (s *SQLite) InsertDebianAdvisories(ctx context.Context, gen int64, rows []D
 	return nil
 }
 
-// ubuntuBatch rows are written per transaction: the feed has about 2.85
-// million rows, so fewer, larger transactions.
+// ubuntuBatch rows are written per transaction.
 const ubuntuBatch = 5000
 
 // InsertUbuntuAdvisories implements Store.
@@ -719,6 +746,79 @@ func (s *SQLite) InsertUbuntuAdvisories(ctx context.Context, gen int64, rows []U
 		}
 	}
 	return nil
+}
+
+// InsertUbuntuKernelAdvisories implements Store.
+func (s *SQLite) InsertUbuntuKernelAdvisories(ctx context.Context, gen int64, rows []UbuntuKernelAdvisory) error {
+	for len(rows) > 0 {
+		n := min(len(rows), ubuntuBatch)
+		batch := rows[:n]
+		rows = rows[n:]
+		err := s.tx(ctx, func(tx *sql.Tx) error {
+			stmt, err := tx.PrepareContext(ctx, `INSERT INTO feed_ubuntu_kernel (gen, release, advisory, pro, priority, variants)
+				VALUES (?, ?, ?, ?, ?, ?)`)
+			if err != nil {
+				return fmt.Errorf("prepare: %w", err)
+			}
+			defer func() { _ = stmt.Close() }()
+			for _, a := range batch {
+				v, err := EncodeKernelVariants(a.Variants)
+				if err != nil {
+					return fmt.Errorf("%s %s: %w", a.Release, a.Advisory, err)
+				}
+				if _, err := stmt.ExecContext(ctx, gen, a.Release, a.Advisory, a.Pro, a.Priority, v); err != nil {
+					return fmt.Errorf("%s %s: %w", a.Release, a.Advisory, err)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("store Ubuntu kernel advisories: %w", err)
+		}
+	}
+	return nil
+}
+
+// EncodeKernelVariants returns the variants column of feed_ubuntu_kernel:
+// a JSON object, keys sorted, each value [fixed version] or [fixed version,
+// priority].
+func EncodeKernelVariants(v map[string]UbuntuKernelFix) (string, error) {
+	if len(v) == 0 {
+		return "", errors.New("no kernel variants")
+	}
+	m := make(map[string][]string, len(v))
+	for name, f := range v {
+		if f.Priority != "" {
+			m[name] = []string{f.FixedVersion, f.Priority}
+		} else {
+			m[name] = []string{f.FixedVersion}
+		}
+	}
+	b, err := json.Marshal(m) // map keys are sorted
+	if err != nil {
+		return "", fmt.Errorf("encode kernel variants: %w", err)
+	}
+	return string(b), nil
+}
+
+// DecodeKernelVariants parses the variants column of feed_ubuntu_kernel.
+func DecodeKernelVariants(s string) (map[string]UbuntuKernelFix, error) {
+	var m map[string][]string
+	if err := json.Unmarshal([]byte(s), &m); err != nil {
+		return nil, fmt.Errorf("decode kernel variants: %w", err)
+	}
+	out := make(map[string]UbuntuKernelFix, len(m))
+	for name, v := range m {
+		switch len(v) {
+		case 1:
+			out[name] = UbuntuKernelFix{FixedVersion: v[0]}
+		case 2:
+			out[name] = UbuntuKernelFix{FixedVersion: v[0], Priority: v[1]}
+		default:
+			return nil, fmt.Errorf("decode kernel variants: %s: %d values", name, len(v))
+		}
+	}
+	return out, nil
 }
 
 // DebianAdvisories implements Store.

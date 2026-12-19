@@ -290,6 +290,9 @@ type Store interface {
 	// InsertUbuntuAdvisories adds rows to generation gen of the ubuntu-osv
 	// feed.
 	InsertUbuntuAdvisories(ctx context.Context, gen int64, rows []UbuntuAdvisory) error
+	// InsertUbuntuKernelAdvisories adds kernel rows to generation gen of the
+	// ubuntu-osv feed.
+	InsertUbuntuKernelAdvisories(ctx context.Context, gen int64, rows []UbuntuKernelAdvisory) error
 
 	// CarryFeedReleases copies the rows of releases from generation from to
 	// generation to of a feed with releases (frozen releases, ADR 0011), and

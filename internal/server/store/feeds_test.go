@@ -274,8 +274,16 @@ func TestUbuntuAdvisoriesGenerations(t *testing.T) {
 		{Release: "24.04", Source: "libfile-find-rule-perl", Advisory: "CVE-2011-10007", Pro: true, FixedVersion: "0.34-3ubuntu0.24.04.1+esm1", Priority: "medium"},
 		{Release: "24.04", Source: "db4o", Advisory: "CVE-2014-1869", Priority: "negligible"},
 	}
+	kernel := []UbuntuKernelAdvisory{
+		{Release: "20.04", Advisory: "CVE-2025-37818", Pro: true, Priority: "medium", Variants: map[string]UbuntuKernelFix{"linux-aws-5.15": {}}},
+		{Release: "24.04", Advisory: "CVE-2025-37818", Priority: "medium", Variants: map[string]UbuntuKernelFix{
+			"linux-gcp-6.14": {FixedVersion: "6.14.0-1011.11~24.04.1"}, "linux": {Priority: "low"}}},
+	}
 	gen, _ := s.BeginFeedImport(ctx, "ubuntu-osv")
 	if err := s.InsertUbuntuAdvisories(ctx, gen, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertUbuntuKernelAdvisories(ctx, gen, kernel); err != nil {
 		t.Fatal(err)
 	}
 	// The same row twice is a broken import, not a silent overwrite.
@@ -291,7 +299,7 @@ func TestUbuntuAdvisoriesGenerations(t *testing.T) {
 		t.Fatal(err)
 	}
 	carried, err := s.CarryFeedReleases(ctx, "ubuntu-osv", gen, gen2, []string{"20.04"})
-	if err != nil || carried["20.04"] != 1 {
+	if err != nil || carried["20.04"] != 2 { // one row of each table
 		t.Fatalf("carried %v %v", carried, err)
 	}
 	st.Gen, st.Records = gen2, 2
@@ -307,6 +315,36 @@ func TestUbuntuAdvisoriesGenerations(t *testing.T) {
 	var pro bool
 	if err := s.r.QueryRowContext(ctx, `SELECT pro FROM feed_ubuntu WHERE gen = ? AND release = '20.04'`, gen2).Scan(&pro); err != nil || !pro {
 		t.Errorf("carried row: pro %v %v", pro, err)
+	}
+	var variants string
+	var kn int
+	if err := s.r.QueryRowContext(ctx, `SELECT count(*), max(variants) FROM feed_ubuntu_kernel WHERE gen = ?`, gen2).Scan(&kn, &variants); err != nil ||
+		kn != 1 || variants != `{"linux-aws-5.15":[""]}` {
+		t.Errorf("kernel rows: %d %s %v", kn, variants, err)
+	}
+	var old int
+	if err := s.r.QueryRowContext(ctx, `SELECT count(*) FROM feed_ubuntu_kernel WHERE gen = ?`, gen).Scan(&old); err != nil || old != 0 {
+		t.Errorf("%d kernel rows of the old generation left (%v)", old, err)
+	}
+}
+
+// The variants column round-trips; keys are sorted, a priority override is
+// kept, and an advisory without variants is refused.
+func TestKernelVariantsEncoding(t *testing.T) {
+	v := map[string]UbuntuKernelFix{"linux-gcp-6.14": {FixedVersion: "6.14.0-1011.11~24.04.1"}, "linux": {Priority: "low"}}
+	s, err := EncodeKernelVariants(v)
+	if err != nil || s != `{"linux":["","low"],"linux-gcp-6.14":["6.14.0-1011.11~24.04.1"]}` {
+		t.Fatalf("encoded %s %v", s, err)
+	}
+	back, err := DecodeKernelVariants(s)
+	if err != nil || !reflect.DeepEqual(back, v) {
+		t.Fatalf("decoded %+v %v", back, err)
+	}
+	if _, err := EncodeKernelVariants(nil); err == nil {
+		t.Error("no variants accepted")
+	}
+	if _, err := DecodeKernelVariants(`{"linux": ["a", "b", "c"]}`); err == nil {
+		t.Error("three values accepted")
 	}
 }
 
