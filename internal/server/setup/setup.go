@@ -107,6 +107,10 @@ type Options struct {
 	// bootstrap token, mode 0600. It must not exist yet and must not be
 	// inside DataDir, which is handed to the service user.
 	CredentialsFile string
+	// TokenFile, if set, receives the bootstrap token alone (one line, mode
+	// 0600), so that `provenum login < FILE` needs no filtering of the
+	// credentials file. Same rules as CredentialsFile.
+	TokenFile string
 	// ServiceUser owns the data directory when init runs as root, so that
 	// the server can run unprivileged. Empty when not running as root.
 	ServiceUser string
@@ -127,6 +131,7 @@ type Result struct {
 	MasterKeyLocation string
 	DropIn            string // unit drop-in written, if any ("" for file mode)
 	CredentialsFile   string // holds the password (if generated) and the token
+	TokenFile         string // holds only the token; empty if none was asked for
 }
 
 var validName = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
@@ -166,6 +171,9 @@ func Init(ctx context.Context, o Options) (Result, error) {
 	if !filepath.IsAbs(o.CredentialsFile) || secrets.WithinDir(o.CredentialsFile, o.DataDir) {
 		return Result{}, fmt.Errorf("credentials file %q: want an absolute path outside the data directory", o.CredentialsFile)
 	}
+	if o.TokenFile != "" && (!filepath.IsAbs(o.TokenFile) || secrets.WithinDir(o.TokenFile, o.DataDir) || o.TokenFile == o.CredentialsFile) {
+		return Result{}, fmt.Errorf("token file %q: want an absolute path outside the data directory, other than the credentials file", o.TokenFile)
+	}
 	if err := prepareDataDir(o.DataDir); err != nil {
 		return Result{}, err
 	}
@@ -198,7 +206,7 @@ func Init(ctx context.Context, o Options) (Result, error) {
 	}
 
 	res := Result{AdminName: o.AdminName, Token: secret, TokenScopes: tok.Scopes, MasterKey: mode,
-		AuthorizedKeys: secrets.AuthorizedKeysLine(sshKey), CredentialsFile: o.CredentialsFile}
+		AuthorizedKeys: secrets.AuthorizedKeysLine(sshKey), CredentialsFile: o.CredentialsFile, TokenFile: o.TokenFile}
 	if generated {
 		res.GeneratedPassword = password
 	}
@@ -214,6 +222,16 @@ func Init(ctx context.Context, o Options) (Result, error) {
 			_ = os.Remove(o.CredentialsFile)
 		}
 	}()
+	if o.TokenFile != "" {
+		if err := writeSecretFile(o.TokenFile, "token file", "--token-file", secret+"\n"); err != nil {
+			return Result{}, err
+		}
+		defer func() {
+			if !ok {
+				_ = os.Remove(o.TokenFile)
+			}
+		}()
+	}
 	// The key is stored before the database is written: a failure in
 	// between leaves a key without users, which the next init reports,
 	// instead of users whose secrets no key can open.
@@ -262,26 +280,32 @@ func writeCredentials(path string, r Result, now time.Time) error {
 	}
 	fmt.Fprintf(&b, "admin_token: %s\n", r.Token)
 	fmt.Fprintf(&b, "admin_token_scopes: %s\n", strings.Join(r.TokenScopes, ","))
+	return writeSecretFile(path, "credentials file", "--credentials-file", b.String())
+}
+
+// writeSecretFile writes content into a new file with mode 0600; it refuses
+// an existing file and removes a partly written one.
+func writeSecretFile(path, what, flag, content string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("credentials file %s already exists; move it away or name another with --credentials-file", path)
+		return fmt.Errorf("%s %s already exists; move it away or name another with %s", what, path, flag)
 	}
 	if err != nil {
-		return fmt.Errorf("credentials file: %w", err)
+		return fmt.Errorf("%s: %w", what, err)
 	}
 	if err := f.Chmod(0o600); err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
-		return fmt.Errorf("credentials file: %w", err)
+		return fmt.Errorf("%s: %w", what, err)
 	}
-	if _, err := f.WriteString(b.String()); err != nil {
+	if _, err := f.WriteString(content); err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
-		return fmt.Errorf("credentials file: %w", err)
+		return fmt.Errorf("%s: %w", what, err)
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(path)
-		return fmt.Errorf("credentials file: %w", err)
+		return fmt.Errorf("%s: %w", what, err)
 	}
 	return nil
 }

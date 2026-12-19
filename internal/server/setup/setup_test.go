@@ -23,6 +23,7 @@ func opts(t *testing.T, sys System) Options {
 		DataDir:         filepath.Join(base, "data"),
 		KeyFile:         filepath.Join(base, "etc", "master.key"),
 		CredentialsFile: filepath.Join(base, "init-credentials.txt"),
+		TokenFile:       filepath.Join(base, "init-token.txt"),
 		AdminName:       "admin",
 		MasterKey:       KeyAuto,
 		Argon2:          cheap,
@@ -58,12 +59,12 @@ func TestInitFileModeAsUser(t *testing.T) {
 	if m := mode(t, o.DataDir); m != 0o700 {
 		t.Errorf("data dir mode %v", m)
 	}
-	for _, f := range []string{o.KeyFile, filepath.Join(o.DataDir, "provenum.db"), o.CredentialsFile} {
+	for _, f := range []string{o.KeyFile, filepath.Join(o.DataDir, "provenum.db"), o.CredentialsFile, o.TokenFile} {
 		if m := mode(t, f); m != 0o600 {
 			t.Errorf("%s mode %v", f, m)
 		}
 	}
-	if res.MasterKeyLocation != o.KeyFile || res.CredentialsFile != o.CredentialsFile {
+	if res.MasterKeyLocation != o.KeyFile || res.CredentialsFile != o.CredentialsFile || res.TokenFile != o.TokenFile {
 		t.Errorf("locations: %+v", res)
 	}
 	entries, _ := os.ReadDir(o.DataDir)
@@ -80,6 +81,12 @@ func TestInitFileModeAsUser(t *testing.T) {
 		if !strings.Contains(string(creds), want) {
 			t.Errorf("credentials file lacks %q:\n%s", want, creds)
 		}
+	}
+
+	// The token file holds the token alone, so that login reads it without
+	// any filtering.
+	if tok, err := os.ReadFile(o.TokenFile); err != nil || string(tok) != res.Token+"\n" {
+		t.Errorf("token file: want only the token and a newline, err %v", err)
 	}
 
 	// Everything init stored works together.
@@ -165,12 +172,56 @@ func TestInitRemovesCredentialsOnFailure(t *testing.T) {
 	if err := secrets.WriteKeyFile(o.KeyFile, secrets.GenerateKey(), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The leftover key makes init fail after both files were written.
 	if _, err := Init(context.Background(), o); err == nil {
 		t.Fatal("init succeeded over a leftover key")
 	}
-	if _, err := os.Stat(o.CredentialsFile); !errors.Is(err, os.ErrNotExist) {
-		t.Error("credentials of a failed init left behind")
+	for _, f := range []string{o.CredentialsFile, o.TokenFile} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s of a failed init left behind", f)
+		}
 	}
+}
+
+func TestInitTokenFile(t *testing.T) {
+	t.Run("existing file refused, nothing left behind", func(t *testing.T) {
+		o := opts(t, System{Root: t.TempDir()})
+		if err := os.WriteFile(o.TokenFile, []byte("old\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Init(context.Background(), o)
+		if err == nil || !strings.Contains(err.Error(), o.TokenFile+" already exists; move it away or name another with --token-file") {
+			t.Fatalf("err = %v, want the existing file named and what to do", err)
+		}
+		if b, _ := os.ReadFile(o.TokenFile); string(b) != "old\n" {
+			t.Error("existing token file changed")
+		}
+		if _, err := os.Stat(o.CredentialsFile); !errors.Is(err, os.ErrNotExist) {
+			t.Error("credentials file left behind")
+		}
+	})
+	t.Run("same path as the credentials file", func(t *testing.T) {
+		o := opts(t, System{Root: t.TempDir()})
+		o.TokenFile = o.CredentialsFile
+		if _, err := Init(context.Background(), o); err == nil || !strings.Contains(err.Error(), "token file") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("inside the data directory", func(t *testing.T) {
+		o := opts(t, System{Root: t.TempDir()})
+		o.TokenFile = filepath.Join(o.DataDir, "token.txt")
+		if _, err := Init(context.Background(), o); err == nil || !strings.Contains(err.Error(), "token file") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("none asked for", func(t *testing.T) {
+		o := opts(t, System{Root: t.TempDir()})
+		o.TokenFile = ""
+		res, err := Init(context.Background(), o)
+		if err != nil || res.TokenFile != "" {
+			t.Fatalf("res.TokenFile %q, err %v", res.TokenFile, err)
+		}
+	})
 }
 
 func TestInitReportsLeftoverKey(t *testing.T) {

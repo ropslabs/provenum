@@ -9,8 +9,8 @@
 #   demo.sh clean   down, then delete the demo data, the host key volumes and the images
 #
 # Nothing outside the repository and Docker objects named provenum-demo-*
-# is touched. Secrets (admin token) are never printed: the token goes from
-# the credentials file to `provenum login` through a pipe.
+# is touched. Secrets (admin token) are never printed: `provenum login` reads
+# the token from the token file init writes (only the token, 0600).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -113,7 +113,11 @@ up() {
 
 	if [ ! -f "$DEMO/config/provenum/cli.yaml" ]; then
 		say "logging the demo CLI in (demo-data/config)"
-		awk -F': *' '$1=="admin_token"{print $2}' "$DEMO/init-credentials.txt" | cli login --server "$SERVER" >/dev/null
+		if [ ! -f "$DEMO/provenum-init-token.txt" ]; then
+			echo "demo: demo-data was initialised before init wrote a token file; run make demo-clean" >&2
+			exit 1
+		fi
+		cli login --server "$SERVER" <"$DEMO/provenum-init-token.txt" >/dev/null
 	fi
 
 	collector="$ROOT/bin/collectors/provenum-collect-linux-$(arch)"

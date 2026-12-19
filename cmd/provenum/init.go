@@ -19,7 +19,7 @@ import (
 
 func newInitCmd() *cobra.Command {
 	cfgPath := config.DefaultPath
-	var dataDir, keyFile, credsFile, admin, passwordFile, keyMode, serviceUser string
+	var dataDir, keyFile, credsFile, tokenFile, admin, passwordFile, keyMode, serviceUser string
 	var askPassword bool
 	cmd := &cobra.Command{
 		Use:   "init",
@@ -29,7 +29,9 @@ func newInitCmd() *cobra.Command {
 			"to reach hosts.\n\n" +
 			"The admin password (unless chosen) and the token are written once to a new\n" +
 			"file with mode 0600 (--credentials-file, default ~/provenum-init-credentials.txt)\n" +
-			"and printed only if standard output is a terminal. --ask-password reads the\n" +
+			"and printed only if standard output is a terminal. The token alone also goes\n" +
+			"into its own file with mode 0600 (--token-file, default provenum-init-token.txt\n" +
+			"next to the credentials file), for `provenum login < FILE`. --ask-password reads the\n" +
 			"password from the terminal without echo instead of generating one.\n\n" +
 			"Master key (--master-key auto picks the first that works):\n" +
 			"  systemd-encrypted  systemd-creds encrypt → " + "/" + setup.EncryptedCredPath + ",\n" +
@@ -72,6 +74,11 @@ func newInitCmd() *cobra.Command {
 			} else if credsFile, err = filepath.Abs(credsFile); err != nil {
 				return fmt.Errorf("--credentials-file: %w", err)
 			}
+			if tokenFile == "" {
+				tokenFile = filepath.Join(filepath.Dir(credsFile), "provenum-init-token.txt")
+			} else if tokenFile, err = filepath.Abs(tokenFile); err != nil {
+				return fmt.Errorf("--token-file: %w", err)
+			}
 			var password string
 			switch {
 			case passwordFile != "" && askPassword:
@@ -93,7 +100,7 @@ func newInitCmd() *cobra.Command {
 				}
 			}
 			res, err := setup.Init(cmd.Context(), setup.Options{
-				DataDir: cfg.DataDir, KeyFile: cfg.MasterKeyFile, CredentialsFile: credsFile,
+				DataDir: cfg.DataDir, KeyFile: cfg.MasterKeyFile, CredentialsFile: credsFile, TokenFile: tokenFile,
 				AdminName: admin, AdminPassword: password,
 				MasterKey: setup.MasterKeyMode(keyMode), ServiceUser: serviceUser,
 				Argon2: auth.DefaultArgon2, Sys: setup.HostSystem(),
@@ -112,6 +119,7 @@ func newInitCmd() *cobra.Command {
 	f.StringVar(&dataDir, "data-dir", "", "data directory (overrides the configuration)")
 	f.StringVar(&keyFile, "master-key-file", "", "master key file for --master-key file (overrides the configuration; never inside the data directory)")
 	f.StringVar(&credsFile, "credentials-file", "", "new file (0600) for the admin password and token (default ~/provenum-init-credentials.txt)")
+	f.StringVar(&tokenFile, "token-file", "", "new file (0600) for the admin token alone, for provenum login < FILE (default provenum-init-token.txt next to the credentials file)")
 	f.StringVar(&admin, "admin", "admin", "name of the admin user")
 	f.StringVar(&passwordFile, "admin-password-file", "", "read the admin password from this file instead of generating one")
 	f.BoolVar(&askPassword, "ask-password", false, "read the admin password from the terminal without echo instead of generating one")
@@ -175,6 +183,10 @@ func printInit(w io.Writer, dataDir string, r setup.Result, showSecrets bool) er
 	}
 	fmt.Fprintf(&b, "                   holds the %s; copy into a password\n", what)
 	fmt.Fprintf(&b, "                   manager, then delete the file\n")
+	if r.TokenFile != "" {
+		fmt.Fprintf(&b, "  Token file:      %s (0600)\n", r.TokenFile)
+		fmt.Fprintf(&b, "                   only the token: provenum login --server URL < FILE, then delete it\n")
+	}
 	if showSecrets {
 		fmt.Fprintf(&b, "\nShown because this is a terminal:\n\n")
 		if r.GeneratedPassword != "" {
