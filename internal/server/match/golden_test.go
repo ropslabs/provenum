@@ -35,14 +35,21 @@ const fixtureBuild = "#1 SMP PREEMPT_DYNAMIC Debian 6.1.192-2 (2026-11-14)"
 // matcher depends on.
 func fixtureSnapshot(t *testing.T) *model.Snapshot {
 	t.Helper()
-	root, closer, err := rootfs.Open(repoTestdata("rootfs", "debian-12"))
+	return rootfsSnapshot(t, "debian-12", "6.1.0-56-amd64", fixtureBuild)
+}
+
+// rootfsSnapshot collects a root filesystem fixture with a synthetic /proc
+// naming the running kernel.
+func rootfsSnapshot(t *testing.T, fixture, release, build string) *model.Snapshot {
+	t.Helper()
+	root, closer, err := rootfs.Open(repoTestdata("rootfs", fixture))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = closer.Close() })
 	proc := fstest.MapFS{
-		"sys/kernel/osrelease": {Data: []byte("6.1.0-56-amd64\n")},
-		"sys/kernel/version":   {Data: []byte(fixtureBuild + "\n")},
+		"sys/kernel/osrelease": {Data: []byte(release + "\n")},
+		"sys/kernel/version":   {Data: []byte(build + "\n")},
 	}
 	runner, err := collect.NewRunner(30*time.Second, collect.OSReleaseCollector{Root: root}, collect.DpkgCollector{Root: root},
 		collect.AptSourcesCollector{Root: root}, collect.DpkgFilesCollector{Root: root}, collect.KernelCollector{Root: root, Proc: proc})
@@ -139,43 +146,7 @@ func TestGoldenDebian12(t *testing.T) {
 	if gaps := KernelGaps(in); len(gaps) != 0 {
 		t.Errorf("kernel gaps: %q", gaps)
 	}
-	out := Debian(in)
-
-	type golden struct {
-		Source   string         `json:"source"`
-		Advisory string         `json:"advisory"`
-		Outcome  string         `json:"outcome"`
-		Finding  *goldenFinding `json:"finding,omitempty"`
-	}
-	var got []golden
-	for _, o := range sortedOutcomes(out) {
-		g := golden{Source: o.source, Advisory: o.advisory, Outcome: o.Kind}
-		if o.Kind == Vulnerable {
-			g.Finding = toGolden(o.Finding)
-		}
-		got = append(got, g)
-	}
-	b, err := json.MarshalIndent(got, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b = append(b, '\n')
-	path := repoTestdata("match", "debian-12.golden.json")
-	if *update {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, b, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%v (run go test ./internal/server/match -run Golden -update)", err)
-	}
-	if !bytes.Equal(b, want) {
-		t.Errorf("outcome differs from %s (run with -update and review the diff):\n%s", path, b)
-	}
+	compareGolden(t, "debian-12", Debian(in))
 }
 
 type goldenFinding struct {
@@ -216,4 +187,107 @@ func sortedOutcomes(m map[string]Outcome) []keyedOutcome {
 		return out[i].advisory < out[j].advisory
 	})
 	return out
+}
+
+// compareGolden writes the outcomes as golden JSON and compares them with
+// testdata/match/<name>.golden.json.
+func compareGolden(t *testing.T, name string, out map[string]Outcome) {
+	t.Helper()
+	type golden struct {
+		Source   string         `json:"source"`
+		Advisory string         `json:"advisory"`
+		Outcome  string         `json:"outcome"`
+		Finding  *goldenFinding `json:"finding,omitempty"`
+	}
+	var got []golden
+	for _, o := range sortedOutcomes(out) {
+		g := golden{Source: o.source, Advisory: o.advisory, Outcome: o.Kind}
+		if o.Kind == Vulnerable {
+			g.Finding = toGolden(o.Finding)
+		}
+		got = append(got, g)
+	}
+	b, err := json.MarshalIndent(got, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = append(b, '\n')
+	path := repoTestdata("match", name+".golden.json")
+	if *update {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run go test ./internal/server/match -run Golden -update)", err)
+	}
+	if !bytes.Equal(b, want) {
+		t.Errorf("outcome differs from %s (run with -update and review the diff):\n%s", path, b)
+	}
+}
+
+// goldenUbuntuRows are SYNTHETIC rows of Canonical's data (CVE-2099-…) for
+// the packages and versions of the Ubuntu 24.04 fixture, chosen to cover
+// every case of the Ubuntu path.
+func goldenUbuntuRows() []store.UbuntuAdvisory {
+	row := func(src, adv, fixed, priority string) store.UbuntuAdvisory {
+		return store.UbuntuAdvisory{Release: "24.04", Source: src, Advisory: adv, FixedVersion: fixed, Priority: priority}
+	}
+	pro := func(r store.UbuntuAdvisory) store.UbuntuAdvisory { r.Pro = true; return r }
+	jammy := row("openssl", "CVE-2099-0199", "3.0.2-0ubuntu1.20", "high")
+	jammy.Release = "22.04"
+	return []store.UbuntuAdvisory{
+		// A fix newer than the apt lists offer: fix_published.
+		row("openssl", "CVE-2099-0101", "3.0.13-0ubuntu3.18", "medium"),
+		// Fixed in exactly the installed version: no finding.
+		row("openssl", "CVE-2099-0102", "3.0.13-0ubuntu3.17", "high"),
+		// Unfixed in the standard archive, fixed in Ubuntu Pro, which the
+		// host does not have: fix_published, Ubuntu Pro first.
+		row("curl", "CVE-2099-0103", "", "medium"),
+		pro(row("curl", "CVE-2099-0103", "8.5.0-2ubuntu10.16+esm1", "medium")),
+		// No fix: affected, Ubuntu's priority kept.
+		row("zlib", "CVE-2099-0104", "", "negligible"),
+		// util-linux: the source has no epoch, its binary bsdutils has 1:.
+		// Fixed in the installed version: no finding.
+		row("util-linux", "CVE-2099-0105", "2.39.3-9ubuntu6.6", "low"),
+		// glibc: a fix not yet in the lists.
+		row("glibc", "CVE-2099-0106", "2.39-0ubuntu8.13", "high"),
+		// A Pro fix older than the installed version: no finding.
+		pro(row("nginx", "CVE-2099-0107", "1.24.0-2ubuntu7.5+esm1", "low")),
+		// Not installed: nothing.
+		row("apache2", "CVE-2099-0108", "2.4.58-1ubuntu8.9", "high"),
+		// Another release: ignored for a 24.04 host.
+		jammy,
+	}
+}
+
+// TestGoldenUbuntu2404 matches the Ubuntu 24.04 fixture against synthetic
+// rows of Canonical's data and compares the outcome with
+// testdata/match/ubuntu-24.04.golden.json.
+func TestGoldenUbuntu2404(t *testing.T) {
+	snap := rootfsSnapshot(t, "ubuntu-24.04", "6.8.0-149-generic", "#159-Ubuntu SMP PREEMPT_DYNAMIC Fri Nov 14 10:00:00 UTC 2026")
+	apt := NewApt(snap.AptLists, snap.Available)
+	newest := time.Time{}
+	for _, l := range snap.AptLists {
+		if l.ModifiedAt.After(newest) {
+			newest = l.ModifiedAt
+		}
+	}
+	k := snap.Host.Kernel
+	in := DebianInput{Release: "noble", Distro: DistroUbuntu, FeedRelease: "24.04", Components: fixtureComponents(snap),
+		Advisories: UbuntuRows(goldenUbuntuRows()), Apt: apt, AptLists: snap.AptLists, AptSources: snap.AptSources,
+		CollectedAt: newest.Add(time.Hour), MaxListAge: DefaultAptListsMaxAge,
+		Kernel: &KernelInput{Running: k.Running, Build: k.Build, RunningPackage: k.RunningPackage, Images: k.Installed}}
+	in.ESM = esmOf(in)
+	if len(in.ESM.Active) != 0 {
+		t.Errorf("ESM: %+v", in.ESM)
+	}
+	if gaps := ubuntuKernelGaps(in); len(gaps) != 1 || gaps[0].Short != "Kernel not checked yet on Ubuntu" {
+		t.Errorf("kernel gaps: %q", gaps)
+	}
+	compareGolden(t, "ubuntu-24.04", Debian(in))
 }

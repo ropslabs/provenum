@@ -135,9 +135,17 @@ func (a *Apt) Unreadable() string {
 	return fmt.Sprintf("%d package lists could not be read (%s)", n, names(errs))
 }
 
-// DebianInput is everything a Debian match of one asset scope needs.
+// DebianInput is everything a match of one asset scope needs, Debian's or
+// Ubuntu's (ubuntu.go).
 type DebianInput struct {
-	Release    string // codename, e.g. bookworm
+	Release string // codename, e.g. bookworm, noble
+	// Distro is the scope's distribution; the zero value is Debian.
+	Distro Distro
+	// FeedRelease is the release as the advisory rows name it (Ubuntu's
+	// VERSION_ID, 24.04); "" means Release.
+	FeedRelease string
+	// ESM: Ubuntu Pro's archives enabled on an Ubuntu host.
+	ESM        ESM
 	Components []store.Component
 	Advisories []store.DebianAdvisory // of the installed sources, in Release
 	// Apt is nil when unknown; AptUnknown then says why.
@@ -207,6 +215,17 @@ func Installed(components []store.Component) map[string][]store.Component {
 // Ecosystem names a Debian release for findings.
 func Ecosystem(release string) string { return "Debian:" + release }
 
+// feedRelease is the release as the advisory rows name it.
+func (in DebianInput) feedRelease() string {
+	if in.FeedRelease != "" {
+		return in.FeedRelease
+	}
+	return in.Release
+}
+
+// ecosystem names the scope's release for findings.
+func (in DebianInput) ecosystem() string { return in.Distro.Ecosystem(in.feedRelease()) }
+
 // Debian evaluates every advisory of an installed source package.
 // The result is keyed by source and advisory ("source\x00advisory").
 func Debian(in DebianInput) map[string]Outcome {
@@ -216,7 +235,7 @@ func Debian(in DebianInput) map[string]Outcome {
 	out := make(map[string]Outcome, len(in.Advisories))
 	for _, a := range in.Advisories {
 		bins := installed[a.Source]
-		if len(bins) == 0 || a.Release != in.Release {
+		if len(bins) == 0 || a.Release != in.feedRelease() {
 			continue
 		}
 		key := a.Source + "\x00" + a.Advisory
@@ -244,7 +263,7 @@ func Debian(in DebianInput) map[string]Outcome {
 // trackerFinding starts a finding from a tracker row and parses its fixed
 // version (nil when there is no fix, or it is invalid: then unconfirmed).
 func trackerFinding(in DebianInput, a store.DebianAdvisory) (f store.Finding, fixed *Version, notAffected bool) {
-	f = store.Finding{Ecosystem: Ecosystem(in.Release), Source: a.Source, Advisory: a.Advisory, TrackerStatus: a.Status,
+	f = store.Finding{Ecosystem: in.ecosystem(), Source: a.Source, Advisory: a.Advisory, TrackerStatus: a.Status,
 		Urgency: a.Urgency, NoDSA: a.NoDSA, NoDSAReason: a.NoDSAReason}
 	switch a.Status {
 	case "resolved":
@@ -259,7 +278,7 @@ func trackerFinding(in DebianInput, a store.DebianAdvisory) (f store.Finding, fi
 		}
 		f.FixedVersion = a.FixedVersion
 	case "undetermined":
-		f.Unconfirmed = unconfirmedUndetermined + a.Source + " in " + in.Release + " is affected"
+		f.Unconfirmed = unconfirmedUndetermined + a.Source + " in " + in.feedRelease() + " is affected"
 	case "open":
 	default:
 		f.Unconfirmed = fmt.Sprintf(unconfirmedStatus+"%q", a.Status)
@@ -315,6 +334,15 @@ func evaluate(in DebianInput, a store.DebianAdvisory, bins []store.Component, gl
 	f.State = store.FindingAffected
 	if fixed != nil {
 		f.State, f.Reasons = fixState(in, a.Source, f.Binaries, *fixed, global)
+		if a.ProOnly && f.State == store.FindingFixPublished {
+			// First, so that FixCause and the summary name it.
+			f.Reasons = append([]string{proOnlyReason(in)}, f.Reasons...)
+		}
+	}
+	if in.Distro.Ubuntu() {
+		// Canonical's data has no status of its own: fixed or not, which
+		// the state already says.
+		f.TrackerStatus = ""
 	}
 	return Outcome{Kind: Vulnerable, Finding: f}
 }
@@ -393,6 +421,8 @@ func UnconfirmedCause(reason string) string {
 // cause of its own: a pinned package shows the version the lists offer.
 func FixCause(reason string) string {
 	switch {
+	case ProOnly(reason):
+		return CauseProOnly
 	case reason == AptUnknown:
 		return CauseListsUnknown
 	case strings.HasPrefix(reason, reasonCandidateUnknown):
@@ -503,6 +533,9 @@ func names(list []string) string {
 func aptReasons(in DebianInput) []string {
 	var reasons []string
 	for _, is := range aptIssues(in) {
+		if is.Variant == store.AptEnableESM {
+			continue // only the fixes Ubuntu Pro alone has wait for it
+		}
 		reasons = append(reasons, is.Reason)
 	}
 	return reasons
@@ -561,6 +594,9 @@ func aptIssues(in DebianInput) []store.AptIssue {
 	if len(refresh) > 0 {
 		issues = append(issues, store.AptIssue{Variant: store.AptRefresh, Reason: strings.Join(refresh, "; "),
 			Short: strings.Join(refreshShort, ", ")})
+	}
+	if is, ok := enableESM(in); ok {
+		issues = append(issues, is)
 	}
 	return issues
 }

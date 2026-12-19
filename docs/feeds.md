@@ -35,8 +35,8 @@ code change. `feeds.sources.debian-tracker.releases` sets the list explicitly in
 CVE it keeps the fixed version (none while unfixed: Canonical's needed, deferred, ignored, pending
 and needs-triage look the same in the data), Ubuntu's priority (`critical` to `negligible`), and
 whether the row comes from the standard archive or from Ubuntu Pro's ESM archives (`Ubuntu:Pro:…`).
-Withdrawn records (rejected CVEs) are left out. Ubuntu hosts are not matched against it yet
-(ROADMAP M3b): until then they keep the gap "no advisory data for Ubuntu …".
+Withdrawn records (rejected CVEs) are left out. Ubuntu hosts are matched against it, the kernel
+not yet ([findings.md](findings.md#ubuntu-hosts)).
 
 Imported releases, by default: **20.04, 22.04, 24.04 and 26.04**, each with its standard and its Pro
 rows. 20.04's standard maintenance ended in 2025; it is matched through its Pro data together

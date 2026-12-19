@@ -68,12 +68,13 @@ type SourceCount struct {
 // routineHost computes a host's routine line from its match state and its
 // host-level actions (service-restart, host-reboot, apt-sources); ok is
 // false when it has nothing to do or nothing is known (no package
-// inventory, not a Debian host: a coverage gap says so). A host that is
-// not Debian has its pending updates in the Assets view, but no routine
-// line: without advisory data nothing tells routine from urgent.
+// inventory, not a Debian host and no advisory data: a coverage gap says
+// so). Another host has its pending updates in the Assets view, but no
+// routine line: without advisory data nothing tells routine from urgent.
+// An Ubuntu host has one once Canonical's data matched it (ADR 0012).
 func routineHost(in Input, hostID string, acts []store.Action) (RoutineHost, bool) {
 	st, ok := in.States[hostID]
-	if !ok || st.Pending.Updates == nil || in.Assets[hostID].OSID != "debian" {
+	if !ok || st.Pending.Updates == nil || (in.Assets[hostID].OSID != "debian" && st.Status != store.MatchMatched) {
 		return RoutineHost{}, false
 	}
 	u := st.Pending.Updates
@@ -119,6 +120,8 @@ func sourcesFix(is store.AptIssue) string {
 		return "refresh package lists"
 	case store.AptAddSecurity:
 		return "add security repository " + is.Suite
+	case store.AptEnableESM:
+		return "enable Ubuntu Pro (ESM)"
 	}
 	return "fix package sources"
 }

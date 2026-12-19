@@ -49,7 +49,7 @@ func (o originIndex) pkg(c store.HostComponent) Package {
 // backports (no security support), not assessed: version marker ~bpo12"
 // when all are backports; "" when one is the release's own. from names the
 // repositories, for backports how they were told.
-func notOwn(ps []Package) (why, state, from string) {
+func notOwn(d match.Distro, ps []Package) (why, state, from string) {
 	if len(ps) == 0 {
 		return "", "", ""
 	}
@@ -68,8 +68,13 @@ func notOwn(ps []Package) (why, state, from string) {
 		}
 	}
 	from = strings.Join(parts, ", ")
-	if backports {
+	switch {
+	case backports && d.Ubuntu():
+		return match.UbuntuBackports + ", not assessed: " + strings.Join(bases, ", "), StateUbuntuBackports, strings.Join(bases, ", ")
+	case backports:
 		return match.Backports + ", not assessed: " + strings.Join(bases, ", "), StateBackports, strings.Join(bases, ", ")
+	case d.Ubuntu():
+		return "not from Ubuntu, not assessed: " + from, StateNotUbuntu, from
 	}
 	return "not from Debian, not assessed: " + from, StateNotDebian, from
 }

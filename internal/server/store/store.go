@@ -429,4 +429,10 @@ type Store interface {
 	// DebianAdvisoryRows returns the current tracker rows of one advisory,
 	// in every release.
 	DebianAdvisoryRows(ctx context.Context, advisory string) ([]DebianAdvisory, error)
+	// UbuntuAdvisoryRows returns the current ubuntu-osv rows of one
+	// advisory, in every release and archive (kernel rows apart).
+	UbuntuAdvisoryRows(ctx context.Context, advisory string) ([]UbuntuAdvisory, error)
+	// UbuntuKernelAdvisoryRows returns the current ubuntu-osv kernel rows
+	// of one advisory, in every release and archive.
+	UbuntuKernelAdvisoryRows(ctx context.Context, advisory string) ([]UbuntuKernelAdvisory, error)
 }

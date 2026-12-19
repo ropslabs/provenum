@@ -180,3 +180,12 @@ func TestUseOf(t *testing.T) {
 		}
 	}
 }
+
+// Evidence credits the feeds it rests on: Canonical's data for Ubuntu
+// findings (CC BY-SA 4.0 needs the attribution where it is shown).
+func TestEvidenceSourcesUbuntu(t *testing.T) {
+	got := evidenceSources([]FindingEvidence{{Ecosystem: "Ubuntu:24.04"}, {Ecosystem: "Debian:bookworm"}})
+	if len(got) != 2 || !strings.Contains(got[0], "Debian") || !strings.Contains(got[1], "Canonical Ltd.") {
+		t.Errorf("sources: %q", got)
+	}
+}

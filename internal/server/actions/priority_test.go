@@ -201,3 +201,23 @@ func TestShownUse(t *testing.T) {
 		}
 	}
 }
+
+// Ubuntu's priority stands where Debian's urgency does: negligible is
+// unimportant, and the reasons name Ubuntu (ADR 0012).
+func TestRateUbuntu(t *testing.T) {
+	for _, tc := range []struct {
+		name, adv, priority string
+		want                int
+		basis               []string
+	}{
+		{"KEV negligible", "CVE-2021-4034", "negligible", P1, []string{"in CISA KEV since 2022-06-27", KEVNegligibleBasis}},
+		{"negligible, high EPSS", "CVE-2099-0062", "negligible", P3, []string{"Ubuntu priority: negligible (capped at P3)"}},
+		{"priority high", "CVE-2099-0002", "high", P2, []string{"EPSS 0.02 (2026-12-07)", "Ubuntu priority: high"}},
+		{"no priority", "CVE-2099-0002", "", P2, []string{"EPSS 0.02 (2026-12-07)", "no severity from Ubuntu (no priority assigned)"}},
+	} {
+		r := rate(store.Finding{Ecosystem: "Ubuntu:24.04", Advisory: tc.adv, Urgency: tc.priority, Usage: inUse}, testData())
+		if r.p != tc.want || !slices.Equal(r.basis, tc.basis) {
+			t.Errorf("%s: got P%d %q, want P%d %q", tc.name, r.p, r.basis, tc.want, tc.basis)
+		}
+	}
+}

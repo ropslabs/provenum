@@ -22,6 +22,19 @@ type assessments struct {
 	mu   sync.Mutex
 	gen  int64
 	srcs map[string]*sourceRows // release\x00source
+	// read reads the rows of sources in a release: nil reads the
+	// tracker's; readUbuntu brings Canonical's into their form.
+	read func(v store.MatchView, release string, names []string) ([]store.DebianAdvisory, error)
+}
+
+// readUbuntu reads the ubuntu-osv rows of sources in a release (VERSION_ID)
+// in the tracker's form (ubuntu.go).
+func readUbuntu(v store.MatchView, release string, names []string) ([]store.DebianAdvisory, error) {
+	rows, err := v.UbuntuAdvisories(release, names)
+	if err != nil {
+		return nil, err
+	}
+	return UbuntuRows(rows), nil
 }
 
 // sourceRows are the tracker rows of one source package in one release.
@@ -57,7 +70,13 @@ func (a *assessments) sources(v store.MatchView, gen int64, release string, name
 	if len(missing) == 0 {
 		return out, nil
 	}
-	rows, err := v.DebianAdvisories(release, missing)
+	read := a.read
+	if read == nil {
+		read = func(v store.MatchView, release string, names []string) ([]store.DebianAdvisory, error) {
+			return v.DebianAdvisories(release, names)
+		}
+	}
+	rows, err := read(v, release, missing)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +88,7 @@ func (a *assessments) sources(v store.MatchView, gen int64, release string, name
 	for _, r := range rows {
 		sr := out[r.Source]
 		if sr == nil || r.Release != release {
-			return nil, fmt.Errorf("tracker rows: unexpected row %s %s %s", r.Release, r.Source, r.Advisory)
+			return nil, fmt.Errorf("advisory rows: unexpected row %s %s %s", r.Release, r.Source, r.Advisory)
 		}
 		sr.index[r.Advisory] = len(sr.rows)
 		sr.rows = append(sr.rows, r)

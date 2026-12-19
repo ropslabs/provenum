@@ -48,7 +48,8 @@ type Service struct {
 	o      Options
 	eolMap feeds.EOLMap
 	rules  supportRules
-	assess assessments
+	assess assessments // Debian's tracker rows
+	ubuntu assessments // Canonical's rows (ubuntu.go)
 	mu     sync.Mutex
 	all    bool
 	hosts  map[string]bool
@@ -75,7 +76,8 @@ func New(st store.Store, log *slog.Logger, o Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{st: st, log: log, o: o, eolMap: m, all: true, hosts: map[string]bool{}, wake: make(chan struct{}, 1)}, nil
+	return &Service{st: st, log: log, o: o, eolMap: m, ubuntu: assessments{read: readUbuntu}, all: true, hosts: map[string]bool{},
+		wake: make(chan struct{}, 1)}, nil
 }
 
 // HostChanged schedules a recompute of the host: its inventory, snapshot or
@@ -91,7 +93,7 @@ func (s *Service) HostChanged(hostID string) {
 // matcher reads. Only accepted imports call it: a rejected import leaves the
 // current data, and so the findings, as they are.
 func (s *Service) FeedChanged(feed string) {
-	if feed != TrackerFeed && feed != feeds.EOLFeed && feed != feeds.SecuritySupportFeed {
+	if feed != TrackerFeed && feed != feeds.UbuntuFeed && feed != feeds.EOLFeed && feed != feeds.SecuritySupportFeed {
 		return
 	}
 	s.mu.Lock()
@@ -446,33 +448,40 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 	withRelease := in
 	withRelease.Release = asset.OSCodename
 	updates = hostUpdates(list, withRelease)
-	if asset.OSID != "debian" {
+	d, ok := DistroOf(asset.OSID)
+	if !ok {
 		ch.State.Status = store.MatchNoAdvisoryData
 		ch.State.Gaps = []store.Gap{{Short: "No vulnerability data for " + osName(asset) + " yet",
-			Detail: "no advisory data for " + osName(asset) + ": Provenum matches Debian hosts so far"}}
+			Detail: "no advisory data for " + osName(asset) + ": Provenum matches Debian and Ubuntu hosts so far"}}
 		return ch, nil
 	}
-	feed, err := v.FeedState(TrackerFeed)
+	feed, err := v.FeedState(d.Feed())
 	if err != nil {
 		return nil, err
 	}
-	release := asset.OSCodename
+	release := d.Release(asset)
 	switch {
 	case feed.Gen == 0:
 		ch.State.Status = store.MatchNoAdvisoryData
 		ch.State.Gaps = []store.Gap{{Short: "Vulnerability data not loaded yet",
-			Detail: "no advisory data: the Debian Security Tracker has not been imported yet"}}
+			Detail: "no advisory data: " + d.DataName() + " has not been imported yet"}}
 		return ch, nil
 	case release == "" || !slices.Contains(feed.Releases, release):
 		// Never imported, or no longer selected by the configuration: its
-		// findings stay open (ADR 0010). A release that left the tracker
-		// is kept, frozen (ADR 0011).
+		// findings stay open (ADR 0010). A release that left the feed is
+		// kept, frozen (ADR 0011).
 		ch.State.Status = store.MatchNoAdvisoryData
 		ch.State.Gaps = []store.Gap{{Short: "No vulnerability data for " + osName(asset),
-			Detail: "no advisory data for " + osName(asset) + " (release not imported from the Debian Security Tracker)"}}
+			Detail: "no advisory data for " + osName(asset) + " (release not imported from " + d.DataName() + ")"}}
 		return ch, nil
 	}
-	ch.State.Status, ch.State.Ecosystem, ch.State.FeedGen = store.MatchMatched, Ecosystem(release), feed.Gen
+	assess := &s.assess
+	if d.Ubuntu() {
+		assess = &s.ubuntu
+	}
+	in.Distro, in.FeedRelease = d, release
+	eco := d.Ecosystem(release)
+	ch.State.Status, ch.State.Ecosystem, ch.State.FeedGen = store.MatchMatched, eco, feed.Gen
 	frozenSince, frozen := feed.Frozen(release)
 
 	existing, err := v.Findings(0)
@@ -493,7 +502,7 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 	}
 	open := map[string][]string{} // source -> advisories of its open findings
 	for _, f := range existing {
-		if store.FindingOpen(f.State) && f.Ecosystem == Ecosystem(release) {
+		if store.FindingOpen(f.State) && f.Ecosystem == eco {
 			sources[f.Source] = true
 			open[f.Source] = append(open[f.Source], f.Advisory)
 		}
@@ -505,7 +514,7 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 	slices.Sort(names)
 	// Shared per tracker generation (ADR 0013): every host with a source
 	// reads its rows once, and the rows open at a version are computed once.
-	srcs, err := s.assess.sources(v, feed.Gen, release, names)
+	srcs, err := assess.sources(v, feed.Gen, release, names)
 	if err != nil {
 		return nil, err
 	}
@@ -515,18 +524,26 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 	for _, bins := range installed {
 		n += len(bins)
 	}
-	foreign, uncertain := splitOrigins(newOrigins(in.Apt, func(src string) string { return newestDebian(srcs[src]) }, n), installed)
+	foreign, uncertain := splitOrigins(newOrigins(d, in.Apt, func(src string) string { return newestDebian(srcs[src]) }, n), installed)
 	in.Uncertain = uncertain
 	origins = originsOf(0, foreign)
 	if len(foreign) > 0 {
 		list = slices.DeleteFunc(list, func(c store.Component) bool { _, ok := foreign[c.Ref()]; return ok })
 	}
-	rk := kernelOf(in, installed)
+	var rk runningKernel // Ubuntu's kernel: M3b PR 3 (ubuntu.go)
+	if !d.Ubuntu() {
+		rk = kernelOf(in, installed)
+	}
 	ch.State.Kernel = rk.run()
-	in.Release, in.Components, in.Advisories = release, list, s.assess.relevantRows(srcs, installed, rk, open, uncertain)
+	in.Release, in.Components, in.Advisories = asset.OSCodename, list, assess.relevantRows(srcs, installed, rk, open, uncertain)
+	if d.Ubuntu() {
+		in.ESM = esmOf(in)
+	}
+	outcomes := Debian(in)
+	in.ESM.Waiting = proOnlyWaiting(outcomes)
 	dpkgOK := dpkg.Status == string(model.StatusOK)
-	l := lifecycle{now: now, ecosystem: Ecosystem(release), release: release, dpkgOK: dpkgOK,
-		installed: installed, notDebian: notFromDebian(all, foreign), outcomes: Debian(in), frozen: frozen,
+	l := lifecycle{now: now, ecosystem: eco, release: release, distro: d, dpkgOK: dpkgOK,
+		installed: installed, notDebian: notFromDebian(d, all, foreign), outcomes: outcomes, frozen: frozen,
 		restart: in.Restart, usage: in.Usage,
 		listed: func(source, advisory string) bool { return listed(srcs, source, advisory) }}
 	if rk.proven() {
@@ -536,14 +553,14 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 
 	// Findings of an earlier release of the host (upgraded in place).
 	for _, f := range existing {
-		if f.Ecosystem != Ecosystem(release) && store.FindingOpen(f.State) && dpkgOK {
+		if f.Ecosystem != eco && store.FindingOpen(f.State) && dpkgOK {
 			ch.Findings = append(ch.Findings, closeFinding(f, store.FindingPackageRemoved,
-				reasonUpgraded(f.Ecosystem, Ecosystem(release)), now))
+				reasonUpgraded(f.Ecosystem, eco), now))
 		}
 	}
 
 	if frozen {
-		ch.State.Gaps = append(ch.State.Gaps, FrozenGap(release, frozenSince))
+		ch.State.Gaps = append(ch.State.Gaps, frozenGap(d, release, frozenSince))
 	}
 	if !dpkgOK {
 		ch.State.Gaps = append(ch.State.Gaps, store.Gap{Short: "Package list out of date",
@@ -557,7 +574,11 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 		ch.State.Gaps = append(ch.State.Gaps, store.Gap{Short: "Some package lists unreadable",
 			Detail: u + ": a fix apt does not offer from the other lists stays fix_published, with the candidate unknown"})
 	}
-	ch.State.Gaps = append(ch.State.Gaps, KernelGaps(in)...)
+	if d.Ubuntu() {
+		ch.State.Gaps = append(ch.State.Gaps, ubuntuKernelGaps(in)...)
+	} else {
+		ch.State.Gaps = append(ch.State.Gaps, KernelGaps(in)...)
+	}
 	return ch, nil
 }
 
@@ -581,8 +602,12 @@ func (s *Service) support(v store.MatchView, asset *store.Asset, in DebianInput,
 // tracker: its last good data is kept, frozen, and an advisory missing
 // from it closes nothing (ADR 0011).
 func FrozenGap(release string, since time.Time) store.Gap {
+	return frozenGap(DistroDebian, release, since)
+}
+
+func frozenGap(d Distro, release string, since time.Time) store.Gap {
 	return store.Gap{Short: "Vulnerability data for " + release + " out of date",
-		Detail: "advisory data for " + release + " is out of date: release missing from the Debian Security Tracker since " +
+		Detail: "advisory data for " + release + " is out of date: release missing from " + d.DataName() + " since " +
 			since.UTC().Format(time.DateTime) + " UTC; its last good data is used, and an advisory missing from it closes nothing"}
 }
 

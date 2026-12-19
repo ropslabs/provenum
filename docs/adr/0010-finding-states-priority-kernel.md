@@ -417,3 +417,30 @@ Decision (maintainer, 2026-12-19; built with M3b PR 3):
 
 Consequences: no finding, alert or reboot disappears because of a livepatch; hosts with Livepatch
 may show reboots they do not strictly need until LSN matching lands. That is the accepted cost.
+
+## Amendment (2026-12-19): Ubuntu's data in the same states and priority
+
+Context: M3b PR 2 matches Ubuntu hosts against Canonical's OSV data (ADR 0009 amendment). That
+data has no status besides fixed or not, a priority instead of an urgency, a second archive
+(Ubuntu Pro's ESM) and no record for what is not affected or not checked.
+
+Decision (built with M3b PR 2):
+
+- Per source package and CVE, the standard archive's fix counts; without one, Ubuntu Pro's. The
+  states are those above: Ubuntu has no `undetermined` and no "never affected".
+- A fix only Ubuntu Pro has that apt does not offer is `fix_published` with the reason "fix only
+  via Ubuntu Pro (ESM)" first. On a host without ESM lists or suites, the `apt-sources` variant
+  `enable-esm` counts exactly those findings; the other variants do not count them, since
+  refreshing the lists cannot bring a fix from an archive the host does not have. A host with
+  esm-infra or esm-apps never gets `enable-esm` (maintainer, 2026-12-19), and a host whose fixes
+  are all in the standard archive is not told to enable Ubuntu Pro.
+- Ubuntu's priority stands where Debian's urgency does. `negligible` is treated as `unimportant`:
+  P3 without KEV, P1 instead of P0 with KEV, never a known exploited vulnerability without a fix
+  (`KEVNegligible`). The other priorities are reasons only, as Debian's urgencies are.
+- A CVE without a record for the host's release is unknown in `provenum where`, never "not
+  affected": Canonical's data leaves out both.
+- Ubuntu's kernel is not matched until M3b PR 3: a gap, never "up to date"; FIPS, Realtime and
+  BlueField kernels are "no advisory data".
+
+Consequences: Ubuntu findings, actions and alerts follow the Debian rules without new states.
+"Not affected" for Ubuntu needs another source than OSV (ROADMAP M3b, open question).

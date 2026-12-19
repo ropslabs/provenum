@@ -168,7 +168,7 @@ func (s *Service) planContainer(v store.MatchView, ch *store.FindingChanges, w s
 	for _, bins := range installed {
 		n += len(bins)
 	}
-	foreign, uncertain := splitOrigins(newOrigins(nil, func(src string) string { return newestDebian(srcs[src]) }, n), installed)
+	foreign, uncertain := splitOrigins(newOrigins(DistroDebian, nil, func(src string) string { return newestDebian(srcs[src]) }, n), installed)
 	if len(foreign) > 0 {
 		list = slices.DeleteFunc(list, func(c store.Component) bool { _, ok := foreign[c.Ref()]; return ok })
 	}
@@ -181,7 +181,7 @@ func (s *Service) planContainer(v store.MatchView, ch *store.FindingChanges, w s
 		frozen = true
 	}
 	l := lifecycle{now: now, ecosystem: eco, release: release, dpkgOK: true, installed: installed,
-		notDebian: notFromDebian(all, foreign), outcomes: Debian(in), frozen: frozen, usage: in.Usage,
+		notDebian: notFromDebian(DistroDebian, all, foreign), outcomes: Debian(in), frozen: frozen, usage: in.Usage,
 		listed: func(source, advisory string) bool { return listed(srcs, source, advisory) }}
 	for _, f := range l.plan(existing) {
 		f.Scope = w.ID

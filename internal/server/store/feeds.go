@@ -120,6 +120,9 @@ type DebianAdvisory struct {
 	// RepoVersion is Debian's newest version of the source in the release
 	// (its suite or its security suite), "" if the tracker names none.
 	RepoVersion string
+	// ProOnly is set on Ubuntu rows the matcher brings into this form
+	// (match.UbuntuRows): the fix is only in Ubuntu Pro's ESM archives.
+	ProOnly bool
 }
 
 // UbuntuAdvisory is one row of Canonical's OSV data for Ubuntu (ADR 0009):
@@ -861,6 +864,53 @@ func queryDebianAdvisories(ctx context.Context, q querier, release string, sourc
 		if err != nil {
 			return nil, fmt.Errorf("read Debian advisories: %w", err)
 		}
+	}
+	return out, nil
+}
+
+// queryUbuntuAdvisories reads the current generation's rows of the sources
+// in one release (VERSION_ID), standard archive and Ubuntu Pro. Inside a
+// transaction the generation cannot change between the batches.
+func queryUbuntuAdvisories(ctx context.Context, q querier, release string, sources []string) ([]UbuntuAdvisory, error) {
+	var out []UbuntuAdvisory
+	for len(sources) > 0 {
+		n := min(len(sources), 500)
+		batch := sources[:n]
+		sources = sources[n:]
+		args := make([]any, 0, len(batch)+1)
+		args = append(args, release)
+		for _, src := range batch {
+			args = append(args, src)
+		}
+		rows, err := q.QueryContext(ctx, `SELECT release, source, advisory, pro, fixed_version, priority FROM feed_ubuntu
+			WHERE gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') AND release = ?
+				AND source IN (?`+strings.Repeat(", ?", len(batch)-1)+`)
+			ORDER BY source, advisory, pro`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("read Ubuntu advisories: %w", err)
+		}
+		rs, err := scanUbuntuAdvisories(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rs...)
+	}
+	return out, nil
+}
+
+// scanUbuntuAdvisories reads and closes rows of feed_ubuntu.
+func scanUbuntuAdvisories(rows *sql.Rows) ([]UbuntuAdvisory, error) {
+	defer func() { _ = rows.Close() }()
+	var out []UbuntuAdvisory
+	for rows.Next() {
+		var a UbuntuAdvisory
+		if err := rows.Scan(&a.Release, &a.Source, &a.Advisory, &a.Pro, &a.FixedVersion, &a.Priority); err != nil {
+			return nil, fmt.Errorf("read Ubuntu advisories: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read Ubuntu advisories: %w", err)
 	}
 	return out, nil
 }

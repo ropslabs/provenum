@@ -196,6 +196,25 @@ function CVEHead({ r }: { r: WhereResult }) {
           </ul>
         </details>
       )}
+      {((c.ubuntu ?? []).length > 0 || (c.ubuntu_kernel ?? []).length > 0) && (
+        <details className="text-muted">
+          <summary className="cursor-pointer">
+            Ubuntu: {plural((c.ubuntu ?? []).length + (c.ubuntu_kernel ?? []).length, "entry", "entries")}
+          </summary>
+          <ul className="mt-1 font-mono text-xs">
+            {(c.ubuntu ?? []).map((u) => (
+              <li key={`${u.release} ${u.pro ? "pro" : ""} ${u.source}`}>
+                {u.release}
+                {u.pro ? " Pro" : ""} {u.source}: {u.fixed_version ? `fixed in ${u.fixed_version}` : "no fix yet"}
+                {u.priority ? ` (priority ${u.priority})` : ""}
+              </li>
+            ))}
+            {(c.ubuntu_kernel ?? []).map((rel) => (
+              <li key={`${rel} kernel`}>{rel} kernel: listed (Ubuntu kernels are not matched yet)</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

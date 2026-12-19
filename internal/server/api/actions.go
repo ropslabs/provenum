@@ -455,8 +455,11 @@ func useOf(us []store.Usage) string {
 func evidenceSources(ev []FindingEvidence) []string {
 	used := map[string]bool{}
 	for _, e := range ev {
-		if strings.HasPrefix(e.Ecosystem, "Debian:") {
+		switch {
+		case strings.HasPrefix(e.Ecosystem, "Debian:"):
 			used["debian-tracker"] = true
+		case strings.HasPrefix(e.Ecosystem, "Ubuntu:"):
+			used[feeds.UbuntuFeed] = true
 		}
 		if e.KEV != nil {
 			used["kev"] = true

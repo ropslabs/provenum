@@ -133,7 +133,10 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
 2. Ubuntu matcher for hosts. Hosts with Ubuntu Pro already active (ESM sources configured, e.g.
    `esm-infra`, `esm-apps`) get no `enable-esm`. Hosts running a FIPS, Realtime or NVIDIA BlueField
    kernel (ecosystems the feed does not import) get the coverage gap "no advisory data" (unknown)
-   for the kernel, never "up to date".
+   for the kernel, never "up to date". *Done 2026-12-19 ([findings.md](findings.md#ubuntu-hosts)):
+   Canonical's rows in the tracker's form (standard fix first, else Ubuntu Pro's, marked), the
+   same assessment, origin and lifecycle; `provenum where` answers Ubuntu hosts with Canonical's
+   data; Ubuntu's kernel is a gap until PR 3.*
 3. Ubuntu kernel variants and Livepatch (below); the same coverage gap for FIPS, Realtime and
    BlueField kernels as in PR 2. **A host's kernel variant missing from a CVE's variant list
    (`feed_ubuntu_kernel`) is "no data" (unknown), never "not affected"** (decided 2026-12-19),
@@ -143,6 +146,9 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
    `linux-signed-hwe-6.8`), and Canonical's data names only the variant (`linux`,
    `linux-hwe-6.8`). Tested with real package names (requested 2026-12-19).
 4. Ubuntu hosts: phased updates (moved from "Later"), outdated package lists, the UI checks.
+   Seen in PR 2: the web UI still says "not from Debian" for an Ubuntu host's packages (Assets),
+   "Debian's tracker does not list it" in the header of a CVE search on an Ubuntu-only fleet, and
+   the declared-versions card names Debian; the API should give the distribution instead.
 5. Container package matching for Ubuntu-based images.
 6. Restart gap (`/var/log/dpkg.log`), right after the step 2b item "rows kept for a restart". It uses
    the one process → package attribution of `procmaps` (libraries from `/proc/<pid>/maps`), which
@@ -150,7 +156,7 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
 7. Container action kinds `image-refresh` and `image-rebuild`.
 
 - [x] Canonical OSV import (`Ubuntu:*`, `Ubuntu:Pro:*`), Ubuntu priority; real excerpts (CC BY-SA 4.0, attributed); fuzz target *Done 2026-12-19 ([feeds.md](feeds.md#ubuntu-osv), ADR 0009 amendment): feed `ubuntu-osv`, option B (kernel rows compacted per release, CVE and archive): 208,641 rows, about 2 min and 100 MB per import on the development machine ([benchmarks.md](benchmarks.md#ubuntu-advisory-import)). Nothing matched yet (PR 2)*
-- [ ] Reason "fix only via Ubuntu Pro" for `fix_published`, with the `apt-sources` variant `enable-esm`
+- [x] Reason "fix only via Ubuntu Pro" for `fix_published`, with the `apt-sources` variant `enable-esm` *Done 2026-12-19 ([actions.md](actions.md#package-sources-apt-sources)): only on a host without ESM lists or suites, and only while such a fix waits; `enable-esm` counts only those findings, the other causes do not*
 - [ ] Ubuntu kernel variants: `linux-signed-*`, `linux-image-*`, `linux-modules-*` → their variant (`linux`, `linux-hwe-*`, `linux-aws`, `linux-azure`, `linux-gcp`, …), with their own tests
 - [ ] Livepatch: collector field for enabled live patches (`/sys/kernel/livepatch`). **No false all-clear (decided 2026-12-19, amends ADR 0010):** a kernel finding stays as it is while a livepatch is active, with the note "Livepatch active, coverage not checked"; a kernel KEV entry stays an alert; `host-reboot` is never left out unless it is shown that the active livepatch covers exactly this CVE (Canonical's LSN data, later)
 - [ ] Container package matching for Ubuntu-based images
@@ -160,6 +166,12 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
 - [ ] Phased updates (`Phased-Update-Percentage`, moved from "Later" on 2026-12-19): `apt upgrade` holds back a phased package, `apt list --upgradable` lists it; the pending updates count it as the latter. Collect the field and say "N held back (phased)"
 - [ ] Outdated package lists (`lists_outdated`, v0.1 item "Pending updates never up to date with stale package lists"): Ubuntu keeps "apt lists N days old"; hosts without apt (RHEL family, Alpine) get the cause text from their package manager, never a fixed "apt lists" (decided 2026-12-19)
 - [ ] Web UI: Canonical's data credited where it is shown and on the about/feeds page (CC BY-SA 4.0, attribution); Ubuntu-specific reasons ("fix only via Ubuntu Pro") and Livepatch states checked in the UI; container actions (`image-refresh`, `image-rebuild`) checked in the UI
+
+**Open question for the acceptance (found in PR 2, 2026-12-19):** Canonical's OSV data leaves out
+both "not affected" and "not checked" (no record for the release), so `provenum where` can answer
+"not affected" for no Ubuntu host: absent is unknown (principle 2). The "3 not affected" of the
+Ubuntu part need another source (Canonical's CVE tracker data names not-affected and DNE) or a
+changed acceptance: to decide.
 
 **Acceptance (M3b, ADR 0012, ADR 0015):** **KEV and backport cases (Ubuntu part):** as in M4 step 2 for Ubuntu: the KEV cases complete, at least 5 backport cases, 3 "not affected", 1 "unknown", answered by `provenum where` (replaces the sample of about 25 arbitrary findings, ADR 0015). **Recall:** the M3a recall run repeated for Ubuntu with an older `ubuntu:24.04` image pinned by digest, including the kernel. **Containers and restarts (moved from M3a, ADR 0012):** on a test host with running containers, findings of Debian- and Ubuntu-based images are found and lead to `image-refresh`/`image-rebuild`; a service started before an upgrade installed before the first scan is reported as needing a restart.
 

@@ -20,6 +20,8 @@ func TestRoutine(t *testing.T) {
 		assets["id-"+n] = store.Asset{HostID: "id-" + n, OSID: "debian"}
 	}
 	assets["id-ubu-01"] = store.Asset{HostID: "id-ubu-01", OSID: "ubuntu"}
+	hosts["id-ubu-02"] = store.Host{ID: "id-ubu-02", Name: "ubu-02"}
+	assets["id-ubu-02"] = store.Asset{HostID: "id-ubu-02", OSID: "ubuntu"}
 	in := Input{Hosts: hosts, Assets: assets, States: map[string]store.MatchState{
 		"id-web-01": {Pending: store.HostPending{Updates: &store.HostUpdates{Packages: 41, Restart: []string{"nginx.service"}},
 			Restarts: []store.PendingRestart{{Target: "cron.service"}}}},
@@ -36,6 +38,11 @@ func TestRoutine(t *testing.T) {
 		// Not Debian: its pending updates are in the Assets view, but
 		// without advisory data nothing tells routine from urgent.
 		"id-ubu-01": {Pending: store.HostPending{Updates: &store.HostUpdates{Packages: 7}}},
+		// Ubuntu with Canonical's data matched: a line like Debian's, with
+		// Ubuntu Pro as the cause in its package sources.
+		"id-ubu-02": {Status: store.MatchMatched, Pending: store.HostPending{Updates: &store.HostUpdates{Packages: 1},
+			AptSources: []store.AptIssue{{Variant: store.AptEnableESM, Short: "Ubuntu Pro not enabled",
+				Reason: "Ubuntu Pro not enabled (no ESM sources): fixes only Ubuntu Pro has are not installable"}}}},
 	}}
 	acts := map[string][]store.Action{
 		"id-web-02": {{Kind: store.ActionServiceRestart, Priority: P0}},
@@ -53,6 +60,7 @@ func TestRoutine(t *testing.T) {
 		got = append(got, RoutineLine(r))
 	}
 	want := []string{
+		"ubu-02 · enable Ubuntu Pro (ESM), then apt upgrade (1 package pending)",
 		"old-01 · refresh package lists and add security repository bookworm-security, then apt upgrade",
 		"web-01 · 41 packages pending · then restart cron.service, nginx.service",
 		"web-02 · 3 packages pending",
@@ -71,8 +79,8 @@ func TestRoutine(t *testing.T) {
 	}
 
 	c := routineCounts(lines)
-	wantC := RoutineCounts{Hosts: 5, Packages: 46, Restart: 1, Reboot: 2, After: 3, Unknown: 1, Sources: []SourceCount{
-		{Cause: "apt lists 9 days old", Hosts: 1}, {Cause: security.Reason, Hosts: 1}}}
+	wantC := RoutineCounts{Hosts: 6, Packages: 47, Restart: 1, Reboot: 2, After: 3, Unknown: 1, Sources: []SourceCount{
+		{Cause: "Ubuntu Pro not enabled", Hosts: 1}, {Cause: "apt lists 9 days old", Hosts: 1}, {Cause: security.Reason, Hosts: 1}}}
 	if c.Hosts != wantC.Hosts || c.Packages != wantC.Packages || c.Restart != wantC.Restart || c.Reboot != wantC.Reboot || c.After != wantC.After ||
 		c.Unknown != wantC.Unknown || !slices.Equal(c.Sources, wantC.Sources) {
 		t.Errorf("counts %+v\nwant %+v", c, wantC)

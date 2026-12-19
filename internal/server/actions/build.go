@@ -271,7 +271,7 @@ func (u *upgrade) action(in Input) (store.Action, bool) {
 func notClosedWhy(f store.Finding) string {
 	switch f.State {
 	case store.FindingAffected:
-		return "no fix in Debian yet"
+		return "no fix in " + distribution(f.Ecosystem) + " yet"
 	case store.FindingFixPublished:
 		if len(f.Reasons) > 0 {
 			return "fix not installable: " + f.Reasons[0]

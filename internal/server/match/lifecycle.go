@@ -13,6 +13,7 @@ type lifecycle struct {
 	now       time.Time
 	ecosystem string
 	release   string
+	distro    Distro
 	// dpkgOK: the latest dpkg run succeeded, so the components are what is
 	// installed now. Only then may a finding close because of the host
 	// (remediated, package_removed): unknown is not absent (principle 8).
@@ -136,7 +137,7 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 		if l.frozen {
 			return f, false
 		}
-		state, reason = store.FindingAdvisoryRemoved, "advisory "+f.Advisory+" no longer listed for "+f.Source+" in "+l.release+" by the Debian Security Tracker"
+		state, reason = store.FindingAdvisoryRemoved, "advisory "+f.Advisory+" no longer listed for "+f.Source+" in "+l.release+" by "+l.distro.DataName()
 	default:
 		// Listed and installed, but no outcome: a source that is not
 		// matched (the kernel). Leave it as it is.

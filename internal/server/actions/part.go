@@ -180,14 +180,14 @@ func (p *part) add(in Input, f store.Finding, causes Causes) {
 		_, inKEV := in.Data.KEV[f.Advisory]
 		p.support[key][f.Advisory] = inKEV
 	}
-	covered := len(st.Pending.AptSources) > 0 // an apt-sources action
+	covered := slices.ContainsFunc(st.Pending.AptSources, func(is store.AptIssue) bool { return waitsFor(f, is) }) // an apt-sources action
 	ended := supportEnded(in, f)
 	var why string
 	switch {
 	case f.State == store.FindingAffected && ended:
 		why = "no fix in " + distribution(f.Ecosystem) + ": its security support for " + f.Source + " ended"
 	case f.State == store.FindingAffected:
-		why = "no fix in " + distribution(f.Ecosystem) + " yet" + urgencyNote(f.Urgency)
+		why = "no fix in " + distribution(f.Ecosystem) + " yet" + urgencyNote(f.Ecosystem, f.Urgency)
 	case f.State == store.FindingFixPublished && !covered:
 		why = "fix not installable"
 		c := causes.Fix("")
@@ -282,8 +282,8 @@ func (p *part) addUnconfirmed(in Input, f store.Finding, reason string, cause fu
 	if inKEV {
 		p.uncKEV[f.Advisory] = true
 	}
-	c := KEVUnimportant
-	if reason != KEVUnimportant {
+	c := reason
+	if !IsKEVMinor(reason) {
 		c = cause(reason)
 	}
 	causeOf(p.uncCauses, c).add(f.HostID)
@@ -317,7 +317,7 @@ func (p *part) addUnconfirmed(in Input, f store.Finding, reason string, cause fu
 		g.reasons[reason] = true
 		g.item.Reasons = append(g.item.Reasons, reason)
 	}
-	if l := TrackerLink(f.Ecosystem, f.Advisory); reason == KEVUnimportant && l != "" && !g.links[l] {
+	if l := TrackerLink(f.Ecosystem, f.Advisory); IsKEVMinor(reason) && l != "" && !g.links[l] {
 		g.links[l] = true
 		g.item.Links = append(g.item.Links, l)
 	}

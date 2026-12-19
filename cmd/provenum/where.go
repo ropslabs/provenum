@@ -84,6 +84,25 @@ func printWhere(out io.Writer, r api.WhereResponse) {
 			}
 			p("%s\n", printable(line))
 		}
+		for _, u := range c.Ubuntu {
+			line := "  Ubuntu " + u.Release
+			if u.Pro {
+				line += " Pro"
+			}
+			line += " " + u.Source + ": "
+			if u.FixedVersion != "" {
+				line += "fixed in " + u.FixedVersion
+			} else {
+				line += "no fix yet"
+			}
+			if u.Priority != "" {
+				line += " (priority " + u.Priority + ")"
+			}
+			p("%s\n", printable(line))
+		}
+		for _, rel := range c.UbuntuKernel {
+			p("%s\n", printable("  Ubuntu "+rel+" kernel: listed (Ubuntu kernels are not matched yet)"))
+		}
 		p("\n")
 	}
 	hosts := map[string]bool{}
