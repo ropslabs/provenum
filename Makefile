@@ -63,15 +63,20 @@ debs: web collectors $(NFPM) ## Build .deb packages (provenum, provenum-collect)
 	done
 	cd $(PACKAGES_DIR) && sha256sum *.deb > SHA256SUMS
 
+# The test targets print one summary line when everything passed and only the
+# failed tests with their output when not (tools/testreport). For the full
+# output run go test yourself, e.g. go test -race -v ./internal/collect/...
+TESTREPORT := go run ./tools/testreport
+
 .PHONY: test
 test: ## Run all tests with the race detector, then the web UI's tests
-	CGO_ENABLED=1 go test -race ./...
+	@set -o pipefail && CGO_ENABLED=1 go test -race -json ./... | $(TESTREPORT) -name "go test"
 	@$(MAKE) --no-print-directory web-test
 
 .PHONY: web-test
 web-test: ## Run the web UI's tests (node:test; skipped with a note without npm or web/node_modules)
 	@if command -v npm >/dev/null 2>&1 && [ -d web/node_modules ]; then \
-		cd web && npm test --silent; \
+		sh scripts/web-test.sh; \
 	else \
 		echo "web-test: npm or web/node_modules missing; skipped (make web installs them)"; \
 	fi
@@ -83,12 +88,13 @@ LIFECYCLE_TESTS = ^(TestInitThenServe|TestServerRefusesPublicPlainHTTP|TestServe
 
 .PHONY: test-lifecycle
 test-lifecycle: ## Run the server start/stop tests five times with the race detector
-	CGO_ENABLED=1 go test -race -count=5 -run '$(LIFECYCLE_TESTS)' ./cmd/provenum ./internal/server/...
+	@set -o pipefail && CGO_ENABLED=1 go test -race -json -count=5 -run '$(LIFECYCLE_TESTS)' ./cmd/provenum ./internal/server/... \
+		| $(TESTREPORT) -name "lifecycle tests"
 
 .PHONY: check
 check: ## Required before every commit: lint (incl. the integration tag), then tests with -race; stops at the first failure
-	$(MAKE) --no-print-directory lint
-	$(MAKE) --no-print-directory test
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory test
 	@echo "check: ok"
 
 .PHONY: hooks
@@ -98,7 +104,8 @@ hooks: ## Use the repository's git hooks (pre-commit runs make check)
 .PHONY: integration
 integration: ## Run collectors, SSH modes, packages and the Ansible role in disposable containers (needs Docker)
 	$(MAKE) --no-print-directory debs DEB_ARCHES=$(shell go env GOARCH)
-	go test -tags integration -count=1 -timeout 30m ./test/integration/...
+	@set -o pipefail && go test -tags integration -json -count=1 -timeout 30m ./test/integration/... \
+		| $(TESTREPORT) -name "integration tests"
 
 FUZZTIME ?= 30s
 
@@ -123,7 +130,7 @@ live-feeds: ## Sync every feed from its real source into a throwaway database (n
 
 .PHONY: lint
 lint: $(GOLANGCI_LINT) ## Run golangci-lint
-	$(GOLANGCI_LINT) run
+	@printf 'lint: ' && $(GOLANGCI_LINT) run
 
 .PHONY: vuln
 vuln: ## Run govulncheck per binary (pinned as a Go tool in go.mod)
