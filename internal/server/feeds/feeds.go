@@ -54,6 +54,8 @@ type Source struct {
 	// Gzipped: the payload itself is gzip-compressed (a .gz file), not only
 	// the transfer.
 	Gzipped bool
+	// XZ: the payload is xz-compressed (a .tar.xz file). Not with Gzipped.
+	XZ bool
 	// MaxShrink rejects an import with fewer than (1 - MaxShrink) × the
 	// records of the last good import; default 0.5.
 	MaxShrink float64
@@ -212,6 +214,8 @@ func (src Source) validate() error {
 		return fmt.Errorf("feed %s: stale_after %s is shorter than the interval", src.Name, src.StaleAfter)
 	case src.Timeout <= 0 || src.MaxDownload <= 0 || src.MaxSize <= 0:
 		return fmt.Errorf("feed %s: timeout and size limits are required", src.Name)
+	case src.Gzipped && src.XZ:
+		return fmt.Errorf("feed %s: gzip or xz, not both", src.Name)
 	case src.MaxShrink <= 0 || src.MaxShrink >= 1:
 		return fmt.Errorf("feed %s: max shrink %v: want between 0 and 1", src.Name, src.MaxShrink)
 	}
@@ -619,7 +623,7 @@ func (s *Service) importFile(ctx context.Context, src Source, dl download) (Impo
 			return nil, fmt.Errorf("open download: %w", err)
 		}
 		files = append(files, f)
-		r, err := decode(f, dl.encoding, src.Gzipped, src.MaxSize)
+		r, err := decode(f, dl.encoding, src)
 		if err != nil {
 			return nil, err
 		}
@@ -707,7 +711,7 @@ func (s *Service) freeze(ctx context.Context, src Source, st *store.FeedState, g
 		}
 		used := osIDs == nil // a feed eol_map.yaml does not cover: kept
 		if !used {
-			if used, err = s.st.ReleaseInUse(ctx, osIDs, r); err != nil {
+			if used, err = s.st.ReleaseInUse(ctx, osIDs, r, s.eolMap.Feeds[src.Name].Release == "cycle"); err != nil {
 				return nil, nil, err
 			}
 		}

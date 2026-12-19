@@ -11,10 +11,26 @@ import (
 	"github.com/ropslabs/provenum/internal/server/feeds/epss"
 	"github.com/ropslabs/provenum/internal/server/feeds/kev"
 	"github.com/ropslabs/provenum/internal/server/feeds/securitysupport"
+	"github.com/ropslabs/provenum/internal/server/feeds/ubuntu"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
-const mib = 1 << 20
+const (
+	mib = 1 << 20
+	gib = 1 << 30
+)
+
+// UbuntuFeed is the name of Canonical's OSV feed for Ubuntu.
+const UbuntuFeed = "ubuntu-osv"
+
+// UbuntuReleases are the Ubuntu releases matched by default (ADR 0009):
+// the LTS releases with standard security maintenance, and 20.04, whose
+// standard maintenance ended in 2025, through its Pro (ESM) data together
+// with the standard archive's. Unlike Debian's tracker the data does not
+// tell which releases are supported (it still lists 14.04 to 18.04), so a
+// new LTS release needs this list changed, or
+// feeds.sources.ubuntu-osv.releases.
+var UbuntuReleases = []string{"20.04", "22.04", "24.04", "26.04"}
 
 // Defaults returns the feeds a server syncs. Size limits are about four
 // times the size measured when the feed was added (ADR 0011).
@@ -68,6 +84,21 @@ func Defaults() []Source {
 			Interval:    24 * time.Hour, StaleAfter: 7 * 24 * time.Hour, Timeout: 2 * time.Minute,
 			MaxDownload: 4 * mib, MaxSize: 16 * mib, Gzipped: true,
 			Import: importSecuritySupport,
+		},
+		{
+			// 73 MB tar.xz holding 15.1 GB of JSON (72,092 UBUNTU-CVE
+			// records) on 2026-12-18, with an ETag; 119,739 rows and 88,902
+			// kernel rows for the default releases, about 2 minutes and
+			// 100 MB per import. The size limits are not four times the
+			// size: 320 MiB download, 32 GiB decompressed (decided
+			// 2026-12-19); each record file is bounded by
+			// ubuntu.MaxFileSize.
+			Name: UbuntuFeed, Title: "Ubuntu security data (Canonical OSV)", URL: ubuntu.URL,
+			Attribution: "Ubuntu security data in OSV format, Canonical Ltd., security-metadata.canonical.com (CC BY-SA 4.0)",
+			Interval:    6 * time.Hour, StaleAfter: 48 * time.Hour, Timeout: 10 * time.Minute,
+			MaxDownload: 320 * mib, MaxSize: 32 * gib, XZ: true,
+			HasReleases: true, Releases: UbuntuReleases,
+			Import: importUbuntu,
 		},
 	}
 }
@@ -168,6 +199,44 @@ func importDebian(ctx context.Context, in ImportInput) (Imported, error) {
 	})
 	if err == nil {
 		err = b.flush()
+	}
+	if err != nil {
+		return Imported{}, err
+	}
+	return Imported{Records: res.Records, Dropped: res.Dropped, Releases: res.Releases, ReleaseRecords: counts}, nil
+}
+
+// importUbuntu imports the selected releases (UbuntuReleases unless
+// configured), standard and Pro archives alike.
+func importUbuntu(ctx context.Context, in ImportInput) (Imported, error) {
+	releases := in.Releases
+	if len(releases) == 0 {
+		releases = UbuntuReleases
+	}
+	r, err := in.Open()
+	if err != nil {
+		return Imported{}, err
+	}
+	b := newBatcher(ctx, 5000, func(rows []store.UbuntuAdvisory) error { return in.Store.InsertUbuntuAdvisories(ctx, in.Gen, rows) })
+	kb := newBatcher(ctx, 1000, func(rows []store.UbuntuKernelAdvisory) error {
+		return in.Store.InsertUbuntuKernelAdvisories(ctx, in.Gen, rows)
+	})
+	counts := map[string]int64{}
+	res, err := ubuntu.Parse(r, ubuntu.Only(releases), ubuntu.Emit{
+		Row: func(a store.UbuntuAdvisory) error {
+			counts[a.Release]++
+			return b.add(a)
+		},
+		Kernel: func(a store.UbuntuKernelAdvisory) error {
+			counts[a.Release]++
+			return kb.add(a)
+		},
+	})
+	if err == nil {
+		err = b.flush()
+	}
+	if err == nil {
+		err = kb.flush()
 	}
 	if err != nil {
 		return Imported{}, err

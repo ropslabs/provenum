@@ -248,6 +248,47 @@ without any match 8.6 s): the package query read every package row. Image search
 130 ms and CVE searches about 225 ms then, as after. Server peak memory during the searches 218 MiB. All queries are under the
 500 ms target of the step 2 acceptance; the largest range search is the closest.
 
+## Ubuntu advisory import
+
+`ubuntu-osv` (M3b PR 1, [feeds.md](feeds.md#ubuntu-osv)): Canonical's `osv-all.tar.xz` of
+2026-12-18 (73 MB, 15.1 GB of JSON), default releases 20.04, 22.04, 24.04 and 26.04, 0 records
+dropped.
+
+### Development machine (not a reference)
+
+WSL2 on a 6-core laptop, 2026-12-19, branch `ubuntu-osv-feed`. A throwaway test synced the feed
+twice through the real code path (`Service.Sync`, a local TLS server serving the file, a fresh
+SQLite database with `modernc.org/sqlite`); the second sync was a real import (state reset), so
+the database held two generations during it. Peak size sampled every 2 s.
+
+Option B (as built): kernel sources as one row per release, CVE and archive with all variants
+(`feed_ubuntu_kernel`, a rowid table), every other source one row each (`feed_ubuntu`).
+Option A (first version, replaced 2026-12-19): one row per source, so per kernel variant.
+
+| | B: first import | B: second import | A: first import | A: second import |
+|---|---|---|---|---|
+| Rows | 208,641 (119,739 + 88,902 kernel rows) | same | 2,842,123 | same |
+| Wall time | 1 min 51 s | 1 min 58 s | 6 min 50 s | 8 min 8 s |
+| Database file after the import | 98 MB | 198 MB | 301 MB | 603 MB |
+| Peak database + WAL during the import | 104 MB | 240 MB | 326 MB | 629 MB |
+| CPU, both imports | 207 s user, 7 s system | | 270 s user, 74 s system | |
+| Peak RSS, both imports | 248 MB | | 252 MB | |
+
+The second import includes deleting the first generation; the file then stays at the size of two
+generations, as SQLite keeps the freed pages for the next import. With B the import is bound by
+decompressing and parsing (1 min 47 s alone, one core). With the kernel table as `WITHOUT ROWID`,
+B took 189 MB per generation: its rows average about 1.4 KB, too large for that layout.
+
+Where A's time went (same machine, measured separately): xz decompression alone 35 s;
+decompression and parsing 1 min 47 s; inserting the 2.84 million rows alone 5 min 30 s. Inserting 1 million rows
+took 73 s as built (primary key `(gen, release, source, advisory, pro)`, `WITHOUT ROWID`, index on
+`advisory`); a 64 MB page cache (91 s), the key ordered by advisory (103 s), a rowid table with a
+unique index (126 s), sorted input (118 s) and multi-row `INSERT` statements (50 rows: 95 s; 200
+rows: 137 s) were not faster. For comparison: the same row count with the C SQLite library (Python,
+synthetic rows of the same shape) took 30 s for all 2.85 million rows, 287 MB.
+
+The reference measurement on the test VMs comes with the test before v0.1 (ROADMAP).
+
 ## Snapshot host: findings → actions
 
 The M3a snapshot host (`tools/testvm/hetzner/ACCEPTANCE.md`, steps S, E, M): Debian 12, `cpx22` in

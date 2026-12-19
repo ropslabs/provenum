@@ -34,6 +34,11 @@
 #       interval: 6h
 #       max_download_mib: 64
 #       max_size_mib: 400
+#     ubuntu-osv:
+#       releases: []              # empty: 20.04, 22.04, 24.04, 26.04
+#       interval: 6h
+#       max_download_mib: 320
+#       max_size_mib: 32768       # 15 GB of JSON in a 73 MB tar.xz (2026-12-18)
 
 # log:
 #   level: info                   # debug, info, warn, error

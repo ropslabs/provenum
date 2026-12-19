@@ -14,6 +14,7 @@ freshness, which is shown, never findings.
 | endoflife.date | `endoflife` | `https://endoflife.date/api/v1/products/full` | 24 h | 72 h | MIT |
 | FIRST EPSS | `epss` | `https://epss.empiricalsecurity.com/epss_scores-current.csv.gz` | 6 h | 72 h | free, attribution requested |
 | Debian security support limitations | `debian-security-support` | `https://salsa.debian.org/debian/debian-security-support/-/archive/master/debian-security-support-master.tar.gz` | 24 h | 7 days | GPL-2.0-only |
+| Ubuntu security data (Canonical OSV) | `ubuntu-osv` | `https://security-metadata.canonical.com/osv/osv-all.tar.xz` | 6 h | 48 h | CC BY-SA 4.0 |
 
 `debian-tracker` is Provenum's only source of Debian advisories: per release and source package,
 the status (`resolved`, `open`, `undetermined`), the fixed version, the urgency and the no-dsa
@@ -26,6 +27,32 @@ new stable version or ends a release's security support, the list follows the da
 code change. `feeds.sources.debian-tracker.releases` sets the list explicitly instead
 ([Configuration](#configuration)). For bookworm and trixie: about 150,000 rows, a 16 MB download
 (gzip), imported in about six seconds.
+
+### ubuntu-osv
+
+`ubuntu-osv` is Provenum's source of Ubuntu advisories: Canonical's data in the OSV format, one
+`UBUNTU-CVE` record per CVE with Ubuntu's status in every release. Per release, source package and
+CVE it keeps the fixed version (none while unfixed: Canonical's needed, deferred, ignored, pending
+and needs-triage look the same in the data), Ubuntu's priority (`critical` to `negligible`), and
+whether the row comes from the standard archive or from Ubuntu Pro's ESM archives (`Ubuntu:Pro:…`).
+Withdrawn records (rejected CVEs) are left out. Ubuntu hosts are not matched against it yet
+(ROADMAP M3b): until then they keep the gap "no advisory data for Ubuntu …".
+
+Imported releases, by default: **20.04, 22.04, 24.04 and 26.04**, each with its standard and its Pro
+rows. 20.04's standard maintenance ended in 2025; it is matched through its Pro data together
+with the fixes its standard archive received before. The data does not say which releases are
+supported (it still lists 14.04 to 18.04), so a new LTS release needs a Provenum update or
+`feeds.sources.ubuntu-osv.releases` ([Configuration](#configuration)). Not imported: interim
+releases (25.10, 26.10), and the FIPS, Realtime and NVIDIA BlueField kernels; hosts running those
+get a visible coverage gap, never "up to date" (ROADMAP M3b).
+
+The download is a 73 MB `tar.xz` that holds **15 GB** of JSON (2026-12-18), almost all of it kernel
+CVEs listing every binary package of every kernel variant. It is read as a stream and never
+unpacked to disk, and imported only when it changed (`ETag`); an import takes about two minutes
+of one core. The kernel is kept as one row per release, CVE and archive with every kernel variant
+Canonical lists for it (`linux`, `linux-aws`, `linux-hwe-6.8`, …; a source counts as a kernel when
+it builds a `linux-image-*` package). A variant missing from a CVE's list means no data for it,
+never "not affected". The default releases give about 120,000 rows and 89,000 kernel rows.
 
 ### debian-security-support
 
@@ -101,6 +128,13 @@ Provenum credits the publisher of every feed wherever it shows their data: in
   licence statement; the project has asked the Debian Security Team (ADR 0009). Until then, every
   Provenum server downloads it itself, and the offline export leaves it out.
 
+- **Ubuntu security data**, Ubuntu Security Team, Canonical Ltd., in the OSV format,
+  [security-metadata.canonical.com/osv](https://security-metadata.canonical.com/osv/), also in
+  [github.com/canonical/ubuntu-security-notices](https://github.com/canonical/ubuntu-security-notices),
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Attribution is required. The
+  repository's fixtures are unchanged excerpts under the same licence
+  (`testdata/feeds/ubuntu-osv/README.md`). An offline bundle carries the data as downloaded, so it
+  stays under CC BY-SA 4.0 with this attribution.
 - **debian-security-support**, Debian Security Team,
   [salsa.debian.org/debian/debian-security-support](https://salsa.debian.org/debian/debian-security-support),
   GPL-2.0-only. The repository's fixtures are synthetic (ADR 0009).
@@ -219,6 +253,8 @@ Only the current generation of a feed is kept. The previous one is deleted after
 import, and a rejected import is deleted right away. During an import, the database holds two
 generations of the feed; SQLite reuses the freed space for the next import, so the database does
 not grow with every import. With bookworm and trixie, the Debian tracker takes about 17 MB.
+`ubuntu-osv` with its default releases takes about 100 MB, and about twice that during an import
+(measurements in [benchmarks.md](benchmarks.md#ubuntu-advisory-import)).
 
 ## Configuration
 
@@ -235,6 +271,8 @@ feeds:
       max_size_mib: 8       # bytes after decompression
     debian-tracker:
       releases: []          # empty: the releases with security support; or e.g. [bookworm, trixie]
+    ubuntu-osv:
+      releases: []          # empty: 20.04, 22.04, 24.04, 26.04; or e.g. [22.04, 24.04]
     endoflife:
       interval: 24h
     epss:

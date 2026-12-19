@@ -287,6 +287,12 @@ type Store interface {
 	// DebianAdvisories returns the current tracker rows of the given source
 	// packages in one release, ordered by source and advisory.
 	DebianAdvisories(ctx context.Context, release string, sources []string) ([]DebianAdvisory, error)
+	// InsertUbuntuAdvisories adds rows to generation gen of the ubuntu-osv
+	// feed.
+	InsertUbuntuAdvisories(ctx context.Context, gen int64, rows []UbuntuAdvisory) error
+	// InsertUbuntuKernelAdvisories adds kernel rows to generation gen of the
+	// ubuntu-osv feed.
+	InsertUbuntuKernelAdvisories(ctx context.Context, gen int64, rows []UbuntuKernelAdvisory) error
 
 	// CarryFeedReleases copies the rows of releases from generation from to
 	// generation to of a feed with releases (frozen releases, ADR 0011), and
@@ -294,8 +300,9 @@ type Store interface {
 	CarryFeedReleases(ctx context.Context, feed string, from, to int64, releases []string) (map[string]int64, error)
 
 	// ReleaseInUse reports whether an active (not archived) host runs a
-	// release: one of the OS IDs with the codename.
-	ReleaseInUse(ctx context.Context, osIDs []string, codename string) (bool, error)
+	// release: one of the OS IDs with the codename, or with byVersionID the
+	// VERSION_ID (Ubuntu's 24.04).
+	ReleaseInUse(ctx context.Context, osIDs []string, release string, byVersionID bool) (bool, error)
 
 	// InsertEPSS adds scores to generation gen of the EPSS feed.
 	InsertEPSS(ctx context.Context, gen int64, scores []EPSSScore) error

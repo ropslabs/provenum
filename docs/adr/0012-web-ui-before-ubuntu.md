@@ -39,7 +39,8 @@ server provides for any ecosystem.
 - The UI is built against Debian data only. To avoid rework, it treats ecosystems, states, reasons
   and data sources as data from the API, not as fixed Debian cases:
   - reasons are shown as the server sends them (Ubuntu adds "fix only via Ubuntu Pro");
-  - finding and action states come from the API (Livepatch makes kernel findings `unconfirmed`);
+  - finding and action states come from the API (Livepatch adds a note to kernel findings, ADR 0010
+    amendment of 2026-12-19);
   - data source credits come from the feed list (`provenum feeds`), so that Canonical's data
     (CC BY-SA 4.0, attribution required) is credited when M3b adds it.
 - M3b gets UI items of its own: the credit for Canonical's data and a check of the Ubuntu-specific

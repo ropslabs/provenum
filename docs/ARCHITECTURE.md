@@ -289,7 +289,7 @@ releases and data licences: [ADR 0009](adr/0009-advisory-sources.md). Operation:
 | Feed | Use | Notes (verify format before implementing) |
 |---|---|---|
 | Debian Security Tracker JSON | The only Debian advisory source: per release status, fixed version, urgency, `no-dsa` / `ignored` / `postponed` reason | ADR 0009. OSV.dev is not used for Debian: its Debian data comes from the tracker without the no-dsa reasons |
-| Canonical OSV data (`UBUNTU-CVE-*`, `USN-*`, `LSN-*`) | Ubuntu advisories incl. Ubuntu Pro ecosystems, Ubuntu priority | ADR 0009. From Canonical (`security-metadata.canonical.com/osv`), not the osv.dev copy |
+| Canonical OSV data (`UBUNTU-CVE-*`, `USN-*`, `LSN-*`) | Ubuntu advisories incl. Ubuntu Pro ecosystems, Ubuntu priority | ADR 0009. From Canonical (`security-metadata.canonical.com/osv`), not the osv.dev copy. Feed `ubuntu-osv`: only the `UBUNTU-CVE` records, LTS releases' standard and Pro ecosystems; not FIPS, Realtime, BlueField or interim releases (ADR 0009 amendment of 2026-12-19) |
 | CISA KEV (JSON) | Actively exploited flag | Daily |
 | FIRST EPSS (daily scores) | Exploit probability | Daily |
 | endoflife.date API (v1) | Distribution support dates for OS releases; upstream EOL for upstream-installed software and official images (nginx, postgres, php, node, …) | Map image names to products via `internal/server/feeds/eol_map.yaml`. Never use upstream EOL to create actions for distro-packaged software (§5.3) |
