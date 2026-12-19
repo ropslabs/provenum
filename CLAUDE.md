@@ -114,7 +114,7 @@ make build      # builds web (if present), provenum and provenum-collect into ./
 make collectors # cross-builds provenum-collect (amd64, arm64) + SHA256SUMS into ./bin/collectors
 make check      # required before every commit: lint (incl. integration tag), then test; stops at the first failure
 make hooks      # enables .githooks/pre-commit, which runs make check
-make test       # go test ./... -race, then the web UI's tests (npm test, if web/node_modules exists)
+make test       # go test ./... -race, then the web UI's tests; prints a summary, or only the failed tests
 make lint       # golangci-lint run
 make vuln       # govulncheck per binary, then ./...
 make web        # builds the frontend

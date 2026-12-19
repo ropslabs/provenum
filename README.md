@@ -62,7 +62,8 @@ See [docs/collect.md](docs/collect.md) for what is collected (and what never is)
 ## Building from source
 
 Requires Go (see `go.mod`), `make`, and a C compiler for `make test` (the race detector needs cgo;
-the binary itself is built with `CGO_ENABLED=0`).
+the binary itself is built with `CGO_ENABLED=0`). The test targets print a summary line when
+everything passed and only the failed tests with their output when not.
 
 ```sh
 make build            # ./bin/provenum (server, admin CLI) and ./bin/provenum-collect (inventoried hosts)
