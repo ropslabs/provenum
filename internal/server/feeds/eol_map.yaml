@@ -33,8 +33,10 @@ os:
 
 # Advisory feeds whose data is per release. release names the endoflife.date field
 # that equals the feed's release name: codename matches the first word of the
-# codename, case ignored (Bookworm → bookworm).
+# codename, case ignored (Bookworm → bookworm); cycle the release cycle, which is
+# also the hosts' VERSION_ID (Ubuntu 24.04).
 feeds:
   debian-tracker: {product: debian, release: codename}
+  ubuntu-osv: {product: ubuntu, release: cycle}
 
 # Container images → upstream products come with the image matching (ROADMAP).

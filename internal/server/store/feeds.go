@@ -122,6 +122,25 @@ type DebianAdvisory struct {
 	RepoVersion string
 }
 
+// UbuntuAdvisory is one row of Canonical's OSV data for Ubuntu (ADR 0009):
+// an advisory of a source package in one release, from the standard archive
+// or from Ubuntu Pro's ESM archives.
+type UbuntuAdvisory struct {
+	Release  string // VERSION_ID, e.g. 24.04
+	Source   string // source package
+	Advisory string // CVE-…
+	// Pro: the row comes from an Ubuntu Pro ecosystem (Ubuntu:Pro:24.04:LTS),
+	// the ESM archives; its fix needs Ubuntu Pro.
+	Pro bool
+	// FixedVersion is the version that fixes it, "" while unfixed
+	// (Canonical's needed, deferred, ignored, pending and needs-triage
+	// cannot be told apart in the data).
+	FixedVersion string
+	// Priority is Ubuntu's priority: critical, high, medium, low or
+	// negligible; "" if none.
+	Priority string
+}
+
 // EOLRelease is one release cycle of a product on endoflife.date. Dates are
 // YYYY-MM-DD, "" when unknown or not applicable.
 type EOLRelease struct {
@@ -149,6 +168,7 @@ var feedTables = map[string][]string{
 	"endoflife":               {"feed_eol"},
 	"epss":                    {"feed_epss"},
 	"debian-security-support": {"feed_security_support"},
+	"ubuntu-osv":              {"feed_ubuntu"},
 }
 
 func tablesOf(feed string) ([]string, error) {
@@ -338,6 +358,13 @@ func nonNil(s []string) []string {
 // columns after gen, for CarryFeedReleases.
 var releaseTables = map[string]struct{ table, cols string }{
 	"debian-tracker": {"feed_debian", "release, source, advisory, status, fixed_version, urgency, nodsa, nodsa_reason, next_point_update, repo_version"},
+	"ubuntu-osv":     {"feed_ubuntu", "release, source, advisory, pro, fixed_version, priority"},
+}
+
+// pruneKeys are the keys of feed tables without a rowid, for PruneFeed;
+// other tables are pruned by rowid.
+var pruneKeys = map[string]string{
+	"feed_ubuntu": "gen, release, source, advisory, pro",
 }
 
 // CarryFeedReleases implements Store.
@@ -368,19 +395,23 @@ func (s *SQLite) CarryFeedReleases(ctx context.Context, feed string, from, to in
 }
 
 // ReleaseInUse implements Store.
-func (s *SQLite) ReleaseInUse(ctx context.Context, osIDs []string, codename string) (bool, error) {
-	if len(osIDs) == 0 || codename == "" {
+func (s *SQLite) ReleaseInUse(ctx context.Context, osIDs []string, release string, byVersionID bool) (bool, error) {
+	if len(osIDs) == 0 || release == "" {
 		return false, nil
 	}
-	args := []any{codename}
+	args := []any{release}
 	for _, id := range osIDs {
 		args = append(args, id)
 	}
+	col := "a.os_codename"
+	if byVersionID {
+		col = "a.os_version_id"
+	}
 	var used bool
 	err := s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM assets a JOIN hosts h ON h.id = a.host_id
-		WHERE h.archived_at IS NULL AND a.os_codename = ? AND a.os_id IN (?`+strings.Repeat(", ?", len(osIDs)-1)+`))`, args...).Scan(&used)
+		WHERE h.archived_at IS NULL AND `+col+` = ? AND a.os_id IN (?`+strings.Repeat(", ?", len(osIDs)-1)+`))`, args...).Scan(&used)
 	if err != nil {
-		return false, fmt.Errorf("hosts on %s: %w", codename, err)
+		return false, fmt.Errorf("hosts on %s: %w", release, err)
 	}
 	return used, nil
 }
@@ -421,11 +452,15 @@ func (s *SQLite) PruneFeed(ctx context.Context, feed string) (int64, error) {
 	}
 	var total int64
 	for _, t := range tables {
+		key, ok := pruneKeys[t]
+		if !ok {
+			key = "rowid"
+		}
 		for {
 			var n int64
 			err := s.tx(ctx, func(tx *sql.Tx) error {
-				//nolint:gosec // G202: t comes from feedTables, never from input
-				res, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE rowid IN (SELECT rowid FROM `+t+`
+				//nolint:gosec // G202: t and key come from feedTables and pruneKeys, never from input
+				res, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE (`+key+`) IN (SELECT `+key+` FROM `+t+`
 					WHERE gen <> COALESCE((SELECT gen FROM feed_state WHERE name = ?), 0) LIMIT ?)`, feed, pruneBatch)
 				if err != nil {
 					return fmt.Errorf("delete: %w", err)
@@ -650,6 +685,37 @@ func (s *SQLite) InsertDebianAdvisories(ctx context.Context, gen int64, rows []D
 		})
 		if err != nil {
 			return fmt.Errorf("store Debian advisories: %w", err)
+		}
+	}
+	return nil
+}
+
+// ubuntuBatch rows are written per transaction: the feed has about 2.85
+// million rows, so fewer, larger transactions.
+const ubuntuBatch = 5000
+
+// InsertUbuntuAdvisories implements Store.
+func (s *SQLite) InsertUbuntuAdvisories(ctx context.Context, gen int64, rows []UbuntuAdvisory) error {
+	for len(rows) > 0 {
+		n := min(len(rows), ubuntuBatch)
+		batch := rows[:n]
+		rows = rows[n:]
+		err := s.tx(ctx, func(tx *sql.Tx) error {
+			stmt, err := tx.PrepareContext(ctx, `INSERT INTO feed_ubuntu (gen, release, source, advisory, pro,
+				fixed_version, priority) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+			if err != nil {
+				return fmt.Errorf("prepare: %w", err)
+			}
+			defer func() { _ = stmt.Close() }()
+			for _, a := range batch {
+				if _, err := stmt.ExecContext(ctx, gen, a.Release, a.Source, a.Advisory, a.Pro, a.FixedVersion, a.Priority); err != nil {
+					return fmt.Errorf("%s %s %s: %w", a.Release, a.Source, a.Advisory, err)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("store Ubuntu advisories: %w", err)
 		}
 	}
 	return nil

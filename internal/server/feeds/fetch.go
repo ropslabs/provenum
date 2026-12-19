@@ -1,6 +1,7 @@
 package feeds
 
 import (
+	"bufio"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -14,6 +15,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/ulikunitz/xz"
 
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -131,9 +134,14 @@ func (s *Service) download(ctx context.Context, src Source, prev store.FeedState
 	return dl, nil
 }
 
-// decode undoes the transfer encoding and, for gzipped payloads, the
+// xzDictCap bounds the dictionary an xz payload may declare, and so the
+// memory its decompression takes: Canonical's tarball declared 64 MiB on
+// 2026-12-18 (xz -9).
+const xzDictCap = 128 << 20
+
+// decode undoes the transfer encoding and, for gzip or xz payloads, the
 // payload's compression; the result fails with ErrTooLarge beyond maxSize.
-func decode(r io.Reader, encoding string, gzipped bool, maxSize int64) (io.Reader, error) {
+func decode(r io.Reader, encoding string, src Source) (io.Reader, error) {
 	if encoding == "gzip" {
 		zr, err := gzip.NewReader(r)
 		if err != nil {
@@ -141,14 +149,21 @@ func decode(r io.Reader, encoding string, gzipped bool, maxSize int64) (io.Reade
 		}
 		r = zr
 	}
-	if gzipped {
+	switch {
+	case src.Gzipped:
 		zr, err := gzip.NewReader(r)
 		if err != nil {
 			return nil, fmt.Errorf("decompress: %w", err)
 		}
 		r = zr
+	case src.XZ:
+		zr, err := xz.ReaderConfig{DictCap: xzDictCap}.NewReader(bufio.NewReaderSize(r, 1<<20))
+		if err != nil {
+			return nil, fmt.Errorf("decompress xz: %w", err)
+		}
+		r = zr
 	}
-	return capReader(r, maxSize, "size"), nil
+	return capReader(r, src.MaxSize, "size"), nil
 }
 
 // capReader returns r's data and fails with ErrTooLarge once more than max

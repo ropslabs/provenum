@@ -37,6 +37,9 @@ step 2, the `where` search (2.4) comes before the assets view (2.3) (decided 202
 
 Why: both findings show something wrong, which weighs more than a missing feature.
 
+**M3b starts now (decided 2026-12-19).** The acceptance of M4 step 2 on the VMs is deliberately
+deferred to the test before v0.1; the open M4 items below stay in M4.
+
 The question for every change (decided 2026-12-14, ADR 0015): **does it help to know what runs
 where, or to act quickly on an important vulnerability?** If not, it goes here for later.
 
@@ -98,11 +101,11 @@ Next decision after step 2: an inventory of the `.jar` files Java processes have
 
 ---
 
-## ADR 0013 step 2b (after M4, before M3b and v0.1)
+## ADR 0013 step 2b (after M4, before v0.1)
 
 Moved here from M3a on 2026-12-10: all ADR 0013 targets are met with step 2a, and 2b is an internal
-rebuild that the web UI does not need. It comes before M3b, whose restart gap builds on the rows
-kept for a restart.
+rebuild that the web UI does not need. Since 2026-12-19: only the item "rows kept for a restart"
+comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follows after PR 6.
 
 - [ ] Asset sources, the join of installed versions with the shared assessments, the history
       (asset and assessment events), the finding keys (asset, ecosystem, source, advisory) in the
@@ -125,14 +128,31 @@ kept for a restart.
 
 ## M3b — Ubuntu (after M4, ADR 0012)
 
-- [ ] Canonical OSV import (`Ubuntu:*`, `Ubuntu:Pro:*`), Ubuntu priority; real excerpts (CC BY-SA 4.0, attributed); fuzz target
+**PRs, in this order (decided 2026-12-19):**
+1. Ubuntu advisory data: Canonical's OSV feed, nothing matched yet.
+2. Ubuntu matcher for hosts. Hosts with Ubuntu Pro already active (ESM sources configured, e.g.
+   `esm-infra`, `esm-apps`) get no `enable-esm`. Hosts running a FIPS, Realtime or NVIDIA BlueField
+   kernel (ecosystems the feed does not import) get the coverage gap "no advisory data" (unknown)
+   for the kernel, never "up to date".
+3. Ubuntu kernel variants and Livepatch (below); the same coverage gap for FIPS, Realtime and
+   BlueField kernels as in PR 2.
+4. Ubuntu hosts: phased updates (moved from "Later"), outdated package lists, the UI checks.
+5. Container package matching for Ubuntu-based images.
+6. Restart gap (`/var/log/dpkg.log`), right after the step 2b item "rows kept for a restart". It uses
+   the one process → package attribution of `procmaps` (libraries from `/proc/<pid>/maps`), which
+   ADR 0017 uses too: one attribution, not two.
+7. Container action kinds `image-refresh` and `image-rebuild`.
+
+- [ ] Canonical OSV import (`Ubuntu:*`, `Ubuntu:Pro:*`), Ubuntu priority; real excerpts (CC BY-SA 4.0, attributed); fuzz target *Built 2026-12-19 on branch `ubuntu-osv-feed` (option A, all rows; ADR 0009 amendment). On the development machine an import takes 7–8 min and the database about 600 MB (two generations, [benchmarks.md](benchmarks.md#ubuntu-advisory-import)), well above the estimate (1–3 min, 300 MB): reported to the maintainer before going on; option B (kernel rows compacted per release and CVE) is the way out*
+- [ ] Ubuntu import measured on the reference test VM: database size, import time with `modernc`, peak during an import (requested 2026-12-19)
 - [ ] Reason "fix only via Ubuntu Pro" for `fix_published`, with the `apt-sources` variant `enable-esm`
 - [ ] Ubuntu kernel variants: `linux-signed-*`, `linux-image-*`, `linux-modules-*` → their variant (`linux`, `linux-hwe-*`, `linux-aws`, `linux-azure`, `linux-gcp`, …), with their own tests
-- [ ] Livepatch: collector field for enabled live patches (`/sys/kernel/livepatch`); kernel findings `unconfirmed` and no `host-reboot` while one is active
+- [ ] Livepatch: collector field for enabled live patches (`/sys/kernel/livepatch`). **No false all-clear (decided 2026-12-19, amends ADR 0010):** a kernel finding stays as it is while a livepatch is active, with the note "Livepatch active, coverage not checked"; a kernel KEV entry stays an alert; `host-reboot` is never left out unless it is shown that the active livepatch covers exactly this CVE (Canonical's LSN data, later)
 - [ ] Container package matching for Ubuntu-based images
 - Container package matching for Debian-based images: moved to M4 step 2.5 (ADR 0015, 2026-12-13); the container action kinds stay below
 - [ ] Container action kinds: `image-refresh` (digest via local data only for now), `image-rebuild` (origin rules), with container package matching (moved from M3a, ADR 0012)
 - [ ] Restart needed for upgrades before the first scan (known gap, ADR 0010, decided 2026-12-07; moved from M3a, ADR 0012): collect process start times (`/proc/<pid>/stat`) and the upgrade history from `/var/log/dpkg.log` (read-only). A process that started before the upgrade that replaced its files opens the advisories whose fix lies between the previous and the current version, with "restart needed"; without a log entry, `service-restart` with "restart needed, security relevance unknown", not downgraded to P3
+- [ ] Phased updates (`Phased-Update-Percentage`, moved from "Later" on 2026-12-19): `apt upgrade` holds back a phased package, `apt list --upgradable` lists it; the pending updates count it as the latter. Collect the field and say "N held back (phased)"
 - [ ] Outdated package lists (`lists_outdated`, v0.1 item "Pending updates never up to date with stale package lists"): Ubuntu keeps "apt lists N days old"; hosts without apt (RHEL family, Alpine) get the cause text from their package manager, never a fixed "apt lists" (decided 2026-12-19)
 - [ ] Web UI: Canonical's data credited where it is shown and on the about/feeds page (CC BY-SA 4.0, attribution); Ubuntu-specific reasons ("fix only via Ubuntu Pro") and Livepatch states checked in the UI; container actions (`image-refresh`, `image-rebuild`) checked in the UI
 
@@ -242,7 +262,6 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance.
 - Kubernetes; language-package scanning; plugin interface
 - Notifications (Matrix/Slack, webhooks) for new P0 actions
 - Signed offline bundles: the exporting server signs a bundle with its own key, and an offline server accepts only bundles signed by keys it was given (decided 2026-12-07). Today's SHA-256 sums detect damage, not a rewritten manifest
-- Ubuntu's phased updates (`Phased-Update-Percentage`): `apt upgrade` holds back a phased package, `apt list --upgradable` lists it; the pending updates count it as the latter. Collect the field and say "N held back (phased)", with M3b (seen 2026-12-19 while doing M4 2.3)
 - Fuzz target for the Debian version comparison in the matcher (epoch, tilde, backports suffixes such as `~bpo12+1`, `+deb12u5`, `~deb12u1`) (requested 2026-12-19, no milestone)
 - `listen` on a unix socket, for a TLS proxy on the same host (`insecure_http` stays for proxies elsewhere)
 - Cleanup of containers whose runtime is no longer installed (collector `skipped`): today they stay as stale rows (ADR 0007). Either a command (`provenum hosts forget-containers HOST --runtime docker`, journaled as removed with the reason and audited) or a rule (drop them after the runtime was reported `skipped` for N days, journaled as removed with that reason)

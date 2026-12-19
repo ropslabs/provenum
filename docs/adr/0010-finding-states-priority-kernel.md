@@ -1,6 +1,7 @@
 # ADR 0010: Finding states, unconfirmed findings, priority basis and the kernel
 
-- Status: accepted (refines `docs/ARCHITECTURE.md` §3, §5.3 and §5.4)
+- Status: accepted (refines `docs/ARCHITECTURE.md` §3, §5.3 and §5.4); amended 2026-12-19
+  (Livepatch, below)
 - Date: 2026-12-06
 
 ## Context
@@ -75,7 +76,8 @@ Cases:
   configuration)", with the tracker link. This case is decided where KEV is joined (the actions
   and the summary), not by the matcher, so it follows each KEV import.
 - The source package of a binary package cannot be determined.
-- A kernel finding on a host with an active livepatch (see below).
+- ~~A kernel finding on a host with an active livepatch (see below).~~ Replaced on 2026-12-19
+  (amendment below): such a finding keeps its state, with a note.
 
 ### The source version is used as dpkg records it (corrected 2026-12-07)
 
@@ -379,17 +381,39 @@ list rematches every host, like the tracker and endoflife.date.
 - **Unfixed kernel CVEs** (hundreds per release) appear on the watchlist as one counted line per
   host and kernel ("linux: 312 open CVEs without a fix"), not one line each. KEV entries among them
   are still shown on the summary.
-- **Livepatch.** A collector reports the enabled live patches (`/sys/kernel/livepatch`, read-only).
-  While a livepatch is active, kernel findings that would lead to `host-reboot` are `unconfirmed`,
-  with the reason "Livepatch active: may already cover this CVE", and no `host-reboot` is created.
-  Matching Canonical's LSN data can confirm them later. Debian rarely uses livepatching, so this
-  lands with Ubuntu.
+- **Livepatch** (replaced on 2026-12-19, amendment below). ~~A collector reports the enabled live
+  patches (`/sys/kernel/livepatch`, read-only). While a livepatch is active, kernel findings that
+  would lead to `host-reboot` are `unconfirmed`, with the reason "Livepatch active: may already
+  cover this CVE", and no `host-reboot` is created.~~ Matching Canonical's LSN data can confirm
+  them later. Debian rarely uses livepatching, so this lands with Ubuntu.
 
 ## Consequences
 
 - An operator never gets a "fix available" that `apt upgrade` would not install.
 - Debian findings without KEV or EPSS data are mostly P2. `reasons[]` says so instead of
   suggesting a severity Provenum does not have.
-- A host with Livepatch never gets a reboot action Provenum cannot justify.
+- ~~A host with Livepatch never gets a reboot action Provenum cannot justify.~~ Since 2026-12-19:
+  a host with Livepatch never loses a reboot action Provenum cannot show to be unnecessary.
 - "Fixed" counts only what a host verifiably installed. A renamed or withdrawn advisory never
   looks like progress.
+
+## Amendment (2026-12-19): Livepatch makes no finding go away
+
+Context: the rule above made kernel findings `unconfirmed` and dropped `host-reboot` whenever any
+livepatch was active. An active livepatch says nothing about which CVEs it covers: Canonical's
+Livepatch fixes a selection of high and critical kernel CVEs, and a host can run a livepatch that
+predates a new kernel CVE. The old rule would hide a kernel KEV entry behind any livepatch, a false
+all-clear (principle 2: a false all-clear costs more trust than a missing feature).
+
+Decision (maintainer, 2026-12-19; built with M3b PR 3):
+
+- The collector still reports the enabled live patches (`/sys/kernel/livepatch`, read-only).
+- A kernel finding keeps its state while a livepatch is active. It gets the note "Livepatch
+  active, coverage not checked".
+- A kernel KEV entry stays an alert with its priority.
+- `host-reboot` is never left out because of a livepatch, unless it is shown that the active
+  livepatch covers exactly this CVE (Canonical's LSN data, later). Until then the reboot stays,
+  with the same note.
+
+Consequences: no finding, alert or reboot disappears because of a livepatch; hosts with Livepatch
+may show reboots they do not strictly need until LSN matching lands. That is the accepted cost.

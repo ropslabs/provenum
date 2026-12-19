@@ -248,6 +248,37 @@ without any match 8.6 s): the package query read every package row. Image search
 130 ms and CVE searches about 225 ms then, as after. Server peak memory during the searches 218 MiB. All queries are under the
 500 ms target of the step 2 acceptance; the largest range search is the closest.
 
+## Ubuntu advisory import
+
+`ubuntu-osv` (M3b PR 1, [feeds.md](feeds.md#ubuntu-osv)): Canonical's `osv-all.tar.xz` of
+2026-12-18 (73 MB, 15.1 GB of JSON), default releases 20.04, 22.04, 24.04 and 26.04: 2,842,123
+rows, 0 dropped.
+
+### Development machine (not a reference)
+
+WSL2 on a 6-core laptop, 2026-12-19, branch `ubuntu-osv-feed`. A throwaway test synced the feed
+twice through the real code path (`Service.Sync`, a local TLS server serving the file, a fresh
+SQLite database with `modernc.org/sqlite`); the second sync was a real import (state reset), so
+the database held two generations during it. Peak size sampled every 2 s.
+
+| | First import | Second import |
+|---|---|---|
+| Wall time | 6 min 50 s | 8 min 8 s (includes deleting the first generation) |
+| Database file after the import | 301 MB | 603 MB (SQLite keeps the freed pages for the next import) |
+| Peak database + WAL during the import | 326 MB | 629 MB |
+
+Whole run (both imports): 270 s user, 74 s system CPU, peak RSS 252 MB.
+
+Where the time goes (same machine, measured separately): xz decompression alone 35 s; decompression
+and parsing 1 min 47 s; inserting the 2.84 million rows alone 5 min 30 s. Inserting 1 million rows
+took 73 s as built (primary key `(gen, release, source, advisory, pro)`, `WITHOUT ROWID`, index on
+`advisory`); a 64 MB page cache (91 s), the key ordered by advisory (103 s), a rowid table with a
+unique index (126 s), sorted input (118 s) and multi-row `INSERT` statements (50 rows: 95 s; 200
+rows: 137 s) were not faster. For comparison: the same row count with the C SQLite library (Python,
+synthetic rows of the same shape) took 30 s for all 2.85 million rows, 287 MB.
+
+The reference measurement on the test VMs is still open (ROADMAP M3b).
+
 ## Snapshot host: findings → actions
 
 The M3a snapshot host (`tools/testvm/hetzner/ACCEPTANCE.md`, steps S, E, M): Debian 12, `cpx22` in

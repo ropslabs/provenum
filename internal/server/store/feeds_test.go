@@ -255,6 +255,61 @@ func TestCarryFeedReleases(t *testing.T) {
 	}
 }
 
+// Ubuntu rows: the standard and the Pro archive may name the same source
+// and advisory; a release is carried into the next generation; the table
+// has no rowid, and pruning still removes every other generation.
+func TestUbuntuAdvisoriesGenerations(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	count := func(gen int64) (n int64) {
+		t.Helper()
+		if err := s.r.QueryRowContext(ctx, `SELECT count(*) FROM feed_ubuntu WHERE gen = ?`, gen).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	rows := []UbuntuAdvisory{
+		{Release: "20.04", Source: "tesseract", Advisory: "CVE-2026-88049", Pro: true, FixedVersion: "4.1.1-2ubuntu0.1~esm1", Priority: "medium"},
+		{Release: "24.04", Source: "libfile-find-rule-perl", Advisory: "CVE-2011-10007", FixedVersion: "0.34-3ubuntu0.24.04.1", Priority: "medium"},
+		{Release: "24.04", Source: "libfile-find-rule-perl", Advisory: "CVE-2011-10007", Pro: true, FixedVersion: "0.34-3ubuntu0.24.04.1+esm1", Priority: "medium"},
+		{Release: "24.04", Source: "db4o", Advisory: "CVE-2014-1869", Priority: "negligible"},
+	}
+	gen, _ := s.BeginFeedImport(ctx, "ubuntu-osv")
+	if err := s.InsertUbuntuAdvisories(ctx, gen, rows); err != nil {
+		t.Fatal(err)
+	}
+	// The same row twice is a broken import, not a silent overwrite.
+	if err := s.InsertUbuntuAdvisories(ctx, gen, rows[1:2]); err == nil {
+		t.Fatal("duplicate row stored")
+	}
+	st := FeedState{Name: "ubuntu-osv", Gen: gen, LastSuccess: t0, Records: 4, Releases: []string{"20.04", "24.04"}}
+	if err := s.CommitFeedImport(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	gen2, _ := s.BeginFeedImport(ctx, "ubuntu-osv")
+	if err := s.InsertUbuntuAdvisories(ctx, gen2, rows[1:2]); err != nil {
+		t.Fatal(err)
+	}
+	carried, err := s.CarryFeedReleases(ctx, "ubuntu-osv", gen, gen2, []string{"20.04"})
+	if err != nil || carried["20.04"] != 1 {
+		t.Fatalf("carried %v %v", carried, err)
+	}
+	st.Gen, st.Records = gen2, 2
+	if err := s.CommitFeedImport(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(gen); n != 0 {
+		t.Errorf("%d rows of the old generation left", n)
+	}
+	if n := count(gen2); n != 2 {
+		t.Errorf("%d rows in the current generation, want 2", n)
+	}
+	var pro bool
+	if err := s.r.QueryRowContext(ctx, `SELECT pro FROM feed_ubuntu WHERE gen = ? AND release = '20.04'`, gen2).Scan(&pro); err != nil || !pro {
+		t.Errorf("carried row: pro %v %v", pro, err)
+	}
+}
+
 // Migration 0012 fills the release state of an existing tracker import.
 func TestFeedReleaseStateBackfill(t *testing.T) {
 	s, _ := openTest(t)
@@ -285,6 +340,12 @@ func TestFeedReleaseStateBackfill(t *testing.T) {
 // addAsset creates an active host with an asset on osID/codename.
 func addAsset(t *testing.T, s *SQLite, name, osID, codename string) {
 	t.Helper()
+	addAssetVersion(t, s, name, osID, codename, "")
+}
+
+// addAssetVersion is addAsset with a VERSION_ID.
+func addAssetVersion(t *testing.T, s *SQLite, name, osID, codename, versionID string) {
+	t.Helper()
 	ctx := context.Background()
 	h := Host{ID: "id-" + name, Name: name, Address: name, Port: 22, User: "provenum", Mode: ModeSSHInstalled,
 		KeyStatus: KeyPending, CreatedAt: t0, UpdatedAt: t0}
@@ -292,7 +353,7 @@ func addAsset(t *testing.T, s *SQLite, name, osID, codename string) {
 		t.Fatal(err)
 	}
 	err := s.Ingest(ctx, h.ID, func(Inventory) (*InventoryChanges, error) {
-		return &InventoryChanges{Asset: Asset{HostID: h.ID, OSID: osID, OSCodename: codename, FirstSeen: t0, LastSeen: t0}}, nil
+		return &InventoryChanges{Asset: Asset{HostID: h.ID, OSID: osID, OSCodename: codename, OSVersionID: versionID, FirstSeen: t0, LastSeen: t0}}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -304,25 +365,32 @@ func TestReleaseInUse(t *testing.T) {
 	ctx := context.Background()
 	addAsset(t, s, "web-01", "debian", "bookworm")
 	addAsset(t, s, "web-02", "ubuntu", "trixie") // not a Debian host
+	addAssetVersion(t, s, "app-01", "ubuntu", "noble", "24.04")
 	for _, tc := range []struct {
-		ids      []string
-		codename string
-		want     bool
+		ids       []string
+		release   string
+		versionID bool
+		want      bool
 	}{
-		{[]string{"debian"}, "bookworm", true},
-		{[]string{"debian"}, "trixie", false},
-		{[]string{"debian", "ubuntu"}, "trixie", true},
-		{nil, "bookworm", false},
+		{[]string{"debian"}, "bookworm", false, true},
+		{[]string{"debian"}, "trixie", false, false},
+		{[]string{"debian", "ubuntu"}, "trixie", false, true},
+		{nil, "bookworm", false, false},
+		// Ubuntu's feed names releases by VERSION_ID (ubuntu-osv).
+		{[]string{"ubuntu"}, "24.04", true, true},
+		{[]string{"ubuntu"}, "22.04", true, false},
+		{[]string{"ubuntu"}, "24.04", false, false},
+		{[]string{"ubuntu"}, "noble", true, false},
 	} {
-		if got, err := s.ReleaseInUse(ctx, tc.ids, tc.codename); err != nil || got != tc.want {
-			t.Errorf("%v %s: %v %v, want %v", tc.ids, tc.codename, got, err, tc.want)
+		if got, err := s.ReleaseInUse(ctx, tc.ids, tc.release, tc.versionID); err != nil || got != tc.want {
+			t.Errorf("%v %s %v: %v %v, want %v", tc.ids, tc.release, tc.versionID, got, err, tc.want)
 		}
 	}
 	// An archived host runs nothing.
 	if _, err := s.ArchiveHost(ctx, "web-01", AuditEntry{At: t0, Actor: "t", Action: "host.archive"}); err != nil {
 		t.Fatal(err)
 	}
-	if used, _ := s.ReleaseInUse(ctx, []string{"debian"}, "bookworm"); used {
+	if used, _ := s.ReleaseInUse(ctx, []string{"debian"}, "bookworm", false); used {
 		t.Error("archived host counted")
 	}
 }

@@ -1,7 +1,7 @@
 # ADR 0009: Advisory sources: the Debian Security Tracker and Canonical's OSV data
 
 - Status: accepted (changes `docs/ARCHITECTURE.md` §5.2, which named OSV.dev as the primary source
-  for both distributions)
+  for both distributions); amended 2026-12-19 (Ubuntu import, below)
 - Date: 2026-12-06
 
 ## Context
@@ -112,3 +112,31 @@ format changes that synthetic fixtures cannot show.
 - Debian findings rarely carry a severity. `urgency` is mostly unassigned, and there is no CVSS
   (ADR 0010). Their priority comes mainly from KEV and EPSS.
 - When Debian's tracker licence is clarified, real excerpts can replace the synthetic ones.
+
+## Amendment (2026-12-19): the Ubuntu import as built (M3b PR 1)
+
+Checked on 2026-12-18/19 against `osv-all.tar.xz` and Canonical's OSV documentation:
+
+- **Size.** The tarball is 73 MB but holds **15.1 GB** of JSON: 72,092 `UBUNTU-CVE` records (14.5 GB;
+  kernel CVEs up to 3.1 MB each, listing every binary package of every kernel variant), 9,275 USN
+  and 58 LSN records. Only the `UBUNTU-CVE` records are read, streamed: nothing is unpacked to
+  disk. Limits: 320 MiB download, 32 GiB decompressed, 16 MiB per record file (decided
+  2026-12-19). xz is decompressed with `github.com/ulikunitz/xz` (pure Go, BSD-3-Clause, server
+  only; the standard library has no xz).
+- **Rows.** 2,842,123 rows for 20.04, 22.04, 24.04 and 26.04, 95 % of them kernel sources (each
+  kernel CVE for each of up to 54 kernel variants per release). Stored as they are, in the shape
+  of the Debian table (option A, decided 2026-12-19; option B, kernel rows compacted per release
+  and CVE, stays the way out if the size or import time is too much).
+- **Ecosystems.** `Ubuntu:<release>:LTS` (standard archive) and `Ubuntu:Pro:<release>:LTS` (ESM),
+  both kept per row (`pro`). 20.04 is matched with both: its standard archive still holds the
+  fixes released before its standard maintenance ended. FIPS, Realtime and NVIDIA BlueField
+  ecosystems are not imported (decided 2026-12-19); hosts running such kernels get a coverage gap
+  (ROADMAP M3b). Interim releases are not imported, as decided above.
+- **Releases.** The data still lists 14.04 to 18.04 and does not say which releases are supported,
+  so the default list (20.04, 22.04, 24.04, 26.04) is in the code; a new LTS release needs a code
+  change or `feeds.sources.ubuntu-osv.releases`. Release names are VERSION_IDs (`24.04`), which
+  is also how hosts and endoflife.date name them.
+- **Status.** As the documentation says: not-affected is absent, released has a `fixed` event,
+  every other status none. The advisory ID is the CVE ID (`UBUNTU-CVE-2026-5419` → `CVE-2026-5419`);
+  withdrawn records (rejected CVEs) are skipped. A package's `ecosystem_specific.ubuntu_priority`
+  overrides the record's priority.

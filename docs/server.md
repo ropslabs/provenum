@@ -120,6 +120,7 @@ Unknown keys are an error. Environment variables override the file.
 | `feeds.contact` | `PROVENUM_FEEDS_CONTACT` | — | Appended to the User-Agent of feed requests; printable ASCII without parentheses, at most 200 characters |
 | `feeds.sources.<feed>.interval`, `.max_download_mib`, `.max_size_mib` | — | per feed | Override a feed's check interval (at least `10m`) and size limits ([feeds.md](feeds.md#configuration)) |
 | `feeds.sources.debian-tracker.releases` | — | releases with security support | Debian releases to import and match, e.g. `[bookworm, trixie]` ([feeds.md](feeds.md#configuration)) |
+| `feeds.sources.ubuntu-osv.releases` | — | `[20.04, 22.04, 24.04, 26.04]` | Ubuntu releases to import, by VERSION_ID, e.g. `[22.04, 24.04]` ([feeds.md](feeds.md#ubuntu-osv)) |
 | `log.level` | `PROVENUM_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `log.format` | `PROVENUM_LOG_FORMAT` | `text` | `text` or `json` (to stderr) |
 
