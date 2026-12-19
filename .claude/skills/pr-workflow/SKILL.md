@@ -35,7 +35,11 @@ the maintainer's approval in the chat). This skill has the steps.
 Rerun the test alone, then `make check` again. Report the flake; never retry silently in a loop.
 
 - `TestFeedsListAndSync` (`cmd/provenum`): `go test ./cmd/provenum -run TestFeedsListAndSync -count=5`.
-- `TestScanJournalAndInventory`: the WSL wall clock steps backwards (ROADMAP v0.1 item).
+- `TestScanJournalAndInventory` (`cmd/provenum`).
+- `TestSchedule` (`internal/server/scan`): `go test -race ./internal/server/scan -run TestSchedule -count=5`.
+
+All three are one ROADMAP v0.1 item ("Flaky tests"), likely one cause: the WSL wall clock steps
+backwards.
 
 ## Merge (only after the maintainer approved this PR in the chat)
 
