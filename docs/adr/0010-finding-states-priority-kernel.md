@@ -206,8 +206,11 @@ Planned for M3b (moved from M3a on 2026-12-08, ADR 0012; required for v0.1):
   started first decides (the oldest version). It assumes a process loads a package's files at
   its start; one loaded later (`dlopen`) may run a newer version than the one reported.*
 - *The version found starts the row kept for a restart (ADR 0013 amendment), on the first scan
-  too, and takes the place of the version stored before after an upgrade seen, since the process
-  may have started earlier. Its source version is the binary's without a binNMU suffix (`+b2`)
+  too. It counts only when the log covers the process's start (`since` at or before it);
+  otherwise the row from an upgrade seen, or stored before, applies as it is. When both give a
+  version and they differ, the older is kept: the process may have started before the version
+  stored, and a log that says newer contradicts the upgrade seen (the maintainer's decision,
+  2026-12-20). Its source version is the binary's without a binNMU suffix (`+b2`)
   when the installed binary's version is its source's or differs only by such a suffix;
   otherwise it is unknown.*
 - *Unknown (no log, the log starts after the process, no upgrade logged since its start, a start

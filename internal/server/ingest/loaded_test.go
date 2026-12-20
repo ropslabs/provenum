@@ -174,25 +174,93 @@ func TestLoadedFromLogOnFirstScan(t *testing.T) {
 	}
 }
 
-// After an upgrade Provenum has seen, the log's version takes the place
-// of the one stored before when the process started earlier: it loaded an
-// older version than the previous scan showed.
-func TestLoadedFromLogBeforeVersionSeen(t *testing.T) {
+// After an upgrade Provenum has seen (u1 → u2), the log's version counts
+// only when the log covers the process's start, and then the older of the
+// two is kept: the process may have started before u1; a log that says
+// newer than u1 contradicts the upgrade seen.
+func TestLoadedFromLogAfterUpgradeSeen(t *testing.T) {
+	started := time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC)
+	const u0, u2 = "3.0.11-1~deb12u1", "3.0.99-1~deb12u1"
+	for _, tc := range []struct {
+		name  string
+		since time.Time // the log's first entry
+		from  string    // version the log says nginx loaded; "" u1
+		want  string    // version kept; "" u1
+	}{
+		{"the log covers the start: the version before u1", started.Add(-time.Hour), u0, u0},
+		{"the log is rotated after the start: u1", started.Add(2 * time.Hour), u0, ""},
+		{"the log is cut off just after the start: u1", started.Add(time.Second), u0, ""},
+		{"the log says newer than u1: the older, u1", started.Add(-time.Hour), "3.0.50-1~deb12u1", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			at := e.now
+			base := e.snapshot(at)
+			u1 := version(base.Packages, "libssl3")
+			e.mustIngest("web-01", withProcesses(base))
+			at = at.Add(time.Hour)
+			s := withProcesses(e.snapshot(at), nginxSince(started))
+			s.Packages = setPackage(s.Packages, "libssl3", u2)
+			from := tc.from
+			if from == "" {
+				from = u1
+			}
+			// What the log holds of the upgrades: the first after the start
+			// replaced from.
+			withLog(s, tc.since,
+				model.PackageUpgrade{Time: started.Add(time.Hour), Package: "libssl3:amd64", From: from, To: u1},
+				model.PackageUpgrade{Time: at.Add(-time.Minute), Package: "libssl3:amd64", From: u1, To: u2})
+			e.mustIngest("web-01", s)
+			want := tc.want
+			if want == "" {
+				want = u1
+			}
+			got := e.loaded("web-01")["libssl3:amd64"]
+			if got.Version != want || got.SourceVersion != want || !got.ReplacedAt.Equal(at) {
+				t.Fatalf("got %+v, want %s replaced at %s", got, want, at)
+			}
+		})
+	}
+}
+
+// A row stored before is lowered when a later log shows the process
+// started before its version; it keeps when the replacement was seen. A
+// newer version from the log, or a log that cannot tell, leaves it.
+func TestLoadedFromLogLowersStoredRow(t *testing.T) {
+	started := time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC)
+	const u0, u2 = "3.0.11-1~deb12u1", "3.0.99-1~deb12u1"
 	e := newEnv(t)
 	at := e.now
 	base := e.snapshot(at)
 	u1 := version(base.Packages, "libssl3")
 	e.mustIngest("web-01", withProcesses(base))
 	at = at.Add(time.Hour)
-	started := time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC)
+	seen := at
 	s := withProcesses(e.snapshot(at), nginxSince(started))
-	s.Packages = setPackage(s.Packages, "libssl3", "3.0.99-1~deb12u1")
-	withLog(s, started.Add(-time.Hour),
-		model.PackageUpgrade{Time: started.Add(time.Hour), Package: "libssl3:amd64", From: "3.0.11-1~deb12u1", To: u1},
-		model.PackageUpgrade{Time: at.Add(-time.Minute), Package: "libssl3:amd64", From: u1, To: "3.0.99-1~deb12u1"})
-	e.mustIngest("web-01", s)
-	if got := e.loaded("web-01")["libssl3:amd64"]; got.Version != "3.0.11-1~deb12u1" || got.SourceVersion != "3.0.11-1~deb12u1" {
-		t.Fatalf("got %+v, want the version before u1", got)
+	s.Packages = setPackage(s.Packages, "libssl3", u2)
+	e.mustIngest("web-01", s) // no log: the row keeps u1
+	scan := func(since time.Time, from string) store.LoadedVersion {
+		t.Helper()
+		at = at.Add(time.Hour)
+		s := withProcesses(e.snapshot(at), nginxSince(started))
+		s.Packages = setPackage(s.Packages, "libssl3", u2)
+		withLog(s, since,
+			model.PackageUpgrade{Time: started.Add(time.Hour), Package: "libssl3:amd64", From: from, To: u1},
+			model.PackageUpgrade{Time: seen.Add(-time.Minute), Package: "libssl3:amd64", From: u1, To: u2})
+		e.mustIngest("web-01", s)
+		return e.loaded("web-01")["libssl3:amd64"]
+	}
+	if got := scan(started.Add(-time.Hour), "3.0.50-1~deb12u1"); got.Version != u1 {
+		t.Fatalf("log newer than the row: %+v, want %s", got, u1)
+	}
+	if got := scan(started.Add(time.Hour), u0); got.Version != u1 {
+		t.Fatalf("log rotated after the start: %+v, want %s", got, u1)
+	}
+	if got := scan(started.Add(-time.Hour), u0); got.Version != u0 || got.SourceVersion != u0 || !got.ReplacedAt.Equal(seen) {
+		t.Fatalf("log covers the start: %+v, want %s replaced at %s", got, u0, seen)
+	}
+	if got := scan(started.Add(time.Hour), u1); got.Version != u0 {
+		t.Fatalf("later, the log rotated: %+v, want %s", got, u0)
 	}
 }
 

@@ -156,7 +156,9 @@ process still maps deleted files of the source's packages (from `procmaps`, whic
 - A fix that was already installed when Provenum first saw the host: the process start times
   and `/var/log/dpkg.log` tell which version a process that started before the upgrade still
   runs (collector `dpkglog`). That version is kept as above, also on the first scan, so its
-  advisories that the installed version fixes open with "restart needed". The process that
+  advisories that the installed version fixes open with "restart needed". It counts only when the
+  log reaches back to the process's start; when it and a version kept after an upgrade seen
+  differ, the older is kept. The process that
   started first decides; an upgrade counts from when its files were unpacked, and within the same
   second as the start it counts as after. A library loaded later than its process started
   (`dlopen`) may run a newer version than the one reported.
