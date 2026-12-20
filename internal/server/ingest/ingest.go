@@ -34,6 +34,7 @@ const (
 	colOSRelease     = "osrelease"
 	colKernel        = "kernel"
 	colDpkg          = "dpkg"
+	colProcmaps      = "procmaps"
 	colSystemd       = "systemd"
 	colContainerPkgs = "containerpkgs"
 	colContainers    = "containers." // + runtime
@@ -189,8 +190,11 @@ type planner struct {
 	cov      map[string]store.Coverage // previous
 	runs     map[string]model.CollectorRun
 	next     map[string]*store.Coverage // new rows, by collector
-	ch       store.InventoryChanges
-	sum      Summary
+	// before: the host's packages before this snapshot, read when its
+	// package list changed; nil otherwise.
+	before map[string]store.Component
+	ch     store.InventoryChanges
+	sum    Summary
 }
 
 func (p *planner) plan() (*store.InventoryChanges, error) {
@@ -225,6 +229,9 @@ func (p *planner) plan() (*store.InventoryChanges, error) {
 	p.ch.Asset = a
 
 	if err := p.packages(); err != nil {
+		return nil, err
+	}
+	if err := p.loaded(); err != nil {
 		return nil, err
 	}
 	if err := p.units(); err != nil {
@@ -343,6 +350,7 @@ func (p *planner) packages() error {
 	if err != nil {
 		return err
 	}
+	p.before = cur
 	if first {
 		p.journal(store.SubjectPackage, "", store.ChangeBaseline, "packages", "", count(len(p.snap.Packages), "package"))
 	}

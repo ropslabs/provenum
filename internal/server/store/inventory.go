@@ -105,6 +105,24 @@ type Component struct {
 // Ref is the component's key within its scope: "name:arch".
 func (c Component) Ref() string { return c.Name + ":" + c.Arch }
 
+// LoadedVersion is a version of a host package kept for a restart (ADR
+// 0013 amendment): the oldest version whose replaced files a running host
+// process still maps. Ingest keeps it; the matcher opens the advisories of
+// that version which the installed one fixes, with "restart needed".
+type LoadedVersion struct {
+	Name          string
+	Arch          string
+	Version       string
+	SourceName    string
+	SourceVersion string
+	// ReplacedAt is the receipt time of the snapshot that first showed a
+	// newer version.
+	ReplacedAt time.Time
+}
+
+// Ref is the package's key: "name:arch".
+func (l LoadedVersion) Ref() string { return l.Name + ":" + l.Arch }
+
 // Coverage is what is known about an asset from one collector.
 type Coverage struct {
 	Collector   string
@@ -164,6 +182,8 @@ type Inventory interface {
 	// Components returns the packages of the host (scope 0) or of a
 	// container workload (its ID), by Ref.
 	Components(scope int64) (map[string]Component, error)
+	// Loaded returns the host's versions kept for a restart, by Ref.
+	Loaded() (map[string]LoadedVersion, error)
 }
 
 // ComponentChange adds, updates or removes one component. Container is the
@@ -183,6 +203,8 @@ type InventoryChanges struct {
 	RemoveWorkloads []Workload // by kind and key, with their components
 	Components      []ComponentChange
 	Journal         []JournalEntry
+	// Loaded replaces the host's versions kept for a restart when not nil.
+	Loaded *[]LoadedVersion
 }
 
 type txInventory struct {
@@ -234,6 +256,29 @@ func (t txInventory) Components(scope int64) (map[string]Component, error) {
 	out := make(map[string]Component, len(list))
 	for _, c := range list {
 		out[c.Ref()] = c
+	}
+	return out, nil
+}
+
+func (t txInventory) Loaded() (map[string]LoadedVersion, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT name, arch, version, source_name, source_version, replaced_at
+		FROM loaded_versions WHERE asset_id = ?`, t.hostID)
+	if err != nil {
+		return nil, fmt.Errorf("loaded versions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]LoadedVersion{}
+	for rows.Next() {
+		var l LoadedVersion
+		var at int64
+		if err := rows.Scan(&l.Name, &l.Arch, &l.Version, &l.SourceName, &l.SourceVersion, &at); err != nil {
+			return nil, fmt.Errorf("loaded versions: %w", err)
+		}
+		l.ReplacedAt = time.Unix(at, 0).UTC()
+		out[l.Ref()] = l
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("loaded versions: %w", err)
 	}
 	return out, nil
 }
@@ -375,7 +420,30 @@ func applyInventory(ctx context.Context, tx *sql.Tx, hostID string, ch *Inventor
 			return fmt.Errorf("ingest coverage %s: %w", c.Collector, err)
 		}
 	}
+	if err := replaceLoaded(ctx, tx, hostID, ch.Loaded); err != nil {
+		return err
+	}
 	return insertJournal(ctx, tx, hostID, ch.Journal)
+}
+
+// replaceLoaded replaces the host's versions kept for a restart, if list
+// is not nil.
+func replaceLoaded(ctx context.Context, tx *sql.Tx, hostID string, list *[]LoadedVersion) error {
+	if list == nil {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM loaded_versions WHERE asset_id = ?", hostID); err != nil {
+		return fmt.Errorf("ingest loaded versions: %w", err)
+	}
+	for _, l := range *list {
+		_, err := tx.ExecContext(ctx, `INSERT INTO loaded_versions (asset_id, name, arch, version, source_name,
+			source_version, replaced_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			hostID, l.Name, l.Arch, l.Version, l.SourceName, l.SourceVersion, l.ReplacedAt.Unix())
+		if err != nil {
+			return fmt.Errorf("ingest loaded version %s: %w", l.Ref(), err)
+		}
+	}
+	return nil
 }
 
 func insertJournal(ctx context.Context, tx *sql.Tx, hostID string, entries []JournalEntry) error {

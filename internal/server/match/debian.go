@@ -166,6 +166,11 @@ type DebianInput struct {
 	MaxListAge  time.Duration
 	// Restart is what still runs replaced package files (procmaps).
 	Restart Restart
+	// Kept: by advisory source, the oldest source version a running
+	// process still has loaded after an upgrade (store.LoadedVersion).
+	// Its advisories that the installed version fixes stay open, with
+	// "restart needed" (lifecycle.go).
+	Kept map[string]string
 	// Usage is what uses the host's packages (procmaps, privileged).
 	Usage Usage
 	// Reboot says why a reboot is pending, "" if none is known.
@@ -218,6 +223,11 @@ type Outcome struct {
 	FixedVersion string
 	// Kernel: compared with the running kernel.
 	Kernel bool
+	// Loaded is set for Fixed when the advisory is open at the version
+	// kept for a restart (DebianInput.Kept): the finding as of that
+	// version, without IDs and times. It stays open while a process still
+	// maps the replaced files.
+	Loaded *store.Finding
 }
 
 // installedStates are dpkg states whose files are on disk. config-files
@@ -288,9 +298,28 @@ func Debian(in DebianInput) map[string]Outcome {
 		if o.Kind == Vulnerable {
 			o.Finding.Usage = in.Usage.of(bins)
 		}
+		if o.Kind == Fixed && openAt(a, in.Kept[a.Source]) {
+			f, _, _ := trackerFinding(in, a)
+			if in.Distro.Ubuntu() {
+				f.TrackerStatus = "" // as evaluate does
+			}
+			o.Loaded = &f
+		}
 		out[key] = o
 	}
 	return out
+}
+
+// openAt reports whether a row with a fix is open at a source version:
+// the version is below the fixed one. "" (nothing kept) and versions that
+// do not parse are not.
+func openAt(a store.DebianAdvisory, version string) bool {
+	if version == "" || a.Status != "resolved" || a.FixedVersion == "0" {
+		return false
+	}
+	v, ok := parseVersion(version)
+	fv, fok := parseVersion(a.FixedVersion)
+	return ok && fok && less(v, fv)
 }
 
 // trackerFinding starts a finding from a tracker row and parses its fixed

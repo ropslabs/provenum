@@ -59,13 +59,20 @@ func (l lifecycle) plan(existing []store.Finding) []store.Finding {
 	}
 	keys := make([]string, 0, len(l.outcomes))
 	for k, o := range l.outcomes {
-		if o.Kind == Vulnerable && !seen[k] {
+		if (o.Kind == Vulnerable || o.Loaded != nil) && !seen[k] {
 			keys = append(keys, k)
 		}
 	}
 	slices.Sort(keys)
 	for _, k := range keys {
-		f := l.outcomes[k].Finding
+		o := l.outcomes[k]
+		f := o.Finding
+		if o.Kind != Vulnerable {
+			var ok bool
+			if f, ok = l.stillLoaded(*o.Loaded, o.FixedVersion); !ok {
+				continue
+			}
+		}
 		f.OpenedAt, f.UpdatedAt = l.now, l.now
 		out = append(out, f)
 	}
@@ -86,6 +93,22 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 		}
 		n.UpdatedAt = l.now
 		return n, true
+	}
+	if hasOutcome && o.Loaded != nil {
+		// Open at the version kept for a restart: open, or reopened, while
+		// a process still maps the replaced files.
+		base := *o.Loaded
+		base.ID, base.HostID, base.Scope, base.OpenedAt = f.ID, f.HostID, f.Scope, f.OpenedAt
+		if n, ok := l.stillLoaded(base, o.FixedVersion); ok {
+			if !store.FindingOpen(f.State) {
+				n.OpenedAt = l.now
+			}
+			if same(f, n) {
+				return f, false
+			}
+			n.UpdatedAt = l.now
+			return n, true
+		}
 	}
 	if !store.FindingOpen(f.State) {
 		return f, false
@@ -111,13 +134,10 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 			n.Reasons = append(n.Reasons, l.restart.Unknown)
 			return n, true
 		}
-		if targets := l.restart.of(l.installed[f.Source]); len(targets) > 0 {
+		if n, ok := l.stillLoaded(f, o.FixedVersion); ok {
 			// Fixed on disk, old code still loaded: open until restarted.
-			n := f
-			n.State, n.Reasons, n.Restart, n.Reboot = store.FindingFixAvailable, []string{installed + "; restart needed: " + names(targets)}, targets, false
-			n.Installed, n.Binaries = installedNow(l.installed[f.Source])
-			n.Usage = l.usage.of(l.installed[f.Source])
-			n.Usage.InUse, n.Usage.By = store.UsageYes, targets // what maps the old files uses it
+			// Without a version kept for a restart (data from before
+			// loaded_versions), only findings that were open stay open.
 			if same(f, n) {
 				return f, false
 			}
@@ -151,6 +171,28 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 		return f, false
 	}
 	return closeFinding(f, state, reason, l.now), true
+}
+
+// stillLoaded returns f as a finding whose fix is installed while old code
+// still runs (ADR 0010): fix_available with "restart needed" and what to
+// restart. ok is false unless the latest procmaps shows a host process
+// that maps replaced files of the source, or while the latest package list
+// is not current (a failed dpkg changes nothing).
+func (l lifecycle) stillLoaded(f store.Finding, fixedVersion string) (store.Finding, bool) {
+	if !l.dpkgOK || l.restart.Unknown != "" {
+		return f, false
+	}
+	targets := l.restart.of(l.installed[f.Source])
+	if len(targets) == 0 {
+		return f, false
+	}
+	n := f
+	n.State, n.Restart, n.Reboot, n.ClosedAt = store.FindingFixAvailable, targets, false, time.Time{}
+	n.Reasons = []string{"fixed version " + fixedVersion + " or newer installed; restart needed: " + names(targets)}
+	n.Installed, n.Binaries = installedNow(l.installed[f.Source])
+	n.Usage = l.usage.of(l.installed[f.Source])
+	n.Usage.InUse, n.Usage.By = store.UsageYes, targets // what maps the old files uses it
+	return n, true
 }
 
 // isKernel reports advisory sources of the kernel; Debian's by name when

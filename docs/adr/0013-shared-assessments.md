@@ -181,6 +181,15 @@ Found while implementing step 1:
   lists the advisories open at u1. When the version before an upgrade is unknown (the host's
   first scan already shows the new version, with processes mapping deleted files), no row is
   kept: a known gap, closed in M3b. Both cases have tests.
+
+  *Implemented 2026-12-20, before the rest of step 2b (ROADMAP):* the rows are in
+  `loaded_versions`, per binary package of the host, and ingest keeps them, the only place where
+  the version before a snapshot, the new one and procmaps are known together (a match may follow
+  several ingests). A row starts with a new version of a package whose replaced files a host
+  process maps, and goes when no host process maps them, the package is removed or the kept
+  version is installed again; while procmaps cannot tell, rows stay and an upgrade starts one. The
+  matcher reads the rows next to the findings table; with `asset_sources` they become its rows
+  marked as only still loaded.
 - **The join and the history go together.** The findings table can only be dropped together with
   what replaces its history (opened, closed, events). The order becomes:
   1. **shared assessments in the matcher**: per tracker generation, the rows of a source and
