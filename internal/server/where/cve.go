@@ -32,7 +32,7 @@ func (s *search) cve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	info := &CVEInfo{ID: id, Debian: []DebianRow{}, Ubuntu: []UbuntuRow{}}
+	info := &CVEInfo{ID: id, Debian: []DebianRow{}, Ubuntu: []UbuntuRow{}, NotListed: []string{}}
 	// Rows by ecosystem and source: Debian's, and Canonical's in the
 	// tracker's form (match.UbuntuRows).
 	tracker := map[string]store.DebianAdvisory{}
@@ -97,6 +97,20 @@ func (s *search) cve(ctx context.Context) error {
 	}
 	if e, ok := epss[id]; ok {
 		info.EPSS = &EPSSInfo{Score: e.EPSS, Percentile: e.Percentile}
+	}
+	// Which distributions of the fleet do not list it (both without hosts).
+	fleet := map[match.Distro]bool{}
+	for _, h := range s.hosts {
+		fleet[hostDistro(h)] = true
+	}
+	for _, d := range []match.Distro{match.DistroDebian, match.DistroUbuntu} {
+		listed := len(rows) > 0
+		if d.Ubuntu() {
+			listed = len(urows) > 0 || len(ukernel) > 0
+		}
+		if !listed && (len(s.hosts) == 0 || fleet[d]) {
+			info.NotListed = append(info.NotListed, notListed(d, "it"))
+		}
 	}
 	s.res.CVE = info
 	entries, err := s.st.Watchlist(ctx)
@@ -277,15 +291,16 @@ func (s *search) cve(ctx context.Context) error {
 			s.addUnknown(reasonContainerPkgs, h.Name+"/"+c.Name)
 		}
 	}
-	return s.declaredForCVE(ctx, sources, containers, byID)
+	return s.declaredForCVE(ctx, sources, lists, containers, byID)
 }
 
 // declaredForCVE lists the versions containers' images declare for the
 // CVE's software: a product whose name or alias names one of the CVE's
-// Debian sources, by the rules of a name search ("php" names php8.2,
+// sources (Debian's or Canonical's), by the rules of a name search ("php" names php8.2,
 // "openjdk" openjdk-17). A container whose packages hold the software is
 // answered by the package match above, as in a name search.
-func (s *search) declaredForCVE(ctx context.Context, sources []string, containers map[int64]store.HostWorkload, byID map[string]*host) error {
+func (s *search) declaredForCVE(ctx context.Context, sources []string, lists map[match.Distro]map[string]bool,
+	containers map[int64]store.HostWorkload, byID map[string]*host) error {
 	groups := map[string]*DeclaredGroup{}
 	for _, id := range slices.Sorted(maps.Keys(containers)) {
 		c := containers[id]
@@ -313,12 +328,17 @@ func (s *search) declaredForCVE(ctx context.Context, sources []string, container
 			}
 			g := groups[d.Product]
 			if g == nil {
-				g = &DeclaredGroup{Product: d.Product, Name: declared.Display(d.Product)}
+				g = &DeclaredGroup{Product: d.Product, Name: declared.Display(d.Product), From: []string{}}
 				groups[d.Product] = g
 			}
 			for _, src := range srcs {
 				if !slices.Contains(g.Sources, src) {
 					g.Sources = append(g.Sources, src)
+				}
+				for _, d := range []match.Distro{match.DistroDebian, match.DistroUbuntu} {
+					if lists[d][src] && !slices.Contains(g.From, d.Name()) {
+						g.From = append(g.From, d.Name())
+					}
 				}
 			}
 			m := Match{Host: h.Name, Container: c.Name, Image: c.Image, What: WhatDeclared, Name: d.Product, Version: d.Version,
@@ -341,7 +361,8 @@ func (s *search) declaredForCVE(ctx context.Context, sources []string, container
 // distribution d.
 func (s *search) cveOnHost(ctx context.Context, h *host, d match.Distro, src string, cs []store.HostComponent,
 	tracker map[string]store.DebianAdvisory, findings map[string]store.Finding, users store.PackageUsers) (Match, error) {
-	m := Match{Host: h.Name, What: WhatPackage, Name: src, Source: src, Version: sourceVersions(cs), Packages: s.orig.packages(cs)}
+	m := Match{Host: h.Name, What: WhatPackage, Name: src, Source: src, Version: sourceVersions(cs), Packages: s.orig.packages(cs),
+		Distribution: distroName(h)}
 	var us []store.PackageUser
 	for _, c := range cs {
 		us = append(us, users[c.Name]...)
@@ -424,7 +445,7 @@ func (s *search) kernelOnHost(ctx context.Context, h *host, d match.Distro, sour
 		if !ok {
 			continue
 		}
-		m := Match{Host: h.Name, What: WhatPackage, Name: src, Source: src, Version: f.Installed,
+		m := Match{Host: h.Name, What: WhatPackage, Name: src, Source: src, Version: f.Installed, Distribution: distroName(h),
 			Packages: s.orig.packages(findingPackages(bySource[src], f))}
 		if err := s.hostFinding(ctx, &m, f); err != nil {
 			return false, err
@@ -471,7 +492,7 @@ func (s *search) kernelOnHost(ctx context.Context, h *host, d match.Distro, sour
 			image = append(image, c)
 		}
 	}
-	m := Match{Host: h.Name, What: WhatPackage, Name: k.Source, Source: k.Source, Version: k.Version,
+	m := Match{Host: h.Name, What: WhatPackage, Name: k.Source, Source: k.Source, Version: k.Version, Distribution: distroName(h),
 		Packages: s.orig.packages(image), InUse: UseYes, UsedBy: []string{store.UsageRunningKernel}}
 	r, ok := tracker[h.state.Ecosystem+"\x00"+k.Source]
 	switch {
@@ -517,6 +538,9 @@ func (s *search) cveInContainer(ctx context.Context, h *host, w store.HostWorklo
 	tracker map[string]store.DebianAdvisory, findings map[string]store.Finding) Match {
 	m := Match{Host: h.Name, Container: w.Name, Image: w.Image, What: WhatPackage, Name: src, Source: src,
 		Version: sourceVersions(cs), Packages: s.orig.packages(cs), InUse: UseUnknown, UseNote: reasonContainerUsage}
+	if d, ok := match.DistroOf(w.OSID); ok {
+		m.Distribution = d.Name()
+	}
 	release, why := s.containerRelease(ctx, w.Workload)
 	if why != "" {
 		m.State, m.Detail = StateUnknown, "not assessed: "+lowerFirst(why)
@@ -585,6 +609,17 @@ func (s *search) mitigate(f store.Finding, c *store.HostWorkload) string {
 
 // hostDistro is the distribution whose data answers for a host: Debian for
 // a host of another distribution, which is not matched (notAssessed).
+// distroName is the name of a host's distribution, "" when Provenum does
+// not match it.
+func distroName(h *host) string {
+	if h.asset != nil {
+		if d, ok := match.DistroOf(h.asset.OSID); ok {
+			return d.Name()
+		}
+	}
+	return ""
+}
+
 func hostDistro(h *host) match.Distro {
 	if h.asset != nil {
 		if d, ok := match.DistroOf(h.asset.OSID); ok {

@@ -144,7 +144,7 @@ func TestGoldenDebian12(t *testing.T) {
 		Apt: apt, CollectedAt: newest.Add(time.Hour), MaxListAge: DefaultAptListsMaxAge,
 		Kernel: &KernelInput{Running: k.Running, Build: k.Build, RunningPackage: k.RunningPackage, Images: k.Installed}}
 	if gaps := KernelGaps(in); len(gaps) != 0 {
-		t.Errorf("kernel gaps: %q", gaps)
+		t.Errorf("kernel gaps: %+v", gaps)
 	}
 	compareGolden(t, "debian-12", Debian(in))
 }

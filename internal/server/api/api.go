@@ -54,6 +54,10 @@ type Options struct {
 	// watchlist changed: every action and the overview are recomputed; may
 	// be nil.
 	HostsChanged func()
+	// WatchlistChanged is called after the watchlist changed, besides
+	// HostsChanged: the findings are recomputed, since a watched kernel CVE
+	// without data for an Ubuntu host's variant is to check; may be nil.
+	WatchlistChanged func()
 	// MaxIngests bounds the snapshot uploads ingested at once (default
 	// DefaultMaxIngests); IngestWait is how long an upload waits for a
 	// slot before it is refused with 503 and Retry-After (default
@@ -88,6 +92,7 @@ type Server struct {
 	feeds           FeedService
 	hostChanged     func(hostID string)
 	hostsChanged    func()
+	watchChanged    func()
 	ingestSlots     chan struct{}
 	retries         retryQueue
 	ingestWait      time.Duration
@@ -101,7 +106,7 @@ type Server struct {
 func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux(),
 		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, clockSkew: o.ClockSkewTolerance, ingest: o.Ingest, scanHistory: o.ScanHistory, feeds: o.Feeds,
-		hostChanged: o.HostChanged, hostsChanged: o.HostsChanged, alerts: o.Alerts}
+		hostChanged: o.HostChanged, hostsChanged: o.HostsChanged, watchChanged: o.WatchlistChanged, alerts: o.Alerts}
 	if s.now == nil {
 		s.now = time.Now
 	}

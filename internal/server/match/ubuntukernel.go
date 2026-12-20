@@ -373,92 +373,125 @@ func livepatchGap(in DebianInput) (store.Gap, bool) {
 			"so kernel findings stay open and a reboot into the fixed kernel is still needed"}, true
 }
 
-// A CVE in CISA KEV that Canonical lists for the release, but not for the
-// running kernel's variant, has no data for it, like any CVE not listing
-// it. A known exploited one must not stay out of sight on that account
-// (maintainer, 2026-12-20): it is an unconfirmed finding ("to check",
-// never fixed, no action), which the summary also shows among the known
-// exploited vulnerabilities without a fix, and the host has a gap. A CVE
-// not in KEV only counts in the host's gap.
+// A CVE that Canonical lists for the release, but not for the running
+// kernel's variant, has no data for it, like any CVE not listing it. One
+// that would be an alert must not stay out of sight on that account
+// (maintainer, 2026-12-20): in CISA KEV, on the watchlist or with an EPSS
+// score at or above the alert threshold (ADR 0015), it is an unconfirmed
+// finding ("to check", never fixed, no action), which the summary shows
+// among the unconfirmed findings, a known exploited one also among the
+// known exploited vulnerabilities without a fix, a watched one on the
+// watchlist; and the host has a gap. The others, which would never be an
+// alert, only count in a note on the host: it does not make the host's
+// state unknown.
 const unconfirmedNoVariant = "no data for kernel variant "
 
-// NoVariantData reports whether an unconfirmed reason is a CVE in KEV
-// without data for the running kernel's variant.
+// NoVariantData reports whether an unconfirmed reason is a CVE without
+// data for the running kernel's variant that would be an alert.
 func NoVariantData(reason string) bool { return strings.HasPrefix(reason, unconfirmedNoVariant) }
 
-// reasonLeftKEV closes an unconfirmed finding of a CVE without data for
-// the variant once the CVE is no longer in CISA KEV: it was open only for
-// that.
-const reasonLeftKEV = "no longer in CISA KEV, and Canonical's data has no entry for the kernel variant"
+// reasonNoLongerAlert closes an unconfirmed finding of a CVE without data
+// for the variant once it would no longer be an alert: it was open only
+// for that.
+const reasonNoLongerAlert = "no longer in CISA KEV, on the watchlist or above the EPSS alert threshold, and Canonical's data has no entry for the kernel variant"
+
+// AlertCriteria are the alert classes of ADR 0015 beyond CISA KEV, which a
+// kernel CVE without data for the running variant is checked against.
+type AlertCriteria struct {
+	// EPSSMin: an EPSS score at or above it is an alert (the running
+	// kernel is in use); 0: EPSS raises no alert (stale data, or the class
+	// turned off).
+	EPSSMin float64
+	// Watched reports whether a finding is on the operator's watchlist;
+	// nil: the watchlist is empty.
+	Watched func(store.Finding) bool
+}
 
 // kernelFacts are what the kernel rows of a release say beyond one
-// variant: how many advisories they list, and which are in CISA KEV.
+// variant: the advisories they list, and those in CISA KEV or with an
+// EPSS score at or above the threshold.
 type kernelFacts struct {
-	advisories int
-	kev        []string
+	advisories []string
+	alerting   map[string]bool
 }
 
-// kernelFactsCache keeps kernelFacts per release, ubuntu-osv generation
-// and KEV generation.
+// kernelFactsCache keeps kernelFacts of one release, ubuntu-osv, KEV and
+// EPSS generation and EPSS threshold.
 type kernelFactsCache struct {
-	mu sync.Mutex
-	m  map[string]kernelFacts
+	mu  sync.Mutex
+	key string
+	f   kernelFacts
 }
 
-func (c *kernelFactsCache) get(v store.MatchView, gen int64, release string) (kernelFacts, error) {
+func (c *kernelFactsCache) get(v store.MatchView, gen int64, release string, epssMin float64) (kernelFacts, error) {
 	kev, err := v.FeedState(feeds.KEVFeed)
 	if err != nil {
 		return kernelFacts{}, err
 	}
-	key := fmt.Sprintf("%d\x00%d\x00%s", gen, kev.Gen, release)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if f, ok := c.m[key]; ok {
-		return f, nil
-	}
-	n, ids, err := v.UbuntuKernelFacts(release)
+	epss, err := v.FeedState(feeds.EPSSFeed)
 	if err != nil {
 		return kernelFacts{}, err
 	}
-	f := kernelFacts{advisories: n, kev: ids}
-	c.m = map[string]kernelFacts{key: f} // older generations are not needed again
+	key := fmt.Sprintf("%d\x00%d\x00%d\x00%g\x00%s", gen, kev.Gen, epss.Gen, epssMin, release)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.key == key {
+		return c.f, nil
+	}
+	all, ids, err := v.UbuntuKernelFacts(release, epssMin)
+	if err != nil {
+		return kernelFacts{}, err
+	}
+	f := kernelFacts{advisories: all, alerting: make(map[string]bool, len(ids))}
+	for _, id := range ids {
+		f.alerting[id] = true
+	}
+	c.key, c.f = key, f // older generations are not needed again
 	return f, nil
 }
 
 // missingVariant finds what the running variant has no data for: the
-// KEV advisories as unconfirmed outcomes, and the host's gaps.
+// advisories that would be alerts as unconfirmed outcomes, the host's gap
+// for them and the note on the others.
 func missingVariant(in DebianInput, rk runningKernel, release string, facts kernelFacts) (map[string]Outcome, []store.Gap) {
 	sr := in.kernels[rk.source]
 	if rk.source == "" || sr == nil {
 		return nil, nil
 	}
 	out := map[string]Outcome{}
-	var kev []string
-	for _, adv := range facts.kev {
+	var alerts []string
+	quiet := 0
+	for _, adv := range facts.advisories {
 		if _, ok := sr.index[adv]; ok {
 			continue
 		}
-		kev = append(kev, adv)
 		f := store.Finding{Ecosystem: in.ecosystem(), Source: rk.source, Advisory: adv, State: store.FindingAffected,
 			Unconfirmed: fmt.Sprintf(unconfirmedNoVariant+"%s in %s: Canonical lists this CVE for other kernel variants only", rk.source, release),
 			Installed:   rk.version.s, Usage: kernelUsage(),
 			Binaries: []store.FindingBinary{{Name: rk.image.Name, Arch: rk.image.Arch, Version: rk.image.Version, SourceVersion: rk.version.s}}}
+		if !facts.alerting[adv] && (in.alerts.Watched == nil || !in.alerts.Watched(f)) {
+			quiet++
+			continue
+		}
+		alerts = append(alerts, adv)
 		out[rk.source+"\x00"+adv] = Outcome{Kind: Vulnerable, Finding: f, Kernel: true}
 	}
 	var gaps []store.Gap
-	if len(kev) > 0 {
-		gaps = append(gaps, store.Gap{Short: "Known exploited kernel vulnerabilities to check",
-			Detail: fmt.Sprintf("Canonical's data has no entry for the kernel variant %s in %s for %s (CISA KEV): to check, never counted as fixed",
-				rk.source, release, names(kev))})
+	if len(alerts) > 0 {
+		gaps = append(gaps, store.Gap{Short: "Kernel vulnerabilities to check",
+			Detail: fmt.Sprintf("Canonical's data has no entry for the kernel variant %s in %s for %s, which would be alerts "+
+				"(CISA KEV, watchlist or EPSS at or above the alert threshold): to check, never counted as fixed",
+				rk.source, release, names(alerts))})
 	}
-	if missing := facts.advisories - len(sr.index); len(sr.rows) > 0 && missing > 0 {
+	if quiet > 0 && len(sr.rows) > 0 {
 		cves := "CVEs"
-		if missing == 1 {
+		if quiet == 1 {
 			cves = "CVE"
 		}
-		gaps = append(gaps, store.Gap{Short: fmt.Sprintf("No data for kernel %s on %d %s", rk.source, missing, cves),
+		gaps = append(gaps, store.Gap{Short: "Kernel variant not in Canonical's data for some CVEs", Note: true,
 			Detail: fmt.Sprintf("Canonical's data lists %d kernel %s in %s for other kernel variants, but not for %s, the running kernel's: "+
-				"on this host unknown (not affected, or not checked: the data does not tell)", missing, cves, release, rk.source)})
+				"on this host unknown (not affected, or not checked: the data does not tell). None of them is in CISA KEV, "+
+				"on the watchlist or at or above the EPSS alert threshold (those are to check)", quiet, cves, release, rk.source)})
 	}
 	return out, gaps
 }

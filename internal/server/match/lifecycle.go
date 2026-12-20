@@ -31,7 +31,7 @@ type lifecycle struct {
 	// kernel reports advisory sources of the kernel (DebianInput.kernelSource).
 	kernel func(string) bool
 	// dropped: open findings (source\x00advisory) without an outcome that
-	// close as advisory_removed, with the reason (reasonLeftKEV).
+	// close as advisory_removed, with the reason (reasonNoLongerAlert).
 	dropped map[string]string
 	// frozen: the release is missing from the tracker and its last good
 	// data is used (ADR 0011). An advisory missing from it closes nothing;

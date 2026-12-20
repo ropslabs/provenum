@@ -145,7 +145,9 @@ type DebianInput struct {
 	// VERSION_ID, 24.04); "" means Release.
 	FeedRelease string
 	// ESM: Ubuntu Pro's archives enabled on an Ubuntu host.
-	ESM        ESM
+	ESM ESM
+	// alerts: the alert criteria beyond CISA KEV (ubuntukernel.go).
+	alerts     AlertCriteria
 	Components []store.Component
 	Advisories []store.DebianAdvisory // of the installed sources, in Release
 	// Apt is nil when unknown; AptUnknown then says why.
@@ -421,7 +423,7 @@ const (
 	UnconfirmedFixedVersion  = "the fixed version is not a valid Debian version"
 	UnconfirmedInstalled     = "the installed version is not a valid Debian version"
 	UnconfirmedRunningKernel = "the running kernel is not from a Debian package"
-	UnconfirmedNoVariantData = "no data for the running kernel's variant (CISA KEV)"
+	UnconfirmedNoVariantData = "no data for the running kernel's variant (would be an alert)"
 	UnconfirmedOrigin        = "the package may be from another repository"
 )
 

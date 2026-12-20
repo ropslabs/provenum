@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -114,6 +115,60 @@ func TestAptSourcesUbuntuBackportsNotAutomatic(t *testing.T) {
 	}
 	if ossl := findAvail(r.available, "openssl", "amd64"); ossl == nil || len(ossl.Versions) < 2 {
 		t.Errorf("openssl: %+v", ossl)
+	}
+}
+
+// Ubuntu's phased updates: noble-updates gives libssl3t64 3.0.13-0ubuntu3.17
+// "Phased-Update-Percentage: 15"; 3.0.13-0ubuntu3.16 in noble-security is
+// not phased (real lists of 2026-12-01).
+func TestAptSourcesPhased(t *testing.T) {
+	r, _ := collectApt(t, "ubuntu-24.04")
+	ssl := findAvail(r.available, "libssl3t64", "amd64")
+	if ssl == nil {
+		t.Fatal("libssl3t64 not available")
+	}
+	got := map[string]int{}
+	for _, v := range ssl.Versions {
+		got[v.Version] = -1
+		if v.Phased != nil {
+			got[v.Version] = *v.Phased
+		}
+	}
+	if got["3.0.13-0ubuntu3.17"] != 15 || got["3.0.13-0ubuntu3.16"] != -1 {
+		t.Errorf("phased: %v", got)
+	}
+}
+
+// The lowest percentage of a version in its lists counts; 100 and values
+// that are not integers from 0 to 100 are not phased.
+func TestReadPackagesListPhased(t *testing.T) {
+	stanza := func(v, phased string) string {
+		s := "Package: curl\nVersion: " + v + "\nArchitecture: amd64\n"
+		if phased != "" {
+			s += "Phased-Update-Percentage: " + phased + "\n"
+		}
+		return s + "\n"
+	}
+	fsys := fstest.MapFS{
+		"a": {Data: []byte(stanza("1", "40") + stanza("2", "100") + stanza("3", "x") + stanza("4", "101") + stanza("5", "0"))},
+		"b": {Data: []byte(stanza("1", "10") + stanza("2", ""))},
+	}
+	want := wantedPackages{"curl": {"amd64": true}}
+	versions := map[string]map[string]*listed{}
+	for _, n := range []string{"a", "b"} {
+		if err := readPackagesList(fsys, n, "", n, 1<<20, want, versions); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]int{}
+	for _, v := range availableFrom(versions)[0].Versions {
+		got[v.Version] = -1
+		if v.Phased != nil {
+			got[v.Version] = *v.Phased
+		}
+	}
+	if want := map[string]int{"1": 10, "2": -1, "3": -1, "4": -1, "5": 0}; !maps.Equal(got, want) {
+		t.Errorf("phased %v, want %v", got, want)
 	}
 }
 
@@ -254,7 +309,7 @@ func TestReadPackagesListOverLimitFails(t *testing.T) {
 		limit int64
 		fail  bool
 	}{{int64(len(list)), false}, {int64(len(list)) - 1, true}, {60, true}} {
-		versions := map[string]map[string][]string{}
+		versions := map[string]map[string]*listed{}
 		err := readPackagesList(fsys, "Packages", "", "x", tt.limit, want, versions)
 		if tt.fail != (err != nil) || (tt.fail && !strings.Contains(err.Error(), "larger than")) {
 			t.Errorf("limit %d: %v", tt.limit, err)

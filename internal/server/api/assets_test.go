@@ -7,6 +7,7 @@ import (
 
 	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
 	"github.com/ropslabs/provenum/internal/server/match"
+	"github.com/ropslabs/provenum/internal/server/store"
 )
 
 // TestAssetsHosts: the host list carries what the Assets view shows
@@ -71,5 +72,31 @@ func TestHostUpdates(t *testing.T) {
 	}
 	if code := f.get(t, "/api/v1/hosts/nope/updates", &l); code != http.StatusNotFound {
 		t.Errorf("unknown host: %d", code)
+	}
+}
+
+// TestHostPackagesDistribution: the packages name the host's distribution,
+// what a package without an origin is from (the UI said "Debian" for every
+// host).
+func TestHostPackagesDistribution(t *testing.T) {
+	f := setup(t)
+	f.seed(t)
+	var r PackagesResponse
+	if code := f.get(t, "/api/v1/hosts/web-01/packages", &r); code != http.StatusOK {
+		t.Fatalf("packages: %d", code)
+	}
+	if r.Distribution != "Debian" || len(r.Packages) == 0 {
+		t.Errorf("web-01: %q, %d packages", r.Distribution, len(r.Packages))
+	}
+}
+
+// The host carries its kernel's enabled live patches (coverage not
+// checked, a reboot still needed) for the Assets view.
+func TestFleetViewLivepatches(t *testing.T) {
+	v := fleetView{states: map[string]store.MatchState{"h1": {HostID: "h1", Kernel: store.KernelRun{Source: "linux", Livepatches: []string{"lkp_Ubuntu_6_8_0_90_91_generic_120"}}}}}
+	var hi HostInfo
+	v.add("h1", &hi)
+	if !slices.Equal(hi.Livepatches, []string{"lkp_Ubuntu_6_8_0_90_91_generic_120"}) {
+		t.Errorf("livepatches %q", hi.Livepatches)
 	}
 }

@@ -1,6 +1,7 @@
 package match
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"strings"
@@ -98,9 +99,9 @@ func TestUbuntuKernel(t *testing.T) {
 		t.Errorf("running kernel %+v, want %+v", st.Kernel, want)
 	}
 	// CVE-2099-1003 lists linux-aws only: no data for linux, counted in
-	// the gap (not in KEV: no finding).
-	if g := slices.DeleteFunc(slices.Clone(st.Gaps), func(g store.Gap) bool { return !strings.Contains(g.Short, "ernel") }); len(g) != 1 ||
-		g[0].Short != "No data for kernel linux on 1 CVE" || !strings.Contains(g[0].Detail, "lists 1 kernel CVE in 24.04 for other kernel variants, but not for linux") {
+	// the note (no alert: no finding).
+	if g := slices.DeleteFunc(slices.Clone(st.Gaps), func(g store.Gap) bool { return !strings.Contains(g.Short, "ernel") }); len(g) != 1 || !g[0].Note ||
+		g[0].Short != "Kernel variant not in Canonical's data for some CVEs" || !strings.Contains(g[0].Detail, "lists 1 kernel CVE in 24.04 for other kernel variants, but not for linux") {
 		t.Errorf("kernel gaps: %+v", st.Gaps)
 	}
 	fs := e.findings()
@@ -306,20 +307,51 @@ func (e *env) kevFeed(cves ...string) {
 	}
 }
 
-// A CVE in CISA KEV that does not list the running kernel's variant has no
-// data for it, so it is to check (maintainer, 2026-12-20): an unconfirmed
-// finding and a gap, never fixed. A CVE in KEV that lists the variant is
-// matched as usual; one that leaves KEV closes.
-func TestUbuntuKernelKEVWithoutVariant(t *testing.T) {
+// epssFeed imports a generation of EPSS scores ("CVE=score").
+func (e *env) epssFeed(scores map[string]float64) {
+	e.t.Helper()
+	ctx := e.t.Context()
+	gen, err := e.st.BeginFeedImport(ctx, feeds.EPSSFeed)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var rows []store.EPSSScore
+	for c, v := range scores {
+		rows = append(rows, store.EPSSScore{CVE: c, EPSS: v, Percentile: v})
+	}
+	if err := e.st.InsertEPSS(ctx, gen, rows); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.st.CommitFeedImport(ctx, store.FeedState{Name: feeds.EPSSFeed, Gen: gen, LastSuccess: e.now, LastChange: e.now, Records: int64(len(rows))}, nil); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// A CVE that does not list the running kernel's variant has no data for
+// it. One that would be an alert (CISA KEV, watchlist, EPSS at or above
+// the threshold) is to check (maintainer, 2026-12-20): an unconfirmed
+// finding and a gap, never fixed. The others only count in a note on the
+// host. A CVE that lists the variant is matched as usual; one that is no
+// longer an alert closes.
+func TestUbuntuKernelAlertWithoutVariant(t *testing.T) {
 	e := ubuntuEnv(t)
 	kernel := []store.UbuntuKernelAdvisory{
 		{Release: "24.04", Advisory: "CVE-2099-4001", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": kfix("6.8.0-92.93"), "linux-gke": kfix("6.8.0-1032.37")}},
 		{Release: "24.04", Advisory: "CVE-2099-4002", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": kfix("6.8.0-92.93")}},
 		{Release: "24.04", Advisory: "CVE-2099-4003", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": {}}},
 		{Release: "22.04", Advisory: "CVE-2099-4004", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": {}}},
+		{Release: "24.04", Advisory: "CVE-2099-4005", Priority: "medium", Variants: map[string]store.UbuntuKernelFix{"linux": {}}},
+		{Release: "24.04", Advisory: "CVE-2099-4006", Priority: "medium", Variants: map[string]store.UbuntuKernelFix{"linux": {}}},
+		{Release: "24.04", Advisory: "CVE-2099-4007", Priority: "medium", Variants: map[string]store.UbuntuKernelFix{"linux": {}}},
 	}
 	e.ubuntuFeedKernel([]string{"22.04", "24.04"}, nil, kernel)
 	e.kevFeed("CVE-2099-4001", "CVE-2099-4002", "CVE-2099-4004")
+	e.epssFeed(map[string]float64{"CVE-2099-4005": 0.62, "CVE-2099-4006": 0.31})
+	watched := map[string]bool{"CVE-2099-4007": true}
+	epssMin := 0.5
+	e.m.o.Alerts = func(context.Context) (AlertCriteria, error) {
+		return AlertCriteria{EPSSMin: epssMin, Watched: func(f store.Finding) bool { return watched[f.Advisory] }}, nil
+	}
 	e.kernel = runningUbuntu("6.8.0-1030", "35", "gke", kernelImage("6.8.0-1030", "6.8.0-1030.35", "gke"))
 	pkgs := []model.Package{pkg("linux-image-6.8.0-1030-gke", "linux-signed-gke", "6.8.0-1030.35"), pkg("linux-modules-6.8.0-1030-gke", "linux-gke", "6.8.0-1030.35")}
 	e.scan(pkgs)
@@ -328,32 +360,45 @@ func TestUbuntuKernelKEVWithoutVariant(t *testing.T) {
 	if f := fs["CVE-2099-4001"]; f.State != store.FindingFixPublished || f.Unconfirmed != "" {
 		t.Errorf("listed for linux-gke: %+v", f)
 	}
-	f := fs["CVE-2099-4002"]
-	if f.State != store.FindingAffected || f.Source != "linux-gke" || f.Unconfirmed != "no data for kernel variant linux-gke in 24.04: Canonical lists this CVE for other kernel variants only" ||
-		!NoVariantData(f.Unconfirmed) || UnconfirmedCause(f.Unconfirmed) != UnconfirmedNoVariantData || !slices.Contains(f.Usage.By, store.UsageRunningKernel) {
-		t.Errorf("KEV without data for linux-gke: %+v", f)
+	// In KEV, above the EPSS threshold, watched: to check.
+	for _, adv := range []string{"CVE-2099-4002", "CVE-2099-4005", "CVE-2099-4007"} {
+		f := fs[adv]
+		if f.State != store.FindingAffected || f.Source != "linux-gke" || f.Unconfirmed != "no data for kernel variant linux-gke in 24.04: Canonical lists this CVE for other kernel variants only" ||
+			!NoVariantData(f.Unconfirmed) || UnconfirmedCause(f.Unconfirmed) != UnconfirmedNoVariantData || !slices.Contains(f.Usage.By, store.UsageRunningKernel) {
+			t.Errorf("%s without data for linux-gke: %+v", adv, f)
+		}
 	}
-	for _, adv := range []string{"CVE-2099-4003", "CVE-2099-4004"} { // not in KEV; another release
+	// No alert (EPSS below the threshold, nothing at all); another release.
+	for _, adv := range []string{"CVE-2099-4003", "CVE-2099-4004", "CVE-2099-4006"} {
 		if f, ok := fs[adv]; ok {
 			t.Errorf("%s: %+v", adv, f)
 		}
 	}
 	st := e.state()
 	if !slices.ContainsFunc(st.Gaps, func(g store.Gap) bool {
-		return g.Short == "Known exploited kernel vulnerabilities to check" && strings.Contains(g.Detail, "linux-gke in 24.04 for CVE-2099-4002 (CISA KEV)")
-	}) || !slices.ContainsFunc(st.Gaps, func(g store.Gap) bool { return g.Short == "No data for kernel linux-gke on 2 CVEs" }) {
+		return g.Short == "Kernel vulnerabilities to check" && !g.Note &&
+			strings.Contains(g.Detail, "linux-gke in 24.04 for CVE-2099-4002, CVE-2099-4005, CVE-2099-4007, which would be alerts")
+	}) || !slices.ContainsFunc(st.Gaps, func(g store.Gap) bool {
+		return g.Short == "Kernel variant not in Canonical's data for some CVEs" && g.Note && strings.Contains(g.Detail, "lists 2 kernel CVEs in 24.04")
+	}) {
 		t.Errorf("gaps: %+v", st.Gaps)
 	}
 
-	// Out of KEV again: closed, not fixed.
+	// No longer alerts: out of KEV, the EPSS class off (or stale), off the
+	// watchlist. Closed, not fixed, and only the note is left.
 	e.kevFeed("CVE-2099-4001")
+	epssMin, watched = 0, nil
 	e.scan(pkgs)
 	e.match()
-	if f := e.wantState("CVE-2099-4002", store.FindingAdvisoryRemoved); f.Reasons[0] != reasonLeftKEV {
-		t.Errorf("left KEV: %+v", f.Reasons)
+	for _, adv := range []string{"CVE-2099-4002", "CVE-2099-4005", "CVE-2099-4007"} {
+		if f := e.wantState(adv, store.FindingAdvisoryRemoved); f.Reasons[0] != reasonNoLongerAlert {
+			t.Errorf("%s no longer an alert: %+v", adv, f.Reasons)
+		}
 	}
-	if slices.ContainsFunc(e.state().Gaps, func(g store.Gap) bool { return g.Short == "Known exploited kernel vulnerabilities to check" }) {
-		t.Errorf("gaps: %+v", e.state().Gaps)
+	st = e.state()
+	if slices.ContainsFunc(st.Gaps, func(g store.Gap) bool { return g.Short == "Kernel vulnerabilities to check" }) ||
+		!slices.ContainsFunc(st.Gaps, func(g store.Gap) bool { return g.Note && strings.Contains(g.Detail, "lists 5 kernel CVEs in 24.04") }) {
+		t.Errorf("gaps: %+v", st.Gaps)
 	}
 }
 

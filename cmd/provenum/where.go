@@ -71,8 +71,8 @@ func printWhere(out io.Writer, r api.WhereResponse) {
 		if r.Answer != nil {
 			p("%s\n", printable(r.Answer.Text))
 		}
-		if len(c.Debian) == 0 {
-			p("Debian's tracker does not list it.\n")
+		for _, n := range c.NotListed {
+			p("%s.\n", printable(n))
 		}
 		for _, d := range c.Debian {
 			line := "  Debian " + d.Release + " " + d.Source + ": " + d.Status
@@ -101,7 +101,7 @@ func printWhere(out io.Writer, r api.WhereResponse) {
 			p("%s\n", printable(line))
 		}
 		for _, rel := range c.UbuntuKernel {
-			p("%s\n", printable("  Ubuntu "+rel+" kernel: listed (Ubuntu kernels are not matched yet)"))
+			p("%s\n", printable("  Ubuntu "+rel+" kernel: listed, by kernel variant"))
 		}
 		p("\n")
 	}
@@ -134,7 +134,7 @@ func printWhere(out io.Writer, r api.WhereResponse) {
 		}
 	}
 	for _, g := range r.Declared {
-		p("\n%s declared in images (not assessed; Debian's %s):\n", printable(g.Name), printable(strings.Join(g.Sources, ", ")))
+		p("\n%s declared in images (not assessed; %s):\n", printable(g.Name), printable(declaredSources(g)))
 		for _, m := range g.Matches {
 			p("  %s / container %s (%s): %s\n", printable(m.Host), printable(m.Container), printable(m.Image), printable(whereLine(m, nil)))
 			for _, d := range whereDetails(m) {
@@ -189,6 +189,17 @@ func whereLine(m where.Match, r *api.WhereResponse) string {
 		b.WriteString("  [version not known]")
 	}
 	return b.String()
+}
+
+// declaredSources names the CVE's sources a declared product stands for,
+// with the distributions whose data names them: "Debian's php8.2",
+// "Debian's and Ubuntu's php8.3".
+func declaredSources(g where.DeclaredGroup) string {
+	srcs := strings.Join(g.Sources, ", ")
+	if len(g.From) == 0 {
+		return srcs
+	}
+	return strings.Join(g.From, "'s and ") + "'s " + srcs
 }
 
 // originOf names the repositories of a match's packages not from Debian:

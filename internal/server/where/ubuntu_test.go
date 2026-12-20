@@ -117,12 +117,26 @@ func TestSearchCVEUbuntu(t *testing.T) {
 	if u := unknown(r)["Debian's tracker does not list "+ubuntuPHP]; !slices.Equal(u, []string{"app-01", "db-01", "web-01", "web-02"}) {
 		t.Errorf("Debian hosts: %+v", r.Unknown)
 	}
+	// The header names the distribution that does not list it, from the
+	// API (the UI said "Debian's tracker" for every fleet); a package
+	// match names its host's distribution.
+	if !slices.Equal(r.CVE.NotListed, []string{"Debian's tracker does not list it"}) || byHost(r, "ubuntu-01").Distribution != "Ubuntu" {
+		t.Errorf("not listed %q, distribution %q", r.CVE.NotListed, byHost(r, "ubuntu-01").Distribution)
+	}
 
 	// Debian lists libxml2, Canonical does not list the CVE: unknown on
 	// Ubuntu, never "not installed".
 	r = run(t, st, actiontest.LibxmlUndetermined)
 	if u := unknown(r)["Canonical's data does not list "+actiontest.LibxmlUndetermined]; !slices.Equal(u, []string{"ubuntu-01"}) || r.NotInstalled != 0 {
 		t.Errorf("not listed: %d %+v", r.NotInstalled, r.Unknown)
+	}
+	if !slices.Equal(r.CVE.NotListed, []string{"Canonical's data does not list it"}) {
+		t.Errorf("not listed %q", r.CVE.NotListed)
+	}
+	for _, m := range r.Matches {
+		if m.What == WhatPackage && m.Container == "" && m.Distribution != "Debian" {
+			t.Errorf("%s: distribution %q", m.Host, m.Distribution)
+		}
 	}
 
 	// Canonical lists openssl for 22.04 only: absent for 24.04 is not

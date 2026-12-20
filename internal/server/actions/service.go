@@ -316,6 +316,34 @@ func LoadDataFor(ctx context.Context, st store.Store, p Policy, now time.Time, a
 	return d, nil
 }
 
+// KernelAlerts returns the alert criteria beyond CISA KEV for the
+// matcher (match.Options.Alerts): the EPSS threshold, unless the class is
+// off or the EPSS data is stale (no alert from stale scores, ADR 0015),
+// and the operator's watchlist.
+func KernelAlerts(ctx context.Context, st store.Store, p Policy, now time.Time) (match.AlertCriteria, error) {
+	var c match.AlertCriteria
+	feeds, err := st.FeedStates(ctx)
+	if err != nil {
+		return c, fmt.Errorf("feed states: %w", err)
+	}
+	if m := (Data{EPSSMin: p.EPSSMin}).epssMin(); m < 1 && !stale(feeds[epssFeed], p.StaleAfter[epssFeed], now) {
+		c.EPSSMin = m
+	}
+	entries, err := st.Watchlist(ctx)
+	if err != nil {
+		return c, err
+	}
+	if w := NewWatchlist(entries); w != nil {
+		c.Watched = func(f store.Finding) bool { return len(w.Match(f)) > 0 }
+	}
+	return c, nil
+}
+
+// KernelAlerts is KernelAlerts with the service's policy, now.
+func (s *Service) KernelAlerts(ctx context.Context) (match.AlertCriteria, error) {
+	return KernelAlerts(ctx, s.st, s.o.Policy, s.o.Now())
+}
+
 // stale: the feed was imported, but not checked within limit (0: never
 // stale).
 func stale(st store.FeedState, limit time.Duration, now time.Time) bool {

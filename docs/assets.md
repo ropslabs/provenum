@@ -12,10 +12,10 @@ One row per active host:
 |---|---|
 | Host | name and OS release |
 | OS support | `supported`, `ending` (within 90 days), `ended`, `extended` (Debian ELTS sources) or `unknown`, with the end date that applies; the reason and its source (endoflife.date) on hover |
-| Kernel | the running kernel; "reboot needed" when a newer one is installed or `/run/reboot-required` exists |
+| Kernel | the running kernel; "reboot needed" when a newer one is installed or `/run/reboot-required` exists; on the host page "Livepatch active, coverage not checked" when live patches are enabled (`livepatches` in the API: kernel findings stay open, a reboot is still needed) |
 | Last scan | when, and its outcome; "inventory stale" when the host has not been collected for longer than `asset_stale_after` |
 | Coverage | collectors ok, or how many failed or are stale |
-| Pending updates | how many packages `apt upgrade` would install, "then reboot" for a kernel, "unknown" when the package lists are unknown, "unknown" with the cause when they are older than `apt_lists_max_age` (default 48 hours, at least 1 hour, set in the server configuration or `PROVENUM_APT_LISTS_MAX_AGE`, [server.md](server.md)) or missing ("apt lists 199 days old": old lists offer nothing newer), "or more" with the cause when some are pending from such lists, "up to date". On every host with dpkg and apt, Ubuntu included: what `apt upgrade` installs needs no vulnerability data; "—" on a host without them (no package inventory yet) |
+| Pending updates | how many packages `apt upgrade` would install, "N phased: apt upgrade may hold back" for Ubuntu's phased updates (counted, as `apt list --upgradable` lists them), "then reboot" for a kernel, "unknown" when the package lists are unknown, "unknown" with the cause when they are older than `apt_lists_max_age` (default 48 hours, at least 1 hour, set in the server configuration or `PROVENUM_APT_LISTS_MAX_AGE`, [server.md](server.md)) or missing ("apt lists 199 days old": old lists offer nothing newer), "or more" with the cause when some are pending from such lists, "up to date". On every host with dpkg and apt, Ubuntu included: what `apt upgrade` installs needs no vulnerability data; "—" on a host without them (no package inventory yet) |
 | Open actions | the most urgent priority, alerts (P0, P1) and planned actions (P2, P3); each count links to the host's action list filtered to it |
 | What runs | running and all containers, active service units, and processes outside units that use the host's packages (procmaps, e.g. "nginx, sshd" on a host without systemd); "—" only when none of them was recorded |
 
@@ -35,13 +35,21 @@ A value that was not collected is "—", never zero or "none": a host without vu
   to restart or whether to reboot afterwards. "Only packages with security fixes" filters. On a
   host without advisory data the security column says "unknown", never "—". With package lists
   older than `apt_lists_max_age` or missing, an empty list is "Unknown: apt lists 199 days old",
-  never "up to date"; a list with packages says more may be pending. The same in
-  `provenum hosts updates`.
+  never "up to date"; a list with packages says more may be pending. A phased update (Ubuntu) is
+  listed and counted, as `apt list --upgradable` lists it, and marked "phased, 15 %": Ubuntu rolls
+  it out in stages, so `apt upgrade` may hold it back on this host for now ("Not upgrading yet due
+  to phasing"); whether it does depends on the host's machine ID, which Provenum does not collect.
+  The same in `provenum hosts updates` ("2 pending updates (1 phased: apt upgrade may hold it
+  back)").
 - **Containers** (image, state, compose project, base OS, whether its packages were collected) and
   **service units** (state, owning package), and the processes running outside units.
-- **Packages**, loaded on request, filtered by package or source name, with their origin: "Debian",
-  the repository of a package not from Debian ([where.md](where.md#packages-not-from-debian)), or
+- **Packages**, loaded on request, filtered by package or source name, with their origin: the
+  host's distribution ("Debian", "Ubuntu"; `distribution` in `GET /api/v1/hosts/{name}/packages`),
+  the repository of a package not from it ([where.md](where.md#packages-not-from-debian)), or
   "—" on a host not assessed.
+- **Notes**: what is not known but would never raise an alert, e.g. kernel CVEs Canonical lists for
+  other kernel variants only, none of them in CISA KEV, watched or above the EPSS threshold. A note
+  leaves the host's state as it is and is not among the overview's coverage gaps.
 - **Limited security support** (debian-security-support) and **collectors** with their last run
   and success.
 
@@ -94,7 +102,8 @@ prefix; 409 when several match) with `sources` (`source`, `ecosystem`, `advisori
 
 `GET /api/v1/hosts` and `GET /api/v1/hosts/{name}` carry, for active hosts that were matched,
 `support` (`status`, `product`, `cycle`, `ends`, `reason`), `updates` (`packages`, `unknown`,
-`incomplete`, `lists_outdated`, `restart`, `restart_unknown`, `reboot`), `counts` (`containers`, `running`,
+`incomplete`, `lists_outdated`, `restart`, `restart_unknown`, `reboot`, `phased`: how many of the
+packages are phased updates), `counts` (`containers`, `running`,
 `services`, `processes`: the processes outside units that use the host's packages; absent when
 neither a workload nor a process was recorded) and `actions` (`alerts`, `planned`, `top`: the
 most urgent priority, -1 for none; absent when the host was not assessed).
@@ -119,4 +128,5 @@ says why apt's lists may not offer every update: the newest list of the release 
 `apt_lists_max_age` (default 48 hours) when the snapshot was collected, or there is no list for the
 release or its security suite ("apt lists 199 days old", the cause of "refresh package lists",
 taken from the host's match state); with an empty list the pending updates are unknown, never up
-to date, with packages more may be pending. Pins are not evaluated, as for findings.
+to date, with packages more may be pending. `phased` on an update is the candidate's
+`Phased-Update-Percentage` when it is a phased update (Ubuntu). Pins are not evaluated, as for findings.

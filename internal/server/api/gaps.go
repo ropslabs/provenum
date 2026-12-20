@@ -95,11 +95,12 @@ func collectorGap(collector, err string) string {
 	return short
 }
 
-// shortGaps are the distinct short forms, in order.
+// shortGaps are the distinct short forms, in order, without notes: a note
+// is shown on the host only.
 func shortGaps(gaps []store.Gap) []string {
 	var out []string
 	for _, g := range gaps {
-		if g.Short != "" && !slices.Contains(out, g.Short) {
+		if !g.Note && g.Short != "" && !slices.Contains(out, g.Short) {
 			out = append(out, g.Short)
 		}
 	}

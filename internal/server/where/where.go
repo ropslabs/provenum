@@ -101,8 +101,10 @@ type Result struct {
 type DeclaredGroup struct {
 	Product string `json:"product"` // php, node, java, … (declared.Decl)
 	Name    string `json:"name"`    // for people: PHP, Node.js, Java
-	// Sources: the CVE's Debian source packages the product stands for.
+	// Sources: the CVE's source packages the product stands for; From:
+	// the distributions whose data names them (Debian, Ubuntu).
 	Sources []string `json:"sources"`
+	From    []string `json:"from"`
 	Matches []Match  `json:"matches"`
 }
 
@@ -119,6 +121,10 @@ type Match struct {
 	Version  string    `json:"version,omitempty"`
 	Source   string    `json:"source,omitempty"`
 	Packages []Package `json:"packages,omitempty"`
+	// Distribution: the distribution of the host or container a package
+	// match is in (Debian, Ubuntu), what a package without an origin is
+	// from; absent when Provenum does not match it.
+	Distribution string `json:"distribution,omitempty"`
 	// Compare is the installed version against the searched one: <, =, >.
 	Compare string `json:"compare,omitempty"`
 	// InRange: for a version range, whether the version is in it; absent
@@ -179,6 +185,10 @@ type CVEInfo struct {
 	Ubuntu []UbuntuRow `json:"ubuntu"`
 	// UbuntuKernel: the releases whose Ubuntu kernel Canonical lists for it.
 	UbuntuKernel []string `json:"ubuntu_kernel,omitempty"`
+	// NotListed: for each distribution of the active hosts (both without
+	// hosts) whose data does not list the CVE, saying so: "Debian's
+	// tracker does not list it", "Canonical's data does not list it".
+	NotListed []string `json:"not_listed"`
 }
 
 // KEVInfo is the CVE's CISA KEV entry.
@@ -515,7 +525,7 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 		if h == nil {
 			continue
 		}
-		m := Match{Host: h.Name, What: WhatPackage, Name: k.source, Source: k.source, Version: sourceVersions(cs)}
+		m := Match{Host: h.Name, What: WhatPackage, Name: k.source, Source: k.source, Version: sourceVersions(cs), Distribution: distroName(h)}
 		var bins []string
 		for _, c := range cs {
 			bins = append(bins, c.Name)

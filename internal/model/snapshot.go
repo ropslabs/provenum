@@ -158,6 +158,9 @@ type AvailablePackage struct {
 type AvailableVersion struct {
 	Version string   `json:"version"`
 	Lists   []string `json:"lists" desc:"AptList IDs containing this version."`
+	// Phased is nil when the version is not phased (no list gives a
+	// Phased-Update-Percentage below 100).
+	Phased *int `json:"phased,omitempty" desc:"Lowest Phased-Update-Percentage (0 to 99) of this version in its lists: Ubuntu's phased update, which apt upgrade may hold back. Absent when not phased."`
 }
 
 // Kernel describes the running and installed kernels.

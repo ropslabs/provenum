@@ -132,6 +132,11 @@ function Kernel({ h, short }: { h: HostInfo; short?: boolean }) {
   return (
     <span>
       <span className="font-mono text-xs break-all">{a.kernel_running}</span>
+      {!short && h.livepatches && h.livepatches.length > 0 && (
+        <span className="block text-xs text-muted" title={h.livepatches.join(", ")}>
+          Livepatch active, coverage not checked
+        </span>
+      )}
       {rebootNeeded(h) && (
         <span className="block text-xs text-warn">
           reboot needed{!short && a.running_is_newest === false && a.kernel_newest ? ` (${a.kernel_newest} installed)` : ""}
@@ -179,6 +184,7 @@ function Updates({ h }: { h: HostInfo }) {
   return (
     <span>
       {plural(u.packages, "package")}
+      {u.phased ? <span className="block text-xs text-muted">{u.phased} phased: apt upgrade may hold back</span> : null}
       {u.lists_outdated && <span className="block text-xs text-warn">or more: {u.lists_outdated}</span>}
       {u.reboot && <span className="block text-xs text-warn">then reboot</span>}
     </span>
@@ -238,6 +244,8 @@ export function HostPage({ name, show, back }: { name: string; show?: Show; back
 
 function Host({ h, show }: { h: HostInfo; show?: Show }) {
   const a = h.asset;
+  const gaps = (h.gaps ?? []).filter((g) => !g.note);
+  const notes = (h.gaps ?? []).filter((g) => g.note);
   return (
     <>
       <div>
@@ -266,13 +274,25 @@ function Host({ h, show }: { h: HostInfo; show?: Show }) {
           <Actions h={h} />
         </Fact>
       </dl>
-      {h.gaps && h.gaps.length > 0 && (
+      {gaps.length > 0 && (
         <Card title="Not known about this host" aside="never counted as fine">
           <ul className="space-y-1.5 px-5 pb-4 text-sm">
-            {h.gaps.map((g) => (
+            {gaps.map((g) => (
               <li key={g.detail}>
                 <span className="text-warn">{g.short}</span>
                 <span className="block text-xs text-muted">{g.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {notes.length > 0 && (
+        <Card title="Notes" aside="no alert would come from them">
+          <ul className="space-y-1.5 px-5 pb-4 text-sm text-muted">
+            {notes.map((g) => (
+              <li key={g.detail}>
+                {g.short}
+                <span className="block text-xs">{g.detail}</span>
               </li>
             ))}
           </ul>
@@ -414,6 +434,7 @@ function RoutineUpdates({ name }: { name: string }) {
   const shown = securityOnly ? l.updates.filter((u) => (u.advisories?.length ?? 0) > 0) : l.updates;
   const outdated = l.lists_outdated ? `${l.lists_outdated}: more updates may be pending. Refresh package lists, then scan again.` : undefined;
   const after = [l.restart && l.restart.length > 0 && `restart ${names(l.restart, 6)}`, l.reboot && "reboot (a new kernel)"].filter(Boolean);
+  const phased = l.updates.filter((u) => u.phased !== undefined).length;
   const aside =
     l.updates.length === 0
       ? "up to date"
@@ -425,6 +446,12 @@ function RoutineUpdates({ name }: { name: string }) {
       <div className="space-y-1 px-5 pb-3 text-sm">
         {l.security_unknown && <p className="text-warn">Which bring security fixes is unknown: {l.security_unknown}.</p>}
         {after.length > 0 && <p>Afterwards: {after.join("; ")}.</p>}
+        {phased > 0 && (
+          <p className="text-muted">
+            {phased} phased: Ubuntu rolls {phased === 1 ? "it" : "them"} out in stages, so apt upgrade may hold {phased === 1 ? "it" : "them"} back on
+            this host for now; apt list --upgradable lists {phased === 1 ? "it" : "them"}.
+          </p>
+        )}
         {[outdated, l.restart_unknown, l.incomplete].filter(Boolean).map((n) => (
           <p key={n} className="text-warn">
             {n}
@@ -443,7 +470,10 @@ function RoutineUpdates({ name }: { name: string }) {
             <tr key={`${u.name}:${u.arch}`}>
               <td className="px-5 py-2 font-mono text-xs">{u.name}</td>
               <td className="px-5 py-2 font-mono text-xs break-all text-muted">{u.installed}</td>
-              <td className="px-5 py-2 font-mono text-xs break-all">{u.candidate}</td>
+              <td className="px-5 py-2 font-mono text-xs break-all">
+                {u.candidate}
+                {u.phased !== undefined && <span className="block font-sans text-muted">phased, {u.phased} %</span>}
+              </td>
               <td className="px-5 py-2 whitespace-nowrap" title={u.advisories?.join(", ")}>
                 {u.advisories && u.advisories.length > 0 ? (
                   <>
@@ -527,8 +557,8 @@ function Workloads({ name, processes }: { name: string; processes: string[] }) {
 
 // Packages: loaded when opened, filtered by name or source.
 // Packages lists a host's packages on request. The origin is known where
-// the host was assessed (Debian so far): Debian's, or the repository of a
-// package that is not (ADR 0015, section 2).
+// the host was assessed: its distribution's (the API names it), or the
+// repository of a package that is not (ADR 0015, section 2).
 // With container, the packages of one of the host's containers.
 export function Packages({ name, assessed, container }: { name: string; assessed: boolean; container?: string }) {
   const [open, setOpen] = useState(false);
@@ -536,7 +566,7 @@ export function Packages({ name, assessed, container }: { name: string; assessed
   const q = useQuery({
     queryKey: ["packages", name, container ?? ""],
     queryFn: () =>
-      api<{ packages: PackageInfo[] }>(
+      api<{ packages: PackageInfo[]; distribution?: string }>(
         `/api/v1/hosts/${encodeURIComponent(name)}/packages${container ? `?${new URLSearchParams({ container })}` : ""}`,
       ),
     enabled: open,
@@ -551,7 +581,7 @@ export function Packages({ name, assessed, container }: { name: string; assessed
       aside={
         q.data
           ? plural(q.data.packages.length, "package") +
-            (other > 0 ? ` · ${other} not from Debian` : "") +
+            (other > 0 ? ` · ${other} not from ${q.data.distribution ?? "the distribution"}` : "") +
             (backports > 0 ? ` · ${backports} from backports` : "")
           : undefined
       }
@@ -593,12 +623,12 @@ export function Packages({ name, assessed, container }: { name: string; assessed
                     {p.origin ? (
                       <span
                         className="text-warn"
-                        title={`${p.origin_basis ?? ""}: ${p.origin_kind === "backports" ? "no security support, not assessed" : "not assessed with Debian's data"}`}
+                        title={`${p.origin_basis ?? ""}: ${p.origin_kind === "backports" ? "no security support, not assessed" : `not assessed with ${q.data.distribution ?? "the distribution"}'s data`}`}
                       >
                         {p.origin}
                       </span>
                     ) : assessed ? (
-                      <span className="text-muted">Debian</span>
+                      <span className="text-muted">{q.data.distribution ?? "—"}</span>
                     ) : (
                       <span className="text-muted" title={`origin not assessed in this ${container ? "container" : "host"}`}>—</span>
                     )}

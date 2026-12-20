@@ -234,7 +234,7 @@ func TestKernelOutcomes(t *testing.T) {
 			gaps := KernelGaps(in)
 			checkShortForms(t, gaps)
 			if len(gaps) != len(tt.gaps) {
-				t.Fatalf("gaps %q, want %q", gaps, tt.gaps)
+				t.Fatalf("gaps %+v, want %q", gaps, tt.gaps)
 			}
 			for i := range gaps {
 				if !strings.Contains(gaps[i].Detail, tt.gaps[i]) {
@@ -297,7 +297,7 @@ func TestKernelUnknown(t *testing.T) {
 	// No kernel package at all (a container): nothing to say.
 	in.Components = nil
 	if gaps := KernelGaps(in); len(gaps) != 0 {
-		t.Errorf("gaps without kernel packages %q", gaps)
+		t.Errorf("gaps without kernel packages %+v", gaps)
 	}
 }
 
