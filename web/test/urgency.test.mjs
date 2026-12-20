@@ -14,6 +14,7 @@ test("affected and running is on top, affected and not running below", () => {
 
 test("use unknown counts as running: unknown is not absent", () => {
   assert.equal(urgency(m("affected, fixed in Debian: pull or rebuild the image", "unknown", { container: "web" })), "running");
+  assert.equal(urgency(m("affected, fixed in Ubuntu: pull or rebuild the image", "unknown", { container: "web" })), "running");
   assert.equal(urgency(m("affected, fix installable", "unknown")), "running");
 });
 

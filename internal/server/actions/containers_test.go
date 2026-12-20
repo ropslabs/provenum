@@ -79,6 +79,56 @@ func TestContainerAlerts(t *testing.T) {
 	}
 }
 
+// TestUbuntuContainerAlerts: an Ubuntu container's alert names Ubuntu; a
+// fix only Ubuntu Pro has is in no public image, so pulling or rebuilding
+// is never what the alert says for it.
+func TestUbuntuContainerAlerts(t *testing.T) {
+	hosts := map[string]store.Host{"id-a": {ID: "id-a", Name: "a"}}
+	in := Input{Now: now, Hosts: hosts, Containers: map[int64]ContainerInfo{
+		1: {HostID: "id-a", Name: "api", Image: "ubuntu:24.04", Running: true},
+	}}
+	in.Data = testData()
+	in.Data.KEV["CVE-2099-0667"] = store.KEVEntry{CVE: "CVE-2099-0667"}
+	in.Data.KEV["CVE-2099-0668"] = store.KEVEntry{CVE: "CVE-2099-0668"}
+	at := func(src, adv, state string) store.Finding {
+		f := finding(100, "id-a", src, adv, state, notInUse)
+		f.Scope, f.Ecosystem = 1, "Ubuntu:24.04"
+		return f
+	}
+	pro := at("curl", "CVE-2099-0667", store.FindingAffected)
+	pro.Reasons = []string{"fix only via Ubuntu Pro (ESM): not in the public images; only an image built with Ubuntu Pro attached has it"}
+	why := func(fs ...store.Finding) ContainerAlert {
+		t.Helper()
+		in.Findings = fs
+		o := Summarise(in, Causes{Fix: testCause, Unconfirmed: testCause})
+		if len(o.Containers) != 1 {
+			t.Fatalf("alerts: %+v", o.Containers)
+		}
+		return o.Containers[0]
+	}
+
+	a := why(at("openssl", "CVE-2099-0666", store.FindingFixPublished))
+	if a.Title != "Pull or rebuild image ubuntu:24.04 · a" || a.Why[1] != "fixed in Ubuntu: pull or rebuild the image (container packages are not upgraded in place)" ||
+		!reflect.DeepEqual(a.Sources, []string{"openssl (Ubuntu 24.04)"}) {
+		t.Errorf("fixed: %+v", a)
+	}
+	a = why(pro)
+	if a.Title != "Mitigate in image ubuntu:24.04 · a: fix only in Ubuntu Pro" || a.Pro != 1 || a.Fixed != 0 ||
+		a.Why[1] != "fix only in Ubuntu Pro (ESM): in no public image, so pulling or rebuilding does not help; an image built with Ubuntu Pro attached has it" {
+		t.Errorf("Pro only: %+v", a)
+	}
+	a = why(at("openssl", "CVE-2099-0666", store.FindingFixPublished), pro, at("zlib", "CVE-2099-0668", store.FindingAffected))
+	if a.Title != "Pull or rebuild image ubuntu:24.04 · a" ||
+		a.Why[1] != "fixed in Ubuntu for 1 of 3: pull or rebuild the image; no fix in Ubuntu yet for 1, fix only in Ubuntu Pro (in no public image) for 1" {
+		t.Errorf("mixed: %+v", a)
+	}
+	a = why(pro, at("zlib", "CVE-2099-0668", store.FindingAffected))
+	if a.Title != "Mitigate in image ubuntu:24.04 · a: no fix in a public image" ||
+		a.Why[1] != "no fix in Ubuntu yet for 1, fix only in Ubuntu Pro (in no public image) for 1: pulling or rebuilding the image does not help" {
+		t.Errorf("no fix and Pro only: %+v", a)
+	}
+}
+
 // TestWatchedImages: an image entry watches every open finding in the
 // running containers of a matching image: a P1 container alert for the
 // confirmed ones; the watchlist counts containers by state, stopped ones

@@ -34,7 +34,7 @@ func TestContainers(t *testing.T) {
 	}
 	if app.Name != "app" || app.Host != "web-02" || app.Image != "app:1.0" || app.ImageID != "sha256:c1" || app.ID != "c1" ||
 		!app.Running || app.OS != "debian 12 (bookworm)" || app.Support == nil || !app.Collected || app.Packages != 1 ||
-		app.NotAssessed != "" || app.Advisories != 1 || app.Fixed != 1 || app.Unconfirmed != 0 || len(app.Origins) != 0 {
+		app.Distribution != "Debian" || app.NotAssessed != "" || app.Advisories != 1 || app.Fixed != 1 || app.Unconfirmed != 0 || len(app.Origins) != 0 {
 		t.Errorf("app: %+v", app)
 	}
 	if app.Alert == nil || app.Alert.Priority != 0 || app.Alert.Title != "Pull or rebuild image app:1.0 · web-02" {

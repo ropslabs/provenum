@@ -9,6 +9,7 @@ const actionStates = new Set([
   "affected, fix installable",
   "affected, fix not installable",
   "affected, fixed in Debian: pull or rebuild the image",
+  "affected, fixed in Ubuntu: pull or rebuild the image",
   "fixed, restart needed",
   "fixed, reboot needed",
 ]);

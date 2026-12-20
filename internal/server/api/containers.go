@@ -54,6 +54,9 @@ type ContainerItem struct {
 	// Declared: the versions its image declares (PHP_VERSION, the OCI
 	// version label): known, not confirmed by the distributor.
 	Declared []declared.Decl `json:"declared"`
+	// Distribution names the distribution whose data matches its packages
+	// (Debian, Ubuntu); "" when Provenum matches none for it.
+	Distribution string `json:"distribution,omitempty"`
 	// NotAssessed says why its packages are not matched with the
 	// distribution's data; "" when they are. Its findings are then unknown.
 	NotAssessed string `json:"not_assessed,omitempty"`
@@ -100,16 +103,15 @@ type ContainerSource struct {
 
 // containerFacts is what every container item needs besides its workload.
 type containerFacts struct {
-	hosts     map[string]string // ID -> name
-	counts    map[int64]store.ContainerCounts
-	alerts    map[string]actions.ContainerAlert // host ID + "/" + name
-	eolMap    feeds.EOLMap
-	eolState  store.FeedState
-	eolRows   map[string][]store.EOLRelease // product -> releases
-	codenames map[string]string
-	releases  []string
-	stale     time.Duration
-	now       time.Time
+	hosts    map[string]string // ID -> name
+	counts   map[int64]store.ContainerCounts
+	alerts   map[string]actions.ContainerAlert // host ID + "/" + name
+	eolMap   feeds.EOLMap
+	eolState store.FeedState
+	eolRows  map[string][]store.EOLRelease // product -> releases
+	releases match.ContainerReleases
+	stale    time.Duration
+	now      time.Time
 }
 
 var loadEOLMap = sync.OnceValues(feeds.LoadEOLMap)
@@ -143,13 +145,13 @@ func (s *Server) containerFacts(ctx context.Context) (*containerFacts, error) {
 	if err != nil {
 		return nil, err
 	}
-	f.eolState, f.releases = states[feeds.EOLFeed], states[match.TrackerFeed].Releases
+	f.eolState = states[feeds.EOLFeed]
 	for _, p := range f.eolMap.ProductNames() {
 		if f.eolRows[p], err = s.store.EOLReleases(ctx, p); err != nil {
 			return nil, err
 		}
 	}
-	f.codenames = match.DebianCodenames(f.eolRows["debian"])
+	f.releases = match.NewContainerReleases(f.eolRows["debian"], states)
 	for _, src := range feeds.Defaults() {
 		if src.Name == feeds.EOLFeed {
 			f.stale = src.StaleAfter
@@ -180,7 +182,11 @@ func (f *containerFacts) item(w store.HostWorkload) ContainerItem {
 		sup := match.ContainerSupport(f.eolMap, w.Workload, f.eolState, f.eolRows[rule.Product], f.stale, f.now)
 		c.Support = &sup
 	}
-	_, c.NotAssessed = match.ContainerRelease(w.Workload, f.codenames, f.releases)
+	var d match.Distro
+	d, _, c.NotAssessed = f.releases.Of(w.Workload)
+	if d.ID != "" {
+		c.Distribution = d.Name()
+	}
 	n := f.counts[w.ID]
 	c.Packages = n.Packages
 	for _, o := range slices.Sorted(maps.Keys(n.Origins)) {

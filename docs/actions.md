@@ -191,14 +191,20 @@ P0  Pull or rebuild image nginx:1.27 · web-01
     container web · evidence: provenum where openssl
 ```
 
-- The title says what to do: "Pull or rebuild image …" when Debian has a fix for at least one of
-  its advisories (whether a newer image exists is not known before ROADMAP M5), "Mitigate in image
-  … : no fix in Debian yet" when it has none.
+- The title says what to do: "Pull or rebuild image …" when the container's distribution (Debian,
+  Ubuntu) has a fix for at least one of its advisories (whether a newer image exists is not known
+  before ROADMAP M5), "Mitigate in image … : no fix in Debian yet" when it has none. A fix only
+  Ubuntu Pro has is in no public image and counts as none: "Mitigate in image … : fix only in
+  Ubuntu Pro" ("fix only in Ubuntu Pro (ESM): in no public image, so pulling or rebuilding does not
+  help; an image built with Ubuntu Pro attached has it"), or "… : no fix in a public image" with
+  advisories Ubuntu has not fixed at all. In a mix the reason counts each ("fixed in Ubuntu for 1
+  of 3: pull or rebuild the image; no fix in Ubuntu yet for 1, fix only in Ubuntu Pro (in no
+  public image) for 1").
 - The reasons name no advisory ID (ADR 0014); the search for the source package (the `where` page,
   `provenum where`) lists the container's package with its open advisories, and the CVE search
   their state per container. The source is the one of the KEV advisory, else of one a CVE or
   package entry watches, else (an image entry, which watches every finding) the one with the most
-  advisories fixed in Debian.
+  advisories fixed in the container's distribution.
 - A container alert is not an action: no ID, no plan, no approval. It counts in the alerts (the
   sentence says "2 alerts (1 P0, 1 P1, 1 for a container)", the start page's headline "N urgent
   alerts today") and its host among their hosts.

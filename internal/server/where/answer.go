@@ -61,6 +61,7 @@ var verdicts = []struct {
 	{StateFixInstallable, "fix installable", kindNeeded},
 	{StateFixNotInstallable, "fix not installable", kindNeeded},
 	{StateFixImage, "pull or rebuild the image (fixed in Debian)", kindNeeded},
+	{StateFixImageUbuntu, "pull or rebuild the image (fixed in Ubuntu)", kindNeeded},
 	{stateMitigate, "mitigate (no fix yet)", kindNeeded},
 	{StateRebootNeeded, "reboot needed", kindNeeded},
 	{StateRestartNeeded, "restart needed", kindNeeded},

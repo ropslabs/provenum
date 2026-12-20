@@ -66,14 +66,14 @@ page and from each host's containers ([ADR 0015](adr/0015-inventory-first.md), s
 | State | the runtime's state (`running`, `exited`, …) |
 | Base OS | the release from the container's own os-release and its support, decided like a host's from endoflife.date; a paid extended support (ELTS) is not checked in containers, so a release whose LTS ended is "unknown" there, with the reason |
 | Holds | its packages, and those not from the distribution by origin (`apt.postgresql.org`, `another repository`, `Debian backports`); "packages not collected" when the collector could not read them; the versions its image declares ("declares php 8.3.37": `PHP_VERSION`, `NODE_VERSION`, `JAVA_VERSION`, …, not confirmed by the distributor, [where.md](where.md#versions-an-image-declares)) |
-| Open findings | open advisories, of them fixed in Debian (pull or rebuild the image) and unconfirmed; "not assessed" with why (not Debian, no data for its release) when the container's packages are not matched: unknown, never "none" |
+| Open findings | open advisories, of them fixed in the container's distribution (Debian or Ubuntu: pull or rebuild the image; API field `distribution`) and unconfirmed; "not assessed" with why (an OS Provenum does not match, no data for its release) when the container's packages are not matched: unknown, never "none". A fix only Ubuntu Pro has is in no public image and is not counted as fixed |
 | Alert | the [container alert](actions.md#container-alerts) of a running container, P0 or P1 |
 
 ## One container (`/assets/hosts/{host}/containers/{name}`)
 
 The image with its ID and repository digests, the base OS with the support reason, what it holds
 (with the versions its image declares), where its open findings stand, its container alert, the open findings **per source package** (most
-fixed in Debian first; each links to the search, which lists the advisories), and its packages with
+fixed in the distribution first; each links to the search, which lists the advisories), and its packages with
 version, source and origin. A container is found by name or by a prefix of its ID. The container
 alerts on the overview link here.
 

@@ -44,14 +44,16 @@ const (
 	// StateFixImage: a container's package is affected and Debian has
 	// fixed it: pulling or rebuilding the image brings the fix. Whether a
 	// newer image exists is not known before ROADMAP M5.
-	StateFixImage      = "affected, fixed in Debian: pull or rebuild the image"
-	StateNoFix         = "affected, no fix yet"
-	StateFixed         = "fixed"
-	StateRestartNeeded = "fixed, restart needed"
-	StateRebootNeeded  = "fixed, reboot needed"
-	StateNotAffected   = "not affected per Debian"
-	StateUnconfirmed   = "unconfirmed"
-	StateUnknown       = "unknown"
+	StateFixImage = "affected, fixed in Debian: pull or rebuild the image"
+	// StateFixImageUbuntu is StateFixImage in an Ubuntu container.
+	StateFixImageUbuntu = "affected, fixed in Ubuntu: pull or rebuild the image"
+	StateNoFix          = "affected, no fix yet"
+	StateFixed          = "fixed"
+	StateRestartNeeded  = "fixed, restart needed"
+	StateRebootNeeded   = "fixed, reboot needed"
+	StateNotAffected    = "not affected per Debian"
+	StateUnconfirmed    = "unconfirmed"
+	StateUnknown        = "unknown"
 	// StateNotDebian: every installed package of the source is from
 	// another repository (PGDG, nginx.org, …): Debian's data does not
 	// apply, not assessed.
@@ -362,25 +364,26 @@ type search struct {
 	acts    *actionIndex        // loaded when a match can link an action
 	watch   *actions.Watchlist  // for a CVE: the operator's watchlist
 	orig    originIndex         // for a CVE: packages not from Debian
-	// codenames and releases tell which containers are assessed (loaded
-	// on first use).
-	codenames map[string]string
-	releases  []string
+	// releases tell which containers are assessed (loaded on first use).
+	releases *match.ContainerReleases
 }
 
-// containerRelease returns a container's Debian release, or why it is not
-// assessed (match.ContainerRelease).
-func (s *search) containerRelease(ctx context.Context, w store.Workload) (string, string) {
-	if s.codenames == nil {
-		s.codenames = map[string]string{}
-		if eol, err := s.st.EOLReleases(ctx, "debian"); err == nil {
-			s.codenames = match.DebianCodenames(eol)
+// containerRelease returns a container's distribution and release, or why
+// it is not assessed (match.ContainerReleases).
+func (s *search) containerRelease(ctx context.Context, w store.Workload) (match.Distro, string, string) {
+	if s.releases == nil {
+		var eol []store.EOLRelease
+		if rows, err := s.st.EOLReleases(ctx, "debian"); err == nil {
+			eol = rows
 		}
-		if fs, err := s.st.FeedStates(ctx); err == nil {
-			s.releases = fs[match.TrackerFeed].Releases
+		states, err := s.st.FeedStates(ctx)
+		if err != nil {
+			states = nil
 		}
+		r := match.NewContainerReleases(eol, states)
+		s.releases = &r
 	}
-	return match.ContainerRelease(w, s.codenames, s.releases)
+	return s.releases.Of(w)
 }
 
 func (s *search) addUnknown(reason, where string) {
@@ -566,10 +569,10 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 			}
 			m.Container, m.Image = w.Name, w.Image
 			m.InUse, m.UseNote = UseUnknown, reasonContainerUsage+" (container "+orUnknown(w.State)+")"
-			_, why := s.containerRelease(ctx, w.Workload)
+			d, _, why := s.containerRelease(ctx, w.Workload)
 			sum := fixes[scopeKey(h.ID, k.scope, match.AdvisorySource(k.source))]
-			m.Fix = containerFix(why, sum)
-			if own, _, _ := notOwn(match.DistroDebian, m.Packages); own != "" && sum == nil && why == "" {
+			m.Fix = containerFix(d, why, sum)
+			if own, _, _ := notOwn(d, m.Packages); own != "" && sum == nil && why == "" {
 				m.Fix = own
 			}
 		}

@@ -142,6 +142,7 @@ Per host and container, each of the CVE's packages that is installed gets one st
 | affected, fix installable | the installed version is below Debian's fixed version, and apt offers the fix |
 | affected, fix not installable | the fixed version is published, but not in the host's package sources (with the cause) |
 | affected, fixed in Debian: pull or rebuild the image | a container's package is below Debian's fixed version: pulling or rebuilding the image brings the fix (container packages are not upgraded in place; whether a newer image exists is not known before ROADMAP M5; no action yet, ROADMAP M3b) |
+| affected, fixed in Ubuntu: pull or rebuild the image | the same in an Ubuntu container, below Ubuntu's fixed version. A fix only Ubuntu Pro has is in no public image: "affected, no fix yet" with the reason ("fix only via Ubuntu Pro (ESM): not in the public images; only an image built with Ubuntu Pro attached has it") |
 | affected, no fix yet | Debian lists the package as vulnerable without a fix |
 | fixed | every installed binary package has Debian's fixed version or newer. When the fix is a Debian update of the release (a version with `+deb12u5` or `~deb12u1`), it says "Debian backport to bookworm": the fix was applied to the release's version, so compare with Debian's version, never with upstream's. On Ubuntu, an Ubuntu update (`0ubuntu3.6`) says "Ubuntu backport to 24.04", a fix only Ubuntu Pro has "Ubuntu Pro, ESM" |
 | fixed, restart needed | the fix is installed, but a running process still uses the old files |
@@ -291,24 +292,37 @@ container's image declares.
 
 ## Containers
 
-The packages of a Debian-based container are matched like a host's, with the release of the
-container's own os-release (a bookworm container on a trixie or Ubuntu host is matched against
-bookworm), in their own scope: a container's findings never count for its host, and an action
-never mixes them. What differs:
+The packages of a Debian- or Ubuntu-based container are matched like a host's, with the
+distribution and release of the container's own os-release, in their own scope: a bookworm
+container on a trixie or Ubuntu host is matched against Debian's bookworm, an `ubuntu:24.04`
+container on a Debian host against Canonical's data for 24.04. A container's findings never count
+for its host, and an action never mixes them. What differs:
 
-- A fix is "fixed in Debian: pull or rebuild the image": container packages are not upgraded in
-  place, pulling or rebuilding the image brings it. Whether a newer image exists is not known
-  before ROADMAP M5. Actions for containers (`image-refresh`, `image-rebuild`) come with
-  ROADMAP M3b; until then a container's findings appear in the search, and a running container
-  with a finding in CISA KEV (P0) or on the watchlist (P1) is a container alert on the summary
-  ([actions.md](actions.md#container-alerts)).
+- A fix is "fixed in Debian: pull or rebuild the image" ("fixed in Ubuntu: …" in an Ubuntu
+  container): container packages are not upgraded in place, pulling or rebuilding the image brings
+  it. Whether a newer image exists is not known before ROADMAP M5. Actions for containers
+  (`image-refresh`, `image-rebuild`) come with ROADMAP M3b; until then a container's findings
+  appear in the search, and a running container with a finding in CISA KEV (P0) or on the
+  watchlist (P1) is a container alert on the summary ([actions.md](actions.md#container-alerts)).
+- A fix only Ubuntu Pro has (ESM) is in no public image, so pulling or rebuilding does not bring
+  it: for the container there is no fix ("affected, no fix yet", with the reason "fix only via
+  Ubuntu Pro (ESM): not in the public images; only an image built with Ubuntu Pro attached has
+  it"). An image built with Ubuntu Pro attached has the ESM version installed, which is then
+  simply fixed.
 - The origin of a package is told by its version only (the lists are usually deleted in images):
   nginx.org's `nginx` in the `nginx` image and PGDG's `postgresql-*` in the `postgres` image are
-  "not from Debian".
+  "not from Debian"; in an Ubuntu container the same markers make "not from Ubuntu".
+- The kernel is the host's: kernel packages in a container (`linux-libc-dev`, an image's
+  `linux-image-*`) are not matched, and a kernel CVE says nothing about a container.
+- As on Ubuntu hosts, Canonical's data leaves out what is not affected and what it has not
+  checked: a CVE Canonical lists for a package, but not for the container's release, is "unknown",
+  never "not affected".
 - The use of a package inside a container is not recorded.
-- A container that is not assessed (its packages not collected, not Debian, its release not
-  imported) is "unknown" and keeps its findings: unknown is not absent. The findings of a container
-  that is gone close ("container removed").
+- A container that is not assessed (its packages not collected, an OS Provenum does not match,
+  its release not imported by its distribution's data, or that data not loaded) is "unknown" and
+  keeps its findings: unknown is not absent. The findings of a container that is gone close
+  ("container removed"), those of an image that moved to another release or distribution too
+  ("image moved from Ubuntu 24.04 to Debian bookworm").
 
 ## Packages not from Debian
 

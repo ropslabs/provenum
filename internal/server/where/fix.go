@@ -69,10 +69,10 @@ func scopeKey(hostID string, scope int64, source string) string {
 	return fmt.Sprintf("%s\x00%d\x00%s", hostID, scope, source)
 }
 
-// containerFix says where a container package's source stands: "2 open
-// advisories: fixed in Debian for 1 (pull or rebuild the image), no fix
-// yet for 1".
-func containerFix(why string, sum *fixSum) string {
+// containerFix says where a container package's source stands in the
+// data of its distribution d: "2 open advisories: fixed in Debian for 1
+// (pull or rebuild the image), no fix yet for 1".
+func containerFix(d match.Distro, why string, sum *fixSum) string {
 	switch {
 	case why != "":
 		return "not assessed: " + lowerFirst(why)
@@ -88,7 +88,7 @@ func containerFix(why string, sum *fixSum) string {
 	for _, p := range []struct {
 		n    int
 		what string
-	}{{sum.notInstallable + sum.installable, "fixed in Debian for %d (pull or rebuild the image)"}, {sum.noFix, "no fix yet for %d"},
+	}{{sum.notInstallable + sum.installable, "fixed in " + d.Name() + " for %d (pull or rebuild the image)"}, {sum.noFix, "no fix yet for %d"},
 		{sum.unconfirmed, "unconfirmed: %d"}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf(p.what, p.n))
@@ -182,7 +182,12 @@ func findingState(f store.Finding) (state, detail string) {
 		}
 		return StateFixInstallable, d
 	case f.State == store.FindingFixPublished && f.Scope != 0:
-		return StateFixImage, "installed " + f.Installed + ", fixed in " + f.FixedVersion + "; " + match.ReasonContainerFix
+		d := match.DistroOfEcosystem(f.Ecosystem)
+		state := StateFixImage
+		if d.Ubuntu() {
+			state = StateFixImageUbuntu
+		}
+		return state, "installed " + f.Installed + ", fixed in " + f.FixedVersion + "; " + match.ContainerFixReason(d)
 	case f.State == store.FindingFixPublished:
 		d := "fixed in " + f.FixedVersion
 		if len(f.Reasons) > 0 {
@@ -191,6 +196,10 @@ func findingState(f store.Finding) (state, detail string) {
 		return StateFixNotInstallable, d
 	}
 	d := match.DistroOfEcosystem(f.Ecosystem).Name() + " has no fix yet"
+	if len(f.Reasons) > 0 && match.ProOnly(f.Reasons[0]) {
+		// A container: only Ubuntu Pro has the fix (match.reasonProImage).
+		return StateNoFix, "installed " + f.Installed + ", fixed in " + f.FixedVersion + "; " + f.Reasons[0]
+	}
 	switch {
 	case f.NoDSAReason != "":
 		d += " (" + f.NoDSAReason + ")"

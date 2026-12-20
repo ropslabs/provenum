@@ -276,7 +276,13 @@ func (s *search) cve(ctx context.Context) error {
 		for _, cid := range inContainers[h.ID] {
 			w := containers[cid]
 			cinst := installedSources(byContainer[cid])
-			maps.DeleteFunc(cinst, func(src string, _ []store.HostComponent) bool { return !lists[match.DistroDebian][src] })
+			// The sources the container's distribution names for the CVE,
+			// as on hosts; Debian's for a container not matched.
+			cd, _ := match.DistroOf(w.OSID)
+			if cd.ID == "" {
+				cd = match.DistroDebian
+			}
+			maps.DeleteFunc(cinst, func(src string, _ []store.HostComponent) bool { return !lists[cd][src] })
 			for _, src := range slices.Sorted(maps.Keys(cinst)) {
 				found = true
 				s.res.Matches = append(s.res.Matches, s.cveInContainer(ctx, h, w, src, cinst[src], tracker, findings))
@@ -389,28 +395,35 @@ func (s *search) cveOnHost(ctx context.Context, h *host, d match.Distro, src str
 		}
 		return m, nil
 	}
-	_, release, _ := strings.Cut(h.state.Ecosystem, ":")
-	r, ok := tracker[h.state.Ecosystem+"\x00"+src]
+	m.State, m.Detail = rowState(d, h.state.Ecosystem, src, m.Version, cs, tracker)
+	return m, nil
+}
+
+// rowState is the state of a CVE in a source package without an open
+// finding, from the row of the distribution's data for the scope's
+// ecosystem ("Debian:bookworm", "Ubuntu:24.04").
+func rowState(d match.Distro, ecosystem, src, version string, cs []store.HostComponent,
+	tracker map[string]store.DebianAdvisory) (state, detail string) {
+	_, release, _ := strings.Cut(ecosystem, ":")
+	r, ok := tracker[ecosystem+"\x00"+src]
 	switch {
 	case !ok && d.Ubuntu():
 		// Canonical's data leaves out what is not affected, and what it
 		// has not checked: the two cannot be told apart.
-		m.State, m.Detail = StateUnknown, "Canonical's data lists "+src+" for this CVE, but not in "+release+
+		return StateUnknown, "Canonical's data lists " + src + " for this CVE, but not in " + release +
 			" (not affected, or not checked: the data does not tell)"
 	case !ok:
-		m.State, m.Detail = StateUnknown, "Debian's tracker lists "+src+" for this CVE, but not in "+release
+		return StateUnknown, "Debian's tracker lists " + src + " for this CVE, but not in " + release
 	case r.Status == "resolved" && r.FixedVersion == "0":
-		m.State, m.Detail = StateNotAffected, "Debian: "+src+" in "+release+" was never affected"
+		return StateNotAffected, "Debian: " + src + " in " + release + " was never affected"
 	case r.Status == "resolved" && allAtLeast(cs, r.FixedVersion):
-		m.State, m.Detail = StateFixed, fixedDetail(d, r, release)+"; installed "+m.Version
+		return StateFixed, fixedDetail(d, r, release) + "; installed " + version
 	case r.Status == "resolved":
-		m.State, m.Detail = StateUnknown, "not matched yet (fixed in "+r.FixedVersion+", installed "+m.Version+")"
+		return StateUnknown, "not matched yet (fixed in " + r.FixedVersion + ", installed " + version + ")"
 	case d.Ubuntu():
-		m.State, m.Detail = StateUnknown, "not matched yet (Ubuntu: no fix yet)"
-	default:
-		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
+		return StateUnknown, "not matched yet (Ubuntu: no fix yet)"
 	}
-	return m, nil
+	return StateUnknown, "not matched yet (Debian: " + r.Status + ")"
 }
 
 // hostFinding is the state of a host match from the open finding.
@@ -541,7 +554,7 @@ func (s *search) cveInContainer(ctx context.Context, h *host, w store.HostWorklo
 	if d, ok := match.DistroOf(w.OSID); ok {
 		m.Distribution = d.Name()
 	}
-	release, why := s.containerRelease(ctx, w.Workload)
+	d, release, why := s.containerRelease(ctx, w.Workload)
 	if why != "" {
 		m.State, m.Detail = StateUnknown, "not assessed: "+lowerFirst(why)
 		return m
@@ -556,21 +569,11 @@ func (s *search) cveInContainer(ctx context.Context, h *host, w store.HostWorklo
 		}
 		return m
 	}
-	if own, state, from := notOwn(match.DistroDebian, m.Packages); own != "" {
-		m.State, m.Detail = state, from+": Debian's data does not apply"
+	if own, state, from := notOwn(d, m.Packages); own != "" {
+		m.State, m.Detail = state, from+": "+d.Name()+"'s data does not apply"
 		return m
 	}
-	r, ok := tracker[match.Ecosystem(release)+"\x00"+src]
-	switch {
-	case !ok:
-		m.State, m.Detail = StateUnknown, "Debian's tracker lists "+src+" for this CVE, but not in "+release
-	case r.Status == "resolved" && r.FixedVersion == "0":
-		m.State, m.Detail = StateNotAffected, "Debian: "+src+" in "+release+" was never affected"
-	case r.Status == "resolved" && allAtLeast(cs, r.FixedVersion):
-		m.State, m.Detail = StateFixed, fixedDetail(match.DistroDebian, r, release)+"; installed "+m.Version
-	default:
-		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
-	}
+	m.State, m.Detail = rowState(d, d.Ecosystem(release), src, m.Version, cs, tracker)
 	return m
 }
 
