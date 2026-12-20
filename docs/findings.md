@@ -66,8 +66,14 @@ Ubuntu hosts take the same path, with Canonical's data for the host's release (`
   does not count.
   - **A CVE that does not list the host's variant has no data for it**: no finding, never "not
     affected"; an open finding stays as it is while the CVE lists other variants in the release.
-    A variant Canonical lists nothing for in the release has the gap "No vulnerability data for
-    kernel <variant>".
+    The host has the gap "No data for kernel <variant> on N CVEs". **A CVE in CISA KEV** without
+    data for the variant is to check: an `unconfirmed` finding ("no data for kernel variant
+    linux-gke in 24.04: Canonical lists this CVE for other kernel variants only"), which makes no
+    action, never closes as fixed, and is shown among the known exploited vulnerabilities without
+    a fix to install ("to check: …"); the host has the gap "Known exploited kernel
+    vulnerabilities to check". It closes as `advisory_removed` when the CVE leaves KEV. A variant
+    Canonical lists nothing for in the release has the gap "No vulnerability data for kernel
+    <variant>".
   - The next kernel comes through the meta package (`linux-image-generic`,
     `linux-image-generic-hwe-24.04`, `linux-image-aws`), whose candidate may be of a newer
     series, so of another variant: on 24.04 `linux-image-generic-hwe-24.04` now brings

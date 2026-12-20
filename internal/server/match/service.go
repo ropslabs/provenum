@@ -52,6 +52,7 @@ type Service struct {
 	ubuntu assessments // Canonical's rows (ubuntu.go)
 	// ubuntuKernel: Canonical's kernel rows, by variant (ubuntukernel.go).
 	ubuntuKernel assessments
+	kernelFacts  kernelFactsCache
 	mu           sync.Mutex
 	all          bool
 	hosts        map[string]bool
@@ -93,9 +94,11 @@ func (s *Service) HostChanged(hostID string) {
 
 // FeedChanged schedules a recompute of every host if the feed is one the
 // matcher reads. Only accepted imports call it: a rejected import leaves the
-// current data, and so the findings, as they are.
+// current data, and so the findings, as they are. KEV decides which CVEs
+// without data for an Ubuntu host's kernel variant are to check
+// (ubuntukernel.go).
 func (s *Service) FeedChanged(feed string) {
-	if feed != TrackerFeed && feed != feeds.UbuntuFeed && feed != feeds.EOLFeed && feed != feeds.SecuritySupportFeed {
+	if feed != TrackerFeed && feed != feeds.UbuntuFeed && feed != feeds.EOLFeed && feed != feeds.SecuritySupportFeed && feed != feeds.KEVFeed {
 		return
 	}
 	s.mu.Lock()
@@ -566,11 +569,21 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 		in.ESM = esmOf(in)
 	}
 	outcomes := Debian(in)
+	var facts kernelFacts
+	if d.Ubuntu() && rk.source != "" {
+		if facts, err = s.kernelFacts.get(v, feed.Gen, release); err != nil {
+			return nil, err
+		}
+		extra, gaps := missingVariant(in, rk, release, facts)
+		maps.Copy(outcomes, extra)
+		rk.gaps = append(rk.gaps, gaps...)
+	}
 	in.ESM.Waiting = proOnlyWaiting(outcomes)
 	// An open kernel finding whose advisory no longer lists the host's
 	// variant: no data, never "not affected" (decided 2026-12-19), so it
 	// stays while the advisory lists other variants in the release.
 	kernelListed := map[string]bool{}
+	dropped := map[string]string{}
 	for _, f := range existing {
 		if d.Ubuntu() && f.Ecosystem == eco && store.FindingOpen(f.State) && in.kernelSource(f.Source) && !listed(srcs, f.Source, f.Advisory) {
 			ok, err := v.UbuntuKernelListed(release, f.Advisory)
@@ -578,12 +591,15 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 				return nil, err
 			}
 			kernelListed[f.Advisory] = ok
+			if ok && NoVariantData(f.Unconfirmed) && f.Source == rk.source && !slices.Contains(facts.kev, f.Advisory) {
+				dropped[f.Source+"\x00"+f.Advisory] = reasonLeftKEV
+			}
 		}
 	}
 	dpkgOK := dpkg.Status == string(model.StatusOK)
 	l := lifecycle{now: now, ecosystem: eco, release: release, distro: d, dpkgOK: dpkgOK,
 		installed: installed, notDebian: notFromDebian(d, all, foreign), outcomes: outcomes, frozen: frozen,
-		restart: in.Restart, usage: in.Usage, kernel: in.kernelSource,
+		restart: in.Restart, usage: in.Usage, kernel: in.kernelSource, dropped: dropped,
 		listed: func(source, advisory string) bool {
 			return listed(srcs, source, advisory) || (in.kernelSource(source) && kernelListed[advisory])
 		}}

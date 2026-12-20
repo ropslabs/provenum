@@ -5,7 +5,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
+	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -369,4 +371,94 @@ func livepatchGap(in DebianInput) (store.Gap, bool) {
 	return store.Gap{Short: reasonLivepatch,
 		Detail: "live patches enabled (" + names(in.Kernel.Livepatches) + "): which advisories they cover is not checked, " +
 			"so kernel findings stay open and a reboot into the fixed kernel is still needed"}, true
+}
+
+// A CVE in CISA KEV that Canonical lists for the release, but not for the
+// running kernel's variant, has no data for it, like any CVE not listing
+// it. A known exploited one must not stay out of sight on that account
+// (maintainer, 2026-12-20): it is an unconfirmed finding ("to check",
+// never fixed, no action), which the summary also shows among the known
+// exploited vulnerabilities without a fix, and the host has a gap. A CVE
+// not in KEV only counts in the host's gap.
+const unconfirmedNoVariant = "no data for kernel variant "
+
+// NoVariantData reports whether an unconfirmed reason is a CVE in KEV
+// without data for the running kernel's variant.
+func NoVariantData(reason string) bool { return strings.HasPrefix(reason, unconfirmedNoVariant) }
+
+// reasonLeftKEV closes an unconfirmed finding of a CVE without data for
+// the variant once the CVE is no longer in CISA KEV: it was open only for
+// that.
+const reasonLeftKEV = "no longer in CISA KEV, and Canonical's data has no entry for the kernel variant"
+
+// kernelFacts are what the kernel rows of a release say beyond one
+// variant: how many advisories they list, and which are in CISA KEV.
+type kernelFacts struct {
+	advisories int
+	kev        []string
+}
+
+// kernelFactsCache keeps kernelFacts per release, ubuntu-osv generation
+// and KEV generation.
+type kernelFactsCache struct {
+	mu sync.Mutex
+	m  map[string]kernelFacts
+}
+
+func (c *kernelFactsCache) get(v store.MatchView, gen int64, release string) (kernelFacts, error) {
+	kev, err := v.FeedState(feeds.KEVFeed)
+	if err != nil {
+		return kernelFacts{}, err
+	}
+	key := fmt.Sprintf("%d\x00%d\x00%s", gen, kev.Gen, release)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if f, ok := c.m[key]; ok {
+		return f, nil
+	}
+	n, ids, err := v.UbuntuKernelFacts(release)
+	if err != nil {
+		return kernelFacts{}, err
+	}
+	f := kernelFacts{advisories: n, kev: ids}
+	c.m = map[string]kernelFacts{key: f} // older generations are not needed again
+	return f, nil
+}
+
+// missingVariant finds what the running variant has no data for: the
+// KEV advisories as unconfirmed outcomes, and the host's gaps.
+func missingVariant(in DebianInput, rk runningKernel, release string, facts kernelFacts) (map[string]Outcome, []store.Gap) {
+	sr := in.kernels[rk.source]
+	if rk.source == "" || sr == nil {
+		return nil, nil
+	}
+	out := map[string]Outcome{}
+	var kev []string
+	for _, adv := range facts.kev {
+		if _, ok := sr.index[adv]; ok {
+			continue
+		}
+		kev = append(kev, adv)
+		f := store.Finding{Ecosystem: in.ecosystem(), Source: rk.source, Advisory: adv, State: store.FindingAffected,
+			Unconfirmed: fmt.Sprintf(unconfirmedNoVariant+"%s in %s: Canonical lists this CVE for other kernel variants only", rk.source, release),
+			Installed:   rk.version.s, Usage: kernelUsage(),
+			Binaries: []store.FindingBinary{{Name: rk.image.Name, Arch: rk.image.Arch, Version: rk.image.Version, SourceVersion: rk.version.s}}}
+		out[rk.source+"\x00"+adv] = Outcome{Kind: Vulnerable, Finding: f, Kernel: true}
+	}
+	var gaps []store.Gap
+	if len(kev) > 0 {
+		gaps = append(gaps, store.Gap{Short: "Known exploited kernel vulnerabilities to check",
+			Detail: fmt.Sprintf("Canonical's data has no entry for the kernel variant %s in %s for %s (CISA KEV): to check, never counted as fixed",
+				rk.source, release, names(kev))})
+	}
+	if missing := facts.advisories - len(sr.index); len(sr.rows) > 0 && missing > 0 {
+		cves := "CVEs"
+		if missing == 1 {
+			cves = "CVE"
+		}
+		gaps = append(gaps, store.Gap{Short: fmt.Sprintf("No data for kernel %s on %d %s", rk.source, missing, cves),
+			Detail: fmt.Sprintf("Canonical's data lists %d kernel %s in %s for other kernel variants, but not for %s, the running kernel's: "+
+				"on this host unknown (not affected, or not checked: the data does not tell)", missing, cves, release, rk.source)})
+	}
+	return out, gaps
 }

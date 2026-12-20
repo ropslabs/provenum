@@ -421,6 +421,7 @@ const (
 	UnconfirmedFixedVersion  = "the fixed version is not a valid Debian version"
 	UnconfirmedInstalled     = "the installed version is not a valid Debian version"
 	UnconfirmedRunningKernel = "the running kernel is not from a Debian package"
+	UnconfirmedNoVariantData = "no data for the running kernel's variant (CISA KEV)"
 	UnconfirmedOrigin        = "the package may be from another repository"
 )
 
@@ -440,6 +441,8 @@ func UnconfirmedCause(reason string) string {
 		return UnconfirmedRunningKernel
 	case strings.HasPrefix(reason, unconfirmedOrigin):
 		return UnconfirmedOrigin
+	case NoVariantData(reason):
+		return UnconfirmedNoVariantData
 	}
 	return CauseOther
 }

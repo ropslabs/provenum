@@ -30,6 +30,9 @@ type lifecycle struct {
 	runningKernel string
 	// kernel reports advisory sources of the kernel (DebianInput.kernelSource).
 	kernel func(string) bool
+	// dropped: open findings (source\x00advisory) without an outcome that
+	// close as advisory_removed, with the reason (reasonLeftKEV).
+	dropped map[string]string
 	// frozen: the release is missing from the tracker and its last good
 	// data is used (ADR 0011). An advisory missing from it closes nothing;
 	// what the host shows (a fix installed, a package removed) still does.
@@ -135,6 +138,8 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 			return f, false
 		}
 		state, reason = store.FindingPackageRemoved, "no binary package of "+f.Source+" is installed any more"
+	case l.dropped[key] != "":
+		state, reason = store.FindingAdvisoryRemoved, l.dropped[key]
 	case !l.listed(f.Source, f.Advisory):
 		if l.frozen {
 			return f, false

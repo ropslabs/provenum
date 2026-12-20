@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -54,6 +55,8 @@ func TestUbuntuBuildVersion(t *testing.T) {
 	for _, tc := range []struct{ running, build, want string }{
 		{"6.8.0-90-generic", "#91-Ubuntu SMP PREEMPT_DYNAMIC Thu Nov 20 10:00:00 UTC 2026", "6.8.0-90.91"},
 		{"6.17.0-40-generic", "#40~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC", "6.17.0-40.40~24.04.1"},
+		{"6.8.0-51-generic", "#52~22.04.1-Ubuntu SMP PREEMPT_DYNAMIC Thu Dec  5 13:09:44 UTC 2", "6.8.0-51.52~22.04.1"},
+		{"6.8.0-1021-aws", "#23~22.04.1-Ubuntu SMP Tue Dec 10 16:31:58 UTC 2024", "6.8.0-1021.23~22.04.1"},
 		{"6.8.0-155-lowlatency", "#155.1-Ubuntu SMP PREEMPT_DYNAMIC", "6.8.0-155.155.1"},
 		{"6.8.0-1073-aws", "#79-Ubuntu SMP", "6.8.0-1073.79"},
 		{"6.1.0-28-amd64", "#1 SMP PREEMPT_DYNAMIC Debian 6.1.192-3 (2026-11-20)", ""},
@@ -94,7 +97,10 @@ func TestUbuntuKernel(t *testing.T) {
 	if want := (store.KernelRun{Source: "linux", Version: "6.8.0-90.91", Exact: true, Image: "linux-image-6.8.0-90-generic"}); !reflect.DeepEqual(st.Kernel, want) {
 		t.Errorf("running kernel %+v, want %+v", st.Kernel, want)
 	}
-	if slices.ContainsFunc(st.Gaps, func(g store.Gap) bool { return strings.Contains(g.Short, "ernel") }) {
+	// CVE-2099-1003 lists linux-aws only: no data for linux, counted in
+	// the gap (not in KEV: no finding).
+	if g := slices.DeleteFunc(slices.Clone(st.Gaps), func(g store.Gap) bool { return !strings.Contains(g.Short, "ernel") }); len(g) != 1 ||
+		g[0].Short != "No data for kernel linux on 1 CVE" || !strings.Contains(g[0].Detail, "lists 1 kernel CVE in 24.04 for other kernel variants, but not for linux") {
 		t.Errorf("kernel gaps: %+v", st.Gaps)
 	}
 	fs := e.findings()
@@ -277,5 +283,104 @@ func TestUbuntuKernelGaps(t *testing.T) {
 				t.Errorf("finding: %v, want %v", ok, tc.finds)
 			}
 		})
+	}
+}
+
+// kevFeed imports a generation of CISA KEV.
+func (e *env) kevFeed(cves ...string) {
+	e.t.Helper()
+	ctx := e.t.Context()
+	gen, err := e.st.BeginFeedImport(ctx, feeds.KEVFeed)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var entries []store.KEVEntry
+	for _, c := range cves {
+		entries = append(entries, store.KEVEntry{CVE: c, DateAdded: "2026-12-01"})
+	}
+	if err := e.st.InsertKEV(ctx, gen, entries); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.st.CommitFeedImport(ctx, store.FeedState{Name: feeds.KEVFeed, Gen: gen, LastSuccess: e.now, LastChange: e.now, Records: int64(len(cves))}, nil); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// A CVE in CISA KEV that does not list the running kernel's variant has no
+// data for it, so it is to check (maintainer, 2026-12-20): an unconfirmed
+// finding and a gap, never fixed. A CVE in KEV that lists the variant is
+// matched as usual; one that leaves KEV closes.
+func TestUbuntuKernelKEVWithoutVariant(t *testing.T) {
+	e := ubuntuEnv(t)
+	kernel := []store.UbuntuKernelAdvisory{
+		{Release: "24.04", Advisory: "CVE-2099-4001", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": kfix("6.8.0-92.93"), "linux-gke": kfix("6.8.0-1032.37")}},
+		{Release: "24.04", Advisory: "CVE-2099-4002", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": kfix("6.8.0-92.93")}},
+		{Release: "24.04", Advisory: "CVE-2099-4003", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": {}}},
+		{Release: "22.04", Advisory: "CVE-2099-4004", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": {}}},
+	}
+	e.ubuntuFeedKernel([]string{"22.04", "24.04"}, nil, kernel)
+	e.kevFeed("CVE-2099-4001", "CVE-2099-4002", "CVE-2099-4004")
+	e.kernel = runningUbuntu("6.8.0-1030", "35", "gke", kernelImage("6.8.0-1030", "6.8.0-1030.35", "gke"))
+	pkgs := []model.Package{pkg("linux-image-6.8.0-1030-gke", "linux-signed-gke", "6.8.0-1030.35"), pkg("linux-modules-6.8.0-1030-gke", "linux-gke", "6.8.0-1030.35")}
+	e.scan(pkgs)
+	e.match()
+	fs := e.findings()
+	if f := fs["CVE-2099-4001"]; f.State != store.FindingFixPublished || f.Unconfirmed != "" {
+		t.Errorf("listed for linux-gke: %+v", f)
+	}
+	f := fs["CVE-2099-4002"]
+	if f.State != store.FindingAffected || f.Source != "linux-gke" || f.Unconfirmed != "no data for kernel variant linux-gke in 24.04: Canonical lists this CVE for other kernel variants only" ||
+		!NoVariantData(f.Unconfirmed) || UnconfirmedCause(f.Unconfirmed) != UnconfirmedNoVariantData || !slices.Contains(f.Usage.By, store.UsageRunningKernel) {
+		t.Errorf("KEV without data for linux-gke: %+v", f)
+	}
+	for _, adv := range []string{"CVE-2099-4003", "CVE-2099-4004"} { // not in KEV; another release
+		if f, ok := fs[adv]; ok {
+			t.Errorf("%s: %+v", adv, f)
+		}
+	}
+	st := e.state()
+	if !slices.ContainsFunc(st.Gaps, func(g store.Gap) bool {
+		return g.Short == "Known exploited kernel vulnerabilities to check" && strings.Contains(g.Detail, "linux-gke in 24.04 for CVE-2099-4002 (CISA KEV)")
+	}) || !slices.ContainsFunc(st.Gaps, func(g store.Gap) bool { return g.Short == "No data for kernel linux-gke on 2 CVEs" }) {
+		t.Errorf("gaps: %+v", st.Gaps)
+	}
+
+	// Out of KEV again: closed, not fixed.
+	e.kevFeed("CVE-2099-4001")
+	e.scan(pkgs)
+	e.match()
+	if f := e.wantState("CVE-2099-4002", store.FindingAdvisoryRemoved); f.Reasons[0] != reasonLeftKEV {
+		t.Errorf("left KEV: %+v", f.Reasons)
+	}
+	if slices.ContainsFunc(e.state().Gaps, func(g store.Gap) bool { return g.Short == "Known exploited kernel vulnerabilities to check" }) {
+		t.Errorf("gaps: %+v", e.state().Gaps)
+	}
+}
+
+// An HWE kernel on 22.04: the build keeps the "~22.04.1" of uname -v, so it
+// equals the fixed version Canonical gives for linux-hwe-6.8 in 22.04
+// (6.8.0-51.52~22.04.1 sorts below 6.8.0-51.52) and the next upload is
+// newer.
+func TestUbuntuKernelHWEJammy(t *testing.T) {
+	e := ubuntuEnv(t)
+	e.release = "jammy"
+	e.os = &model.OSRelease{ID: "ubuntu", VersionID: "22.04", VersionCodename: "jammy", PrettyName: "Ubuntu 22.04.5 LTS"}
+	kernel := []store.UbuntuKernelAdvisory{
+		{Release: "22.04", Advisory: "CVE-2099-5001", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux-hwe-6.8": kfix("6.8.0-51.52~22.04.1")}},
+		{Release: "22.04", Advisory: "CVE-2099-5002", Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux-hwe-6.8": kfix("6.8.0-52.53~22.04.1")}},
+	}
+	e.ubuntuFeedKernel([]string{"22.04"}, nil, kernel)
+	e.kernel = runningUbuntu("6.8.0-51", "52~22.04.1", "generic", kernelImage("6.8.0-51", "6.8.0-51.52~22.04.1", "generic"))
+	e.scan([]model.Package{pkg("linux-image-6.8.0-51-generic", "linux-signed-hwe-6.8", "6.8.0-51.52~22.04.1"),
+		pkg("linux-modules-6.8.0-51-generic", "linux-hwe-6.8", "6.8.0-51.52~22.04.1")})
+	e.match()
+	if k := e.state().Kernel; k.Source != "linux-hwe-6.8" || k.Version != "6.8.0-51.52~22.04.1" || !k.Exact {
+		t.Errorf("running kernel: %+v", k)
+	}
+	if f, ok := e.findings()["CVE-2099-5001"]; ok {
+		t.Errorf("fixed in the running build: %+v", f)
+	}
+	if f := e.wantState("CVE-2099-5002", store.FindingFixPublished); f.Ecosystem != "Ubuntu:22.04" || f.Installed != "6.8.0-51.52~22.04.1" {
+		t.Errorf("newer fix: %+v", f)
 	}
 }

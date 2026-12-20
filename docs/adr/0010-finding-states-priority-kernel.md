@@ -460,7 +460,12 @@ Decision (built with M3b PR 3):
   counted as `linux[-<variant>]`; its build is `<ABI from uname -r>.<upload from uname -v>`.
 - A CVE that does not list the host's variant in the release has no data for it: no finding, and
   an open finding stays while the CVE lists other variants there (maintainer, 2026-12-19). A CVE
-  gone from the release's kernel rows closes it as `advisory_removed`, as for any source.
+  gone from the release's kernel rows closes it as `advisory_removed`, as for any source. The
+  host's gap counts them. One in CISA KEV is to check (maintainer, 2026-12-20): an `unconfirmed`
+  finding, no action, shown among the known exploited vulnerabilities without a fix ("to check:
+  no data for kernel variant …") and as a host gap, as Debian's KEV entries without a fix are;
+  it closes as `advisory_removed` when the CVE leaves KEV. The matcher therefore recomputes when
+  KEV changes.
 - The next kernel is the meta package's candidate; when it is of a newer series, that variant's
   own row decides whether the upgrade brings the fix, and a variant the CVE does not list leaves
   it `fix_published` with "whether it has the fix is unknown".
