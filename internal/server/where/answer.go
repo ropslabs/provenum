@@ -69,6 +69,8 @@ var verdicts = []struct {
 	{StateUnknown, "unknown", kindOpen},
 	{StateNotDebian, "not from Debian (not assessed)", kindOpen},
 	{StateBackports, "Debian backports (no security support, not assessed)", kindOpen},
+	{StateNotUbuntu, "not from Ubuntu (not assessed)", kindOpen},
+	{StateUbuntuBackports, "Ubuntu backports (no security support, not assessed)", kindOpen},
 	{stateDeclared, "declared by images (not assessed)", kindOpen},
 	{StateNotAffected, "not affected", kindFine},
 	{StateFixed, "fixed", kindFine},

@@ -112,7 +112,7 @@ type UnconfirmedItem struct {
 	// Reasons are the findings' own reasons, distinct and sorted.
 	Reasons []string
 	// Links point to the distribution's tracker for advisories a reviewer
-	// has to look up (KEVUnimportant), sorted.
+	// has to look up (KEVUnimportant, KEVNegligible), sorted.
 	Links []string
 }
 
@@ -123,8 +123,23 @@ type UnconfirmedItem struct {
 // configuration (CVE-2026-123158 in OpenSSH: musl without PAM).
 const KEVUnimportant = "KEV listed, Debian rates unimportant (likely not the affected configuration)"
 
+// KEVNegligible is KEVUnimportant for Ubuntu, whose priority negligible
+// stands where Debian's urgency unimportant does (ADR 0012).
+const KEVNegligible = "KEV listed, Ubuntu rates negligible (likely not the affected configuration)"
+
+// kevMinor is KEVUnimportant or KEVNegligible, by the finding's ecosystem.
+func kevMinor(ecosystem string) string {
+	if strings.HasPrefix(ecosystem, "Ubuntu:") {
+		return KEVNegligible
+	}
+	return KEVUnimportant
+}
+
+// IsKEVMinor reports whether a reason is KEVUnimportant or KEVNegligible.
+func IsKEVMinor(reason string) bool { return reason == KEVUnimportant || reason == KEVNegligible }
+
 // unconfirmedReason is why a finding is unconfirmed: the matcher's
-// reason, or KEVUnimportant; "" if it is not.
+// reason, KEVUnimportant or KEVNegligible; "" if it is not.
 func unconfirmedReason(f store.Finding, d Data) string {
 	_, inKEV := d.KEV[f.Advisory]
 	return UnconfirmedReason(f, inKEV)
@@ -138,21 +153,36 @@ func UnconfirmedReason(f store.Finding, inKEV bool) string {
 		return f.Unconfirmed
 	}
 	if inKEV && f.State == store.FindingAffected && unimportant(f.Urgency) {
-		return KEVUnimportant
+		return kevMinor(f.Ecosystem)
 	}
 	return ""
 }
 
-// unimportant: Debian urgency unimportant ("*": the urgency is not final).
+// unimportant: Debian urgency unimportant ("*": the urgency is not final),
+// or Ubuntu priority negligible, which means the same: a security problem
+// with no meaningful impact on Ubuntu's package (ADR 0012).
 func unimportant(urgency string) bool {
-	return strings.TrimRight(urgency, "*") == "unimportant"
+	u := strings.TrimRight(urgency, "*")
+	return u == "unimportant" || u == "negligible"
+}
+
+// severityName names the distribution's own severity of a finding:
+// "Debian urgency", "Ubuntu priority".
+func severityName(ecosystem string) string {
+	if strings.HasPrefix(ecosystem, "Ubuntu:") {
+		return "Ubuntu priority"
+	}
+	return "Debian urgency"
 }
 
 // TrackerLink is the advisory's page in its distribution's security
 // tracker, "" if Provenum knows none.
 func TrackerLink(ecosystem, advisory string) string {
-	if strings.HasPrefix(ecosystem, "Debian:") {
+	switch {
+	case strings.HasPrefix(ecosystem, "Debian:"):
 		return "https://security-tracker.debian.org/tracker/" + url.PathEscape(advisory)
+	case strings.HasPrefix(ecosystem, "Ubuntu:"):
+		return "https://ubuntu.com/security/" + url.PathEscape(advisory)
 	}
 	return ""
 }
@@ -222,15 +252,15 @@ func Summarise(in Input, causes Causes) Overview {
 	return merge(in, parts)
 }
 
-// urgencyNote says how Debian rates a KEV advisory without a fix: the
-// operator needs both assessments (explainable priority). unimportant ones
-// are not on the KEV list (KEVUnimportant).
-func urgencyNote(urgency string) string {
+// urgencyNote says how the distribution rates a KEV advisory without a
+// fix: the operator needs both assessments (explainable priority).
+// unimportant and negligible ones are not on the KEV list (KEVUnimportant).
+func urgencyNote(ecosystem, urgency string) string {
 	switch urgency {
 	case "", "not yet assigned":
 		return ""
 	}
-	return " (Debian urgency: " + urgency + ")"
+	return " (" + severityName(ecosystem) + ": " + urgency + ")"
 }
 
 // distribution names an ecosystem's distribution: "Debian:bookworm" → "Debian".

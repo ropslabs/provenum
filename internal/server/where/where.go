@@ -60,6 +60,10 @@ const (
 	// Debian's backports, which neither the release's data nor Debian's
 	// security support covers: not assessed.
 	StateBackports = "Debian backports"
+	// StateNotUbuntu and StateUbuntuBackports are StateNotDebian and
+	// StateBackports on an Ubuntu host (ADR 0012).
+	StateNotUbuntu       = "not from Ubuntu"
+	StateUbuntuBackports = "Ubuntu backports"
 )
 
 // Result is the answer to a search.
@@ -170,6 +174,11 @@ type CVEInfo struct {
 	// Debian: the tracker's rows for it; none when the tracker does not
 	// list the CVE.
 	Debian []DebianRow `json:"debian"`
+	// Ubuntu: Canonical's rows for it, standard archive and Ubuntu Pro;
+	// none when Canonical's data does not list it (the kernel apart).
+	Ubuntu []UbuntuRow `json:"ubuntu"`
+	// UbuntuKernel: the releases whose Ubuntu kernel Canonical lists for it.
+	UbuntuKernel []string `json:"ubuntu_kernel,omitempty"`
 }
 
 // KEVInfo is the CVE's CISA KEV entry.
@@ -183,6 +192,15 @@ type KEVInfo struct {
 type EPSSInfo struct {
 	Score      float64 `json:"score"`
 	Percentile float64 `json:"percentile"`
+}
+
+// UbuntuRow is one row of Canonical's data for the CVE.
+type UbuntuRow struct {
+	Release      string `json:"release"` // VERSION_ID, 24.04
+	Source       string `json:"source"`
+	Pro          bool   `json:"pro,omitempty"`           // Ubuntu Pro (ESM)
+	FixedVersion string `json:"fixed_version,omitempty"` // "" while unfixed
+	Priority     string `json:"priority,omitempty"`
 }
 
 // DebianRow is one tracker row of the CVE.
@@ -521,7 +539,7 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 			s.hostUse(&m, h, dedupUsers(us))
 			sum := fixes[scopeKey(h.ID, 0, match.AdvisorySource(k.source))]
 			m.Fix = hostFix(h, sum)
-			if why, _, _ := notOwn(m.Packages); why != "" && sum == nil {
+			if why, _, _ := notOwn(hostDistro(h), m.Packages); why != "" && sum == nil {
 				m.Fix = why
 			} else if h.state != nil && h.state.Status == store.MatchMatched {
 				if m.Actions, err = s.fixLinks(ctx, h.ID, sum); err != nil {
@@ -541,7 +559,7 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 			_, why := s.containerRelease(ctx, w.Workload)
 			sum := fixes[scopeKey(h.ID, k.scope, match.AdvisorySource(k.source))]
 			m.Fix = containerFix(why, sum)
-			if own, _, _ := notOwn(m.Packages); own != "" && sum == nil && why == "" {
+			if own, _, _ := notOwn(match.DistroDebian, m.Packages); own != "" && sum == nil && why == "" {
 				m.Fix = own
 			}
 		}

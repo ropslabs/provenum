@@ -169,19 +169,24 @@ func TestTrackerLink(t *testing.T) {
 	if got := TrackerLink(bookworm, "CVE-2026-123158"); got != "https://security-tracker.debian.org/tracker/CVE-2026-123158" {
 		t.Error(got)
 	}
-	if got := TrackerLink("Ubuntu:24.04", "CVE-2026-123158"); got != "" {
+	if got := TrackerLink("Ubuntu:24.04", "CVE-2026-123158"); got != "https://ubuntu.com/security/CVE-2026-123158" {
+		t.Error(got)
+	}
+	if got := TrackerLink("Fedora:43", "CVE-2026-123158"); got != "" {
 		t.Error(got)
 	}
 }
 
 func TestUrgencyNote(t *testing.T) {
-	for in, want := range map[string]string{
-		"":                 "",
-		"not yet assigned": "",
-		"high":             " (Debian urgency: high)",
+	for _, tc := range []struct{ ecosystem, in, want string }{
+		{"Debian:bookworm", "", ""},
+		{"Debian:bookworm", "not yet assigned", ""},
+		{"Debian:bookworm", "high", " (Debian urgency: high)"},
+		{"Ubuntu:24.04", "", ""},
+		{"Ubuntu:24.04", "high", " (Ubuntu priority: high)"},
 	} {
-		if got := urgencyNote(in); got != want {
-			t.Errorf("%q: %q", in, got)
+		if got := urgencyNote(tc.ecosystem, tc.in); got != tc.want {
+			t.Errorf("%s %q: %q", tc.ecosystem, tc.in, got)
 		}
 	}
 }

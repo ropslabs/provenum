@@ -143,18 +143,23 @@ Per host and container, each of the CVE's packages that is installed gets one st
 | affected, fix not installable | the fixed version is published, but not in the host's package sources (with the cause) |
 | affected, fixed in Debian: pull or rebuild the image | a container's package is below Debian's fixed version: pulling or rebuilding the image brings the fix (container packages are not upgraded in place; whether a newer image exists is not known before ROADMAP M5; no action yet, ROADMAP M3b) |
 | affected, no fix yet | Debian lists the package as vulnerable without a fix |
-| fixed | every installed binary package has Debian's fixed version or newer. When the fix is a Debian update of the release (a version with `+deb12u5` or `~deb12u1`), it says "Debian backport to bookworm": the fix was applied to the release's version, so compare with Debian's version, never with upstream's |
+| fixed | every installed binary package has Debian's fixed version or newer. When the fix is a Debian update of the release (a version with `+deb12u5` or `~deb12u1`), it says "Debian backport to bookworm": the fix was applied to the release's version, so compare with Debian's version, never with upstream's. On Ubuntu, an Ubuntu update (`0ubuntu3.6`) says "Ubuntu backport to 24.04", a fix only Ubuntu Pro has "Ubuntu Pro, ESM" |
 | fixed, restart needed | the fix is installed, but a running process still uses the old files |
 | fixed, reboot needed | the fixed kernel is installed, not running yet |
 | not affected per Debian | the tracker lists the release as never affected |
 | unconfirmed | Provenum cannot decide reliably (Debian has not determined it, unimportant but in KEV, …), with the reason ([findings.md](findings.md)) |
-| unknown | no advisory data for the release (Ubuntu, a release not imported), the running kernel not matched, not matched yet, a container not assessed (its packages not collected, not Debian, its release not imported): **never shown as not affected** |
+| unknown | no advisory data for the release (a release not imported, Canonical's data not loaded), the running kernel not matched (Ubuntu's kernel so far), not matched yet, a container not assessed (its packages not collected, not Debian, its release not imported); on Ubuntu also a source Canonical lists for the CVE, but not in the host's release (its data leaves out both "not affected" and "not checked"): **never shown as not affected** |
 | not from Debian | every installed package of the source is from another repository (PGDG, nginx.org, …): Debian's fixed versions do not apply to it, not assessed. Named on its own in the answer ("not from Debian (not assessed) on 1"), never as no action needed |
 | Debian backports | every installed package of the source is from Debian's backports (`~bpo12`): neither the release's data nor Debian's security support covers them, not assessed. Named on its own ("Debian backports (no security support, not assessed) on 1") |
+| not from Ubuntu, Ubuntu backports | the same on an Ubuntu host ([findings.md](findings.md#ubuntu-hosts)) |
 
-Hosts where none of the CVE's packages is installed are counted as "not installed". That count
-needs Debian's data for the host's release: a host without it (Ubuntu so far) is named as unknown
-instead. A CVE Debian's tracker does not list is unknown on every host.
+Each host is answered with its distribution's data: a Debian host with Debian's tracker, an Ubuntu
+host with Canonical's data (the header lists the rows of both). Hosts where none of the packages
+their distribution names for the CVE is installed are counted as "not installed". That count needs
+the data for the host's release: a host without it is named as unknown instead. A CVE its
+distribution's data does not list is unknown on the host ("Canonical's data does not list
+CVE-…"), never "not installed". A kernel CVE Canonical lists is unknown on Ubuntu hosts until
+Ubuntu's kernel is matched (ROADMAP M3b).
 
 **A kernel CVE** (Debian source `linux` or `linux-6.12`) is answered from the running kernel of
 each host alone, as the matcher compares it ([ADR 0010](adr/0010-finding-states-priority-kernel.md)): one line per host
@@ -314,8 +319,10 @@ from Debian". Kernel packages are left out of this: the running kernel is matche
 A package is not from Debian when
 
 - its version carries the marker of another repository: `pgdg` (apt.postgresql.org),
-  `debsuryorg` or `+0~…+debian12~1.gbp` (deb.sury.org), `nodesource`, `~debian.12~bookworm`
-  (download.docker.com), or a `~bookworm` suffix (nginx.org and many vendors); or
+  `debsuryorg`, `+0~…+debian12~1.gbp` or `+deb.sury.org` (deb.sury.org), `nodesource` or a
+  revision `ns6.3.11` (deb.nodesource.com), `~debian.12~bookworm` or `~ubuntu.24.04~noble`
+  (download.docker.com), a `~bookworm` or `~noble` suffix (nginx.org and many vendors), or `~ppa1`
+  (a Launchpad PPA); or
 - its source version is newer than Debian's newest version of the source in the release (the
   tracker's versions of the release and its security suite), it carries no Debian stable update
   marker (`+deb12u3`, `~deb12u1`: stable and security updates always carry one, so `tzdata` from
@@ -373,7 +380,8 @@ every host when the server starts. Archived hosts are left out.
 ```
 
 A CVE search adds `"cve": {"id", "kev": {"date_added", "ransomware", "name"}, "epss": {"score",
-"percentile"}, "debian": [{"release", "source", "status", "fixed_version", "urgency"}]}` and
+"percentile"}, "debian": [{"release", "source", "status", "fixed_version", "urgency"}], "ubuntu":
+[{"release", "source", "pro", "fixed_version", "priority"}], "ubuntu_kernel": ["24.04"]}` and
 `"answer": {"level", "text"}` (level `action`; `no_fix`: no action needed, but no fix yet
 somewhere; `open`: no action needed where known, but something is unknown or unconfirmed; or
 `none`), and each match carries `state` and `detail`, and `"mitigate": true` when it has no fix but is in KEV or

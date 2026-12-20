@@ -363,16 +363,21 @@ cause, named by its `variant`:
 | `refresh` | the apt lists are older than `apt_lists_max_age` (default 48 hours, [server.md](server.md)); the host has no lists of its release at all; or the security suite is configured but has no list | "Refresh package lists · web-01", effect "3 fixes waiting"; the cause ("apt lists 9 days old") is its first reason |
 | `add-security` | the security suite is not configured (`/etc/apt/sources.list*`) | "Add security repository bookworm-security · web-01", effect "3 fixes waiting" |
 
+| `enable-esm` | an Ubuntu host without Ubuntu Pro (no ESM sources) has a fix only Ubuntu Pro has | "Enable Ubuntu Pro (ESM) · ubu-01", effect "1 fix waiting" |
+
 A missing list is not a missing repository: Provenum reads the configured sources (suites only,
 never URIs) to tell them apart. When it cannot (an older `provenum-collect`, an unreadable sources
 file), a missing security list makes `add-security` with the reason "the security repository is
 not configured, or apt update has not run since it was added".
-| `enable-esm` | the fix exists only via Ubuntu Pro | with Ubuntu support (M3b) |
+
+`enable-esm` counts only the findings whose fix only Ubuntu Pro has, and the other causes do not
+count them: refreshing the lists does not bring a fix from an archive the host does not have. A
+host with esm-infra or esm-apps never gets it ([findings.md](findings.md#ubuntu-hosts)).
 
 Its priority is the highest of the host's open `fix_published` findings: a KEV fix that apt cannot
 install makes a P0 `apt-sources` action. The target lists the fixes waiting ("fixes waiting:
 openssl (2 CVEs), policykit-1 (1 CVE)"). Provenum cannot tell which cause blocks which fix, so with
-both causes a host gets both actions, with the same findings. Once the sources are fixed, the next
+both causes a host gets both actions, with the same findings (Ubuntu Pro apart, above). Once the sources are fixed, the next
 scan closes the action and opens the `package-upgrade`.
 
 A cause without a `fix_published` finding makes no action: nothing is missing. A `fix_published`
@@ -386,9 +391,13 @@ this upgrade: …").
 | Priority | When |
 |---|---|
 | P0 (alert) | A vulnerability in CISA KEV, whether its package is in use or not (also when apt cannot install its fix yet: `apt-sources`) |
-| P1 (alert) | On the operator's [watchlist](#watchlist) (in use or not, any Debian urgency); EPSS at least `alerts.epss_min` (default 0.5) on a package in use, holding a privileged program, or of unknown use; OS release support has ended; in CISA KEV, but Debian urgency `unimportant` |
+| P1 (alert) | On the operator's [watchlist](#watchlist) (in use or not, any Debian urgency); EPSS at least `alerts.epss_min` (default 0.5) on a package in use, holding a privileged program, or of unknown use; OS release support has ended; in CISA KEV, but Debian urgency `unimportant` (Ubuntu priority `negligible`) |
 | P2 (routine) | Other fixable vulnerabilities, Debian urgency `high` included; OS release support ends within 90 days |
-| P3 (routine) | Debian urgency `unimportant` (unless in KEV); P2 findings not in use (below); restarts and reboots no finding waits for |
+| P3 (routine) | Debian urgency `unimportant` or Ubuntu priority `negligible` (unless in KEV); P2 findings not in use (below); restarts and reboots no finding waits for |
+
+On Ubuntu hosts, Ubuntu's priority stands where Debian's urgency does: `negligible` means what
+`unimportant` means (no meaningful impact on Ubuntu's package), the others are reasons that do not
+raise a finding on their own, as Debian's `high` does.
 
 **EPSS** ([ADR 0015](adr/0015-inventory-first.md), decided 2026-12-13): 0.5 is the top 1 % of scored
 CVEs. A score is a probability; together with "not in use" it is routine, so the class needs use

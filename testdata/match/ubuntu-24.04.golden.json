@@ -1,0 +1,135 @@
+[
+  {
+    "source": "curl",
+    "advisory": "CVE-2099-0103",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Ubuntu:24.04",
+      "state": "fix_published",
+      "reasons": [
+        "fix only via Ubuntu Pro (ESM): Ubuntu Pro is not enabled on this host (no ESM sources)",
+        "the configured package sources offer curl 8.5.0-2ubuntu10.16 at most (curl, libcurl4t64), older than the fix"
+      ],
+      "installed": "8.5.0-2ubuntu10.16",
+      "fixed_version": "8.5.0-2ubuntu10.16+esm1",
+      "binaries": [
+        {
+          "name": "curl",
+          "arch": "amd64",
+          "version": "8.5.0-2ubuntu10.16",
+          "source_version": "8.5.0-2ubuntu10.16",
+          "candidate": "8.5.0-2ubuntu10.16"
+        },
+        {
+          "name": "libcurl4t64",
+          "arch": "amd64",
+          "version": "8.5.0-2ubuntu10.16",
+          "source_version": "8.5.0-2ubuntu10.16",
+          "candidate": "8.5.0-2ubuntu10.16"
+        }
+      ],
+      "tracker_status": "",
+      "urgency": "medium"
+    }
+  },
+  {
+    "source": "glibc",
+    "advisory": "CVE-2099-0106",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Ubuntu:24.04",
+      "state": "fix_published",
+      "reasons": [
+        "the configured package sources offer glibc 2.39-0ubuntu8.12 at most (libc-bin, libc6), older than the fix"
+      ],
+      "installed": "2.39-0ubuntu8.12",
+      "fixed_version": "2.39-0ubuntu8.13",
+      "binaries": [
+        {
+          "name": "libc-bin",
+          "arch": "amd64",
+          "version": "2.39-0ubuntu8.12",
+          "source_version": "2.39-0ubuntu8.12",
+          "candidate": "2.39-0ubuntu8.12"
+        },
+        {
+          "name": "libc6",
+          "arch": "amd64",
+          "version": "2.39-0ubuntu8.12",
+          "source_version": "2.39-0ubuntu8.12",
+          "candidate": "2.39-0ubuntu8.12"
+        }
+      ],
+      "tracker_status": "",
+      "urgency": "high"
+    }
+  },
+  {
+    "source": "nginx",
+    "advisory": "CVE-2099-0107",
+    "outcome": "fixed"
+  },
+  {
+    "source": "openssl",
+    "advisory": "CVE-2099-0101",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Ubuntu:24.04",
+      "state": "fix_published",
+      "reasons": [
+        "the configured package sources offer openssl 3.0.13-0ubuntu3.17 at most (libssl3t64, openssl), older than the fix"
+      ],
+      "installed": "3.0.13-0ubuntu3.17",
+      "fixed_version": "3.0.13-0ubuntu3.18",
+      "binaries": [
+        {
+          "name": "libssl3t64",
+          "arch": "amd64",
+          "version": "3.0.13-0ubuntu3.17",
+          "source_version": "3.0.13-0ubuntu3.17",
+          "candidate": "3.0.13-0ubuntu3.17"
+        },
+        {
+          "name": "openssl",
+          "arch": "amd64",
+          "version": "3.0.13-0ubuntu3.17",
+          "source_version": "3.0.13-0ubuntu3.17",
+          "candidate": "3.0.13-0ubuntu3.17"
+        }
+      ],
+      "tracker_status": "",
+      "urgency": "medium"
+    }
+  },
+  {
+    "source": "openssl",
+    "advisory": "CVE-2099-0102",
+    "outcome": "fixed"
+  },
+  {
+    "source": "util-linux",
+    "advisory": "CVE-2099-0105",
+    "outcome": "fixed"
+  },
+  {
+    "source": "zlib",
+    "advisory": "CVE-2099-0104",
+    "outcome": "vulnerable",
+    "finding": {
+      "ecosystem": "Ubuntu:24.04",
+      "state": "affected",
+      "installed": "1:1.3.dfsg-3.1ubuntu2.3",
+      "binaries": [
+        {
+          "name": "zlib1g",
+          "arch": "amd64",
+          "version": "1:1.3.dfsg-3.1ubuntu2.3",
+          "source_version": "1:1.3.dfsg-3.1ubuntu2.3",
+          "candidate": "1:1.3.dfsg-3.1ubuntu2.3"
+        }
+      ],
+      "tracker_status": "",
+      "urgency": "negligible"
+    }
+  }
+]

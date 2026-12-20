@@ -306,10 +306,14 @@ func printUnconfirmed(out io.Writer, u api.UnconfirmedResponse) error {
 		fmt.Fprintf(out, "    %s%s\n", printable(strings.Join(advs, ", ")), more)
 	}
 	fmt.Fprintln(out, "\nUnconfirmed: Provenum cannot decide these reliably, so they create no actions (ADR 0010).")
-	fmt.Fprintln(out, "Check them against the Debian Security Tracker; they are decided when the data allows it.")
+	fmt.Fprintln(out, "Check them against the distribution's data (Debian Security Tracker, Ubuntu CVE pages); they are decided when the data allows it.")
 	if slices.ContainsFunc(u.Items, func(it api.UnconfirmedItemInfo) bool { return it.Cause == actions.KEVUnimportant }) {
 		fmt.Fprintln(out, actions.KEVUnimportant+": CISA lists the vulnerability, Debian rates its package")
 		fmt.Fprintln(out, "as not the affected configuration; check the tracker's notes. A fix, when there is one, is a P1 upgrade.")
+	}
+	if slices.ContainsFunc(u.Items, func(it api.UnconfirmedItemInfo) bool { return it.Cause == actions.KEVNegligible }) {
+		fmt.Fprintln(out, actions.KEVNegligible+": CISA lists the vulnerability, Ubuntu rates its package")
+		fmt.Fprintln(out, "as not the affected configuration; check Ubuntu's CVE page. A fix, when there is one, is a P1 upgrade.")
 	}
 	return nil
 }

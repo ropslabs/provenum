@@ -649,6 +649,8 @@ func TestPendingUpdatesWithOutdatedLists(t *testing.T) {
 // are what apt upgrade would install all the same (ROADMAP M4 2.3): counted
 // in the match state for the Assets view, unknown with the cause when its
 // lists are outdated.
+// Pending updates need no advisory data: an Ubuntu host without
+// Canonical's data has them too.
 func TestPendingUpdatesNotDebian(t *testing.T) {
 	e := newEnv(t)
 	e.release = "noble"
@@ -658,7 +660,7 @@ func TestPendingUpdatesNotDebian(t *testing.T) {
 	e.scan(installed, newer)
 	e.match()
 	st := e.state()
-	if st.Status != store.MatchNoAdvisoryData || !strings.Contains(st.Gaps[0].Detail, "no advisory data for Ubuntu") {
+	if st.Status != store.MatchNoAdvisoryData || !strings.Contains(st.Gaps[0].Detail, "Canonical's OSV data has not been imported yet") {
 		t.Fatalf("state: %+v", st)
 	}
 	if u := st.Pending.Updates; u == nil || u.Packages != 1 || u.ListsOutdated != "" || u.Unknown != "" {

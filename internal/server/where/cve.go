@@ -23,16 +23,43 @@ func (s *search) cve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	info := &CVEInfo{ID: id, Debian: []DebianRow{}}
-	tracker := map[string]store.DebianAdvisory{} // release\x00source
+	urows, err := s.st.UbuntuAdvisoryRows(ctx, id)
+	if err != nil {
+		return err
+	}
+	ukernel, err := s.st.UbuntuKernelAdvisoryRows(ctx, id)
+	if err != nil {
+		return err
+	}
+	info := &CVEInfo{ID: id, Debian: []DebianRow{}, Ubuntu: []UbuntuRow{}}
+	// Rows by ecosystem and source: Debian's, and Canonical's in the
+	// tracker's form (match.UbuntuRows).
+	tracker := map[string]store.DebianAdvisory{}
+	// lists: the sources each distribution's data names for the CVE.
+	lists := map[match.Distro]map[string]bool{match.DistroDebian: {}, match.DistroUbuntu: {}}
 	var sources []string
 	kernel := false
 	for _, r := range rows {
 		info.Debian = append(info.Debian, DebianRow{Release: r.Release, Source: r.Source, Status: r.Status,
 			FixedVersion: r.FixedVersion, Urgency: r.Urgency})
-		tracker[r.Release+"\x00"+r.Source] = r
+		tracker[match.Ecosystem(r.Release)+"\x00"+r.Source] = r
+		lists[match.DistroDebian][r.Source] = true
 		sources = append(sources, r.Source)
 		kernel = kernel || match.KernelSource(r.Source)
+	}
+	for _, r := range urows {
+		info.Ubuntu = append(info.Ubuntu, UbuntuRow{Release: r.Release, Source: r.Source, Pro: r.Pro, FixedVersion: r.FixedVersion,
+			Priority: r.Priority})
+		lists[match.DistroUbuntu][r.Source] = true
+		sources = append(sources, r.Source)
+	}
+	for _, r := range match.UbuntuRows(urows) {
+		tracker[match.UbuntuEcosystem(r.Release)+"\x00"+r.Source] = r
+	}
+	for _, k := range ukernel {
+		if !slices.Contains(info.UbuntuKernel, k.Release) {
+			info.UbuntuKernel = append(info.UbuntuKernel, k.Release)
+		}
 	}
 	slices.Sort(sources)
 	sources = slices.Compact(sources)
@@ -57,10 +84,10 @@ func (s *search) cve(ctx context.Context) error {
 	}
 	s.watch = actions.NewWatchlist(entries)
 
-	if len(sources) == 0 {
-		// Debian does not track it: nothing can be said about any host.
+	if len(sources) == 0 && len(ukernel) == 0 {
+		// Neither distribution tracks it: nothing can be said about any host.
 		for _, h := range s.hosts {
-			s.addUnknown("Debian's tracker does not list "+id, h.Name)
+			s.addUnknown(untracked(h, id), h.Name)
 		}
 		return nil
 	}
@@ -144,30 +171,56 @@ func (s *search) cve(ctx context.Context) error {
 		}
 	}
 	for _, h := range s.hosts {
+		d := hostDistro(h)
+		matched := h.state != nil && h.state.Status == store.MatchMatched
+		// Only the sources the host's distribution names for the CVE: a
+		// package Debian lists is not Ubuntu's answer. A host not matched
+		// keeps them all, each unknown with the reason.
 		inst := installedSources(byHost[h.ID])
+		if matched {
+			maps.DeleteFunc(inst, func(src string, _ []store.HostComponent) bool { return !lists[d][src] })
+		}
 		// Every host runs a kernel: a kernel CVE is never "not installed"
 		// for lack of a kernel package.
-		has := len(inst) > 0 || len(kernelSources) > 0
+		hostKernel := len(kernelSources) > 0
+		if d.Ubuntu() {
+			hostKernel = len(ukernel) > 0
+		}
+		has := len(inst) > 0 || hostKernel
 		found := false
 		switch {
 		case !h.known:
 			s.addUnknown(h.unknown, h.Name)
+		case matched && len(lists[d]) == 0 && !hostKernel:
+			// The host's distribution does not track it: never "not
+			// installed".
+			s.addUnknown(notListed(d, id), h.Name)
+			found = true
 		case !has && h.stale != "":
 			s.addUnknown(h.stale, h.Name)
 		case !has && (h.state == nil || h.state.Status != store.MatchMatched):
-			// Which packages hold the CVE on this release is Debian's
-			// answer for Debian only: "not installed" would be a guess.
+			// Which packages hold the CVE on this release is the
+			// distribution's answer for its hosts only: "not installed"
+			// would be a guess.
 			s.addUnknown(notAssessed(h), h.Name)
 		default:
 			for _, src := range slices.Sorted(maps.Keys(inst)) {
 				found = true
-				m, err := s.cveOnHost(ctx, h, src, inst[src], tracker, findings, users[h.ID])
+				m, err := s.cveOnHost(ctx, h, d, src, inst[src], tracker, findings, users[h.ID])
 				if err != nil {
 					return err
 				}
 				s.res.Matches = append(s.res.Matches, m)
 			}
-			if len(kernelSources) > 0 {
+			switch {
+			case d.Ubuntu() && hostKernel && !matched:
+				s.addUnknown(notAssessed(h), h.Name)
+				found = true
+			case d.Ubuntu() && hostKernel:
+				// Matched in M3b PR 3: unknown until then, never fixed.
+				s.addUnknown(reasonUbuntuKernel, h.Name)
+				found = true
+			case hostKernel:
 				said, err := s.kernelOnHost(ctx, h, kernelSources, kernelPkgs[h.ID], tracker, findings)
 				if err != nil {
 					return err
@@ -178,6 +231,7 @@ func (s *search) cve(ctx context.Context) error {
 		for _, cid := range inContainers[h.ID] {
 			w := containers[cid]
 			cinst := installedSources(byContainer[cid])
+			maps.DeleteFunc(cinst, func(src string, _ []store.HostComponent) bool { return !lists[match.DistroDebian][src] })
 			for _, src := range slices.Sorted(maps.Keys(cinst)) {
 				found = true
 				s.res.Matches = append(s.res.Matches, s.cveInContainer(ctx, h, w, src, cinst[src], tracker, findings))
@@ -252,8 +306,9 @@ func (s *search) declaredForCVE(ctx context.Context, sources []string, container
 	return nil
 }
 
-// cveOnHost is the state of a CVE in one source package on a host.
-func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.HostComponent,
+// cveOnHost is the state of a CVE in one source package on a host of
+// distribution d.
+func (s *search) cveOnHost(ctx context.Context, h *host, d match.Distro, src string, cs []store.HostComponent,
 	tracker map[string]store.DebianAdvisory, findings map[string]store.Finding, users store.PackageUsers) (Match, error) {
 	m := Match{Host: h.Name, What: WhatPackage, Name: src, Source: src, Version: sourceVersions(cs), Packages: s.orig.packages(cs)}
 	var us []store.PackageUser
@@ -275,24 +330,31 @@ func (s *search) cveOnHost(ctx context.Context, h *host, src string, cs []store.
 		}
 		return m, nil
 	}
-	if why, state, from := notOwn(m.Packages); why != "" {
-		m.State, m.Detail = state, from+": Debian's data does not apply"
-		if state == StateBackports {
-			m.Detail = from + ": Debian's security support and the release's data do not cover backports"
+	if why, state, from := notOwn(d, m.Packages); why != "" {
+		m.State, m.Detail = state, from+": "+d.Name()+"'s data does not apply"
+		if state == StateBackports || state == StateUbuntuBackports {
+			m.Detail = from + ": " + d.Name() + "'s security support and the release's data do not cover backports"
 		}
 		return m, nil
 	}
-	release := strings.TrimPrefix(h.state.Ecosystem, "Debian:")
-	r, ok := tracker[release+"\x00"+src]
+	_, release, _ := strings.Cut(h.state.Ecosystem, ":")
+	r, ok := tracker[h.state.Ecosystem+"\x00"+src]
 	switch {
+	case !ok && d.Ubuntu():
+		// Canonical's data leaves out what is not affected, and what it
+		// has not checked: the two cannot be told apart.
+		m.State, m.Detail = StateUnknown, "Canonical's data lists "+src+" for this CVE, but not in "+release+
+			" (not affected, or not checked: the data does not tell)"
 	case !ok:
 		m.State, m.Detail = StateUnknown, "Debian's tracker lists "+src+" for this CVE, but not in "+release
 	case r.Status == "resolved" && r.FixedVersion == "0":
 		m.State, m.Detail = StateNotAffected, "Debian: "+src+" in "+release+" was never affected"
 	case r.Status == "resolved" && allAtLeast(cs, r.FixedVersion):
-		m.State, m.Detail = StateFixed, fixedDetail(r.FixedVersion, release)+"; installed "+m.Version
+		m.State, m.Detail = StateFixed, fixedDetail(d, r, release)+"; installed "+m.Version
 	case r.Status == "resolved":
 		m.State, m.Detail = StateUnknown, "not matched yet (fixed in "+r.FixedVersion+", installed "+m.Version+")"
+	case d.Ubuntu():
+		m.State, m.Detail = StateUnknown, "not matched yet (Ubuntu: no fix yet)"
 	default:
 		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
 	}
@@ -366,7 +428,7 @@ func (s *search) kernelOnHost(ctx context.Context, h *host, sources []string, pk
 	m := Match{Host: h.Name, What: WhatPackage, Name: k.Source, Source: k.Source, Version: k.Version,
 		Packages: s.orig.packages(image), InUse: UseYes, UsedBy: []string{store.UsageRunningKernel}}
 	release := strings.TrimPrefix(h.state.Ecosystem, "Debian:")
-	r, ok := tracker[release+"\x00"+k.Source]
+	r, ok := tracker[h.state.Ecosystem+"\x00"+k.Source]
 	switch {
 	case !ok:
 		m.State, m.Detail = StateUnknown, "Debian's tracker lists "+k.Source+" for this CVE, but not in "+release
@@ -380,7 +442,7 @@ func (s *search) kernelOnHost(ctx context.Context, h *host, sources []string, pk
 			m.State, m.Detail = StateUnknown, "build of the running kernel unknown: its package "+k.Image+" "+k.Version+
 				" is at or above the fix ("+r.FixedVersion+"), the running build may be older"
 		default:
-			m.State, m.Detail = StateFixed, fixedDetail(r.FixedVersion, release)+"; running kernel "+k.Version
+			m.State, m.Detail = StateFixed, fixedDetail(match.DistroDebian, r, release)+"; running kernel "+k.Version
 		}
 	case r.Status == "resolved":
 		m.State, m.Detail = StateUnknown, "not matched yet (fixed in "+r.FixedVersion+", running kernel "+k.Version+")"
@@ -423,18 +485,18 @@ func (s *search) cveInContainer(ctx context.Context, h *host, w store.HostWorklo
 		}
 		return m
 	}
-	if own, state, from := notOwn(m.Packages); own != "" {
+	if own, state, from := notOwn(match.DistroDebian, m.Packages); own != "" {
 		m.State, m.Detail = state, from+": Debian's data does not apply"
 		return m
 	}
-	r, ok := tracker[release+"\x00"+src]
+	r, ok := tracker[match.Ecosystem(release)+"\x00"+src]
 	switch {
 	case !ok:
 		m.State, m.Detail = StateUnknown, "Debian's tracker lists "+src+" for this CVE, but not in "+release
 	case r.Status == "resolved" && r.FixedVersion == "0":
 		m.State, m.Detail = StateNotAffected, "Debian: "+src+" in "+release+" was never affected"
 	case r.Status == "resolved" && allAtLeast(cs, r.FixedVersion):
-		m.State, m.Detail = StateFixed, fixedDetail(r.FixedVersion, release)+"; installed "+m.Version
+		m.State, m.Detail = StateFixed, fixedDetail(match.DistroDebian, r, release)+"; installed "+m.Version
 	default:
 		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
 	}
@@ -474,7 +536,41 @@ func (s *search) mitigate(f store.Finding, c *store.HostWorkload) string {
 	return "on the watchlist (" + strings.Join(labels, ", ") + ")"
 }
 
-// notAssessed says why a host's CVE state cannot be told from Debian's data.
+// hostDistro is the distribution whose data answers for a host: Debian for
+// a host of another distribution, which is not matched (notAssessed).
+func hostDistro(h *host) match.Distro {
+	if h.asset != nil {
+		if d, ok := match.DistroOf(h.asset.OSID); ok {
+			return d
+		}
+	}
+	return match.DistroDebian
+}
+
+// untracked says why a CVE no distribution lists is unknown on a host:
+// its distribution's data does not list it, or an Ubuntu host is not
+// matched yet (Canonical's data not loaded).
+func untracked(h *host, id string) string {
+	d := hostDistro(h)
+	if d.Ubuntu() && (h.state == nil || h.state.Status != store.MatchMatched) {
+		return notAssessed(h)
+	}
+	return notListed(d, id)
+}
+
+// notListed says that a distribution's data does not list a CVE.
+func notListed(d match.Distro, id string) string {
+	if d.Ubuntu() {
+		return "Canonical's data does not list " + id
+	}
+	return "Debian's tracker does not list " + id
+}
+
+// reasonUbuntuKernel is why a kernel CVE is unknown on an Ubuntu host.
+const reasonUbuntuKernel = "Ubuntu kernel not checked yet (Canonical lists the kernel for this CVE)"
+
+// notAssessed says why a host's CVE state cannot be told from its
+// distribution's data.
 func notAssessed(h *host) string {
 	if h.state != nil && len(h.state.Gaps) > 0 {
 		return lowerFirst(h.state.Gaps[0].Short)
@@ -536,12 +632,23 @@ func allAtLeast(cs []store.HostComponent, fixed string) bool {
 // release's version line.
 var stableUpdate = regexp.MustCompile(`[+~]deb[0-9]+u[0-9]+`)
 
-// fixedDetail names the fixed version, and when it is a Debian update of
-// the release, that it is a backport: compare with Debian's version, not
-// upstream's.
-func fixedDetail(fixed, release string) string {
-	if stableUpdate.MatchString(fixed) {
-		return "fixed in " + fixed + " (Debian backport to " + release + ")"
+// ubuntuUpdate is an Ubuntu revision of an update to a release
+// (0ubuntu3.6, 2ubuntu10.6+esm1, 1ubuntu0.1~esm1): Ubuntu's fix in the
+// release's version line.
+var ubuntuUpdate = regexp.MustCompile(`ubuntu[0-9]+\.[0-9]`)
+
+// fixedDetail names the fixed version, and when it is an update of the
+// release, that it is a backport: compare with the distribution's version,
+// not upstream's. A fix only Ubuntu Pro has says so.
+func fixedDetail(d match.Distro, r store.DebianAdvisory, release string) string {
+	out := "fixed in " + r.FixedVersion
+	switch {
+	case d.Ubuntu() && r.ProOnly:
+		out += " (Ubuntu Pro, ESM)"
+	case d.Ubuntu() && ubuntuUpdate.MatchString(r.FixedVersion):
+		out += " (Ubuntu backport to " + release + ")"
+	case !d.Ubuntu() && stableUpdate.MatchString(r.FixedVersion):
+		out += " (Debian backport to " + release + ")"
 	}
-	return "fixed in " + fixed
+	return out
 }

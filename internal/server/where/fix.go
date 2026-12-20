@@ -190,7 +190,7 @@ func findingState(f store.Finding) (state, detail string) {
 		}
 		return StateFixNotInstallable, d
 	}
-	d := "Debian has no fix yet"
+	d := match.DistroOfEcosystem(f.Ecosystem).Name() + " has no fix yet"
 	switch {
 	case f.NoDSAReason != "":
 		d += " (" + f.NoDSAReason + ")"

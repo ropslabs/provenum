@@ -49,6 +49,17 @@ import (
 // deb.sury.org, 8.2.36-5+debsuryorg12.1+1; earlier 8.2.20-1+0~20240607.43
 // +debian12~1.gbp…), download.docker.com (Origin Docker,
 // 5:29.9.3-1~debian.12~bookworm) and deb.nodesource.com (22.9.0-1nodesource1).
+//
+// Ubuntu hosts (ADR 0012) follow the same rules with Ubuntu's data, which
+// names no repository versions: a version newer than Ubuntu's cannot be
+// told, so the markers and the lists decide. Checked on 2026-12-19 for
+// noble: download.docker.com (5:29.9.3-1~ubuntu.24.04~noble), nginx.org
+// (1.30.9-1~noble), apt.postgresql.org (17.12-1.pgdg24.04+1), the
+// ondrej/php PPA (Origin LP-PPA-ondrej-php, 8.3.37-2+ubuntu24.04.1+deb.sury.org+1),
+// deb.nodesource.com (now 22.24.0-ns6.3.11, on Debian too) and Launchpad
+// PPAs in general (~ppa1). No version in noble-updates or noble-security
+// (main, universe) has one of these markers; several have Debian's update
+// markers (0.1.7-1+deb13u1build0.24.04.1), which on Ubuntu say nothing.
 
 // Origin says where an installed package comes from when it is not the
 // release's own.
@@ -76,18 +87,20 @@ var (
 		name string
 	}{
 		{regexp.MustCompile(`pgdg`), "apt.postgresql.org"},
-		{regexp.MustCompile(`debsuryorg|\+0~[0-9]{8}\.[0-9]+\+debian[0-9]+~1\.gbp`), "deb.sury.org"},
-		{regexp.MustCompile(`nodesource`), "deb.nodesource.com"},
-		{regexp.MustCompile(`~debian\.[0-9]+~`), "download.docker.com"},
-		// nginx.org and many vendors: 1.31.9-1~bookworm.
-		{regexp.MustCompile(`[~+](buster|bullseye|bookworm|trixie|forky|duke)[0-9.+]*$`), ""},
+		{regexp.MustCompile(`debsuryorg|\+0~[0-9]{8}\.[0-9]+\+debian[0-9]+~1\.gbp|\+deb\.sury\.org`), "deb.sury.org"},
+		{regexp.MustCompile(`nodesource|^ns[0-9]+\.[0-9]`), "deb.nodesource.com"},
+		{regexp.MustCompile(`~(debian\.[0-9]+|ubuntu\.[0-9]+\.[0-9]+)~`), "download.docker.com"},
+		// nginx.org and many vendors: 1.31.9-1~bookworm, 1.30.9-1~noble.
+		{regexp.MustCompile(`[~+](buster|bullseye|bookworm|trixie|forky|duke|bionic|focal|jammy|noble|oracular|plucky|questing|resolute)[0-9.+]*$`), ""},
+		// Launchpad PPAs: the list names the PPA.
+		{regexp.MustCompile(`~ppa[0-9]*`), ""},
 	}
 )
 
 // marker returns the marker of another repository in a version: its text
 // and the repository it names ("" if the marker names none).
 func marker(version string) (text, name string, ok bool) {
-	_, rev, found := cutRevision(version)
+	rev, found := debianRevision(version)
 	if !found {
 		return "", "", false
 	}
@@ -99,18 +112,20 @@ func marker(version string) (text, name string, ok bool) {
 	return "", "", false
 }
 
-// cutRevision splits a Debian version at its last hyphen.
-func cutRevision(version string) (upstream, revision string, ok bool) {
+// debianRevision returns a Debian version's revision: what follows its
+// last hyphen; false when it has none.
+func debianRevision(version string) (string, bool) {
 	i := strings.LastIndexByte(version, '-')
 	if i < 0 {
-		return version, "", false
+		return "", false
 	}
-	return version[:i], version[i+1:], true
+	return version[i+1:], true
 }
 
 // origins decides the origin of installed binary packages.
 type origins struct {
-	apt *Apt // nil: no lists (unknown, or a container)
+	distro Distro
+	apt    *Apt // nil: no lists (unknown, or a container)
 	// listOrigin: list ID -> its Release Origin (Label if none), cleaned.
 	listOrigin map[string]string
 	// distribution: list ID -> the list is the distribution's: its Origin
@@ -119,7 +134,7 @@ type origins struct {
 	// it publishes; another repository holds a few).
 	distribution map[string]bool
 	// debian: Debian's newest version of a source in the release, from the
-	// tracker; "" when it names none.
+	// tracker; "" when it names none (always for Ubuntu).
 	debian func(source string) string
 }
 
@@ -129,8 +144,8 @@ const mirrorMin = 20
 
 // newOrigins prepares the decision for a scope with installed packages
 // installed (the share a mirror's lists hold is counted against it).
-func newOrigins(apt *Apt, debian func(source string) string, installed int) origins {
-	o := origins{apt: apt, debian: debian}
+func newOrigins(d Distro, apt *Apt, debian func(source string) string, installed int) origins {
+	o := origins{distro: d, apt: apt, debian: debian}
 	if apt == nil {
 		return o
 	}
@@ -142,7 +157,7 @@ func newOrigins(apt *Apt, debian func(source string) string, installed int) orig
 			name = cleanOrigin(l.Label)
 		}
 		o.listOrigin[l.ID] = name
-		o.distribution[l.ID] = name == "" || strings.HasPrefix(name, "Debian") && name != debianBackportsOrigin
+		o.distribution[l.ID] = d.distributionOrigin(name)
 	}
 	held := map[string]int{} // list ID -> installed packages it has a version of
 	for _, vs := range apt.Available {
@@ -202,10 +217,10 @@ func (o origins) of(c store.Component) (Origin, int) {
 	}
 	// Before the update markers: backports carry them too
 	// (curl 8.14.1-2+deb13u2~bpo13+1 in bookworm-backports, 2026-12-15).
-	if t := backportsMarker.FindString(c.Version); t != "" {
-		return Origin{Kind: store.OriginBackports, Name: Backports, Basis: "version marker " + t}, originOther
+	if t := o.distro.backportsMarker(c.Version); t != "" {
+		return Origin{Kind: store.OriginBackports, Name: o.distro.Backports(), Basis: "version marker " + t}, originOther
 	}
-	if debianUpdate.MatchString(c.Version) || debianUpdate.MatchString(c.SourceVersion) {
+	if !o.distro.Ubuntu() && (debianUpdate.MatchString(c.Version) || debianUpdate.MatchString(c.SourceVersion)) {
 		return Origin{}, originDebian
 	}
 	other, distribution := o.listed(c)
@@ -265,6 +280,10 @@ func (o origins) listed(c store.Component) (other string, distribution bool) {
 // binary packages whose origin cannot be told, with the reason their
 // findings are unconfirmed.
 func splitOrigins(o origins, installed map[string][]store.Component) (other map[string]Origin, uncertain map[string]string) {
+	newer := " or a version newer than " + o.distro.Name() + "'s"
+	if o.distro.Ubuntu() {
+		newer = "" // Ubuntu's data names no repository versions
+	}
 	other, uncertain = map[string]Origin{}, map[string]string{}
 	for src, bins := range installed {
 		kept := bins[:0:0]
@@ -276,7 +295,7 @@ func splitOrigins(o origins, installed map[string][]store.Component) (other map[
 				continue
 			case originUncertain:
 				uncertain[b.Ref()] = unconfirmedOrigin + b.Name + " " + b.Version + " is offered only by the package lists of " +
-					org.Name + ", without a marker or a version newer than Debian's"
+					org.Name + ", without a marker" + newer
 			}
 			kept = append(kept, b)
 		}
@@ -297,7 +316,7 @@ const unconfirmedOrigin = "origin unknown: "
 // not from Debian, with a reason naming the repository:
 // "packages from nginx (version marker ~bookworm): not from Debian, not
 // assessed with Debian's data".
-func notFromDebian(all map[string][]store.Component, foreign map[string]Origin) map[string]string {
+func notFromDebian(d Distro, all map[string][]store.Component, foreign map[string]Origin) map[string]string {
 	out := map[string]string{}
 	for src, bins := range all {
 		var orgs []Origin
@@ -310,18 +329,18 @@ func notFromDebian(all map[string][]store.Component, foreign map[string]Origin) 
 			orgs = append(orgs, org)
 		}
 		if len(orgs) > 0 {
-			out[src] = OriginReason(orgs[0])
+			out[src] = OriginReason(d, orgs[0])
 		}
 	}
 	return out
 }
 
 // OriginReason says why a package is not assessed.
-func OriginReason(o Origin) string {
+func OriginReason(d Distro, o Origin) string {
 	if o.Kind == store.OriginBackports {
 		return "from " + o.Name + " (" + o.Basis + "): not assessed with the release's data"
 	}
-	return "from " + o.Name + " (" + o.Basis + "): not from Debian, not assessed with Debian's data"
+	return "from " + o.Name + " (" + o.Basis + "): not from " + d.Name() + ", not assessed with " + d.Name() + "'s data"
 }
 
 // newestDebian returns Debian's newest version of a source in the release

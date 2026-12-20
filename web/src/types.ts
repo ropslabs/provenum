@@ -322,6 +322,10 @@ export interface WhereResult {
     kev?: { date_added: string; ransomware: boolean; name?: string };
     epss?: { score: number; percentile: number };
     debian: { release: string; source: string; status: string; fixed_version?: string; urgency?: string }[];
+    // Canonical's rows (standard archive and Ubuntu Pro); ubuntu_kernel:
+    // releases whose kernel Canonical lists for it.
+    ubuntu: { release: string; source: string; pro?: boolean; fixed_version?: string; priority?: string }[];
+    ubuntu_kernel?: string[];
   };
   // For a CVE: is action needed? Unknown never counts as no action needed.
   answer?: { level: "action" | "no_fix" | "open" | "none"; text: string };

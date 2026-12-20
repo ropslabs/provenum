@@ -420,3 +420,39 @@ func (s *SQLite) DebianAdvisoryRows(ctx context.Context, advisory string) ([]Deb
 	}
 	return out, nil
 }
+
+// UbuntuAdvisoryRows implements Store.
+func (s *SQLite) UbuntuAdvisoryRows(ctx context.Context, advisory string) ([]UbuntuAdvisory, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT release, source, advisory, pro, fixed_version, priority FROM feed_ubuntu
+		WHERE advisory = ? AND gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') ORDER BY release, source, pro`, advisory)
+	if err != nil {
+		return nil, fmt.Errorf("read Ubuntu advisories: %w", err)
+	}
+	return scanUbuntuAdvisories(rows)
+}
+
+// UbuntuKernelAdvisoryRows implements Store.
+func (s *SQLite) UbuntuKernelAdvisoryRows(ctx context.Context, advisory string) ([]UbuntuKernelAdvisory, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT release, advisory, pro, priority, variants FROM feed_ubuntu_kernel
+		WHERE advisory = ? AND gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') ORDER BY release, pro`, advisory)
+	if err != nil {
+		return nil, fmt.Errorf("read Ubuntu kernel advisories: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []UbuntuKernelAdvisory
+	for rows.Next() {
+		var a UbuntuKernelAdvisory
+		var variants string
+		if err := rows.Scan(&a.Release, &a.Advisory, &a.Pro, &a.Priority, &variants); err != nil {
+			return nil, fmt.Errorf("read Ubuntu kernel advisories: %w", err)
+		}
+		if a.Variants, err = DecodeKernelVariants(variants); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read Ubuntu kernel advisories: %w", err)
+	}
+	return out, nil
+}

@@ -314,6 +314,9 @@ type MatchView interface {
 	// DebianAdvisories returns the current tracker rows of the sources in
 	// one release.
 	DebianAdvisories(release string, sources []string) ([]DebianAdvisory, error)
+	// UbuntuAdvisories returns the current ubuntu-osv rows of the sources
+	// in one release (VERSION_ID), standard archive and Ubuntu Pro.
+	UbuntuAdvisories(release string, sources []string) ([]UbuntuAdvisory, error)
 	// EOLReleases returns the current endoflife.date cycles of a product.
 	EOLReleases(product string) ([]EOLRelease, error)
 	// SecuritySupport returns the current debian-security-support entries
@@ -420,6 +423,10 @@ func (t txMatch) EOLReleases(product string) ([]EOLRelease, error) {
 
 func (t txMatch) DebianAdvisories(release string, sources []string) ([]DebianAdvisory, error) {
 	return queryDebianAdvisories(t.ctx, t.tx, release, sources)
+}
+
+func (t txMatch) UbuntuAdvisories(release string, sources []string) ([]UbuntuAdvisory, error) {
+	return queryUbuntuAdvisories(t.ctx, t.tx, release, sources)
 }
 
 // MatchHost implements Store.

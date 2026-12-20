@@ -95,7 +95,7 @@ func TestOriginOf(t *testing.T) {
 		if kind == originDebian && tc.want != (Origin{}) {
 			kind = originOther
 		}
-		got, gotKind := newOrigins(a, func(src string) string { return debian[src] }, 40).of(c)
+		got, gotKind := newOrigins(DistroDebian, a, func(src string) string { return debian[src] }, 40).of(c)
 		if got != tc.want || gotKind != kind {
 			t.Errorf("%s %s (lists %v): %+v %d, want %+v %d", tc.name, tc.version, tc.apt, got, gotKind, tc.want, kind)
 		}

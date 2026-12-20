@@ -4,8 +4,9 @@ Provenum matches each host's installed packages against advisory data and keeps 
 **findings**: one per host, source package and advisory. Findings are evidence underneath actions;
 the actions ([actions.md](actions.md)) are what you work from.
 
-So far Debian hosts are matched, against the [Debian Security Tracker](feeds.md), kernel included.
-Ubuntu and containers follow (see `ROADMAP.md`).
+Debian hosts are matched against the [Debian Security Tracker](feeds.md), kernel included, and
+Ubuntu hosts against [Canonical's OSV data](feeds.md#ubuntu-osv), the kernel not yet ([Ubuntu
+hosts](#ubuntu-hosts)). Containers of Debian-based images are matched too ([where.md](where.md#containers)).
 
 ## How a host is matched
 
@@ -27,6 +28,36 @@ Ubuntu and containers follow (see `ROADMAP.md`).
     another series runs, the old series' findings close as `package_removed` ("running kernel
     moved to linux-6.12").
   Each of these shows as a gap of the host.
+
+## Ubuntu hosts
+
+Ubuntu hosts take the same path, with Canonical's data for the host's release (`VERSION_ID`,
+24.04) and the ecosystem `Ubuntu:24.04` ([ADR 0012](adr/0012-web-ui-before-ubuntu.md)):
+
+- Per source package and CVE, the standard archive's fix counts if it has one; otherwise Ubuntu
+  Pro's (ESM). A source or CVE the data does not list has no finding: Canonical's data leaves out
+  what is not affected, and what it has not checked.
+- **A fix only Ubuntu Pro has** that apt does not offer is `fix_published` with the reason "fix
+  only via Ubuntu Pro (ESM)". On a host without Ubuntu Pro (neither ESM lists nor ESM suites in
+  the configured sources, `<codename>-infra-security`, `<codename>-apps-security`) it says "Ubuntu
+  Pro is not enabled on this host", and the host gets the `apt-sources` action `enable-esm`
+  ([actions.md](actions.md#package-sources-apt-sources)). A host with esm-infra or esm-apps is never told to enable
+  it: its reason names the archives enabled.
+- Ubuntu's priority (`critical` to `negligible`) stands where Debian's urgency does; `negligible`
+  counts as Debian's `unimportant` ([actions.md](actions.md#priority)). Canonical's data has no status of its own
+  besides fixed or not.
+- Packages from other repositories follow the rules of [Packages not from Debian](where.md#packages-not-from-debian),
+  "not from Ubuntu": the version markers (`~noble`, `~ubuntu.24.04~noble`, `pgdg24.04`,
+  `+deb.sury.org`, `~ppa1`) and the lists (Origin `Ubuntu`, `UbuntuESM` and `UbuntuESMApps` are
+  Ubuntu's own; a FIPS or PPA list is not). Ubuntu's data names no repository versions, so "newer
+  than Ubuntu's" cannot be told. Ubuntu's backports (`~bpo24.04.1`) are "Ubuntu backports (no
+  security support)", not assessed.
+- **The kernel is not matched yet** (ROADMAP M3b): the host has the gap "Kernel not checked yet on
+  Ubuntu", never "up to date". A host running a FIPS, Realtime or NVIDIA BlueField kernel
+  (`uname -r` ends with `-fips`, `-realtime` or `-bluefield`) has the gap "No vulnerability data
+  for the FIPS kernel": Provenum does not import those ecosystems.
+- A release that is not imported (`feeds.sources.ubuntu-osv.releases`) has the gap "no advisory
+  data", as on Debian.
 
 ## States
 

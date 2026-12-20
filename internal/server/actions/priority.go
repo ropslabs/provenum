@@ -82,6 +82,10 @@ type rated struct {
 // rates unimportant: P1 instead of P0 (ADR 0010, decided 2026-12-08).
 const KEVUnimportantBasis = "Debian urgency: unimportant, likely not the affected configuration (KEV: P1 instead of P0)"
 
+// KEVNegligibleBasis is KEVUnimportantBasis for Ubuntu's priority
+// negligible (ADR 0012).
+const KEVNegligibleBasis = "Ubuntu priority: negligible, likely not the affected configuration (KEV: P1 instead of P0)"
+
 // rate decides a finding's priority (ADR 0010, decided 2026-12-07; the
 // alert classes of ADR 0015, decided 2026-12-13):
 //   - in CISA KEV: P0, whatever its use; P1 when Debian rates it
@@ -137,6 +141,7 @@ const watchWeight = 1.5
 func rate1(f store.Finding, d Data) rated {
 	r := rated{f: f, p: P2}
 	urgency := strings.TrimRight(f.Urgency, "*")
+	ubuntu := strings.HasPrefix(f.Ecosystem, "Ubuntu:")
 	if k, ok := d.KEV[f.Advisory]; ok {
 		r.p, r.inUse, r.kev, r.weight = P0, true, true, 2
 		why := "in CISA KEV since " + k.DateAdded
@@ -145,9 +150,13 @@ func rate1(f store.Finding, d Data) rated {
 			r.weight = 3
 		}
 		r.basis = append(r.basis, why)
-		if urgency == "unimportant" {
+		if unimportant(urgency) {
 			r.p = P1
-			r.basis = append(r.basis, KEVUnimportantBasis)
+			if ubuntu {
+				r.basis = append(r.basis, KEVNegligibleBasis)
+			} else {
+				r.basis = append(r.basis, KEVUnimportantBasis)
+			}
 		}
 		// Use never lowers a KEV finding (decided 2026-12-07).
 		stays := fmt.Sprintf(" (KEV: stays P%d)", r.p)
@@ -160,9 +169,9 @@ func rate1(f store.Finding, d Data) rated {
 		return r
 	}
 	e, hasEPSS := d.EPSS[f.Advisory]
-	if urgency == "unimportant" {
+	if unimportant(urgency) {
 		r.p = P3
-		r.basis = append(r.basis, "Debian urgency: unimportant (capped at P3)")
+		r.basis = append(r.basis, severityName(f.Ecosystem)+": "+urgency+" (capped at P3)")
 		return r
 	}
 	r.use, r.inUse = useReason(f.Usage)
@@ -181,11 +190,13 @@ func rate1(f store.Finding, d Data) rated {
 	} else if strings.HasPrefix(f.Advisory, "CVE-") {
 		r.basis = append(r.basis, "no EPSS score")
 	}
-	switch urgency {
-	case "", "not yet assigned":
+	switch {
+	case ubuntu && urgency == "":
+		r.basis = append(r.basis, "no severity from Ubuntu (no priority assigned)")
+	case urgency == "", urgency == "not yet assigned":
 		r.basis = append(r.basis, "no severity from Debian (urgency not yet assigned)")
 	default:
-		r.basis = append(r.basis, "Debian urgency: "+urgency)
+		r.basis = append(r.basis, severityName(f.Ecosystem)+": "+urgency)
 	}
 	switch {
 	case !r.inUse && r.p < P3:

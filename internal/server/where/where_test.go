@@ -268,13 +268,14 @@ func TestSearchPackage(t *testing.T) {
 		t.Errorf("container: %+v", m)
 	}
 
-	// A plain name also finds versioned names; Ubuntu is not assessed.
+	// A plain name also finds versioned names; Ubuntu is not assessed
+	// without Canonical's data.
 	r = run(t, st, "php")
 	if got := lines(r); !slices.Equal(got, []string{"ubuntu-01 package php8.3"}) {
 		t.Fatalf("php: %q", got)
 	}
 	if m := r.Matches[0]; m.InUse != UseYes || !slices.Equal(m.UsedBy, []string{"php-fpm8.3"}) ||
-		m.Fix != "not assessed: no vulnerability data for Ubuntu 24.04.1 LTS yet" {
+		m.Fix != "not assessed: vulnerability data not loaded yet" {
 		t.Errorf("php8.3: %+v", m)
 	}
 	if r.NotInstalled != 4 {
@@ -325,7 +326,7 @@ func TestSearchCVE(t *testing.T) {
 				m.InUse != UseYes {
 				t.Errorf("web-01: %+v", m)
 			}
-			if m := r.Matches[2]; m.Detail != "no advisory data for Ubuntu 24.04.1 LTS: Provenum matches Debian hosts so far" {
+			if m := r.Matches[2]; m.Detail != "no advisory data: Canonical's OSV data has not been imported yet" {
 				t.Errorf("ubuntu-01: %+v", m)
 			}
 			if r.NotInstalled != 0 {
@@ -368,7 +369,7 @@ func TestSearchCVE(t *testing.T) {
 			"web-01 package libxml2: " + StateUnconfirmed, "web-02 package libxml2: " + StateUnconfirmed}, func(t *testing.T, r Result) {
 			// Ubuntu without libxml2: Debian's data does not say which of its
 			// packages hold the CVE, so never "not installed".
-			if r.NotInstalled != 0 || !slices.Equal(unknown(r)["no vulnerability data for Ubuntu 24.04.1 LTS yet"], []string{"ubuntu-01"}) {
+			if r.NotInstalled != 0 || !slices.Equal(unknown(r)["vulnerability data not loaded yet"], []string{"ubuntu-01"}) {
 				t.Errorf("not installed %d, unknown %+v", r.NotInstalled, r.Unknown)
 			}
 			wantAnswer(t, r, AnswerOpen, "Cannot tell yet: unconfirmed on 4, unknown on 2 hosts and 1 container")
@@ -403,7 +404,8 @@ func TestSearchCVE(t *testing.T) {
 			}
 		}},
 		{"CVE-2099-9999", nil, func(t *testing.T, r Result) {
-			if len(r.CVE.Debian) != 0 || len(unknown(r)["Debian's tracker does not list CVE-2099-9999"]) != 6 {
+			if len(r.CVE.Debian) != 0 || len(unknown(r)["Debian's tracker does not list CVE-2099-9999"]) != 5 ||
+				!slices.Equal(unknown(r)["vulnerability data not loaded yet"], []string{"ubuntu-01"}) {
 				t.Errorf("untracked: %+v", r.Unknown)
 			}
 			wantAnswer(t, r, AnswerOpen, "Cannot tell yet: unknown on 6")
