@@ -35,7 +35,9 @@ type Snapshot struct {
 	// privileges (setuid or setgid bit, file capabilities), whether or not
 	// they run at scan time.
 	PrivilegedFiles []PrivilegedFile `json:"privileged_files,omitzero" desc:"Package files with the setuid or setgid bit or file capabilities (collector privileged)."`
-	Runtime         *Runtime         `json:"runtime,omitempty" desc:"Resource use of the collect process itself."`
+	// PackageLog is nil when collector dpkglog did not succeed.
+	PackageLog *PackageLog `json:"package_log,omitempty" desc:"Upgrades of the packages whose replaced files a running host process maps, from /var/log/dpkg.log (collector dpkglog)."`
+	Runtime    *Runtime    `json:"runtime,omitempty" desc:"Resource use of the collect process itself."`
 }
 
 // Runtime describes the resource use of the process that produced the
@@ -323,9 +325,35 @@ type InUsePackage struct {
 
 // RestartNeeded is a process that still maps replaced or removed package files.
 type RestartNeeded struct {
-	PID          int           `json:"pid"`
-	Comm         string        `json:"comm"`
+	PID  int    `json:"pid"`
+	Comm string `json:"comm"`
+	// Start is when the process started, by the host's clock; absent when
+	// unknown (older collector, /proc/stat unreadable).
+	Start        time.Time     `json:"start,omitzero" desc:"When the process started (UTC, the host's clock): /proc/<pid>/stat starttime plus btime of /proc/stat. Absent when unknown."`
 	DeletedFiles []DeletedFile `json:"deleted_files"`
+}
+
+// PackageLog is the upgrade history, from dpkg's log, of the host packages
+// whose replaced files a running host process maps (collector dpkglog).
+// It tells which version such a process loaded: the version an upgrade
+// after its start replaced (ADR 0010).
+type PackageLog struct {
+	// Since is the time of the oldest entry read: the history is complete
+	// from then on. Absent when there is no log, or nothing was to be
+	// looked up.
+	Since    time.Time        `json:"since,omitzero" desc:"Time of the oldest log entry read (UTC): the history is complete from then on. Absent when no log was read."`
+	Upgrades []PackageUpgrade `json:"upgrades" desc:"Upgrades of the packages whose replaced files a running host process maps, oldest first."`
+}
+
+// PackageUpgrade is one "upgrade" action of dpkg's log.
+type PackageUpgrade struct {
+	// Time is when the new version's files were in place: the time of its
+	// "status unpacked" entry, or of the "upgrade" entry when that is
+	// missing (UTC, converted from the host's local time).
+	Time    time.Time `json:"time" desc:"When the new version's files were unpacked (UTC): its status unpacked entry, else the upgrade entry."`
+	Package string    `json:"package" desc:"name:arch, as dpkg logs it."`
+	From    string    `json:"from" desc:"Version replaced."`
+	To      string    `json:"to" desc:"Version installed."`
 }
 
 // PrivilegedFile is a package file with the setuid or setgid bit, file

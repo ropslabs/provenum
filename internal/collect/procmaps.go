@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +50,17 @@ import (
 // /proc/<pid>/stat (proc_pid_stat(5)): "pid (comm) state ppid … starttime
 // …" (starttime is field 22, in clock ticks since boot); comm may hold
 // spaces and parentheses, so the fields are read after the last ')'.
+//
+// Start time: starttime plus the boot time, the "btime" line of /proc/stat
+// (proc_stat(5), seconds since the epoch), is when the process started by
+// the host's clock. The restart gap (collector dpkglog, ADR 0010) compares
+// it with the times of dpkg's log, which the same clock wrote.
+//
+// One attribution (ADR 0017): this pass attributes every process to its
+// workload and to the packages of the files it maps (Process). The
+// snapshot's process groups are built from it, and collectors that need to
+// know which process uses which package (dpkglog; listeners later) read
+// ProcMapsResult.Processes instead of reading /proc a second time.
 const (
 	procmapsWorkers = 8
 	maxUnowned      = 50
@@ -77,10 +90,72 @@ type procInfo struct {
 	kind     string
 	unit     string
 	ctID     string
+	start    uint64 // clock ticks after boot; valid when startOK
+	startOK  bool
 	files    map[string]bool // path -> deleted
 	denied   bool
 	vanished bool
 }
+
+// Process is one running process attributed to its workload and to the
+// packages of the files it maps: the one process → package attribution of
+// ADR 0017.
+type Process struct {
+	PID  int
+	Comm string
+	// Start is when the process started (UTC, the host's clock); zero when
+	// unknown.
+	Start time.Time
+	// Kind is model.WorkloadUnit, WorkloadContainer or WorkloadOther; Unit
+	// and ContainerID name the workload.
+	Kind        string
+	Unit        string
+	ContainerID string
+	// Indexed: the files could be mapped to packages, with the host's index
+	// or the container's. When false, Files have no packages.
+	Indexed bool
+	// Files are the mapped executable files (the executable and the shared
+	// libraries), sorted by path.
+	Files []MappedFile
+}
+
+// MappedFile is an executable file a process maps.
+type MappedFile struct {
+	Path string
+	// Package is the owner (name:arch); "" when no package owns the path.
+	Package string
+	// Deleted: replaced or removed on disk since the process mapped it.
+	Deleted bool
+}
+
+// Packages returns the packages (name:arch) whose files the process maps,
+// sorted.
+func (p Process) Packages() []string { return p.packages(false) }
+
+// Replaced returns the packages (name:arch) whose deleted files the
+// process maps, sorted: what it needs a restart for.
+func (p Process) Replaced() []string { return p.packages(true) }
+
+func (p Process) packages(deleted bool) []string {
+	var out []string
+	for _, f := range p.Files {
+		if f.Package != "" && (!deleted || f.Deleted) && !slices.Contains(out, f.Package) {
+			out = append(out, f.Package)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// ProcMapsResult is the attribution of every running process (Processes)
+// and the snapshot's process groups built from it.
+type ProcMapsResult struct {
+	Processes []Process
+	groups    []model.ProcessGroup
+}
+
+// Apply implements Result.
+func (r *ProcMapsResult) Apply(s *model.Snapshot) { s.Processes = r.groups }
 
 // Collect implements Collector.
 func (c ProcMapsCollector) Collect(ctx context.Context, run *Run) (Result, error) {
@@ -137,7 +212,29 @@ func (c ProcMapsCollector) Collect(ctx context.Context, run *Run) (Result, error
 	if r, ok := DepResult[*ContainerPkgsResult](run, "containerpkgs"); ok {
 		ctIx = r.Indexes
 	}
-	return procmapsResult(groupProcesses(infos, hostIx, ctIx)), nil
+	boot, ok := bootTime(c.Proc)
+	if !ok {
+		run.Warnf("boot time unavailable (/proc/stat): process start times unknown")
+	}
+	procs := attributeProcesses(infos, hostIx, ctIx, boot)
+	return &ProcMapsResult{Processes: procs, groups: groupProcesses(procs)}, nil
+}
+
+// bootTime reads the boot time from the "btime" line of /proc/stat
+// (proc_stat(5)); ok is false when it cannot be read.
+func bootTime(proc fs.FS) (time.Time, bool) {
+	b, err := rootfs.ReadFile(proc, "stat", 1<<20)
+	if err != nil {
+		return time.Time{}, false
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "btime "); ok {
+			if sec, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && sec > 0 {
+				return time.Unix(sec, 0).UTC(), true
+			}
+		}
+	}
+	return time.Time{}, false
 }
 
 func (c ProcMapsCollector) readProcess(pid int) *procInfo {
@@ -171,6 +268,9 @@ func (c ProcMapsCollector) readProcess(pid int) *procInfo {
 	if comm, err := rootfs.ReadFile(c.Proc, dir+"/comm", 4096); err == nil {
 		p.comm = commName(comm)
 	}
+	if st, ok := readStat(c.Proc, pid); ok {
+		p.start, p.startOK = st.start, true
+	}
 	p.kind, p.unit, p.ctID = attribute(cgroupPath(cg))
 
 	if path, deleted, ok := mappedPath(exe); ok {
@@ -201,6 +301,8 @@ const maxScanAncestors = 32
 const (
 	scanWindow = 10 * time.Minute
 	clockTicks = 100
+	// maxStartTicks: a larger starttime (a damaged /proc) is no start time.
+	maxStartTicks = uint64(math.MaxInt64 / int64(time.Second/clockTicks))
 )
 
 // scanProcesses are the PIDs of the scan's own processes (see the top of
@@ -362,65 +464,85 @@ func commName(b []byte) string {
 	return s
 }
 
+// attributeProcesses maps each readable process's files to packages, with
+// the host's index or its container's, and adds its start time.
+func attributeProcesses(infos []*procInfo, hostIx *FileIndex, ctIx map[string]*FileIndex, boot time.Time) []Process {
+	var out []Process
+	for _, p := range infos {
+		if p == nil || p.vanished || p.denied {
+			continue
+		}
+		ix := hostIx
+		if p.kind == model.WorkloadContainer {
+			ix = ctIx[p.ctID]
+		}
+		proc := Process{PID: p.pid, Comm: p.comm, Kind: p.kind, Unit: p.unit, ContainerID: p.ctID, Indexed: ix != nil}
+		if p.startOK && !boot.IsZero() && p.start <= maxStartTicks {
+			proc.Start = boot.Add(time.Duration(p.start) * (time.Second / clockTicks))
+		}
+		for _, path := range sortedKeys(p.files) {
+			f := MappedFile{Path: path, Deleted: p.files[path]}
+			if owner, owned := ix.Owner(path); owned {
+				f.Package = owner
+			}
+			proc.Files = append(proc.Files, f)
+		}
+		out = append(out, proc)
+	}
+	return out
+}
+
 type groupAcc struct {
 	g       model.ProcessGroup
 	inUse   map[string]map[string]bool
 	unowned map[string]bool
 }
 
-func groupProcesses(infos []*procInfo, hostIx *FileIndex, ctIx map[string]*FileIndex) []model.ProcessGroup {
+func groupProcesses(procs []Process) []model.ProcessGroup {
 	groups := map[string]*groupAcc{}
 	names := map[string]bool{} // process names of other processes with a group
-	for _, p := range infos {
-		if p == nil || p.vanished || p.denied {
-			continue
-		}
+	for _, p := range procs {
 		// Other processes are grouped by process name, so that a package's
 		// use names the program (nginx) on hosts without systemd units.
 		command := ""
-		if p.kind == model.WorkloadOther && p.comm != "" && (names[p.comm] || len(names) < maxOtherNames) {
-			command, names[p.comm] = p.comm, true
+		if p.Kind == model.WorkloadOther && p.Comm != "" && (names[p.Comm] || len(names) < maxOtherNames) {
+			command, names[p.Comm] = p.Comm, true
 		}
-		key := p.kind + "\x00" + p.unit + p.ctID + "\x00" + command
+		key := p.Kind + "\x00" + p.Unit + p.ContainerID + "\x00" + command
 		acc := groups[key]
-		ix := hostIx
-		if p.kind == model.WorkloadContainer {
-			ix = ctIx[p.ctID]
-		}
 		if acc == nil {
 			acc = &groupAcc{
-				g:       model.ProcessGroup{Kind: p.kind, Unit: p.unit, ContainerID: p.ctID, Command: command, PackageIndex: "ok"},
+				g:       model.ProcessGroup{Kind: p.Kind, Unit: p.Unit, ContainerID: p.ContainerID, Command: command, PackageIndex: "ok"},
 				inUse:   map[string]map[string]bool{},
 				unowned: map[string]bool{},
 			}
-			if ix == nil {
+			if !p.Indexed {
 				acc.g.PackageIndex = "unavailable"
 			}
 			groups[key] = acc
 		}
 		acc.g.Processes++
-		if ix == nil {
+		if !p.Indexed {
 			continue
 		}
 		var deleted []model.DeletedFile
-		for _, path := range sortedKeys(p.files) {
-			owner, owned := ix.Owner(path)
+		for _, f := range p.Files {
 			switch {
-			case p.files[path] && owned:
-				deleted = append(deleted, model.DeletedFile{Path: path, Package: owner})
-			case p.files[path]:
+			case f.Deleted && f.Package != "":
+				deleted = append(deleted, model.DeletedFile{Path: f.Path, Package: f.Package})
+			case f.Deleted:
 				// deleted but not a package file (memfd, JIT, /dev/shm, tmp): ignore
-			case owned:
-				if acc.inUse[owner] == nil {
-					acc.inUse[owner] = map[string]bool{}
+			case f.Package != "":
+				if acc.inUse[f.Package] == nil {
+					acc.inUse[f.Package] = map[string]bool{}
 				}
-				acc.inUse[owner][path] = true
+				acc.inUse[f.Package][f.Path] = true
 			default:
-				acc.unowned[path] = true
+				acc.unowned[f.Path] = true
 			}
 		}
 		if len(deleted) > 0 {
-			acc.g.RestartNeeded = append(acc.g.RestartNeeded, model.RestartNeeded{PID: p.pid, Comm: p.comm, DeletedFiles: deleted})
+			acc.g.RestartNeeded = append(acc.g.RestartNeeded, model.RestartNeeded{PID: p.PID, Comm: p.Comm, Start: p.Start, DeletedFiles: deleted})
 		}
 	}
 
@@ -444,7 +566,3 @@ func groupProcesses(infos []*procInfo, hostIx *FileIndex, ctIx map[string]*FileI
 	sort.SliceStable(out, func(i, j int) bool { return kindOrder[out[i].Kind] < kindOrder[out[j].Kind] })
 	return out
 }
-
-type procmapsResult []model.ProcessGroup
-
-func (r procmapsResult) Apply(s *model.Snapshot) { s.Processes = []model.ProcessGroup(r) }
