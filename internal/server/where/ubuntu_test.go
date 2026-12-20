@@ -29,7 +29,16 @@ const (
 // runs the GA kernel 6.8.0-90.91 (variant linux, image from linux-signed).
 func ubuntuFleet(t *testing.T) store.Store {
 	t.Helper()
+	return ubuntuFleetWith(t, nil)
+}
+
+// ubuntuFleetWith is ubuntuFleet with ubuntu-01's snapshot changed by edit.
+func ubuntuFleetWith(t *testing.T, edit func(*model.Snapshot)) store.Store {
+	t.Helper()
 	st := fleetWith(t, func(s *model.Snapshot) {
+		if edit != nil {
+			defer edit(s)
+		}
 		v := "6.8.0-90.91"
 		for _, p := range [][2]string{{"linux-image-6.8.0-90-generic", "linux-signed"}, {"linux-modules-6.8.0-90-generic", "linux"}} {
 			s.Packages = append(s.Packages, model.Package{Name: p[0], Arch: "amd64", Version: v, SourceName: p[1], SourceVersion: v, Status: "installed"})
@@ -171,5 +180,73 @@ func TestSearchCVEUbuntu(t *testing.T) {
 	r = run(t, st, "php")
 	if m := byHost(r, "ubuntu-01"); !strings.HasPrefix(m.Fix, "1 open advisory") {
 		t.Errorf("php: %+v", m)
+	}
+}
+
+// An Ubuntu container is answered with Canonical's data (M3b PR 5): its
+// fix comes with the image, a fix only Ubuntu Pro has is in no public
+// image, Ubuntu's backport counts as fixed, a release Canonical's data
+// leaves out is unknown, and a kernel CVE is the host's.
+func TestSearchUbuntuContainer(t *testing.T) {
+	st := ubuntuFleetWith(t, func(s *model.Snapshot) {
+		pkg := func(name, src, version string) model.Package {
+			return model.Package{Name: name, Arch: "amd64", Version: version, SourceName: src, SourceVersion: version, Status: "installed"}
+		}
+		s.Containers = append(s.Containers, model.Container{ID: "c3", Name: "api", Runtime: "docker", Image: "docker.io/library/ubuntu:24.04",
+			ImageID: "sha256:3333cccc", State: "running", Inventory: &model.ContainerInventory{Status: model.StatusOK,
+				OS: &model.OSRelease{ID: "ubuntu", VersionID: "24.04", VersionCodename: "noble"},
+				Packages: []model.Package{pkg("libssl3t64", "openssl", "3.0.13-0ubuntu3.4"), pkg("php8.3-cli", "php8.3", "8.3.6-0ubuntu0.24.04.2"),
+					pkg("linux-libc-dev", "linux", "6.8.0-88.89")}}})
+	})
+	api := func(r Result) Match {
+		t.Helper()
+		for _, m := range r.Matches {
+			if m.Container == "api" {
+				return m
+			}
+		}
+		t.Fatalf("api: no match in %q", lines(r))
+		return Match{}
+	}
+
+	r := run(t, st, actiontest.OpenSSLCVE)
+	if m := api(r); m.State != StateFixImageUbuntu || m.Distribution != "Ubuntu" ||
+		m.Detail != "installed 3.0.13-0ubuntu3.4, fixed in 3.0.13-0ubuntu3.5; fixed in Ubuntu: pull or rebuild the image (container packages are not upgraded in place)" {
+		t.Errorf("standard fix: %+v", m)
+	}
+	if r.Answer == nil || !strings.Contains(r.Answer.Text, "pull or rebuild the image (fixed in Ubuntu) on 1 container") ||
+		!strings.Contains(r.Answer.Text, "pull or rebuild the image (fixed in Debian) on 1 container") {
+		t.Errorf("answer: %+v", r.Answer)
+	}
+
+	r = run(t, st, actiontest.OpenSSLBackport)
+	if m := api(r); m.State != StateFixed || m.Detail != "fixed in 3.0.13-0ubuntu3.2 (Ubuntu backport to 24.04); installed 3.0.13-0ubuntu3.4" {
+		t.Errorf("backport: %+v", m)
+	}
+
+	// Fixed only in Ubuntu Pro: no fix for the container, never "pull or
+	// rebuild".
+	r = run(t, st, ubuntuPHP)
+	if m := api(r); m.State != StateNoFix || !strings.Contains(m.Detail, "fix only via Ubuntu Pro (ESM): not in the public images") {
+		t.Errorf("Pro only: %+v", m)
+	}
+
+	r = run(t, st, ubuntuJammy)
+	if m := api(r); m.State != StateUnknown || !strings.Contains(m.Detail, "but not in 24.04 (not affected, or not checked") {
+		t.Errorf("other release: %+v", m)
+	}
+
+	// The kernel is the host's: linux-libc-dev in the container says
+	// nothing.
+	r = run(t, st, ubuntuKernel)
+	for _, m := range r.Matches {
+		if m.Container == "api" {
+			t.Errorf("kernel CVE in a container: %+v", m)
+		}
+	}
+
+	r = run(t, st, "openssl")
+	if m := api(r); m.Fix != "1 open advisory: fixed in Ubuntu for 1 (pull or rebuild the image)" {
+		t.Errorf("name search: %+v", m)
 	}
 }

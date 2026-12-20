@@ -146,6 +146,9 @@ type DebianInput struct {
 	FeedRelease string
 	// ESM: Ubuntu Pro's archives enabled on an Ubuntu host.
 	ESM ESM
+	// Image: the scope is a container, whose fixes come with its image
+	// (containers.go).
+	Image bool
 	// alerts: the alert criteria beyond CISA KEV (ubuntukernel.go).
 	alerts     AlertCriteria
 	Components []store.Component
@@ -364,7 +367,12 @@ func evaluate(in DebianInput, a store.DebianAdvisory, bins []store.Component, gl
 	f.State = store.FindingAffected
 	if fixed != nil {
 		f.State, f.Reasons = fixState(in, a.Source, f.Binaries, *fixed, global)
-		if a.ProOnly && f.State == store.FindingFixPublished {
+		switch {
+		case a.ProOnly && f.State == store.FindingFixPublished && in.Image:
+			// Not in the public images: pulling or rebuilding one does not
+			// bring it, so for the container there is no fix (containers.go).
+			f.State, f.Reasons = store.FindingAffected, []string{reasonProImage}
+		case a.ProOnly && f.State == store.FindingFixPublished:
 			// First, so that FixCause and the summary name it.
 			f.Reasons = append([]string{proOnlyReason(in)}, f.Reasons...)
 		}

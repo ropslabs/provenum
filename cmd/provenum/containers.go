@@ -137,13 +137,20 @@ func containerFacts(c api.ContainerItem, withOS bool) string {
 	case c.Advisories == 0 && c.Unconfirmed == 0:
 		parts = append(parts, "no open finding")
 	default:
-		f := fmt.Sprintf("%d %s open: %d fixed in Debian (pull or rebuild the image)", c.Advisories, plural(c.Advisories, "advisory", "advisories"), c.Fixed)
+		f := fmt.Sprintf("%d %s open: %d fixed in %s (pull or rebuild the image)", c.Advisories, plural(c.Advisories, "advisory", "advisories"), c.Fixed,
+			distribution(c))
 		if c.Unconfirmed > 0 {
 			f += fmt.Sprintf(", %d unconfirmed", c.Unconfirmed)
 		}
 		parts = append(parts, f)
 	}
 	return strings.Join(parts, " · ")
+}
+
+// distribution names the distribution whose data matches a container's
+// packages (Debian, Ubuntu), as the server gives it.
+func distribution(c api.ContainerItem) string {
+	return printable(cmpOr(c.Distribution, "the distribution"))
 }
 
 func originCount(os []api.OriginCount) int {
@@ -183,7 +190,7 @@ func printContainer(out io.Writer, d api.ContainerDetail) {
 		for _, s := range d.Sources {
 			line := fmt.Sprintf("  %-24s %s: %d %s", printable(s.Source), printable(s.Ecosystem), s.Advisories, plural(s.Advisories, "advisory", "advisories"))
 			if s.Fixed > 0 {
-				line += fmt.Sprintf(", %d fixed in Debian", s.Fixed)
+				line += fmt.Sprintf(", %d fixed in %s", s.Fixed, distribution(c))
 			}
 			if s.Unconfirmed > 0 {
 				line += fmt.Sprintf(", %d unconfirmed", s.Unconfirmed)

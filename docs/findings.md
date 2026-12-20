@@ -5,7 +5,7 @@ Provenum matches each host's installed packages against advisory data and keeps 
 the actions ([actions.md](actions.md)) are what you work from.
 
 Debian hosts are matched against the [Debian Security Tracker](feeds.md) and Ubuntu hosts against
-[Canonical's OSV data](feeds.md#ubuntu-osv), kernel included ([Ubuntu hosts](#ubuntu-hosts)). Containers of Debian-based images are matched too ([where.md](where.md#containers)).
+[Canonical's OSV data](feeds.md#ubuntu-osv), kernel included ([Ubuntu hosts](#ubuntu-hosts)). Containers of Debian- and Ubuntu-based images are matched too ([where.md](where.md#containers)).
 
 ## How a host is matched
 
@@ -93,6 +93,12 @@ Ubuntu hosts take the same path, with Canonical's data for the host's release (`
     "up to date": Provenum does not import those ecosystems.
 - A release that is not imported (`feeds.sources.ubuntu-osv.releases`) has the gap "no advisory
   data", as on Debian.
+- **Ubuntu containers** are matched with Canonical's data for the container's own release, as
+  Debian containers are with Debian's ([where.md](where.md#containers)): a fix is "fixed in
+  Ubuntu: pull or rebuild the image". A fix only Ubuntu Pro has is in no public image, so the
+  finding is `affected` (no fix for the container) with the reason "fix only via Ubuntu Pro
+  (ESM): not in the public images; only an image built with Ubuntu Pro attached has it" and Ubuntu
+  Pro's fixed version. Kernel packages in a container are not matched: the kernel is the host's.
 
 ## States
 

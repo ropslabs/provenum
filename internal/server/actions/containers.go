@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -36,10 +37,13 @@ type ContainerAlert struct {
 	// pull or rebuild the image".
 	Why []string
 	// Advisories make the alert (in CISA KEV or watched), sorted; KEV of
-	// them in CISA KEV, Fixed with a fix in Debian.
+	// them in CISA KEV, Fixed with a fix in the container's distribution
+	// (Debian, Ubuntu), Pro with a fix only Ubuntu Pro has (in no public
+	// image: no fix for the container).
 	Advisories []string
 	KEV        int
 	Fixed      int
+	Pro        int
 	Sources    []string // "openssl (Debian bookworm)", sorted
 	// Search is what the search shows the alert's evidence for: the
 	// source package of its first advisory in CISA KEV, else of its first
@@ -60,7 +64,8 @@ type ContainerInfo struct {
 	RepoDigests []string
 	Running     bool
 	// NotAssessed says why its packages are not matched (not collected,
-	// not Debian, no data for its release): what it holds is unknown.
+	// an OS Provenum does not match, no data for its release): what it
+	// holds is unknown.
 	NotAssessed string
 }
 
@@ -89,12 +94,14 @@ func ContainerInfos(ws []store.HostWorkload, notAssessed func(store.Workload) st
 // containerPart is what a group's findings in one container contribute.
 type containerPart struct {
 	hostID string
+	distro match.Distro // of its findings' ecosystem
 	advs   map[string]*containerAdv
 }
 
 type containerAdv struct {
 	kev     bool
 	fixed   bool
+	pro     bool     // fixed only in Ubuntu Pro, in no public image
 	watched []string // watch labels
 	item    bool     // watched by a CVE or package entry, not only by an image entry
 	sources []string
@@ -107,7 +114,7 @@ func (p *part) addContainer(in Input, f store.Finding) {
 	reason := unconfirmedReason(f, in.Data)
 	watched := in.Data.Watch.MatchContainer(f, in.Containers[f.Scope])
 	if len(watched) > 0 {
-		state := watchAction // fixed in Debian: pull or rebuild the image
+		state := watchAction // fixed in the distribution: pull or rebuild the image
 		switch {
 		case reason != "":
 			state = watchUnconfirmed
@@ -126,7 +133,7 @@ func (p *part) addContainer(in Input, f store.Finding) {
 	}
 	c := p.containers[f.Scope]
 	if c == nil {
-		c = &containerPart{hostID: f.HostID, advs: map[string]*containerAdv{}}
+		c = &containerPart{hostID: f.HostID, distro: match.DistroOfEcosystem(f.Ecosystem), advs: map[string]*containerAdv{}}
 		p.containers[f.Scope] = c
 	}
 	a := c.advs[f.Advisory]
@@ -136,6 +143,7 @@ func (p *part) addContainer(in Input, f store.Finding) {
 	}
 	a.kev = a.kev || inKEV
 	a.fixed = a.fixed || f.State == store.FindingFixPublished || f.State == store.FindingFixAvailable
+	a.pro = a.pro || (f.State == store.FindingAffected && len(f.Reasons) > 0 && match.ProOnly(f.Reasons[0]))
 	for _, e := range watched {
 		a.watched = appendUnique(a.watched, WatchLabel(e))
 		a.item = a.item || e.Kind != store.WatchImage
@@ -148,19 +156,20 @@ func (p *part) addContainer(in Input, f store.Finding) {
 func containerAlerts(in Input, parts map[store.Group]*part) []ContainerAlert {
 	byScope := map[int64]map[string]*containerAdv{}
 	hostOf := map[int64]string{}
+	distroOf := map[int64]match.Distro{}
 	for _, p := range parts {
 		for scope, c := range p.containers {
 			if byScope[scope] == nil {
 				byScope[scope] = map[string]*containerAdv{}
 			}
-			hostOf[scope] = c.hostID
+			hostOf[scope], distroOf[scope] = c.hostID, c.distro
 			for adv, a := range c.advs {
 				m := byScope[scope][adv]
 				if m == nil {
 					m = &containerAdv{}
 					byScope[scope][adv] = m
 				}
-				m.kev, m.fixed, m.item = m.kev || a.kev, m.fixed || a.fixed, m.item || a.item
+				m.kev, m.fixed, m.pro, m.item = m.kev || a.kev, m.fixed || a.fixed, m.pro || a.pro, m.item || a.item
 				for _, w := range a.watched {
 					m.watched = appendUnique(m.watched, w)
 				}
@@ -179,7 +188,7 @@ func containerAlerts(in Input, parts map[store.Group]*part) []ContainerAlert {
 		if _, ok := in.Hosts[info.HostID]; !ok {
 			continue
 		}
-		out = append(out, containerAlert(in, info, advs))
+		out = append(out, containerAlert(in, info, distroOf[scope], advs))
 	}
 	slices.SortFunc(out, func(a, b ContainerAlert) int {
 		return cmp.Or(cmp.Compare(a.Priority, b.Priority), cmp.Compare(b.KEV, a.KEV),
@@ -189,7 +198,9 @@ func containerAlerts(in Input, parts map[store.Group]*part) []ContainerAlert {
 	return out
 }
 
-func containerAlert(in Input, info ContainerInfo, advs map[string]*containerAdv) ContainerAlert {
+// containerAlert is the alert of one container whose findings are in the
+// data of distribution d.
+func containerAlert(in Input, info ContainerInfo, d match.Distro, advs map[string]*containerAdv) ContainerAlert {
 	a := ContainerAlert{Priority: 1, HostID: info.HostID, Host: hostLabel(in, info.HostID), Container: info.Name,
 		Image: info.Image, Advisories: slices.Sorted(maps.Keys(advs))}
 	image := info.Image
@@ -198,7 +209,7 @@ func containerAlert(in Input, info ContainerInfo, advs map[string]*containerAdv)
 	}
 	var kevIDs, kevSources, watched []string
 	var watchedSource string
-	fixedBy := map[string]int{} // source -> advisories fixed in Debian
+	fixedBy := map[string]int{} // source -> advisories fixed in the distribution
 	for _, id := range a.Advisories {
 		x := advs[id]
 		for _, s := range x.sources {
@@ -213,6 +224,9 @@ func containerAlert(in Input, info ContainerInfo, advs map[string]*containerAdv)
 		}
 		if x.fixed {
 			a.Fixed++
+		}
+		if x.pro && !x.fixed {
+			a.Pro++
 		}
 		for _, w := range x.watched {
 			watched = appendUnique(watched, w)
@@ -234,17 +248,32 @@ func containerAlert(in Input, info ContainerInfo, advs map[string]*containerAdv)
 	if len(watched) > 0 {
 		a.Why = append(a.Why, "on the watchlist: "+strings.Join(watched, ", "))
 	}
-	n := len(a.Advisories)
+	n, name := len(a.Advisories), d.Name()
+	// What has no fix for the container: none in the distribution yet, or
+	// only in Ubuntu Pro, which no public image has.
+	var rest []string
+	if k := n - a.Fixed - a.Pro; k > 0 {
+		rest = append(rest, fmt.Sprintf("no fix in %s yet for %d", name, k))
+	}
+	if a.Pro > 0 {
+		rest = append(rest, fmt.Sprintf("fix only in Ubuntu Pro (in no public image) for %d", a.Pro))
+	}
 	switch {
 	case a.Fixed == n:
 		a.Title = "Pull or rebuild image " + image + " · " + a.Host
-		a.Why = append(a.Why, "fixed in Debian: pull or rebuild the image (container packages are not upgraded in place)")
+		a.Why = append(a.Why, match.ContainerFixReason(d))
 	case a.Fixed > 0:
 		a.Title = "Pull or rebuild image " + image + " · " + a.Host
-		a.Why = append(a.Why, fmt.Sprintf("fixed in Debian for %d of %d: pull or rebuild the image; no fix in Debian yet for %d", a.Fixed, n, n-a.Fixed))
+		a.Why = append(a.Why, fmt.Sprintf("fixed in %s for %d of %d: pull or rebuild the image; %s", name, a.Fixed, n, strings.Join(rest, ", ")))
+	case a.Pro == n:
+		a.Title = "Mitigate in image " + image + " · " + a.Host + ": fix only in Ubuntu Pro"
+		a.Why = append(a.Why, "fix only in Ubuntu Pro (ESM): in no public image, so pulling or rebuilding does not help; an image built with Ubuntu Pro attached has it")
+	case a.Pro > 0:
+		a.Title = "Mitigate in image " + image + " · " + a.Host + ": no fix in a public image"
+		a.Why = append(a.Why, strings.Join(rest, ", ")+": pulling or rebuilding the image does not help")
 	default:
-		a.Title = "Mitigate in image " + image + " · " + a.Host + ": no fix in Debian yet"
-		a.Why = append(a.Why, "no fix in Debian yet: pulling or rebuilding the image does not help")
+		a.Title = "Mitigate in image " + image + " · " + a.Host + ": no fix in " + name + " yet"
+		a.Why = append(a.Why, "no fix in "+name+" yet: pulling or rebuilding the image does not help")
 	}
 	a.Search = watchedSource
 	if a.Search == "" {
@@ -256,7 +285,8 @@ func containerAlert(in Input, info ContainerInfo, advs map[string]*containerAdv)
 	return a
 }
 
-// mostFixed is the source with the most advisories fixed in Debian, the
+// mostFixed is the source with the most advisories fixed in the
+// container's distribution, the
 // first by name among equals; without any, the first source.
 func mostFixed(fixedBy map[string]int, sources []string) string {
 	best := ""

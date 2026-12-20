@@ -161,7 +161,7 @@ function Findings({ c }: { c: ContainerItem }) {
     <>
       <span className="block">{plural(c.advisories, "advisory", "advisories")}</span>
       <span className="block text-xs text-muted">
-        {c.fixed} fixed in Debian (pull or rebuild the image)
+        {c.fixed} fixed in {c.distribution ?? "the distribution"} (pull or rebuild the image)
         {c.unconfirmed > 0 && ` · ${c.unconfirmed} unconfirmed`}
       </span>
     </>
@@ -240,7 +240,7 @@ function Container({ c }: { c: ContainerDetail }) {
       )}
       {!c.not_assessed && c.sources.length > 0 && (
         <Card title="Open findings by source package" aside="the advisories are in the search">
-          <Table head={["Source package", "Release", "Open advisories", "Fixed in Debian", "Unconfirmed"]}>
+          <Table head={["Source package", "Release", "Open advisories", `Fixed in ${c.distribution ?? "the distribution"}`, "Unconfirmed"]}>
             {c.sources.map((s) => (
               <tr key={`${s.ecosystem}/${s.source}`}>
                 <td className="px-5 py-1.5 font-mono text-xs">

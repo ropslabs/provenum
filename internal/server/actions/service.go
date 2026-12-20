@@ -261,9 +261,9 @@ func LoadInput(ctx context.Context, st store.Store, now time.Time) (Input, error
 	if err != nil {
 		return in, fmt.Errorf("feed states: %w", err)
 	}
-	codenames, releases := match.DebianCodenames(eol), feedStates[match.TrackerFeed].Releases
+	releases := match.NewContainerReleases(eol, feedStates)
 	in.Containers = ContainerInfos(ws, func(w store.Workload) string {
-		_, why := match.ContainerRelease(w, codenames, releases)
+		_, _, why := releases.Of(w)
 		return why
 	})
 	return in, nil

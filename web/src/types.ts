@@ -267,7 +267,7 @@ export interface WatchEntry {
   // Running containers of active hosts with open findings, by where they
   // stand; stopped ones make no alert.
   containers: number;
-  container_fixed: number; // fixed in Debian: pull or rebuild the image
+  container_fixed: number; // fixed in the distribution: pull or rebuild the image
   container_no_fix: number;
   container_unconfirmed: number;
   containers_stopped: number;
@@ -393,10 +393,11 @@ export interface ContainerItem {
   collected: boolean; // its packages were collected
   packages: number;
   declared: { product: string; version: string; source: string }[]; // versions the image declares
+  distribution?: string; // whose data matches its packages (Debian, Ubuntu); absent when none does
   not_assessed?: string; // why its packages are not matched
   origins: { origin: string; packages: number }[]; // not from the distribution
   advisories: number; // open
-  fixed: number; // of them fixed in Debian: pull or rebuild the image
+  fixed: number; // of them fixed in the distribution: pull or rebuild the image
   unconfirmed: number;
   alert?: { priority: number; title: string; why: string[] };
 }
