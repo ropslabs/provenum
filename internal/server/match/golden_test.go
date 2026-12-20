@@ -269,7 +269,7 @@ func goldenUbuntuRows() []store.UbuntuAdvisory {
 // rows of Canonical's data and compares the outcome with
 // testdata/match/ubuntu-24.04.golden.json.
 func TestGoldenUbuntu2404(t *testing.T) {
-	snap := rootfsSnapshot(t, "ubuntu-24.04", "6.8.0-149-generic", "#159-Ubuntu SMP PREEMPT_DYNAMIC Fri Nov 14 10:00:00 UTC 2026")
+	snap := rootfsSnapshot(t, "ubuntu-24.04", "6.8.0-149-generic", "#149-Ubuntu SMP PREEMPT_DYNAMIC Fri Nov 14 10:00:00 UTC 2026")
 	apt := NewApt(snap.AptLists, snap.Available)
 	newest := time.Time{}
 	for _, l := range snap.AptLists {
@@ -286,8 +286,10 @@ func TestGoldenUbuntu2404(t *testing.T) {
 	if len(in.ESM.Active) != 0 {
 		t.Errorf("ESM: %+v", in.ESM)
 	}
-	if gaps := ubuntuKernelGaps(in); len(gaps) != 1 || gaps[0].Short != "Kernel not checked yet on Ubuntu" {
-		t.Errorf("kernel gaps: %q", gaps)
+	// The signed GA image (linux-signed) is the variant linux, its build
+	// from uname.
+	if rk := ubuntuKernelOf(in, Installed(in.Components)); rk.source != "linux" || rk.version.s != "6.8.0-149.149" || !rk.exact || len(rk.gaps) != 0 {
+		t.Errorf("kernel: %+v", rk)
 	}
 	compareGolden(t, "ubuntu-24.04", Debian(in))
 }

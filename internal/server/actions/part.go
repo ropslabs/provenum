@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -170,6 +171,11 @@ func (p *part) add(in Input, f store.Finding, causes Causes) {
 	}
 	if reason != "" {
 		p.addUnconfirmed(in, f, reason, causes.Unconfirmed)
+		if k, inKEV := in.Data.KEV[f.Advisory]; inKEV && match.NoVariantData(reason) {
+			// Known exploited and no data for the running kernel's variant:
+			// to check, and never out of sight (maintainer, 2026-12-20).
+			p.addKEV(k, f, "to check: "+reason)
+		}
 		return
 	}
 	if l, ok := SupportOf(st, f.Source); ok && shownLimit(l, in.Now) {
@@ -204,14 +210,7 @@ func (p *part) add(in Input, f store.Finding, causes Causes) {
 	// (ADR 0010, decided 2026-12-08); a published fix is a P1 apt-sources
 	// action or counted as not installable.
 	if inKEV && why != "" && !unimportant(f.Urgency) {
-		e := p.kev[f.Advisory]
-		if e == nil {
-			e = &kevPart{entry: k, hosts: map[string]bool{}}
-			p.kev[f.Advisory] = e
-		}
-		e.hosts[f.HostID] = true
-		e.sources = appendUnique(e.sources, f.Source+" ("+ecosystemLabel(f.Ecosystem)+")")
-		e.why = appendUnique(e.why, why)
+		p.addKEV(k, f, why)
 	}
 	if f.State != store.FindingAffected || ended {
 		return
@@ -245,6 +244,18 @@ func (p *part) add(in Input, f store.Finding, causes Causes) {
 			w.item.Unimportant++
 		}
 	}
+}
+
+// addKEV counts a known exploited vulnerability no action fixes.
+func (p *part) addKEV(k store.KEVEntry, f store.Finding, why string) {
+	e := p.kev[f.Advisory]
+	if e == nil {
+		e = &kevPart{entry: k, hosts: map[string]bool{}}
+		p.kev[f.Advisory] = e
+	}
+	e.hosts[f.HostID] = true
+	e.sources = appendUnique(e.sources, f.Source+" ("+ecosystemLabel(f.Ecosystem)+")")
+	e.why = appendUnique(e.why, why)
 }
 
 func (p *part) addWatched(in Input, f store.Finding, watched []store.WatchEntry, state int) {

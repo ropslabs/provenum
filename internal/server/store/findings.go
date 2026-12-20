@@ -155,6 +155,9 @@ type KernelRun struct {
 	// installed image stands in for it.
 	Unconfirmed string `json:"unconfirmed,omitempty"`
 	Unknown     string `json:"unknown,omitempty"`
+	// Livepatches names the live patches enabled in the running kernel; they
+	// close no finding (ADR 0010).
+	Livepatches []string `json:"livepatches,omitempty"`
 }
 
 // Gap is something Provenum does not know about a host (CLAUDE.md,
@@ -317,6 +320,19 @@ type MatchView interface {
 	// UbuntuAdvisories returns the current ubuntu-osv rows of the sources
 	// in one release (VERSION_ID), standard archive and Ubuntu Pro.
 	UbuntuAdvisories(release string, sources []string) ([]UbuntuAdvisory, error)
+	// UbuntuKernelAdvisories returns the current ubuntu-osv kernel rows of
+	// one kernel variant (linux, linux-aws, linux-hwe-6.8) in one release,
+	// as rows of that source: the variant's fixed version, and its priority
+	// where Canonical gives one, else the advisory's. Advisories that do not
+	// list the variant are left out: no data, never "not affected".
+	UbuntuKernelAdvisories(release, variant string) ([]UbuntuAdvisory, error)
+	// UbuntuKernelListed reports whether the current ubuntu-osv kernel rows
+	// of a release list an advisory for any variant.
+	UbuntuKernelListed(release, advisory string) (bool, error)
+	// UbuntuKernelFacts returns, for the current ubuntu-osv kernel rows of a
+	// release, how many advisories they list (any variant) and which of
+	// them are in the current CISA KEV catalogue, sorted.
+	UbuntuKernelFacts(release string) (advisories int, kev []string, err error)
 	// EOLReleases returns the current endoflife.date cycles of a product.
 	EOLReleases(product string) ([]EOLRelease, error)
 	// SecuritySupport returns the current debian-security-support entries
@@ -427,6 +443,48 @@ func (t txMatch) DebianAdvisories(release string, sources []string) ([]DebianAdv
 
 func (t txMatch) UbuntuAdvisories(release string, sources []string) ([]UbuntuAdvisory, error) {
 	return queryUbuntuAdvisories(t.ctx, t.tx, release, sources)
+}
+
+func (t txMatch) UbuntuKernelAdvisories(release, variant string) ([]UbuntuAdvisory, error) {
+	return queryUbuntuKernelAdvisories(t.ctx, t.tx, release, variant)
+}
+
+func (t txMatch) UbuntuKernelFacts(release string) (int, []string, error) {
+	var n int
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT count(DISTINCT advisory) FROM feed_ubuntu_kernel
+		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') AND release = ?`, release).Scan(&n); err != nil {
+		return 0, nil, fmt.Errorf("read Ubuntu kernel advisories: %w", err)
+	}
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT DISTINCT advisory FROM feed_ubuntu_kernel
+		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') AND release = ?
+			AND advisory IN (SELECT cve FROM feed_kev WHERE gen = (SELECT gen FROM feed_state WHERE name = 'kev'))
+		ORDER BY advisory`, release)
+	if err != nil {
+		return 0, nil, fmt.Errorf("read Ubuntu kernel advisories in KEV: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var kev []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return 0, nil, fmt.Errorf("read Ubuntu kernel advisories in KEV: %w", err)
+		}
+		kev = append(kev, a)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, nil, fmt.Errorf("read Ubuntu kernel advisories in KEV: %w", err)
+	}
+	return n, kev, nil
+}
+
+func (t txMatch) UbuntuKernelListed(release, advisory string) (bool, error) {
+	var n int
+	err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM feed_ubuntu_kernel
+		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') AND release = ? AND advisory = ?`, release, advisory).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("read Ubuntu kernel advisories: %w", err)
+	}
+	return n > 0, nil
 }
 
 // MatchHost implements Store.

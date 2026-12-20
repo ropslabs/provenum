@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -444,5 +445,40 @@ func TestReasonsCountAdvisories(t *testing.T) {
 		if strings.Contains(line, "CVE-") || strings.Contains(line, "TEMP-") {
 			t.Errorf("an advisory ID at level 1: %q", line)
 		}
+	}
+}
+
+// A live patch changes nothing about an Ubuntu kernel finding in KEV
+// (decided 2026-12-19): it stays an alert, the upgrade and host-reboot
+// stay, and the reboot names the live patch.
+func TestBuildLivepatch(t *testing.T) {
+	build := func(livepatch bool) map[string]store.Action {
+		in := fleet()
+		f := finding(60, "id-db-02", "linux-hwe-6.17", "CVE-2021-4034", store.FindingFixAvailable,
+			store.Usage{InUse: store.UsageYes, By: []string{store.UsageRunningKernel}})
+		f.Ecosystem, f.Urgency = "Ubuntu:24.04", "high"
+		f.Reboot, f.Reasons = true, []string{"fixed kernel 6.17.0-42-generic (6.17.0-42.42~24.04.1) installed, not running: reboot needed"}
+		st := in.States["id-db-02"]
+		if livepatch {
+			f.Reasons = append(f.Reasons, "Livepatch active, coverage not checked (lkp_Ubuntu_6_17_0_40_40_generic_7)")
+			st.Kernel.Livepatches = []string{"lkp_Ubuntu_6_17_0_40_40_generic_7"}
+		}
+		in.States["id-db-02"] = st
+		in.Findings = append(in.Findings, f)
+		return byKey(Build(in))
+	}
+	without, with := build(false), build(true)
+	rb, ok := with["host-reboot:id-db-02"]
+	if !ok {
+		t.Fatalf("no host-reboot with a live patch: %v", slices.Collect(maps.Keys(with)))
+	}
+	if rb.Priority != without["host-reboot:id-db-02"].Priority || rb.Priority != P0 {
+		t.Errorf("reboot priority %d, without the live patch %d", rb.Priority, without["host-reboot:id-db-02"].Priority)
+	}
+	if !slices.Contains(rb.Targets[0].Detail, "Livepatch active, coverage not checked (lkp_Ubuntu_6_17_0_40_40_generic_7)") {
+		t.Errorf("reboot detail: %+v", rb.Targets[0].Detail)
+	}
+	if slices.ContainsFunc(without["host-reboot:id-db-02"].Targets[0].Detail, func(d string) bool { return strings.HasPrefix(d, "Livepatch") }) {
+		t.Errorf("note without a live patch: %+v", without["host-reboot:id-db-02"].Targets[0].Detail)
 	}
 }

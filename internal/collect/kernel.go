@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -25,10 +26,19 @@ import (
 //     such as linux-image-amd64 own no image and are ignored)
 //   - reboot-required: /run/reboot-required and .pkgs, written by Ubuntu's
 //     update-notifier and Debian's unattended-upgrades / needrestart hooks
+//   - live patches: one directory per loaded patch in /sys/kernel/livepatch,
+//     with the files enabled and transition ("0" or "1"; the kernel's
+//     Documentation/ABI/testing/sysfs-kernel-livepatch). The directory
+//     exists only with CONFIG_LIVEPATCH; a readable /sys/kernel without it
+//     means no live patch is loaded
 const (
 	vmlinuzPrefix          = "/boot/vmlinuz-"
 	rebootRequiredPath     = "/run/reboot-required"
 	rebootRequiredPkgsPath = "/run/reboot-required.pkgs"
+	sysKernelPath          = "/sys/kernel"
+	livepatchPath          = "/sys/kernel/livepatch"
+	// maxLivepatches bounds the patches read; a kernel has a few at most.
+	maxLivepatches = 64
 )
 
 // flavourRE splits a Debian/Ubuntu kernel release "6.1.0-28-cloud-amd64" into
@@ -88,7 +98,64 @@ func (c KernelCollector) Collect(_ context.Context, run *Run) (Result, error) {
 			}
 		}
 	}
+	if lp, err := livepatches(c.Root); err != nil {
+		run.Warnf("live patches unknown: %v", err)
+	} else {
+		k.Livepatches = lp
+	}
 	return kernelResult{k}, nil
+}
+
+// livepatches reads the live patches loaded into the running kernel: nil
+// with an error when /sys/kernel is not readable (unknown), empty when no
+// patch is loaded.
+func livepatches(root fs.FS) ([]model.Livepatch, error) {
+	if _, err := rootfs.Stat(root, sysKernelPath); err != nil {
+		return nil, err
+	}
+	out := []model.Livepatch{}
+	entries, err := fs.ReadDir(root, rootfs.Clean(livepatchPath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil // no CONFIG_LIVEPATCH: nothing loaded
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", livepatchPath, err)
+	}
+	if len(entries) > maxLivepatches {
+		return nil, fmt.Errorf("%s: %d entries, more than %d", livepatchPath, len(entries), maxLivepatches)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := livepatchPath + "/" + e.Name()
+		enabled, err := sysfsFlag(root, dir+"/enabled")
+		if err != nil {
+			return nil, err
+		}
+		transition, err := sysfsFlag(root, dir+"/transition")
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		out = append(out, model.Livepatch{Name: e.Name(), Enabled: enabled, Transition: transition})
+	}
+	return out, nil
+}
+
+// sysfsFlag reads a sysfs file holding 0 or 1.
+func sysfsFlag(root fs.FS, p string) (bool, error) {
+	b, err := rootfs.ReadFile(root, p, 64)
+	if err != nil {
+		return false, err
+	}
+	switch v := strings.TrimSpace(string(b)); v {
+	case "0":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s: unexpected value %q", p, v)
+	}
 }
 
 func installedKernels(ix *FileIndex, pkgs []model.Package) []model.KernelImage {

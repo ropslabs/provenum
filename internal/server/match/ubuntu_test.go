@@ -109,6 +109,12 @@ func ubuntuEnv(t *testing.T) *env {
 // ubuntuFeed imports a generation of ubuntu-osv with the given releases.
 func (e *env) ubuntuFeed(releases []string, rows ...store.UbuntuAdvisory) {
 	e.t.Helper()
+	e.ubuntuFeedKernel(releases, rows, nil)
+}
+
+// ubuntuFeedKernel imports a generation of ubuntu-osv with kernel rows.
+func (e *env) ubuntuFeedKernel(releases []string, rows []store.UbuntuAdvisory, kernel []store.UbuntuKernelAdvisory) {
+	e.t.Helper()
 	ctx := e.t.Context()
 	gen, err := e.st.BeginFeedImport(ctx, feeds.UbuntuFeed)
 	if err != nil {
@@ -116,6 +122,11 @@ func (e *env) ubuntuFeed(releases []string, rows ...store.UbuntuAdvisory) {
 	}
 	if err := e.st.InsertUbuntuAdvisories(ctx, gen, rows); err != nil {
 		e.t.Fatal(err)
+	}
+	if len(kernel) > 0 {
+		if err := e.st.InsertUbuntuKernelAdvisories(ctx, gen, kernel); err != nil {
+			e.t.Fatal(err)
+		}
 	}
 	st := store.FeedState{Name: feeds.UbuntuFeed, Gen: gen, LastAttempt: e.now, LastSuccess: e.now, LastChange: e.now,
 		Records: int64(len(rows)), Releases: releases}
@@ -172,9 +183,10 @@ func TestUbuntuHost(t *testing.T) {
 			t.Errorf("enable-esm is a host-wide reason: %+v", f.Reasons)
 		}
 	}
-	// The kernel is not matched yet: a gap, never up to date.
+	// The running kernel's package is not in the package list: a gap,
+	// never up to date (the kernel itself: ubuntukernel_test.go).
 	if !slices.ContainsFunc(st.Gaps, func(g store.Gap) bool {
-		return strings.Contains(g.Detail, "Ubuntu kernel advisories are not matched yet")
+		return g.Short == "Kernel not from Ubuntu: kernel not checked"
 	}) {
 		t.Errorf("kernel gap: %+v", st.Gaps)
 	}

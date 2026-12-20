@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -171,13 +172,13 @@ func TestMatchStateKernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if states["id-web-01"].Kernel != k || states["id-web-02"].Kernel.Unknown != "No Debian kernel package: kernel not checked" {
+	if !reflect.DeepEqual(states["id-web-01"].Kernel, k) || states["id-web-02"].Kernel.Unknown != "No Debian kernel package: kernel not checked" {
 		t.Errorf("kernels %+v, %+v", states["id-web-01"].Kernel, states["id-web-02"].Kernel)
 	}
 	if _, err := s.w.ExecContext(ctx, "UPDATE match_state SET kernel = '{}' WHERE asset_id = 'id-web-02'"); err != nil {
 		t.Fatal(err)
 	}
-	if states, _ := s.MatchStatesBrief(ctx); states["id-web-02"].Kernel != (KernelRun{}) {
+	if states, _ := s.MatchStatesBrief(ctx); !reflect.DeepEqual(states["id-web-02"].Kernel, KernelRun{}) {
 		t.Errorf("before it was recorded: %+v", states["id-web-02"].Kernel)
 	}
 }

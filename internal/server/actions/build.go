@@ -538,6 +538,11 @@ func reboot(in Input, hostID string, rs []rated) (store.Action, bool) {
 	if len(waiting) == 0 {
 		t.Detail = []string{pending.Reboot}
 	}
+	if lp := in.States[hostID].Kernel.Livepatches; len(lp) > 0 {
+		// A live patch does not replace the reboot: what it covers is not
+		// checked (ADR 0010, decided 2026-12-19).
+		t.Detail = append(t.Detail, "Livepatch active, coverage not checked ("+strings.Join(lp, ", ")+")")
+	}
 	a.Priority, a.Targets = t.Priority, []store.ActionTarget{t}
 	if len(waiting) > 0 {
 		a.Reasons = append(topReasons(waiting, a.Priority, 1), in.Notes...)

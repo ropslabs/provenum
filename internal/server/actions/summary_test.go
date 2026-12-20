@@ -2,9 +2,11 @@ package actions
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -187,6 +189,37 @@ func TestUrgencyNote(t *testing.T) {
 	} {
 		if got := urgencyNote(tc.ecosystem, tc.in); got != tc.want {
 			t.Errorf("%s %q: %q", tc.ecosystem, tc.in, got)
+		}
+	}
+}
+
+// A CVE in CISA KEV without data for the running kernel's variant (an
+// unconfirmed Ubuntu kernel finding) is to check and also among the known
+// exploited vulnerabilities no action fixes (maintainer, 2026-12-20); one
+// not in KEV is only unconfirmed, and makes no action.
+func TestSummariseKEVWithoutVariant(t *testing.T) {
+	in := fleet()
+	reason := "no data for kernel variant linux-gke in 24.04: Canonical lists this CVE for other kernel variants only"
+	kernel := store.Usage{InUse: store.UsageYes, By: []string{store.UsageRunningKernel}}
+	kev := finding(70, "id-db-02", "linux-gke", "CVE-2099-0666", store.FindingAffected, kernel)
+	notKEV := finding(71, "id-db-02", "linux-gke", "CVE-2099-0777", store.FindingAffected, kernel)
+	for _, f := range []*store.Finding{&kev, &notKEV} {
+		f.Ecosystem, f.Unconfirmed, f.FixedVersion = "Ubuntu:24.04", reason, ""
+	}
+	in.Findings = []store.Finding{kev, notKEV}
+	o := Summarise(in, Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause})
+	if len(o.KEV) != 1 || o.KEV[0].Entry.CVE != "CVE-2099-0666" || !slices.Equal(o.KEV[0].Hosts, []string{"db-02"}) ||
+		!slices.Equal(o.KEV[0].Why, []string{"to check: " + reason}) || !slices.Equal(o.KEV[0].Sources, []string{"linux-gke (Ubuntu 24.04)"}) {
+		t.Errorf("KEV: %+v", o.KEV)
+	}
+	if o.Unconfirmed.Findings != 2 || o.Unconfirmed.KEV != 1 || len(o.Unconfirmed.Causes) != 1 || o.Unconfirmed.Causes[0].Cause != match.UnconfirmedNoVariantData {
+		t.Errorf("unconfirmed: %+v", o.Unconfirmed)
+	}
+	for _, a := range Build(in) {
+		for _, tg := range a.Targets {
+			if slices.Contains(tg.Findings, 70) || slices.Contains(tg.Findings, 71) {
+				t.Errorf("an action for unconfirmed findings: %+v", a)
+			}
 		}
 	}
 }

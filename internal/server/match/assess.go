@@ -134,7 +134,7 @@ func (a *assessments) openAt(sr *sourceRows, version string) []int {
 // package whose origin cannot be told (uncertain) needs every row but the
 // never affected: its fixes do not count (origin.go).
 func (a *assessments) relevantRows(srcs map[string]*sourceRows, installed map[string][]store.Component,
-	rk runningKernel, open map[string][]string, uncertain map[string]string) []store.DebianAdvisory {
+	rk runningKernel, open map[string][]string, uncertain map[string]string, isKernel func(string) bool) []store.DebianAdvisory {
 	names := make([]string, 0, len(srcs))
 	for n := range srcs {
 		names = append(names, n)
@@ -144,8 +144,8 @@ func (a *assessments) relevantRows(srcs map[string]*sourceRows, installed map[st
 	for _, n := range names {
 		sr := srcs[n]
 		pick := map[int]bool{}
-		if kernelSource(n) {
-			// Only the running kernel's source is matched (Debian).
+		if isKernel(n) {
+			// Only the running kernel's source is matched.
 			if n == rk.source && rk.version.s != "" {
 				for _, i := range a.openAt(sr, rk.version.s) {
 					pick[i] = true

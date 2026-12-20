@@ -23,6 +23,9 @@ const (
 // UbuntuFeed is the name of Canonical's OSV feed for Ubuntu.
 const UbuntuFeed = "ubuntu-osv"
 
+// KEVFeed is the name of CISA's Known Exploited Vulnerabilities feed.
+const KEVFeed = "kev"
+
 // UbuntuReleases are the Ubuntu releases matched by default (ADR 0009):
 // the LTS releases with standard security maintenance, and 20.04, whose
 // standard maintenance ended in 2025, through its Pro (ESM) data together
@@ -38,7 +41,7 @@ func Defaults() []Source {
 	return []Source{
 		{
 			// 1.9 MB of JSON (210 KB gzip-compressed) on 2026-12-06.
-			Name: "kev", Title: "CISA Known Exploited Vulnerabilities", URL: kev.URL,
+			Name: KEVFeed, Title: "CISA Known Exploited Vulnerabilities", URL: kev.URL,
 			Attribution: "CISA Known Exploited Vulnerabilities Catalog, www.cisa.gov (CC0 1.0)",
 			Interval:    6 * time.Hour, StaleAfter: 48 * time.Hour, Timeout: 2 * time.Minute,
 			MaxDownload: 8 * mib, MaxSize: 8 * mib,

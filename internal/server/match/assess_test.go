@@ -126,7 +126,7 @@ func TestRelevantRowsSameOutcome(t *testing.T) {
 	// version: its row is needed to close it.
 	open := map[string][]string{"openssl": {"CVE-2099-0008"}}
 	rel := in
-	rel.Advisories = a.relevantRows(srcs, installed, kernelOf(in, installed), open, nil)
+	rel.Advisories = a.relevantRows(srcs, installed, kernelOf(in, installed), open, nil, kernelSource)
 	some := Debian(rel)
 
 	vulnerable := func(m map[string]Outcome) map[string]Outcome {

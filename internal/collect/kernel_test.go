@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"io/fs"
 	"reflect"
 	"strings"
 	"testing"
@@ -37,9 +38,18 @@ func fixtureDeps(t *testing.T, root string) map[string]Result {
 	return map[string]Result{"dpkg": &DpkgResult{Packages: pkgs}, "dpkgfiles": &DpkgFilesResult{Index: ix}}
 }
 
+// withSys adds a readable /sys/kernel without live patches to root.
+func withSys(root fstest.MapFS) fstest.MapFS {
+	if _, ok := root["sys/kernel"]; !ok {
+		root["sys/kernel"] = &fstest.MapFile{Mode: fs.ModeDir | 0o555}
+	}
+	return root
+}
+
 func collectKernel(t *testing.T, root fstest.MapFS, running string, deps map[string]Result) (*model.Kernel, []string) {
 	t.Helper()
 	run := &Run{results: deps}
+	root = withSys(root)
 	res, err := KernelCollector{Root: root, Proc: procWithKernel(running)}.Collect(context.Background(), run)
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +187,7 @@ func TestKernelFlavourSelection(t *testing.T) {
 func TestKernelBuildUnknown(t *testing.T) {
 	run := &Run{results: fixtureDeps(t, "debian-12")}
 	proc := fstest.MapFS{"sys/kernel/osrelease": {Data: []byte("6.1.0-57-amd64\n")}}
-	res, err := KernelCollector{Root: fstest.MapFS{}, Proc: proc}.Collect(context.Background(), run)
+	res, err := KernelCollector{Root: withSys(fstest.MapFS{}), Proc: proc}.Collect(context.Background(), run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,5 +198,52 @@ func TestKernelBuildUnknown(t *testing.T) {
 	}
 	if w := run.warnings(); len(w) != 1 || !strings.Contains(w[0], "build unknown") {
 		t.Errorf("warnings: %v", w)
+	}
+}
+
+// Live patches (/sys/kernel/livepatch): every loaded patch with its
+// enabled and transition files; none loaded is known-empty, an unreadable
+// /sys/kernel unknown (nil, with a warning), never "none".
+func TestKernelLivepatches(t *testing.T) {
+	dir := &fstest.MapFile{Mode: fs.ModeDir | 0o555}
+	tests := []struct {
+		name  string
+		root  fstest.MapFS
+		want  []model.Livepatch
+		warns int
+	}{
+		{"no CONFIG_LIVEPATCH", fstest.MapFS{"sys/kernel": dir}, []model.Livepatch{}, 0},
+		{"none loaded", fstest.MapFS{"sys/kernel/livepatch": dir}, []model.Livepatch{}, 0},
+		{"enabled and in transition", fstest.MapFS{
+			"sys/kernel/livepatch/lkp_Ubuntu_6_8_0_51_52_generic_110/enabled":    {Data: []byte("1\n")},
+			"sys/kernel/livepatch/lkp_Ubuntu_6_8_0_51_52_generic_110/transition": {Data: []byte("0\n")},
+			"sys/kernel/livepatch/kpatch_fix/enabled":                            {Data: []byte("0\n")},
+			"sys/kernel/livepatch/kpatch_fix/transition":                         {Data: []byte("1\n")},
+		}, []model.Livepatch{{Name: "kpatch_fix", Transition: true}, {Name: "lkp_Ubuntu_6_8_0_51_52_generic_110", Enabled: true}}, 0},
+		{"no /sys", fstest.MapFS{}, nil, 1},
+		{"unreadable flag", fstest.MapFS{"sys/kernel/livepatch/p/enabled": {Data: []byte("yes\n")}}, nil, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := &Run{}
+			res, err := KernelCollector{Root: tt.root, Proc: procWithKernel("6.8.0-51-generic")}.Collect(context.Background(), run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var s model.Snapshot
+			res.Apply(&s)
+			if got := s.Host.Kernel.Livepatches; !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("livepatches = %#v, want %#v", got, tt.want)
+			}
+			var lw int
+			for _, w := range run.warnings() {
+				if strings.Contains(w, "live patches unknown") {
+					lw++
+				}
+			}
+			if lw != tt.warns {
+				t.Errorf("warnings: %v", run.warnings())
+			}
+		})
 	}
 }

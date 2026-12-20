@@ -4,9 +4,8 @@ Provenum matches each host's installed packages against advisory data and keeps 
 **findings**: one per host, source package and advisory. Findings are evidence underneath actions;
 the actions ([actions.md](actions.md)) are what you work from.
 
-Debian hosts are matched against the [Debian Security Tracker](feeds.md), kernel included, and
-Ubuntu hosts against [Canonical's OSV data](feeds.md#ubuntu-osv), the kernel not yet ([Ubuntu
-hosts](#ubuntu-hosts)). Containers of Debian-based images are matched too ([where.md](where.md#containers)).
+Debian hosts are matched against the [Debian Security Tracker](feeds.md) and Ubuntu hosts against
+[Canonical's OSV data](feeds.md#ubuntu-osv), kernel included ([Ubuntu hosts](#ubuntu-hosts)). Containers of Debian-based images are matched too ([where.md](where.md#containers)).
 
 ## How a host is matched
 
@@ -27,6 +26,11 @@ hosts](#ubuntu-hosts)). Containers of Debian-based images are matched too ([wher
   - Another installed kernel series than the running one is not matched. When a scan proves that
     another series runs, the old series' findings close as `package_removed` ("running kernel
     moved to linux-6.12").
+  - **Live patches** (`/sys/kernel/livepatch`, Canonical Livepatch or kpatch) change nothing:
+    which CVEs a live patch covers is not checked, so a kernel finding stays as it is, with the
+    note "Livepatch active, coverage not checked (<patch>)", a kernel CVE in KEV stays an alert,
+    and `host-reboot` stays ([ADR 0010](adr/0010-finding-states-priority-kernel.md)). The host has
+    the gap "Livepatch active, coverage not checked".
   Each of these shows as a gap of the host.
 
 ## Ubuntu hosts
@@ -52,10 +56,36 @@ Ubuntu hosts take the same path, with Canonical's data for the host's release (`
   Ubuntu's own; a FIPS or PPA list is not). Ubuntu's data names no repository versions, so "newer
   than Ubuntu's" cannot be told. Ubuntu's backports (`~bpo24.04.1`) are "Ubuntu backports (no
   security support)", not assessed.
-- **The kernel is not matched yet** (ROADMAP M3b): the host has the gap "Kernel not checked yet on
-  Ubuntu", never "up to date". A host running a FIPS, Realtime or NVIDIA BlueField kernel
-  (`uname -r` ends with `-fips`, `-realtime` or `-bluefield`) has the gap "No vulnerability data
-  for the FIPS kernel": Provenum does not import those ecosystems.
+- **The kernel** is compared by the running kernel, as on Debian, with its **variant**: Canonical
+  names the kernel by the source package that builds the modules and the unsigned image (`linux`,
+  `linux-hwe-6.17`, `linux-aws`, `linux-aws-7.0`; 54 variants for 24.04). The signed image
+  `linux-image-6.8.0-90-generic` comes from `linux-signed`, which counts as `linux`;
+  `linux-signed-hwe-6.17` as `linux-hwe-6.17`, `linux-signed-aws` as `linux-aws`. The running
+  build is the image's ABI from `uname -r` and the upload from `uname -v` (`#91-Ubuntu …` →
+  `6.8.0-90.91`, `#40~24.04.1-Ubuntu …` → `6.17.0-40.40~24.04.1`); a signed image's own `+1`
+  does not count.
+  - **A CVE that does not list the host's variant has no data for it**: no finding, never "not
+    affected"; an open finding stays as it is while the CVE lists other variants in the release.
+    The host has the gap "No data for kernel <variant> on N CVEs". **A CVE in CISA KEV** without
+    data for the variant is to check: an `unconfirmed` finding ("no data for kernel variant
+    linux-gke in 24.04: Canonical lists this CVE for other kernel variants only"), which makes no
+    action, never closes as fixed, and is shown among the known exploited vulnerabilities without
+    a fix to install ("to check: …"); the host has the gap "Known exploited kernel
+    vulnerabilities to check". It closes as `advisory_removed` when the CVE leaves KEV. A variant
+    Canonical lists nothing for in the release has the gap "No vulnerability data for kernel
+    <variant>".
+  - The next kernel comes through the meta package (`linux-image-generic`,
+    `linux-image-generic-hwe-24.04`, `linux-image-aws`), whose candidate may be of a newer
+    series, so of another variant: on 24.04 `linux-image-generic-hwe-24.04` now brings
+    `linux-hwe-7.0`, `linux-image-aws` `linux-aws-7.0`. That variant's row decides: fixed at or
+    below the candidate is `fix_available`; unfixed, or not listed for the CVE ("whether it has
+    the fix is unknown"), `fix_published`.
+  - An installed image of another variant that is not running is not matched (gap). When a scan
+    proves that another variant runs, the old variant's findings close as `package_removed`
+    ("running kernel moved to linux-hwe-7.0").
+  - A host running a FIPS, Realtime or NVIDIA BlueField kernel (`uname -r` ends with `-fips`,
+    `-realtime` or `-bluefield`) has the gap "No vulnerability data for the FIPS kernel", never
+    "up to date": Provenum does not import those ecosystems.
 - A release that is not imported (`feeds.sources.ubuntu-osv.releases`) has the gap "no advisory
   data", as on Debian.
 

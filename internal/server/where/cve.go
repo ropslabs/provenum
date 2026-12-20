@@ -1,6 +1,7 @@
 package where
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"regexp"
@@ -56,9 +57,29 @@ func (s *search) cve(ctx context.Context) error {
 	for _, r := range match.UbuntuRows(urows) {
 		tracker[match.UbuntuEcosystem(r.Release)+"\x00"+r.Source] = r
 	}
+	// Canonical's kernel rows by variant, in the tracker's form; uvariants:
+	// the variants it lists per release. A variant missing is no data.
+	var krows []store.UbuntuAdvisory
+	uvariants := map[string][]string{}
 	for _, k := range ukernel {
 		if !slices.Contains(info.UbuntuKernel, k.Release) {
 			info.UbuntuKernel = append(info.UbuntuKernel, k.Release)
+		}
+		for v, fix := range k.Variants {
+			krows = append(krows, store.UbuntuAdvisory{Release: k.Release, Source: v, Advisory: k.Advisory, Pro: k.Pro,
+				FixedVersion: fix.FixedVersion, Priority: cmp.Or(fix.Priority, k.Priority)})
+			if !slices.Contains(uvariants[k.Release], v) {
+				uvariants[k.Release] = append(uvariants[k.Release], v)
+			}
+		}
+	}
+	for _, r := range match.UbuntuRows(krows) {
+		tracker[match.UbuntuEcosystem(r.Release)+"\x00"+r.Source] = r
+	}
+	ukernelSources := map[string]bool{} // every variant listed, and the sources of its signed images
+	for _, vs := range uvariants {
+		for _, v := range vs {
+			ukernelSources[v] = true
 		}
 	}
 	slices.Sort(sources)
@@ -92,7 +113,13 @@ func (s *search) cve(ctx context.Context) error {
 		return nil
 	}
 
-	comps, err := s.st.WhereComponents(ctx, store.ComponentQuery{Sources: sources})
+	query := slices.Clone(sources)
+	for v := range ukernelSources {
+		// The running image's package is of linux-signed[-<variant>].
+		query = append(query, v, "linux-signed"+strings.TrimPrefix(v, "linux"))
+	}
+	slices.Sort(query)
+	comps, err := s.st.WhereComponents(ctx, store.ComponentQuery{Sources: slices.Compact(query)})
 	if err != nil {
 		return err
 	}
@@ -103,7 +130,7 @@ func (s *search) cve(ctx context.Context) error {
 		}
 		comps = append(comps, signed...)
 	}
-	want := map[string]bool{}
+	want := maps.Clone(ukernelSources)
 	for _, src := range sources {
 		want[src] = true
 	}
@@ -116,7 +143,7 @@ func (s *search) cve(ctx context.Context) error {
 		if !want[src] || !match.InstalledState(c.Status) {
 			continue
 		}
-		if match.KernelSource(src) {
+		if match.KernelSource(src) || ukernelSources[src] {
 			// Only the running kernel counts (ADR 0010): an installed
 			// package of the kernel's source (linux-libc-dev, an image
 			// that does not run) is not the kernel, and a container has
@@ -217,11 +244,15 @@ func (s *search) cve(ctx context.Context) error {
 				s.addUnknown(notAssessed(h), h.Name)
 				found = true
 			case d.Ubuntu() && hostKernel:
-				// Matched in M3b PR 3: unknown until then, never fixed.
-				s.addUnknown(reasonUbuntuKernel, h.Name)
+				// Never "not installed": a variant the CVE does not list
+				// has no data (decided 2026-12-19).
+				release := strings.TrimPrefix(h.state.Ecosystem, "Ubuntu:")
+				if _, err := s.kernelOnHost(ctx, h, d, uvariants[release], kernelPkgs[h.ID], tracker, findings); err != nil {
+					return err
+				}
 				found = true
 			case hostKernel:
-				said, err := s.kernelOnHost(ctx, h, kernelSources, kernelPkgs[h.ID], tracker, findings)
+				said, err := s.kernelOnHost(ctx, h, d, kernelSources, kernelPkgs[h.ID], tracker, findings)
 				if err != nil {
 					return err
 				}
@@ -380,10 +411,15 @@ func (s *search) hostFinding(ctx context.Context, m *Match, f store.Finding) err
 // alone (ADR 0010): the open findings of its kernel sources, else the
 // running kernel its latest match recorded. said is false only when the
 // host's running kernel is of a source the CVE does not name.
-func (s *search) kernelOnHost(ctx context.Context, h *host, sources []string, pkgs []store.HostComponent,
+func (s *search) kernelOnHost(ctx context.Context, h *host, d match.Distro, sources []string, pkgs []store.HostComponent,
 	tracker map[string]store.DebianAdvisory, findings map[string]store.Finding) (said bool, err error) {
 	bySource := installedSources(pkgs)
-	for _, src := range sources {
+	lookup := sources
+	if d.Ubuntu() && h.state != nil && h.state.Kernel.Source != "" && !slices.Contains(sources, h.state.Kernel.Source) {
+		// An open finding of a variant the CVE no longer lists stays.
+		lookup = append(slices.Clone(sources), h.state.Kernel.Source)
+	}
+	for _, src := range lookup {
 		f, ok := findings[scopeKey(h.ID, 0, src)]
 		if !ok {
 			continue
@@ -416,8 +452,18 @@ func (s *search) kernelOnHost(ctx context.Context, h *host, sources []string, pk
 		s.addUnknown(why, h.Name)
 		return true, nil
 	}
+	release := strings.TrimPrefix(h.state.Ecosystem, d.Ecosystem(""))
 	if !slices.Contains(sources, k.Source) {
-		return false, nil
+		if !d.Ubuntu() {
+			return false, nil
+		}
+		why := "Canonical's data lists the kernel for this CVE, but not in " + release + " (not affected, or not checked: the data does not tell)"
+		if len(sources) > 0 {
+			why = "Canonical's data lists other kernel variants for this CVE, but not " + k.Source + " in " + release +
+				" (not affected, or not checked: the data does not tell)"
+		}
+		s.addUnknown(why, h.Name)
+		return true, nil
 	}
 	var image []store.HostComponent
 	for _, c := range bySource[k.Source] {
@@ -427,7 +473,6 @@ func (s *search) kernelOnHost(ctx context.Context, h *host, sources []string, pk
 	}
 	m := Match{Host: h.Name, What: WhatPackage, Name: k.Source, Source: k.Source, Version: k.Version,
 		Packages: s.orig.packages(image), InUse: UseYes, UsedBy: []string{store.UsageRunningKernel}}
-	release := strings.TrimPrefix(h.state.Ecosystem, "Debian:")
 	r, ok := tracker[h.state.Ecosystem+"\x00"+k.Source]
 	switch {
 	case !ok:
@@ -442,10 +487,12 @@ func (s *search) kernelOnHost(ctx context.Context, h *host, sources []string, pk
 			m.State, m.Detail = StateUnknown, "build of the running kernel unknown: its package "+k.Image+" "+k.Version+
 				" is at or above the fix ("+r.FixedVersion+"), the running build may be older"
 		default:
-			m.State, m.Detail = StateFixed, fixedDetail(match.DistroDebian, r, release)+"; running kernel "+k.Version
+			m.State, m.Detail = StateFixed, fixedDetail(d, r, release)+"; running kernel "+k.Version
 		}
 	case r.Status == "resolved":
 		m.State, m.Detail = StateUnknown, "not matched yet (fixed in "+r.FixedVersion+", running kernel "+k.Version+")"
+	case d.Ubuntu():
+		m.State, m.Detail = StateUnknown, "not matched yet (Ubuntu: no fix yet)"
 	default:
 		m.State, m.Detail = StateUnknown, "not matched yet (Debian: "+r.Status+")"
 	}
@@ -565,9 +612,6 @@ func notListed(d match.Distro, id string) string {
 	}
 	return "Debian's tracker does not list " + id
 }
-
-// reasonUbuntuKernel is why a kernel CVE is unknown on an Ubuntu host.
-const reasonUbuntuKernel = "Ubuntu kernel not checked yet (Canonical lists the kernel for this CVE)"
 
 // notAssessed says why a host's CVE state cannot be told from its
 // distribution's data.

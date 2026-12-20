@@ -1,7 +1,6 @@
 package match
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -25,8 +24,8 @@ import (
 //     Canonical does not track: no row, no finding, as on Debian.
 //
 // The kernel's sources are not among the rows (option B, ADR 0009
-// amendment): they are matched in M3b PR 3. Until then the kernel of an
-// Ubuntu host is a gap, never "up to date".
+// amendment): the running kernel's variant is read on its own
+// (ubuntukernel.go).
 
 // UbuntuRows brings ubuntu-osv rows into the tracker's form, one row per
 // release, source and advisory, sorted so.
@@ -166,22 +165,4 @@ func enableESM(in DebianInput) (store.AptIssue, bool) {
 // 6.8.1-1015-realtime, 5.15.0-1040-bluefield.
 var unimportedFlavours = []struct{ suffix, name string }{
 	{"-fips", "FIPS"}, {"-realtime", "Realtime"}, {"-bluefield", "NVIDIA BlueField"},
-}
-
-// ubuntuKernelGaps are the kernel's gaps on an Ubuntu host until M3b PR 3
-// matches it: never "up to date" (principle 8).
-func ubuntuKernelGaps(in DebianInput) []store.Gap {
-	if in.Kernel == nil {
-		return []store.Gap{{Short: "Kernel unknown: kernel not checked", Detail: in.KernelUnknown + ": kernel advisories are not matched"}}
-	}
-	for _, f := range unimportedFlavours {
-		if strings.HasSuffix(in.Kernel.Running, f.suffix) {
-			return []store.Gap{{Short: "No vulnerability data for the " + f.name + " kernel",
-				Detail: fmt.Sprintf("running kernel %s is an Ubuntu %s kernel: Provenum does not import Canonical's %s data, "+
-					"so its kernel advisories are not matched (unknown, not up to date)", in.Kernel.Running, f.name, f.name)}}
-		}
-	}
-	return []store.Gap{{Short: "Kernel not checked yet on Ubuntu",
-		Detail: "running kernel " + in.Kernel.Running + ": Ubuntu kernel advisories are not matched yet (ROADMAP M3b), " +
-			"so the kernel's state is unknown"}}
 }

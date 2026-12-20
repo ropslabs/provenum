@@ -144,7 +144,15 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
    sources build images of the same variant (`linux` builds `linux-image-unsigned-*`,
    `linux-signed` the signed `linux-image-*`; likewise `linux-hwe-6.8` and
    `linux-signed-hwe-6.8`), and Canonical's data names only the variant (`linux`,
-   `linux-hwe-6.8`). Tested with real package names (requested 2026-12-19).
+   `linux-hwe-6.8`). Tested with real package names (requested 2026-12-19). *Done 2026-12-20
+   ([findings.md](findings.md#ubuntu-hosts), ADR 0010 amendment): the variant from the image's
+   source (`linux-signed[-<variant>]`), the build from `uname -r` and `uname -v`, the next kernel
+   by the meta package's candidate and that variant's own row (meta packages move to newer
+   series); a missing variant is no data, secured by tests in the matcher and `provenum where`;
+   Livepatch as decided. The variant query takes about 100 ms per variant and release on real
+   data, once per generation. A KEV CVE without data for the host's variant is to check
+   (unconfirmed finding, KEV alert, host gap; requested 2026-12-20); others count in the host's
+   gap.*
 4. Ubuntu hosts: phased updates (moved from "Later"), outdated package lists, the UI checks.
    Seen in PR 2: the web UI still says "not from Debian" for an Ubuntu host's packages (Assets),
    "Debian's tracker does not list it" in the header of a CVE search on an Ubuntu-only fleet, and
@@ -157,8 +165,8 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
 
 - [x] Canonical OSV import (`Ubuntu:*`, `Ubuntu:Pro:*`), Ubuntu priority; real excerpts (CC BY-SA 4.0, attributed); fuzz target *Done 2026-12-19 ([feeds.md](feeds.md#ubuntu-osv), ADR 0009 amendment): feed `ubuntu-osv`, option B (kernel rows compacted per release, CVE and archive): 208,641 rows, about 2 min and 100 MB per import on the development machine ([benchmarks.md](benchmarks.md#ubuntu-advisory-import)). Nothing matched yet (PR 2)*
 - [x] Reason "fix only via Ubuntu Pro" for `fix_published`, with the `apt-sources` variant `enable-esm` *Done 2026-12-19 ([actions.md](actions.md#package-sources-apt-sources)): only on a host without ESM lists or suites, and only while such a fix waits; `enable-esm` counts only those findings, the other causes do not*
-- [ ] Ubuntu kernel variants: `linux-signed-*`, `linux-image-*`, `linux-modules-*` → their variant (`linux`, `linux-hwe-*`, `linux-aws`, `linux-azure`, `linux-gcp`, …), with their own tests
-- [ ] Livepatch: collector field for enabled live patches (`/sys/kernel/livepatch`). **No false all-clear (decided 2026-12-19, amends ADR 0010):** a kernel finding stays as it is while a livepatch is active, with the note "Livepatch active, coverage not checked"; a kernel KEV entry stays an alert; `host-reboot` is never left out unless it is shown that the active livepatch covers exactly this CVE (Canonical's LSN data, later)
+- [x] Ubuntu kernel variants: `linux-signed-*`, `linux-image-*`, `linux-modules-*` → their variant (`linux`, `linux-hwe-*`, `linux-aws`, `linux-azure`, `linux-gcp`, …), with their own tests *Done 2026-12-20 (M3b PR 3)*
+- [x] Livepatch: collector field for enabled live patches (`/sys/kernel/livepatch`). **No false all-clear (decided 2026-12-19, amends ADR 0010):** a kernel finding stays as it is while a livepatch is active, with the note "Livepatch active, coverage not checked"; a kernel KEV entry stays an alert; `host-reboot` is never left out unless it is shown that the active livepatch covers exactly this CVE (Canonical's LSN data, later) *Done 2026-12-20 (M3b PR 3): `kernel.livepatches` in the snapshot; note on every kernel finding, host gap, note on `host-reboot`; Debian hosts (kpatch) the same*
 - [ ] Container package matching for Ubuntu-based images
 - Container package matching for Debian-based images: moved to M4 step 2.5 (ADR 0015, 2026-12-13); the container action kinds stay below
 - [ ] Container action kinds: `image-refresh` (digest via local data only for now), `image-rebuild` (origin rules), with container package matching (moved from M3a, ADR 0012)
@@ -167,13 +175,13 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
 - [ ] Outdated package lists (`lists_outdated`, v0.1 item "Pending updates never up to date with stale package lists"): Ubuntu keeps "apt lists N days old"; hosts without apt (RHEL family, Alpine) get the cause text from their package manager, never a fixed "apt lists" (decided 2026-12-19)
 - [ ] Web UI: Canonical's data credited where it is shown and on the about/feeds page (CC BY-SA 4.0, attribution); Ubuntu-specific reasons ("fix only via Ubuntu Pro") and Livepatch states checked in the UI; container actions (`image-refresh`, `image-rebuild`) checked in the UI
 
-**Open question for the acceptance (found in PR 2, 2026-12-19):** Canonical's OSV data leaves out
-both "not affected" and "not checked" (no record for the release), so `provenum where` can answer
-"not affected" for no Ubuntu host: absent is unknown (principle 2). The "3 not affected" of the
-Ubuntu part need another source (Canonical's CVE tracker data names not-affected and DNE) or a
-changed acceptance: to decide.
+**"Not affected" on Ubuntu (found in PR 2, decided 2026-12-20):** Canonical's OSV data leaves out
+both "not affected" and "not checked" (no record for the release), so `provenum where` answers
+"not affected" for no Ubuntu host: absent is unknown (principle 2). No second source in M3b; the
+acceptance asks for installed fix versions and a correct "unknown" instead (below). Canonical's CVE
+tracker data is under "Later".
 
-**Acceptance (M3b, ADR 0012, ADR 0015):** **KEV and backport cases (Ubuntu part):** as in M4 step 2 for Ubuntu: the KEV cases complete, at least 5 backport cases, 3 "not affected", 1 "unknown", answered by `provenum where` (replaces the sample of about 25 arbitrary findings, ADR 0015). **Recall:** the M3a recall run repeated for Ubuntu with an older `ubuntu:24.04` image pinned by digest, including the kernel. **Containers and restarts (moved from M3a, ADR 0012):** on a test host with running containers, findings of Debian- and Ubuntu-based images are found and lead to `image-refresh`/`image-rebuild`; a service started before an upgrade installed before the first scan is reported as needing a restart.
+**Acceptance (M3b, ADR 0012, ADR 0015):** **KEV and backport cases (Ubuntu part):** as in M4 step 2 for Ubuntu: the KEV cases complete, at least 5 backport cases, 3 cases "fix version installed, nothing to do", 1 case where "unknown" correctly appears because Canonical does not list the CVE (no "not affected" for Ubuntu, decided 2026-12-20), answered by `provenum where` (replaces the sample of about 25 arbitrary findings, ADR 0015). **Recall:** the M3a recall run repeated for Ubuntu with an older `ubuntu:24.04` image pinned by digest, including the kernel. **Containers and restarts (moved from M3a, ADR 0012):** on a test host with running containers, findings of Debian- and Ubuntu-based images are found and lead to `image-refresh`/`image-rebuild`; a service started before an upgrade installed before the first scan is reported as needing a restart.
 
 ---
 
@@ -283,6 +291,12 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance.
 - Notifications (Matrix/Slack, webhooks) for new P0 actions
 - Signed offline bundles: the exporting server signs a bundle with its own key, and an offline server accepts only bundles signed by keys it was given (decided 2026-12-07). Today's SHA-256 sums detect damage, not a rewritten manifest
 - Fuzz target for the Debian version comparison in the matcher (epoch, tilde, backports suffixes such as `~bpo12+1`, `+deb12u5`, `~deb12u1`) (requested 2026-12-19, no milestone)
+- Livepatch coverage from Canonical's LSN data: a kernel finding a live patch is shown to cover
+  gets that as its reason, and only then may `host-reboot` leave it out (ADR 0010 amendment
+  2026-12-19; until then every kernel finding keeps "Livepatch active, coverage not checked")
+- Canonical's CVE tracker data (`not-affected`, `DNE` per release) as a second Ubuntu source, so
+  `provenum where` can say "not affected" on Ubuntu hosts (decided 2026-12-20, M3b PR 2). Check the
+  licence first. Worth it if "unknown" on Ubuntu hosts makes too much work in practice
 - `listen` on a unix socket, for a TLS proxy on the same host (`insecure_http` stays for proxies elsewhere)
 - Cleanup of containers whose runtime is no longer installed (collector `skipped`): today they stay as stale rows (ADR 0007). Either a command (`provenum hosts forget-containers HOST --runtime docker`, journaled as removed with the reason and audited) or a rule (drop them after the runtime was reported `skipped` for N days, journaled as removed with that reason)
 
