@@ -128,13 +128,15 @@ func (a *assessments) openAt(sr *sourceRows, version string) []int {
 
 // relevantRows picks the tracker rows a host's match needs: those open at
 // one of its installed source versions (at the running kernel's version
-// for the kernel), and those of its open findings, whose outcome decides
-// whether they close. The other rows would only yield outcomes nothing
+// for the kernel), those open at a version kept for a restart (kept, by
+// source), and those of its open findings, whose outcome decides whether
+// they close. The other rows would only yield outcomes nothing
 // uses (fixed or not affected without a finding). A source with a binary
 // package whose origin cannot be told (uncertain) needs every row but the
 // never affected: its fixes do not count (origin.go).
 func (a *assessments) relevantRows(srcs map[string]*sourceRows, installed map[string][]store.Component,
-	rk runningKernel, open map[string][]string, uncertain map[string]string, isKernel func(string) bool) []store.DebianAdvisory {
+	rk runningKernel, open map[string][]string, uncertain map[string]string, isKernel func(string) bool,
+	kept map[string]string) []store.DebianAdvisory {
 	names := make([]string, 0, len(srcs))
 	for n := range srcs {
 		names = append(names, n)
@@ -167,6 +169,11 @@ func (a *assessments) relevantRows(srcs map[string]*sourceRows, installed map[st
 					for _, i := range a.openAt(sr, c.SourceVersion) {
 						pick[i] = true
 					}
+				}
+			}
+			if v := kept[n]; v != "" {
+				for _, i := range a.openAt(sr, v) {
+					pick[i] = true
 				}
 			}
 		}

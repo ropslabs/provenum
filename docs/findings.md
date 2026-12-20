@@ -144,10 +144,18 @@ process still maps deleted files of the source's packages (from `procmaps`, whic
 - When Provenum cannot tell (procmaps failed or was not collected, or host processes could not be
   mapped to packages), the finding closes as `remediated` with the second reason "restart state
   unknown (procmaps failed)".
+- After an upgrade Provenum has seen, it keeps the **oldest version still loaded** per package
+  until the processes restart: with 3.0.21 → 3.0.22 → 3.0.23 and a service running since 3.0.21,
+  that is 3.0.21, even with a scan of 3.0.22 in between. Every advisory open at that version and
+  fixed by the installed one is `fix_available` with "restart needed", also one published after
+  the upgrade, and one closed while procmaps could not tell (it reopens). While procmaps cannot
+  tell, the kept version stays; it goes when no host process maps the replaced files any more,
+  the package is removed, or the kept version is installed again.
 - A fix that is already installed when Provenum first sees the host opens no finding, even while
-  old code still runs. This is a known gap: a service not restarted since an upgrade before
-  Provenum was set up is not reported yet (planned: process start times and `/var/log/dpkg.log`,
-  see ADR 0010). Processes in containers do not count for host findings.
+  old code still runs: the version before is unknown, so none is kept. This is a known gap: a
+  service not restarted since an upgrade before Provenum was set up is not reported yet (planned:
+  process start times and `/var/log/dpkg.log`, see ADR 0010). Processes in containers do not
+  count for host findings.
 
 A finding is **unconfirmed** when Provenum cannot decide reliably, for example when Debian has not
 determined yet whether the release is affected. Unconfirmed findings will create no actions.

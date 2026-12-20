@@ -516,6 +516,9 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 		return nil, err
 	}
 	installed := Installed(list)
+	if in.Kept, err = keptVersions(v, installed); err != nil {
+		return nil, err
+	}
 	sources := map[string]bool{}
 	for src := range installed {
 		sources[src] = true
@@ -581,7 +584,7 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 	if in.Kernel != nil {
 		ch.State.Kernel.Livepatches = in.Kernel.Livepatches
 	}
-	in.Components, in.Advisories = list, assess.relevantRows(srcs, installed, rk, open, uncertain, in.kernelSource)
+	in.Components, in.Advisories = list, assess.relevantRows(srcs, installed, rk, open, uncertain, in.kernelSource, in.Kept)
 	if d.Ubuntu() {
 		in.ESM = esmOf(in)
 	}
@@ -657,6 +660,30 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 		ch.State.Gaps = append(ch.State.Gaps, g)
 	}
 	return ch, nil
+}
+
+// keptVersions returns, by advisory source, the oldest source version kept
+// for a restart (store.LoadedVersion) of the installed sources.
+func keptVersions(v store.MatchView, installed map[string][]store.Component) (map[string]string, error) {
+	rows, err := v.Loaded()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, l := range rows {
+		src := AdvisorySource(l.SourceName)
+		if len(installed[src]) == 0 {
+			continue
+		}
+		lv, ok := parseVersion(l.SourceVersion)
+		if !ok {
+			continue // never guess: such a row opens nothing
+		}
+		if cur, ok := parseVersion(out[src]); !ok || less(lv, cur) {
+			out[src] = l.SourceVersion
+		}
+	}
+	return out, nil
 }
 
 // support decides the host's OS support status (support.go).

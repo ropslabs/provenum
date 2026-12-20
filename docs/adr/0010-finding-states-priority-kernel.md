@@ -170,6 +170,10 @@ latest snapshot):
 - Only findings that were open stay open for a restart. A fix that is already installed at the
   first scan opens nothing: which advisories the running old code has is not known, and every
   past advisory of the source would open (confirmed 2026-12-07 for now; see the known gap below).
+  *Extended 2026-12-20 (ADR 0013 amendment, rows kept for a restart): once a scan has seen the
+  version before an upgrade, the oldest version still loaded is kept, and every advisory open at
+  it that the installed version fixes is open with "restart needed", also one published after the
+  upgrade or closed while procmaps could not tell. The first scan still opens nothing.*
 - Processes in containers are not counted for host findings: they map the container's files.
 - Which version a process loaded is not known: a process that maps files replaced twice (both
   versions fixed) still counts as needing a restart.

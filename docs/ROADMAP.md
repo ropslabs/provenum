@@ -110,11 +110,16 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
 - [ ] Asset sources, the join of installed versions with the shared assessments, the history
       (asset and assessment events), the finding keys (asset, ecosystem, source, advisory) in the
       API, and the migration ([ADR 0013](adr/0013-shared-assessments.md), amendment)
-- [ ] Rows kept for a restart: the **oldest version whose files are still loaded** stays; a newer
+- [x] Rows kept for a restart: the **oldest version whose files are still loaded** stays; a newer
       version installed in between does not replace it while the process keeps running. When the
       version before an upgrade is unknown (first scan), no row is kept (known gap, M3b). Tests
       for both cases: u1 → u2 → u3 between two scans with a service running since u1 keeps u1;
-      an unknown previous version keeps nothing
+      an unknown previous version keeps nothing *Done 2026-12-20 ([findings.md](findings.md#restart-needed),
+      ADR 0013 and ADR 0010 amendments): ingest keeps the rows (`loaded_versions`, per binary
+      package of the host); the matcher opens every advisory open at the kept version that the
+      installed one fixes, with "restart needed", also one published after the upgrade or closed
+      while procmaps could not tell; tests in ingest and the matcher, both with and without a scan
+      of u2 in between*
 - [ ] Steps 3 (incremental rematch) and 4 (rest of the SQL aggregation) of ADR 0013, if a
       measurement still needs them
 - [ ] Measured with loadgen before and after (1,000 hosts, same targets as step 2a)

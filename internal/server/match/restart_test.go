@@ -87,7 +87,9 @@ func TestRestartNeeded(t *testing.T) {
 
 // A fix already installed at the first scan opens nothing, even while old
 // code still runs: which advisories the running code has is not known,
-// and every past advisory of the source would open.
+// and every past advisory of the source would open. No version is kept
+// for a restart (ADR 0013 amendment), so an advisory published later
+// opens nothing either.
 func TestRestartOpensNothingNew(t *testing.T) {
 	e := newEnv(t)
 	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", "3.0.23-1~deb12u1"))
@@ -95,6 +97,90 @@ func TestRestartOpensNothingNew(t *testing.T) {
 	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.23-1~deb12u1")})
 	if r := e.match(); r.Opened != 0 {
 		t.Fatalf("nothing may open: %+v", r)
+	}
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", "3.0.23-1~deb12u1"),
+		adv("openssl", "CVE-2099-0002", "resolved", "3.0.23-1~deb12u1"))
+	if r := e.match(); r.Opened != 0 {
+		t.Fatalf("an unknown previous version keeps nothing: %+v", r)
+	}
+}
+
+// ADR 0013 amendment: the version kept for a restart is the oldest whose
+// files are still loaded. With u1 → u2 → u3 and a service running since
+// u1, the finding lists the advisories open at u1, also one published
+// after the upgrade, with or without a scan of u2 in between.
+func TestRestartKeepsOldestLoaded(t *testing.T) {
+	const u1, u2, u3 = "3.0.21-1~deb12u1", "3.0.22-1~deb12u1", "3.0.23-1~deb12u1"
+	for _, scanU2 := range []bool{false, true} {
+		e := newEnv(t)
+		e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", u2))
+		e.scan([]model.Package{pkg("libssl3", "openssl", u1)})
+		e.match()
+		e.wantState("CVE-2099-0001", store.FindingFixPublished)
+
+		// cron and a login shell keep running u1 through every upgrade.
+		e.processes = stillLoaded()
+		if scanU2 {
+			e.scan([]model.Package{pkg("libssl3", "openssl", u2)})
+			e.match()
+		}
+		e.scan([]model.Package{pkg("libssl3", "openssl", u3)})
+		e.match()
+		e.wantState("CVE-2099-0001", store.FindingFixAvailable)
+
+		// Published after the upgrade, fixed in u2: open at u1, which still
+		// runs. Kept at u2 instead, it would open nothing.
+		e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", u2),
+			adv("openssl", "CVE-2099-0002", "resolved", u2), adv("openssl", "CVE-2099-0003", "resolved", u1))
+		if r := e.match(); r.Opened != 1 {
+			t.Fatalf("scan of u2 %v: %+v", scanU2, r)
+		}
+		f := e.wantState("CVE-2099-0002", store.FindingFixAvailable)
+		if want := []string{"fixed version " + u2 + " or newer installed; restart needed: bash (pid 900), cron.service"}; !slices.Equal(f.Reasons, want) {
+			t.Errorf("reasons %q", f.Reasons)
+		}
+		if f.Installed != u3 || !slices.Equal(f.Restart, []string{"bash (pid 900)", "cron.service"}) ||
+			f.Usage.InUse != store.UsageYes || f.Urgency != "medium" || f.TrackerStatus != "resolved" {
+			t.Errorf("finding %+v", f)
+		}
+		if _, ok := e.findings()["CVE-2099-0003"]; ok {
+			t.Error("CVE-2099-0003 is fixed in u1: nothing to restart for it")
+		}
+
+		// Restarted: both close, and the kept version goes.
+		e.processes = stillLoaded()[3:]
+		e.scan([]model.Package{pkg("libssl3", "openssl", u3)})
+		if r := e.match(); r.Closed != 2 {
+			t.Fatalf("after restarting: %+v", r)
+		}
+		e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", u2),
+			adv("openssl", "CVE-2099-0002", "resolved", u2), adv("openssl", "CVE-2099-0004", "resolved", u3))
+		if r := e.match(); r.Opened+r.Changed != 0 {
+			t.Fatalf("nothing kept after the restart: %+v", r)
+		}
+	}
+}
+
+// A finding closed while procmaps could not tell reopens once procmaps
+// shows the old code still running: the version was kept meanwhile.
+func TestRestartReopensAfterUnknown(t *testing.T) {
+	e := newEnv(t)
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", "3.0.23-1~deb12u1"))
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.22-1~deb12u2")})
+	e.match()
+	e.procmaps = model.StatusFailed
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.23-1~deb12u1")})
+	e.match()
+	e.wantState("CVE-2099-0001", store.FindingRemediated)
+
+	e.procmaps, e.processes = "", stillLoaded()
+	e.scan([]model.Package{pkg("libssl3", "openssl", "3.0.23-1~deb12u1")})
+	if r := e.match(); r.Opened != 1 {
+		t.Fatalf("%+v", r)
+	}
+	f := e.wantState("CVE-2099-0001", store.FindingFixAvailable)
+	if got := e.events(f); !slices.Equal(got, []string{">fix_published", "fix_published>remediated", "remediated>fix_available"}) {
+		t.Errorf("events %q", got)
 	}
 }
 

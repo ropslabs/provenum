@@ -233,7 +233,7 @@ func (s *Service) planContainer(v store.MatchView, ch *store.FindingChanges, w s
 	}
 	// The kernel is the host's: the rows of kernel sources (Debian's by
 	// name; Canonical's data has none outside its kernel rows) are left out.
-	in.Advisories = assess.relevantRows(srcs, installed, runningKernel{}, open, uncertain, kernelSource)
+	in.Advisories = assess.relevantRows(srcs, installed, runningKernel{}, open, uncertain, kernelSource, nil)
 	_, frozen := feed.Frozen(release)
 	l := lifecycle{now: now, ecosystem: eco, release: release, distro: d, dpkgOK: true, installed: installed,
 		notDebian: notFromDebian(d, all, foreign), outcomes: Debian(in), frozen: frozen, usage: in.Usage,
