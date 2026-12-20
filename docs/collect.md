@@ -83,7 +83,8 @@ before trusting a section ("unknown is not absent").
 | `systemd` | systemd over the system D-Bus | `units[]` | no |
 | `containers.docker` / `containers.podman` | Engine API on the unix socket | `containers[]` | socket access |
 | `containerpkgs` | `/proc/<pid>/root/…` of running containers | `containers[].inventory` | yes |
-| `procmaps` | `/proc/<pid>/{exe,maps,cgroup,comm,stat}` | `processes[]` | yes |
+| `procmaps` | `/proc/<pid>/{exe,maps,cgroup,comm,stat}`, `/proc/stat` | `processes[]` | yes |
+| `dpkglog` | `/var/log/dpkg.log`, `dpkg.log.1`, `dpkg.log.N.gz`, `/etc/localtime` | `package_log` | no |
 | `privileged` | `lstat` and the `security.capability` attribute of the files in `/var/lib/dpkg/info/*.list` | `privileged_files[]` | no |
 
 Notes:
@@ -112,6 +113,19 @@ Notes:
   start time decides, not the parent: where `sshd` runs as PID 1 (a container), the session's
   `sshd-session` is a child of PID 1 like a daemon on a systemd host. A daemon started less than
   10 minutes before the scan that itself started the collector misses its own use in that scan.
+- `processes[].restart_needed[].start` is when the process started, by the host's clock
+  (`starttime` of `/proc/<pid>/stat` plus `btime` of `/proc/stat`); absent when unknown.
+- `package_log` is the upgrade history of only the host packages whose replaced files a running
+  host process maps (from `procmaps`; processes in containers do not count): each upgrade with
+  the package (`name:arch`), the versions `from` and `to`, and `time`, when the new files were
+  unpacked (its `status unpacked` entry; files are replaced after the `upgrade` entry). dpkg
+  writes local time; it is converted with `/etc/localtime` (UTC without it, as glibc does; a file
+  that does not parse fails the collector). Rotated logs are read newest first, plain or gzip,
+  up to the first that is missing or cannot be read (a warning names it); `since` is the oldest
+  entry read: the history is complete from then on. With no package to look up, the logs are not
+  read and `upgrades` is empty; without a log, `since` is absent. At most 5,000 upgrades, the
+  newest (then `since` moves to the oldest kept). The server tells from it which version a
+  process started before an upgrade still runs ([ADR 0010](adr/0010-finding-states-priority-kernel.md)).
 - `machine_id` is **not unique** across cloned VMs; never use it as the only identity.
 - `available[]` lists the versions present in apt's lists. It does not evaluate pinning or
   `NotAutomatic` archives (e.g. backports); `apt_lists[]` carries that metadata. A version's

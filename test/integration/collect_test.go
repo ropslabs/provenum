@@ -90,6 +90,7 @@ func TestCollectInDistroContainers(t *testing.T) {
 				"containerpkgs":     model.StatusSkipped,
 				"procmaps":          model.StatusOK,
 				"privileged":        model.StatusOK,
+				"dpkglog":           model.StatusOK, // nothing still loaded to look up: an empty list
 			}
 			for name, st := range expect {
 				if got := status[name]; got.Status != st {
@@ -111,6 +112,9 @@ func TestCollectInDistroContainers(t *testing.T) {
 			// No kernel package inside a container: newest installed is unknown.
 			if k := s.Host.Kernel; k == nil || k.Running == "" || k.NewestInstalled != "" || k.RunningIsNewest != nil {
 				t.Errorf("kernel: %+v", k)
+			}
+			if s.PackageLog == nil || len(s.PackageLog.Upgrades) != 0 {
+				t.Errorf("package log: %+v", s.PackageLog)
 			}
 			if s.Units != nil || s.Containers != nil {
 				t.Error("sections of non-ok collectors must be omitted")

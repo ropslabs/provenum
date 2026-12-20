@@ -1,8 +1,10 @@
 package match
 
 import (
+	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ropslabs/provenum/internal/model"
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -103,6 +105,85 @@ func TestRestartOpensNothingNew(t *testing.T) {
 	if r := e.match(); r.Opened != 0 {
 		t.Fatalf("an unknown previous version keeps nothing: %+v", r)
 	}
+}
+
+// The restart gap (ADR 0010): on the host's first scan, the fix is already
+// installed and cron and a login shell started before the upgrade. dpkg's
+// log tells the version they loaded, so its advisories that the installed
+// version fixes open with "restart needed"; one already fixed in that
+// version does not.
+func TestRestartFromLogOnFirstScan(t *testing.T) {
+	const u1, u2 = "3.0.21-1~deb12u1", "3.0.23-1~deb12u1"
+	e := newEnv(t)
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", u2), adv("openssl", "CVE-2099-0002", "resolved", u1))
+	upgraded := e.now.Add(-24 * time.Hour)
+	e.processes = startedAt(stillLoaded(), upgraded.Add(-time.Hour))
+	e.packageLog = &model.PackageLog{Since: upgraded.Add(-30 * 24 * time.Hour), Upgrades: []model.PackageUpgrade{
+		{Time: upgraded, Package: "libssl3:amd64", From: u1, To: u2}}}
+	e.scan([]model.Package{pkg("libssl3", "openssl", u2)})
+	if r := e.match(); r.Opened != 1 {
+		t.Fatalf("first scan: %+v", r)
+	}
+	f := e.wantState("CVE-2099-0001", store.FindingFixAvailable)
+	if want := []string{"fixed version " + u2 + " or newer installed; restart needed: bash (pid 900), cron.service"}; !slices.Equal(f.Reasons, want) {
+		t.Errorf("reasons %q", f.Reasons)
+	}
+	if _, ok := e.findings()["CVE-2099-0002"]; ok {
+		t.Error("CVE-2099-0002 is fixed in the version loaded: nothing to restart for it")
+	}
+	if p := e.state().Pending.Restarts; len(p) != 2 || p[0].Unknown != nil || p[1].Unknown != nil {
+		t.Errorf("the version loaded is known: %+v", p)
+	}
+
+	// Restarted: it closes.
+	e.processes = stillLoaded()[3:]
+	e.scan([]model.Package{pkg("libssl3", "openssl", u2)})
+	if r := e.match(); r.Closed != 1 {
+		t.Fatalf("after restarting: %+v", r)
+	}
+}
+
+// When neither a version kept nor dpkg's log tells what a process loaded,
+// its pending restart says why the security relevance is unknown; started
+// after the last upgrade logged, it says that.
+func TestRestartLoadedUnknown(t *testing.T) {
+	const u2 = "3.0.23-1~deb12u1"
+	for _, tc := range []struct {
+		name string
+		log  *model.PackageLog
+		want string
+	}{
+		{"older collector", nil, "upgrade history not collected (older collector)"},
+		{"no log", &model.PackageLog{Upgrades: []model.PackageUpgrade{}}, "no /var/log/dpkg.log"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", u2))
+			e.processes = startedAt(stillLoaded(), e.now.Add(-time.Hour))
+			e.packageLog = tc.log
+			e.scan([]model.Package{pkg("libssl3", "openssl", u2)})
+			if r := e.match(); r.Opened != 0 {
+				t.Fatalf("nothing may open: %+v", r)
+			}
+			want := []store.PendingRestart{
+				{Target: "bash (pid 900)", Packages: []string{"libssl3:amd64"}, Unknown: []store.UnknownLoaded{{Package: "libssl3:amd64", Reason: tc.want}}},
+				{Target: "cron.service", Packages: []string{"libssl3:amd64"}, Unknown: []store.UnknownLoaded{{Package: "libssl3:amd64", Reason: tc.want}}},
+			}
+			if got := e.state().Pending.Restarts; !reflect.DeepEqual(got, want) {
+				t.Errorf("pending\n%+v\nwant\n%+v", got, want)
+			}
+		})
+	}
+}
+
+// startedAt sets the start of every process of groups.
+func startedAt(groups []model.ProcessGroup, start time.Time) []model.ProcessGroup {
+	for i := range groups {
+		for j := range groups[i].RestartNeeded {
+			groups[i].RestartNeeded[j].Start = start
+		}
+	}
+	return groups
 }
 
 // ADR 0013 amendment: the version kept for a restart is the oldest whose

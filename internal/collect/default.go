@@ -61,6 +61,7 @@ func NewDefaultRunner(o Options) (*Runner, io.Closer, error) {
 		ContainersCollector{Runtime: "podman", Socket: o.PodmanSocket, Root: root},
 		ContainerPkgsCollector{OpenRoot: OpenProcRoot(o.ProcPath), Budget: o.ContainerBudget},
 		ProcMapsCollector{Proc: proc},
+		DpkgLogCollector{Root: root},
 	)
 	if err != nil {
 		_ = closer.Close()

@@ -110,13 +110,157 @@ func TestLoadedKeepsOldestVersion(t *testing.T) {
 	}
 }
 
-// The host's first package list keeps nothing: the version before is
-// unknown, even while processes map deleted files.
+// The host's first package list keeps nothing without dpkg's log: the
+// version before is unknown, even while processes map deleted files.
 func TestLoadedUnknownPreviousVersionKeepsNothing(t *testing.T) {
 	e := newEnv(t)
 	e.mustIngest("web-01", withProcesses(e.snapshot(e.now), mapsOldSSL(model.WorkloadUnit)))
 	if got := e.loaded("web-01"); len(got) != 0 {
 		t.Fatalf("first scan: %+v", got)
+	}
+}
+
+// nginxSince is mapsOldSSL with nginx started at start.
+func nginxSince(start time.Time) model.ProcessGroup {
+	g := mapsOldSSL(model.WorkloadUnit)
+	g.RestartNeeded[0].Start = start
+	return g
+}
+
+// withLog adds a successful dpkglog run with the given upgrades, complete
+// since since.
+func withLog(s *model.Snapshot, since time.Time, ups ...model.PackageUpgrade) *model.Snapshot {
+	s.Collectors = append(s.Collectors, model.CollectorRun{Name: "dpkglog", Status: model.StatusOK})
+	s.PackageLog = &model.PackageLog{Since: since, Upgrades: append([]model.PackageUpgrade{}, ups...)}
+	return s
+}
+
+// The restart gap (ADR 0010): on the host's first scan, dpkg's log tells
+// which version a process that started before the upgrade loaded, and that
+// version is kept. When the log cannot tell, nothing is.
+func TestLoadedFromLogOnFirstScan(t *testing.T) {
+	started := time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC)
+	upgraded := time.Date(2026, 7, 1, 10, 0, 7, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		since time.Time
+		start time.Time
+		want  string // version kept; "" none
+	}{
+		{"started before the upgrade", started.Add(-24 * time.Hour), started, "3.0.11-1~deb12u2"},
+		{"started after it: loaded the installed version", started.Add(-24 * time.Hour), upgraded.Add(time.Hour), ""},
+		{"the log starts after the process", started.Add(time.Hour), started, ""},
+		{"start unknown", started.Add(-24 * time.Hour), time.Time{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			s := withProcesses(e.snapshot(e.now), nginxSince(tc.start))
+			u1 := version(s.Packages, "libssl3")
+			withLog(s, tc.since, model.PackageUpgrade{Time: upgraded, Package: "libssl3:amd64", From: "3.0.11-1~deb12u2", To: u1})
+			e.mustIngest("web-01", s)
+			got := e.loaded("web-01")
+			if tc.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("kept %+v, want none", got)
+				}
+				return
+			}
+			want := store.LoadedVersion{Name: "libssl3", Arch: "amd64", Version: tc.want, SourceName: "openssl", SourceVersion: tc.want,
+				ReplacedAt: e.now}
+			if len(got) != 1 || got["libssl3:amd64"] != want {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// After an upgrade Provenum has seen (u1 → u2), the log's version counts
+// only when the log covers the process's start, and then the older of the
+// two is kept: the process may have started before u1; a log that says
+// newer than u1 contradicts the upgrade seen.
+func TestLoadedFromLogAfterUpgradeSeen(t *testing.T) {
+	started := time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC)
+	const u0, u2 = "3.0.11-1~deb12u1", "3.0.99-1~deb12u1"
+	for _, tc := range []struct {
+		name  string
+		since time.Time // the log's first entry
+		from  string    // version the log says nginx loaded; "" u1
+		want  string    // version kept; "" u1
+	}{
+		{"the log covers the start: the version before u1", started.Add(-time.Hour), u0, u0},
+		{"the log is rotated after the start: u1", started.Add(2 * time.Hour), u0, ""},
+		{"the log is cut off just after the start: u1", started.Add(time.Second), u0, ""},
+		{"the log says newer than u1: the older, u1", started.Add(-time.Hour), "3.0.50-1~deb12u1", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			at := e.now
+			base := e.snapshot(at)
+			u1 := version(base.Packages, "libssl3")
+			e.mustIngest("web-01", withProcesses(base))
+			at = at.Add(time.Hour)
+			s := withProcesses(e.snapshot(at), nginxSince(started))
+			s.Packages = setPackage(s.Packages, "libssl3", u2)
+			from := tc.from
+			if from == "" {
+				from = u1
+			}
+			// What the log holds of the upgrades: the first after the start
+			// replaced from.
+			withLog(s, tc.since,
+				model.PackageUpgrade{Time: started.Add(time.Hour), Package: "libssl3:amd64", From: from, To: u1},
+				model.PackageUpgrade{Time: at.Add(-time.Minute), Package: "libssl3:amd64", From: u1, To: u2})
+			e.mustIngest("web-01", s)
+			want := tc.want
+			if want == "" {
+				want = u1
+			}
+			got := e.loaded("web-01")["libssl3:amd64"]
+			if got.Version != want || got.SourceVersion != want || !got.ReplacedAt.Equal(at) {
+				t.Fatalf("got %+v, want %s replaced at %s", got, want, at)
+			}
+		})
+	}
+}
+
+// A row stored before is lowered when a later log shows the process
+// started before its version; it keeps when the replacement was seen. A
+// newer version from the log, or a log that cannot tell, leaves it.
+func TestLoadedFromLogLowersStoredRow(t *testing.T) {
+	started := time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC)
+	const u0, u2 = "3.0.11-1~deb12u1", "3.0.99-1~deb12u1"
+	e := newEnv(t)
+	at := e.now
+	base := e.snapshot(at)
+	u1 := version(base.Packages, "libssl3")
+	e.mustIngest("web-01", withProcesses(base))
+	at = at.Add(time.Hour)
+	seen := at
+	s := withProcesses(e.snapshot(at), nginxSince(started))
+	s.Packages = setPackage(s.Packages, "libssl3", u2)
+	e.mustIngest("web-01", s) // no log: the row keeps u1
+	scan := func(since time.Time, from string) store.LoadedVersion {
+		t.Helper()
+		at = at.Add(time.Hour)
+		s := withProcesses(e.snapshot(at), nginxSince(started))
+		s.Packages = setPackage(s.Packages, "libssl3", u2)
+		withLog(s, since,
+			model.PackageUpgrade{Time: started.Add(time.Hour), Package: "libssl3:amd64", From: from, To: u1},
+			model.PackageUpgrade{Time: seen.Add(-time.Minute), Package: "libssl3:amd64", From: u1, To: u2})
+		e.mustIngest("web-01", s)
+		return e.loaded("web-01")["libssl3:amd64"]
+	}
+	if got := scan(started.Add(-time.Hour), "3.0.50-1~deb12u1"); got.Version != u1 {
+		t.Fatalf("log newer than the row: %+v, want %s", got, u1)
+	}
+	if got := scan(started.Add(time.Hour), u0); got.Version != u1 {
+		t.Fatalf("log rotated after the start: %+v, want %s", got, u1)
+	}
+	if got := scan(started.Add(-time.Hour), u0); got.Version != u0 || got.SourceVersion != u0 || !got.ReplacedAt.Equal(seen) {
+		t.Fatalf("log covers the start: %+v, want %s replaced at %s", got, u0, seen)
+	}
+	if got := scan(started.Add(time.Hour), u1); got.Version != u0 {
+		t.Fatalf("later, the log rotated: %+v, want %s", got, u0)
 	}
 }
 

@@ -604,6 +604,56 @@
       ],
       "type": "object"
     },
+    "PackageLog": {
+      "additionalProperties": false,
+      "properties": {
+        "since": {
+          "description": "Time of the oldest log entry read (UTC): the history is complete from then on. Absent when no log was read.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "upgrades": {
+          "description": "Upgrades of the packages whose replaced files a running host process maps, oldest first.",
+          "items": {
+            "$ref": "#/$defs/PackageUpgrade"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "upgrades"
+      ],
+      "type": "object"
+    },
+    "PackageUpgrade": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "Version replaced.",
+          "type": "string"
+        },
+        "package": {
+          "description": "name:arch, as dpkg logs it.",
+          "type": "string"
+        },
+        "time": {
+          "description": "When the new version's files were unpacked (UTC): its status unpacked entry, else the upgrade entry.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "to": {
+          "description": "Version installed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "time",
+        "package",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "PrivilegedFile": {
       "additionalProperties": false,
       "properties": {
@@ -704,6 +754,11 @@
         },
         "pid": {
           "type": "integer"
+        },
+        "start": {
+          "description": "When the process started (UTC, the host's clock): /proc/\u003cpid\u003e/stat starttime plus btime of /proc/stat. Absent when unknown.",
+          "format": "date-time",
+          "type": "string"
         }
       },
       "required": [
@@ -833,6 +888,10 @@
     },
     "host": {
       "$ref": "#/$defs/Host"
+    },
+    "package_log": {
+      "$ref": "#/$defs/PackageLog",
+      "description": "Upgrades of the packages whose replaced files a running host process maps, from /var/log/dpkg.log (collector dpkglog)."
     },
     "packages": {
       "description": "dpkg packages (collector dpkg). Same set as dpkg-query -W.",

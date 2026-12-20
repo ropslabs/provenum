@@ -1,0 +1,151 @@
+2026-12-20 16:11:08 startup archives unpack
+2026-12-20 16:11:08 startup packages configure
+2026-12-20 16:11:08 startup archives unpack
+2026-12-20 16:11:09 startup packages configure
+2026-12-20 16:11:09 startup archives unpack
+2026-12-20 16:11:09 upgrade bash:amd64 5.2.15-2+b2 5.2.15-2+b13
+2026-12-20 16:11:09 status half-configured bash:amd64 5.2.15-2+b2
+2026-12-20 16:11:09 status unpacked bash:amd64 5.2.15-2+b2
+2026-12-20 16:11:09 status half-installed bash:amd64 5.2.15-2+b2
+2026-12-20 16:11:10 status unpacked bash:amd64 5.2.15-2+b13
+2026-12-20 16:11:10 startup packages configure
+2026-12-20 16:11:10 configure bash:amd64 5.2.15-2+b13 <none>
+2026-12-20 16:11:10 status unpacked bash:amd64 5.2.15-2+b13
+2026-12-20 16:11:10 status half-configured bash:amd64 5.2.15-2+b13
+2026-12-20 16:11:10 status installed bash:amd64 5.2.15-2+b13
+2026-12-20 16:11:10 startup archives unpack
+2026-12-20 16:11:10 startup packages configure
+2026-12-20 16:11:10 startup archives unpack
+2026-12-20 16:11:10 startup packages configure
+2026-12-20 16:11:10 startup archives unpack
+2026-12-20 16:11:10 startup packages configure
+2026-12-20 16:11:10 startup archives unpack
+2026-12-20 16:11:10 startup packages configure
+2026-12-20 16:11:11 startup archives unpack
+2026-12-20 16:11:11 upgrade libc6:amd64 2.36-9 2.36-9+deb12u15
+2026-12-20 16:11:11 status half-configured libc6:amd64 2.36-9
+2026-12-20 16:11:11 status unpacked libc6:amd64 2.36-9
+2026-12-20 16:11:11 status half-installed libc6:amd64 2.36-9
+2026-12-20 16:11:12 status unpacked libc6:amd64 2.36-9+deb12u15
+2026-12-20 16:11:12 startup packages configure
+2026-12-20 16:11:12 configure libc6:amd64 2.36-9+deb12u15 <none>
+2026-12-20 16:11:12 status unpacked libc6:amd64 2.36-9+deb12u15
+2026-12-20 16:11:12 status half-configured libc6:amd64 2.36-9+deb12u15
+2026-12-20 16:11:13 status installed libc6:amd64 2.36-9+deb12u15
+2026-12-20 16:11:14 startup archives unpack
+2026-12-20 16:11:14 startup packages configure
+2026-12-20 16:11:14 startup archives unpack
+2026-12-20 16:11:14 startup packages configure
+2026-12-20 16:11:14 startup archives unpack
+2026-12-20 16:11:14 upgrade libcap2:amd64 1:2.66-4 1:2.66-4+deb12u3+b1
+2026-12-20 16:11:14 status half-configured libcap2:amd64 1:2.66-4
+2026-12-20 16:11:14 status unpacked libcap2:amd64 1:2.66-4
+2026-12-20 16:11:14 status half-installed libcap2:amd64 1:2.66-4
+2026-12-20 16:11:14 status unpacked libcap2:amd64 1:2.66-4+deb12u3+b1
+2026-12-20 16:11:14 startup packages configure
+2026-12-20 16:11:14 configure libcap2:amd64 1:2.66-4+deb12u3+b1 <none>
+2026-12-20 16:11:14 status unpacked libcap2:amd64 1:2.66-4+deb12u3+b1
+2026-12-20 16:11:14 status half-configured libcap2:amd64 1:2.66-4+deb12u3+b1
+2026-12-20 16:11:14 status installed libcap2:amd64 1:2.66-4+deb12u3+b1
+2026-12-20 16:11:14 startup archives unpack
+2026-12-20 16:11:14 startup packages configure
+2026-12-20 16:11:14 startup archives unpack
+2026-12-20 16:11:14 upgrade libsystemd0:amd64 252.6-1 252.39-1~deb12u2
+2026-12-20 16:11:14 status half-configured libsystemd0:amd64 252.6-1
+2026-12-20 16:11:14 status unpacked libsystemd0:amd64 252.6-1
+2026-12-20 16:11:14 status half-installed libsystemd0:amd64 252.6-1
+2026-12-20 16:11:15 status unpacked libsystemd0:amd64 252.39-1~deb12u2
+2026-12-20 16:11:15 startup packages configure
+2026-12-20 16:11:15 configure libsystemd0:amd64 252.39-1~deb12u2 <none>
+2026-12-20 16:11:15 status unpacked libsystemd0:amd64 252.39-1~deb12u2
+2026-12-20 16:11:15 status half-configured libsystemd0:amd64 252.39-1~deb12u2
+2026-12-20 16:11:15 status installed libsystemd0:amd64 252.39-1~deb12u2
+2026-12-20 16:11:15 startup archives unpack
+2026-12-20 16:11:15 upgrade libudev1:amd64 252.6-1 252.39-1~deb12u2
+2026-12-20 16:11:15 status half-configured libudev1:amd64 252.6-1
+2026-12-20 16:11:15 status unpacked libudev1:amd64 252.6-1
+2026-12-20 16:11:15 status half-installed libudev1:amd64 252.6-1
+2026-12-20 16:11:15 status unpacked libudev1:amd64 252.39-1~deb12u2
+2026-12-20 16:11:15 startup packages configure
+2026-12-20 16:11:15 configure libudev1:amd64 252.39-1~deb12u2 <none>
+2026-12-20 16:11:15 status unpacked libudev1:amd64 252.39-1~deb12u2
+2026-12-20 16:11:15 status half-configured libudev1:amd64 252.39-1~deb12u2
+2026-12-20 16:11:15 status installed libudev1:amd64 252.39-1~deb12u2
+2026-12-20 16:11:15 startup archives unpack
+2026-12-20 16:11:15 startup packages configure
+2026-12-20 16:11:15 startup archives unpack
+2026-12-20 16:11:15 startup packages configure
+2026-12-20 16:11:15 startup archives unpack
+2026-12-20 16:11:16 startup packages configure
+2026-12-20 16:11:16 startup archives unpack
+2026-12-20 16:11:17 startup packages configure
+2026-12-20 16:11:17 startup archives unpack
+2026-12-20 16:11:17 upgrade login:amd64 1:4.13+dfsg1-1+b1 1:4.13.1+dfsg1-0+deb12u1
+2026-12-20 16:11:17 status half-configured login:amd64 1:4.13+dfsg1-1+b1
+2026-12-20 16:11:17 status unpacked login:amd64 1:4.13+dfsg1-1+b1
+2026-12-20 16:11:17 status half-installed login:amd64 1:4.13+dfsg1-1+b1
+2026-12-20 16:11:18 status unpacked login:amd64 1:4.13.1+dfsg1-0+deb12u1
+2026-12-20 16:11:18 startup packages configure
+2026-12-20 16:11:18 configure login:amd64 1:4.13.1+dfsg1-0+deb12u1 <none>
+2026-12-20 16:11:18 status unpacked login:amd64 1:4.13.1+dfsg1-0+deb12u1
+2026-12-20 16:11:18 status half-configured login:amd64 1:4.13.1+dfsg1-0+deb12u1
+2026-12-20 16:11:18 status installed login:amd64 1:4.13.1+dfsg1-0+deb12u1
+2026-12-20 16:11:18 startup archives unpack
+2026-12-20 16:11:21 startup packages configure
+2026-12-20 16:11:21 startup archives unpack
+2026-12-20 16:11:22 startup packages configure
+2026-12-20 16:11:22 startup archives unpack
+2026-12-20 16:11:19 startup packages configure
+2026-12-20 16:11:19 startup archives unpack
+2026-12-20 16:11:19 startup packages configure
+2026-12-20 16:11:19 startup archives unpack
+2026-12-20 16:11:21 startup packages configure
+2026-12-20 16:11:21 startup archives unpack
+2026-12-20 16:11:21 startup packages configure
+2026-12-20 16:11:21 startup archives unpack
+2026-12-20 16:11:22 startup packages configure
+2026-12-20 16:11:22 startup archives unpack
+2026-12-20 16:11:22 startup packages configure
+2026-12-20 16:11:22 startup archives unpack
+2026-12-20 16:11:23 startup packages configure
+2026-12-20 16:11:23 startup archives unpack
+2026-12-20 16:11:23 startup packages configure
+2026-12-20 16:11:23 startup archives unpack
+2026-12-20 16:11:24 startup packages configure
+2026-12-20 16:11:25 startup archives unpack
+2026-12-20 16:11:25 startup packages configure
+2026-12-20 16:11:25 startup archives unpack
+2026-12-20 16:11:25 startup packages configure
+2026-12-20 16:11:25 startup archives unpack
+2026-12-20 16:11:28 startup packages configure
+2026-12-20 16:11:30 startup archives unpack
+2026-12-20 16:11:31 startup packages configure
+2026-12-20 16:11:32 startup archives unpack
+2026-12-20 16:11:33 startup packages configure
+2026-12-20 16:11:34 startup archives unpack
+2026-12-20 16:11:39 startup packages configure
+2026-12-20 16:11:39 startup archives unpack
+2026-12-20 16:11:39 startup packages configure
+2026-12-20 16:11:39 startup archives unpack
+2026-12-20 16:11:41 startup packages configure
+2026-12-20 16:11:41 startup archives unpack
+2026-12-20 16:11:43 startup packages configure
+2026-12-20 16:11:43 startup archives unpack
+2026-12-20 16:11:43 startup packages configure
+2026-12-20 16:11:43 startup archives unpack
+2026-12-20 16:11:44 startup packages configure
+2026-12-20 16:11:44 startup archives unpack
+2026-12-20 16:11:44 startup packages configure
+2026-12-20 16:11:44 startup archives unpack
+2026-12-20 16:11:44 startup packages configure
+2026-12-20 16:11:44 startup archives unpack
+2026-12-20 16:11:44 upgrade tzdata:all 2023c-5 2026f-0+deb12u1
+2026-12-20 16:11:44 status half-configured tzdata:all 2023c-5
+2026-12-20 16:11:44 status unpacked tzdata:all 2023c-5
+2026-12-20 16:11:44 status half-installed tzdata:all 2023c-5
+2026-12-20 16:11:49 status unpacked tzdata:all 2026f-0+deb12u1
+2026-12-20 16:11:50 startup packages configure
+2026-12-20 16:11:50 configure tzdata:all 2026f-0+deb12u1 <none>
+2026-12-20 16:11:50 status unpacked tzdata:all 2026f-0+deb12u1
+2026-12-20 16:11:50 status half-configured tzdata:all 2026f-0+deb12u1
+2026-12-20 16:11:50 status installed tzdata:all 2026f-0+deb12u1

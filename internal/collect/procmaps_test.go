@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/ropslabs/provenum/internal/model"
 )
@@ -27,6 +28,9 @@ func fakeProc() fstest.MapFS {
 	}
 	file := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
 	return fstest.MapFS{
+		// proc_stat(5): btime is the boot time in seconds since the epoch
+		// (2026-12-20 08:00:00 UTC).
+		"stat": file("cpu  4705 356 584 3699 23 23 0 0 0 0\nintr 114930548 113199788 3 0\nbtime 1797753600\nprocesses 4242\n"),
 		// PID 1: systemd in init.scope
 		"1/exe":    link("/usr/lib/systemd/systemd"),
 		"1/comm":   file("systemd\n"),
@@ -41,6 +45,7 @@ func fakeProc() fstest.MapFS {
 		"160/exe":    link("/usr/sbin/cron"),
 		"160/comm":   file("cron\n"),
 		"160/cgroup": file("0::/system.slice/cron.service\n"),
+		"160/stat":   stat(160, "cron", 1, 360_050), // 3600.5 s after boot
 		"160/maps": {Data: mapsLines(
 			"5600aa000000-5600aa010000 r-xp 00002000 08:30 2001                       /usr/sbin/cron",
 			"7b08d7c28000-7b08d7db1000 r-xp 00028000 08:30 41776                      /usr/lib/x86_64-linux-gnu/libc.so.6",
@@ -161,7 +166,8 @@ func TestProcMaps(t *testing.T) {
 		t.Errorf("cron in use: %+v", cron.InUse)
 	}
 	wantRestart := []model.RestartNeeded{
-		{PID: 160, Comm: "cron", DeletedFiles: []model.DeletedFile{{Path: "/usr/lib/x86_64-linux-gnu/libssl.so.3", Package: "libssl3:amd64"}}},
+		{PID: 160, Comm: "cron", Start: time.Date(2026, 12, 20, 9, 0, 0, 500_000_000, time.UTC),
+			DeletedFiles: []model.DeletedFile{{Path: "/usr/lib/x86_64-linux-gnu/libssl.so.3", Package: "libssl3:amd64"}}},
 		{PID: 3000, DeletedFiles: []model.DeletedFile{{Path: "/usr/sbin/cron", Package: "cron:amd64"}}},
 	}
 	if !reflect.DeepEqual(cron.RestartNeeded, wantRestart) {
@@ -195,6 +201,46 @@ func TestProcMaps(t *testing.T) {
 	if len(run.warnings()) != 0 {
 		t.Errorf("warnings %v", run.warnings())
 	}
+
+	// The attribution the groups are built from (ADR 0017), per process.
+	procs := map[int]Process{}
+	for _, p := range as[*ProcMapsResult](t, res).Processes {
+		procs[p.PID] = p
+	}
+	if p := procs[160]; p.Unit != "cron.service" || !p.Indexed ||
+		!reflect.DeepEqual(p.Packages(), []string{"cron:amd64", "libc6:amd64", "libssl3:amd64"}) ||
+		!reflect.DeepEqual(p.Replaced(), []string{"libssl3:amd64"}) || p.Start.IsZero() {
+		t.Errorf("cron (pid 160): %+v", p)
+	}
+	if p := procs[4510]; p.ContainerID != ctID || !reflect.DeepEqual(p.Packages(), []string{"libssl3t64:amd64", "nginx:amd64"}) {
+		t.Errorf("nginx in the container (pid 4510): %+v", p)
+	}
+	if p := procs[4600]; p.Indexed || p.Packages() != nil || len(p.Files) != 1 {
+		t.Errorf("container without an index (pid 4600): %+v", p)
+	}
+	if p := procs[2000]; p.Replaced() != nil {
+		t.Errorf("a deleted memfd is no package (pid 2000): %+v", p.Replaced())
+	}
+}
+
+// Without /proc/stat's btime, start times are unknown, with a warning;
+// the rest is unchanged.
+func TestProcMapsWithoutBootTime(t *testing.T) {
+	proc := fakeProc()
+	delete(proc, "stat")
+	run := &Run{results: map[string]Result{"dpkgfiles": &DpkgFilesResult{Index: hostIndex(t)}}}
+	res, err := ProcMapsCollector{Proc: proc}.Collect(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range as[*ProcMapsResult](t, res).Processes {
+		if !p.Start.IsZero() {
+			t.Errorf("pid %d: start %v without a boot time", p.PID, p.Start)
+		}
+	}
+	if w := run.warnings(); len(w) != 1 || !strings.Contains(w[0], "boot time unavailable") {
+		t.Errorf("warnings: %v", w)
+	}
 }
 
 func TestCommName(t *testing.T) {
@@ -218,7 +264,7 @@ func TestGroupOtherNamesCapped(t *testing.T) {
 	for i := range maxOtherNames + 2 {
 		infos = append(infos, &procInfo{pid: i + 1, comm: "p" + strconv.Itoa(i), kind: model.WorkloadOther, files: map[string]bool{}})
 	}
-	groups := groupProcesses(infos, hostIndex(t), nil)
+	groups := groupProcesses(attributeProcesses(infos, hostIndex(t), nil, time.Time{}))
 	named, unnamed := 0, 0
 	for _, g := range groups {
 		if g.Command != "" {
@@ -261,7 +307,7 @@ func TestProcMapsWithoutHostIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, g := range []model.ProcessGroup(as[procmapsResult](t, res)) {
+	for _, g := range as[*ProcMapsResult](t, res).groups {
 		if g.PackageIndex != "unavailable" || g.InUse != nil {
 			t.Errorf("without index nothing can be resolved: %+v", g)
 		}
@@ -322,7 +368,7 @@ func TestProcMapsTruncatesUnowned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := []model.ProcessGroup(as[procmapsResult](t, res))[0]
+	g := as[*ProcMapsResult](t, res).groups[0]
 	if len(g.UnownedFiles) != maxUnowned || !g.UnownedTruncated {
 		t.Errorf("unowned: %d truncated=%v", len(g.UnownedFiles), g.UnownedTruncated)
 	}

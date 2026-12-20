@@ -121,3 +121,8 @@ Accepted as proposed, with these answers and one addition:
    restart gap of M3b (PR 6, process start times and `/var/log/dpkg.log`). Today this attribution
    is `procmaps` (maps and exe → `dpkgfiles`, with unit or container from the cgroup); `listeners`
    and the restart gap extend that pass and its result instead of building a second one.
+   *Built 2026-12-20 (M3b PR 6): the pass yields `collect.ProcMapsResult.Processes`, one
+   `collect.Process` per process (PID, name, start time, unit or container, every mapped file
+   with its package and whether it was deleted; `Packages()` and `Replaced()`). The snapshot's
+   process groups are built from it, and `dpkglog` reads it as a dependency. `listeners` reads
+   the same, adding each process's socket inodes from `/proc/<pid>/fd` in that pass.*

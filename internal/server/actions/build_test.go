@@ -482,3 +482,35 @@ func TestBuildLivepatch(t *testing.T) {
 		t.Errorf("note without a live patch: %+v", without["host-reboot:id-db-02"].Targets[0].Detail)
 	}
 }
+
+// The restart gap (ADR 0010): a restart whose target loaded a version
+// that is not known has an unknown security relevance. It is P2, never
+// lowered to P3, and says why; a finding waiting with a higher priority
+// keeps its own.
+func TestBuildRestartRelevanceUnknown(t *testing.T) {
+	in := fleet()
+	why := store.UnknownLoaded{Package: "libc6:amd64", Reason: "no upgrade of libc6 since sshd (pid 600) started (2026-06-01 08:00 UTC) in /var/log/dpkg.log"}
+	st := in.States["id-db-02"]
+	st.Pending.Restarts = []store.PendingRestart{
+		{Target: "cron.service", Packages: []string{"libcap2:amd64"}},
+		{Target: "ssh.service", Packages: []string{"libc6:amd64"}, Unknown: []store.UnknownLoaded{why}},
+	}
+	in.States["id-db-02"] = st
+	r := byKey(Build(in))["service-restart:id-db-02"]
+	wantReasons := []string{"restart needed, security relevance unknown: version loaded not known for libc6:amd64 (" + why.Reason + "); not lowered to P3"}
+	wantDetail := []string{"cron.service: replaced files of libcap2:amd64 (no open finding)",
+		"ssh.service: replaced files of libc6:amd64 (security relevance unknown)"}
+	if r.Priority != P2 || r.Targets[0].Priority != P2 || !slices.Equal(r.Reasons, wantReasons) || !slices.Equal(r.Targets[0].Detail, wantDetail) {
+		t.Errorf("restart db-02: %+v", r)
+	}
+
+	// web-01: a P2 finding waits as well; its reasons stay.
+	st = in.States["id-web-01"]
+	st.Pending.Restarts[0].Unknown = []store.UnknownLoaded{{Package: "libfoo1:amd64", Reason: "no /var/log/dpkg.log"}}
+	in.States["id-web-01"] = st
+	r = byKey(Build(in))["service-restart:id-web-01"]
+	if r.Priority != P2 || len(r.Reasons) == 0 || strings.HasPrefix(r.Reasons[0], "restart needed") ||
+		!slices.Contains(r.Targets[0].Detail, "bash (pid 900): replaced files of libfoo1:amd64 (security relevance unknown)") {
+		t.Errorf("restart web-01: %+v", r)
+	}
+}
