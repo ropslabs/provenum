@@ -92,6 +92,44 @@ func TestWatchlistMatch(t *testing.T) {
 	if got := ids(named); !reflect.DeepEqual(got, []int64{3}) {
 		t.Errorf("source libssl3t64: %v, want [3]", got)
 	}
+	// A binary entry also matches its t64 name, the 64-bit time_t rename
+	// of Debian 13 and Ubuntu 24.04 (demo, 2026-12-20): libssl3 watches
+	// libssl3t64 too, a pattern its t64 names; a source entry does not.
+	t64 := NewWatchlist([]store.WatchEntry{{ID: 1, Kind: store.WatchBinary, Value: "libssl3"},
+		{ID: 2, Kind: store.WatchBinary, Value: "libcurl?"}, {ID: 3, Kind: store.WatchPackage, Value: "libssl3"}})
+	for _, tc := range []struct {
+		source, binary string
+		want           []int64
+	}{
+		{"openssl", "libssl3t64", []int64{1}}, // Ubuntu 24.04, Debian 13
+		{"openssl", "libssl3", []int64{1}},    // Debian 12
+		{"curl", "libcurl4t64", []int64{2}},
+		{"openssl", "libssl3t64-dev", nil},
+		{"libssl3t64", "x", nil}, // a source entry gets no t64
+		{"openssl", "t64", nil},
+	} {
+		f := finding(5, "h", tc.source, "CVE-2099-0001", store.FindingFixAvailable, inUse)
+		f.Binaries = []store.FindingBinary{{Name: tc.binary}}
+		var got []int64
+		for _, e := range t64.Match(f) {
+			got = append(got, e.ID)
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s/%s: %v, want %v", tc.source, tc.binary, got, tc.want)
+		}
+	}
+	for e, want := range map[store.WatchEntry]string{
+		{Kind: store.WatchBinary, Value: "libssl3"}:    "also libssl3t64 (renamed for 64-bit time_t)",
+		{Kind: store.WatchBinary, Value: "libcurl?"}:   "also the names with t64 appended (renamed for 64-bit time_t)",
+		{Kind: store.WatchBinary, Value: "libssl*"}:    "",
+		{Kind: store.WatchBinary, Value: "libssl3t64"}: "",
+		{Kind: store.WatchPackage, Value: "openssl"}:   "",
+	} {
+		if got := WatchAlso(e); got != want {
+			t.Errorf("WatchAlso(%s %s) = %q, want %q", e.Kind, e.Value, got, want)
+		}
+	}
+
 	// "php8.2" is the name, not a prefix; image entries match no host
 	// finding.
 	other := finding(3, "h", "php8.2-extra", "CVE-2099-0001", store.FindingAffected, inUse)

@@ -24,7 +24,7 @@ In the web UI the search field is in the header; a search has its own address
 
 | Query | Matches |
 |---|---|
-| a name (`php`, `openssl`, `nginx`) | installed packages whose binary or source name is the name, or the name followed by a version (`php` finds `php8.2` and `php8.4`, `postgresql` finds `postgresql-16`); systemd units with the name (`nginx` finds `nginx.service`); processes outside units with the name; images whose repository is the name (`nginx` finds `docker.io/library/nginx:1.27`) |
+| a name (`php`, `openssl`, `nginx`) | installed packages whose binary or source name is the name, or the name followed by a version (`php` finds `php8.2` and `php8.4`, `postgresql` finds `postgresql-16`), either with `t64` appended, the name Debian 13 and Ubuntu 24.04 gave the libraries of the 64-bit time_t transition (`libssl3` finds `libssl3t64`); systemd units with the name (`nginx` finds `nginx.service`); processes outside units with the name; images whose repository is the name (`nginx` finds `docker.io/library/nginx:1.27`) |
 | a pattern (`php*`, `libssl?`) | the same, with `*` for any characters and `?` for one (at least two other characters) |
 | a name and a version | as a name; each package says how its installed version compares with the version (`<`, `=`, `>`). A version without a Debian revision (`3.0.15`) is compared with the upstream part, so `3.0.15-1~deb12u1` is `=` |
 | a name and a range (`php '<8.3.11'`, `php '>=8.1,<8.3.11'`) | as a name; each match says whether its version is in the range ([below](#version-ranges)) |

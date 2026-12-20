@@ -120,7 +120,11 @@ func printWatchlist(out io.Writer, l api.WatchlistResponse) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tWATCHING\tSTATUS\tADDED\tBY")
 	for _, e := range l.Entries {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", e.ID, printable(e.Label), printable(e.Status),
+		label := e.Label
+		if e.Also != "" {
+			label += ", " + e.Also
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", e.ID, printable(label), printable(e.Status),
 			e.AddedAt.Local().Format(time.DateOnly), printable(e.AddedBy))
 	}
 	if err := tw.Flush(); err != nil {

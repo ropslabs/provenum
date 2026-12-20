@@ -253,6 +253,7 @@ export interface WatchEntry {
   kind: "cve" | "package" | "binary" | "image"; // package: a source package
   value: string;
   label: string; // "CVE-2024-4577", "package openssl", "binary package libssl3"
+  also?: string; // what else it matches: "also libssl3t64 (renamed for 64-bit time_t)"
   added_by: string;
   added_at: string;
   status: string; // "1 advisory open on 4 hosts: action on 3, fix not installable on 1"

@@ -22,7 +22,11 @@ import (
 // rename them (libssl3 on bookworm, libssl3t64 on trixie). A binary entry
 // watches one binary package (or a pattern of binary names) only; the API
 // turns a package entry that names a binary package into its source
-// (ResolveWatch), so a binary entry is always chosen explicitly. An image
+// (ResolveWatch), so a binary entry is always chosen explicitly. A binary
+// entry also matches the name with "t64" appended: Debian 13 and Ubuntu
+// 24.04 renamed the libraries of the 64-bit time_t transition (libssl3 is
+// libssl3t64 there), so "libssl3" watches the same library on every
+// release (demo, 2026-12-20). An image
 // entry is a name, reference pattern or digest ("nginx", "php:*",
 // "sha256:…") and watches every open finding in the containers of a
 // matching image, by the search's rules (imageref.Pattern).
@@ -143,6 +147,9 @@ type watchPattern struct {
 	i     int
 	exact string         // a name without wildcards
 	re    *regexp.Regexp // otherwise
+	// t64: a binary package entry, which also matches the name with
+	// "t64" appended (the 64-bit time_t rename).
+	t64 bool
 }
 
 // NewWatchlist compiles the entries; nil for none.
@@ -158,7 +165,9 @@ func NewWatchlist(entries []store.WatchEntry) *Watchlist {
 		case store.WatchPackage:
 			w.pkgs = append(w.pkgs, newWatchPattern(i, e.Value))
 		case store.WatchBinary:
-			w.bins = append(w.bins, newWatchPattern(i, e.Value))
+			p := newWatchPattern(i, e.Value)
+			p.t64 = true
+			w.bins = append(w.bins, p)
 		case store.WatchImage:
 			w.images = append(w.images, imagePattern{i: i, p: imageref.Compile(e.Value)})
 		}
@@ -252,10 +261,37 @@ func (w *Watchlist) match(f store.Finding, c *ContainerInfo) []store.WatchEntry 
 }
 
 func (p watchPattern) matches(name string) bool {
+	if p.match(name) {
+		return true
+	}
+	base, renamed := strings.CutSuffix(name, t64Suffix)
+	return p.t64 && renamed && base != "" && p.match(base)
+}
+
+func (p watchPattern) match(name string) bool {
 	if p.re != nil {
 		return p.re.MatchString(name)
 	}
 	return name == p.exact
+}
+
+// t64Suffix is what Debian's 64-bit time_t transition appended to the
+// names of the libraries it renamed (libssl3 → libssl3t64; Debian 13,
+// Ubuntu 24.04).
+const t64Suffix = "t64"
+
+// WatchAlso says what else a binary package entry matches, for the
+// watchlist: "also libssl3t64 (renamed for 64-bit time_t)"; "" when
+// nothing (other kinds, a name already ending in t64, a pattern ending in
+// "*", which names them anyway).
+func WatchAlso(e store.WatchEntry) string {
+	switch {
+	case e.Kind != store.WatchBinary || strings.HasSuffix(e.Value, t64Suffix) || strings.HasSuffix(e.Value, "*"):
+		return ""
+	case strings.ContainsAny(e.Value, "*?"):
+		return "also the names with t64 appended (renamed for 64-bit time_t)"
+	}
+	return "also " + e.Value + t64Suffix + " (renamed for 64-bit time_t)"
 }
 
 func binaryMatches(p watchPattern, bs []store.FindingBinary) bool {

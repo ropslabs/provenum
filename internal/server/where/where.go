@@ -580,12 +580,16 @@ func (s *search) packages(ctx context.Context, byID map[string]*host, containers
 }
 
 // packageMatcher matches package names: a pattern, or a name exactly or
-// followed by a version (php: php8.2; postgresql: postgresql-16).
+// followed by a version (php: php8.2; postgresql: postgresql-16), either
+// with "t64" appended, the name Debian 13 and Ubuntu 24.04 gave the
+// libraries of the 64-bit time_t transition (libssl3: libssl3t64; demo,
+// 2026-12-20): without it, a host with libssl3t64 would be "not
+// installed".
 func packageMatcher(term string, glob bool) func(string) bool {
 	if glob {
 		return newMatcher(term, true).match
 	}
-	re := regexp.MustCompile("^" + regexp.QuoteMeta(term) + "(-?[0-9][0-9.]*)?$")
+	re := regexp.MustCompile("^" + regexp.QuoteMeta(term) + "(-?[0-9][0-9.]*)?(t64)?$")
 	return re.MatchString
 }
 

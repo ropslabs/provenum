@@ -305,7 +305,9 @@ ID  WATCHING        STATUS                                                      
   (`libssl3 → watching source openssl`); a name built from different sources on different hosts is
   refused with both sources named, and a name no host has is kept as a source name, with a note.
   A **binary** entry (`--binary`, in the UI "Binary package only") watches that one binary package
-  only, on the releases that have it. `*` stands for any characters and `?` for one (a pattern must
+  only, on the releases that have it, and its name with `t64` appended: Debian 13 and Ubuntu 24.04
+  renamed the libraries of the 64-bit time_t transition, so `libssl3` also watches `libssl3t64`
+  (the watchlist says "also libssl3t64 (renamed for 64-bit time_t)", `also` in the API). `*` stands for any characters and `?` for one (a pattern must
   name at least two characters); a package pattern matches source names (`php*`) and is never
   turned into a source. An **image** entry watches every open finding in the containers of a
   matching image, by the rules of the search (`provenum where`): a name matches the repository's

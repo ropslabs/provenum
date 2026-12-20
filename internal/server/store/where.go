@@ -170,14 +170,17 @@ func componentsQuery(q ComponentQuery) (string, []any) {
 	case q.Versioned:
 		// The name followed by digits and dots only: php8.2, not
 		// php8.2-cli (checked on the index entries, before the row is read).
-		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}}}
+		// A binary name may end in t64 (libssl3t64, the 64-bit time_t
+		// rename): those GLOBs keep more, which the caller filters.
+		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}}, {"name = ?", []any{q.Name + "t64"}}}
 		for _, sep := range []string{"", "-"} {
 			v, rest := globQuote(q.Name)+sep+"[0-9]*", globQuote(q.Name)+sep+"[0-9]*[^0-9.]*"
 			conds = append(conds, cond{"name GLOB ? AND name NOT GLOB ?", []any{v, rest}},
-				cond{"source_name GLOB ? AND source_name NOT GLOB ?", []any{v, rest}})
+				cond{"source_name GLOB ? AND source_name NOT GLOB ?", []any{v, rest}},
+				cond{"name GLOB ?", []any{globQuote(q.Name) + sep + "[0-9]*t64"}})
 		}
 	default:
-		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}}}
+		conds = []cond{{"name = ?", []any{q.Name}}, {"source_name = ?", []any{q.Name}}, {"name = ?", []any{q.Name + "t64"}}}
 	}
 	selects := make([]string, len(conds))
 	var args []any
