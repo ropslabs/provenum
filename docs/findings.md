@@ -153,11 +153,18 @@ process still maps deleted files of the source's packages (from `procmaps`, whic
   the package is removed, or the kept version is installed again. Which old version a process
   loaded is not known: with one process since 3.0.21 and another since 3.0.22, 3.0.21 stays kept
   while either still runs (rather too much than too little).
-- A fix that is already installed when Provenum first sees the host opens no finding, even while
-  old code still runs: the version before is unknown, so none is kept. This is a known gap: a
-  service not restarted since an upgrade before Provenum was set up is not reported yet (planned:
-  process start times and `/var/log/dpkg.log`, see ADR 0010). Processes in containers do not
-  count for host findings.
+- A fix that was already installed when Provenum first saw the host: the process start times
+  and `/var/log/dpkg.log` tell which version a process that started before the upgrade still
+  runs (collector `dpkglog`). That version is kept as above, also on the first scan, so its
+  advisories that the installed version fixes open with "restart needed". The process that
+  started first decides; an upgrade counts from when its files were unpacked, and within the same
+  second as the start it counts as after. A library loaded later than its process started
+  (`dlopen`) may run a newer version than the one reported.
+- When that cannot be told either (no log, rotated past the process's start, no upgrade logged
+  since it started, a binary versioned apart from its source, an older collector), nothing opens,
+  and the restart's security relevance is unknown: `service-restart` is P2 with "restart needed,
+  security relevance unknown: version loaded not known for libssl3:amd64 (no /var/log/dpkg.log);
+  not lowered to P3", not P3. Processes in containers do not count for host findings.
 
 A finding is **unconfirmed** when Provenum cannot decide reliably, for example when Debian has not
 determined yet whether the release is affected. Unconfirmed findings will create no actions.

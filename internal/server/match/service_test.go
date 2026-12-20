@@ -44,6 +44,8 @@ type env struct {
 	// ("": ok, "-": not collected).
 	processes []model.ProcessGroup
 	procmaps  model.CollectorStatus
+	// packageLog is the next scan's dpkglog data; nil: not collected.
+	packageLog *model.PackageLog
 	// privileged are the next scan's privileged files; privStatus is the
 	// collector's status ("": ok, "-": not collected).
 	privileged []model.PrivilegedFile
@@ -151,6 +153,10 @@ func (e *env) scan(pkgs []model.Package, offered ...model.AvailablePackage) {
 	case "-":
 	default:
 		snap.Collectors = append(snap.Collectors, model.CollectorRun{Name: "privileged", Status: e.privStatus, Error: "could not check"})
+	}
+	if e.packageLog != nil {
+		snap.Collectors = append(snap.Collectors, ok("dpkglog"))
+		snap.PackageLog = e.packageLog
 	}
 	if pkgs == nil {
 		snap.Collectors[1] = model.CollectorRun{Name: "dpkg", Status: model.StatusFailed, Error: "dpkg database locked"}

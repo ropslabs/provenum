@@ -290,6 +290,16 @@ type AptIssue struct {
 type PendingRestart struct {
 	Target   string   `json:"target"`
 	Packages []string `json:"packages"`
+	// Unknown are those of Packages whose version the target loaded is not
+	// known, with why: the restart's security relevance is unknown (the
+	// restart gap, ADR 0010).
+	Unknown []UnknownLoaded `json:"unknown,omitempty"`
+}
+
+// UnknownLoaded is a package whose version a process loaded is not known.
+type UnknownLoaded struct {
+	Package string `json:"package"`
+	Reason  string `json:"reason"`
 }
 
 // Support states of a host's OS release (ARCHITECTURE §5.3, ADR 0009).

@@ -444,7 +444,9 @@ func (acc *reasonAcc) reasons(p, hosts int) []string {
 
 // restart: one service-restart per host. It has the priority of the
 // findings that wait for it (a KEV fix not restarted is P0); restarts
-// without a finding are P3 (decided 2026-12-07).
+// without a finding are P3 (decided 2026-12-07), unless the version a
+// target loaded is not known: its security relevance is unknown, and it is
+// P2, never lowered to P3 (the restart gap, ADR 0010).
 func restart(in Input, hostID string, rs []rated) (store.Action, bool) {
 	pending := in.States[hostID].Pending
 	var waiting []rated
@@ -476,17 +478,29 @@ func restart(in Input, hostID string, rs []rated) (store.Action, bool) {
 	}
 	slices.Sort(names)
 	pkgs := map[string][]string{}
+	unknown := map[string]bool{} // targets whose loaded version is not known
+	var unknownPkgs []string     // "libssl3:amd64 (why)"
 	for _, pr := range pending.Restarts {
 		pkgs[pr.Target] = pr.Packages
+		for _, u := range pr.Unknown {
+			unknown[pr.Target] = true
+			if e := u.Package + " (" + u.Reason + ")"; !slices.Contains(unknownPkgs, e) {
+				unknownPkgs = append(unknownPkgs, e)
+			}
+		}
 	}
+	slices.Sort(unknownPkgs)
 	for _, name := range names {
 		d := name
 		if p := pkgs[name]; len(p) > 0 {
 			d += ": replaced files of " + list(p)
 		}
-		if advs := targets[name]; len(advs) > 0 {
+		switch advs := targets[name]; {
+		case len(advs) > 0:
 			d += fmt.Sprintf(" (%d %s)", len(advs), advisoryNoun(advs)) // level 2: counts (ADR 0014)
-		} else {
+		case unknown[name]:
+			d += " (security relevance unknown)"
+		default:
 			d += " (no open finding)"
 		}
 		t.Detail = append(t.Detail, d)
@@ -495,10 +509,23 @@ func restart(in Input, hostID string, rs []rated) (store.Action, bool) {
 		t.Findings = append(t.Findings, r.f.ID)
 		t.Priority = min(t.Priority, r.p)
 	}
+	unknownReason := ""
+	if len(unknownPkgs) > 0 {
+		t.Priority = min(t.Priority, P2)
+		unknownReason = "restart needed, security relevance unknown: version loaded not known for " + list(unknownPkgs) +
+			"; not lowered to P3"
+	}
 	a.Priority, a.Targets = t.Priority, []store.ActionTarget{t}
-	if len(waiting) > 0 {
-		a.Reasons = append(topReasons(waiting, a.Priority, 1), in.Notes...)
-	} else {
+	switch {
+	case len(waiting) > 0:
+		a.Reasons = topReasons(waiting, a.Priority, 1)
+		if len(a.Reasons) == 0 && unknownReason != "" {
+			a.Reasons = []string{unknownReason} // the findings are below P2
+		}
+		a.Reasons = append(a.Reasons, in.Notes...)
+	case unknownReason != "":
+		a.Reasons = []string{unknownReason}
+	default:
 		a.Reasons = []string{"no open finding waits for it: replaced files are still loaded (P3)"}
 	}
 	a.Impact = []string{"restart: " + list(names)}

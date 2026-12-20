@@ -7,6 +7,7 @@ import (
 
 	"github.com/ropslabs/provenum/internal/model"
 	"github.com/ropslabs/provenum/internal/server/store"
+	"github.com/ropslabs/provenum/internal/server/upgradelog"
 )
 
 // loaded keeps the host's versions kept for a restart (ADR 0013 amendment):
@@ -27,17 +28,25 @@ import (
 //     mapped to packages), rows stay and a new version starts one: unknown
 //     is not absent. The matcher then closes as before, with the restart
 //     state unknown.
-//   - The host's first package list starts none: the version before is
-//     unknown (a known gap, ROADMAP M3b).
+//   - A row also starts from dpkg's log (the restart gap, ADR 0010), on
+//     the first scan too: when no row exists for a package whose replaced
+//     files a host process maps, and the log tells which version the
+//     process that started first loaded (upgradelog.FromLog), that version
+//     is kept. It takes the place of the version stored before, which an
+//     older process may not have loaded. When the log cannot tell, the
+//     version stored before is kept after an upgrade seen; otherwise none
+//     is, and the matcher says the restart's security relevance is
+//     unknown.
 func (p *planner) loaded() error {
 	prev, err := p.inv.Loaded()
 	if err != nil {
 		return err
 	}
+	mapped, known := p.stillMapped()
 	cur := p.before
 	if cur == nil {
-		if len(prev) == 0 {
-			return nil // the package list did not change, and nothing is kept
+		if len(prev) == 0 && len(mapped) == 0 {
+			return nil // the package list did not change, and nothing is kept or loaded
 		}
 		if cur, err = p.inv.Components(0); err != nil {
 			return err
@@ -52,11 +61,21 @@ func (p *planner) loaded() error {
 			next[c.Ref()] = c
 		}
 	}
-	mapped, known := p.stillMapped()
+	var fromLog map[string]upgradelog.Loaded
+	if known {
+		fromLog = upgradelog.FromLog(p.snap.Processes, upgradelog.LogOf(p.snap.Collectors, p.snap.PackageLog),
+			func(ref string) (upgradelog.Installed, bool) {
+				c, ok := next[ref]
+				return upgradelog.Installed{Version: c.Version, SourceVersion: c.SourceVersion}, ok
+			})
+	}
 	out := map[string]store.LoadedVersion{}
 	for ref, c := range next {
 		l, ok := prev[ref]
-		if old, had := cur[ref]; !ok && dpkg && had && filesOnDisk(old.Status) &&
+		if v, logged := fromLog[ref]; !ok && logged && v.Unknown == "" {
+			l, ok = store.LoadedVersion{Name: c.Name, Arch: c.Arch, Version: v.Version, SourceName: c.SourceName,
+				SourceVersion: v.SourceVersion, ReplacedAt: p.observed}, true
+		} else if old, had := cur[ref]; !ok && dpkg && had && filesOnDisk(old.Status) &&
 			(old.Version != c.Version || old.SourceVersion != c.SourceVersion) {
 			l, ok = store.LoadedVersion{Name: old.Name, Arch: old.Arch, Version: old.Version, SourceName: old.SourceName,
 				SourceVersion: old.SourceVersion, ReplacedAt: p.observed}, true

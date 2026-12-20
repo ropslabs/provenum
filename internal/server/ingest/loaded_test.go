@@ -110,13 +110,89 @@ func TestLoadedKeepsOldestVersion(t *testing.T) {
 	}
 }
 
-// The host's first package list keeps nothing: the version before is
-// unknown, even while processes map deleted files.
+// The host's first package list keeps nothing without dpkg's log: the
+// version before is unknown, even while processes map deleted files.
 func TestLoadedUnknownPreviousVersionKeepsNothing(t *testing.T) {
 	e := newEnv(t)
 	e.mustIngest("web-01", withProcesses(e.snapshot(e.now), mapsOldSSL(model.WorkloadUnit)))
 	if got := e.loaded("web-01"); len(got) != 0 {
 		t.Fatalf("first scan: %+v", got)
+	}
+}
+
+// nginxSince is mapsOldSSL with nginx started at start.
+func nginxSince(start time.Time) model.ProcessGroup {
+	g := mapsOldSSL(model.WorkloadUnit)
+	g.RestartNeeded[0].Start = start
+	return g
+}
+
+// withLog adds a successful dpkglog run with the given upgrades, complete
+// since since.
+func withLog(s *model.Snapshot, since time.Time, ups ...model.PackageUpgrade) *model.Snapshot {
+	s.Collectors = append(s.Collectors, model.CollectorRun{Name: "dpkglog", Status: model.StatusOK})
+	s.PackageLog = &model.PackageLog{Since: since, Upgrades: append([]model.PackageUpgrade{}, ups...)}
+	return s
+}
+
+// The restart gap (ADR 0010): on the host's first scan, dpkg's log tells
+// which version a process that started before the upgrade loaded, and that
+// version is kept. When the log cannot tell, nothing is.
+func TestLoadedFromLogOnFirstScan(t *testing.T) {
+	started := time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC)
+	upgraded := time.Date(2026, 7, 1, 10, 0, 7, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		since time.Time
+		start time.Time
+		want  string // version kept; "" none
+	}{
+		{"started before the upgrade", started.Add(-24 * time.Hour), started, "3.0.11-1~deb12u2"},
+		{"started after it: loaded the installed version", started.Add(-24 * time.Hour), upgraded.Add(time.Hour), ""},
+		{"the log starts after the process", started.Add(time.Hour), started, ""},
+		{"start unknown", started.Add(-24 * time.Hour), time.Time{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			s := withProcesses(e.snapshot(e.now), nginxSince(tc.start))
+			u1 := version(s.Packages, "libssl3")
+			withLog(s, tc.since, model.PackageUpgrade{Time: upgraded, Package: "libssl3:amd64", From: "3.0.11-1~deb12u2", To: u1})
+			e.mustIngest("web-01", s)
+			got := e.loaded("web-01")
+			if tc.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("kept %+v, want none", got)
+				}
+				return
+			}
+			want := store.LoadedVersion{Name: "libssl3", Arch: "amd64", Version: tc.want, SourceName: "openssl", SourceVersion: tc.want,
+				ReplacedAt: e.now}
+			if len(got) != 1 || got["libssl3:amd64"] != want {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// After an upgrade Provenum has seen, the log's version takes the place
+// of the one stored before when the process started earlier: it loaded an
+// older version than the previous scan showed.
+func TestLoadedFromLogBeforeVersionSeen(t *testing.T) {
+	e := newEnv(t)
+	at := e.now
+	base := e.snapshot(at)
+	u1 := version(base.Packages, "libssl3")
+	e.mustIngest("web-01", withProcesses(base))
+	at = at.Add(time.Hour)
+	started := time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC)
+	s := withProcesses(e.snapshot(at), nginxSince(started))
+	s.Packages = setPackage(s.Packages, "libssl3", "3.0.99-1~deb12u1")
+	withLog(s, started.Add(-time.Hour),
+		model.PackageUpgrade{Time: started.Add(time.Hour), Package: "libssl3:amd64", From: "3.0.11-1~deb12u1", To: u1},
+		model.PackageUpgrade{Time: at.Add(-time.Minute), Package: "libssl3:amd64", From: u1, To: "3.0.99-1~deb12u1"})
+	e.mustIngest("web-01", s)
+	if got := e.loaded("web-01")["libssl3:amd64"]; got.Version != "3.0.11-1~deb12u1" || got.SourceVersion != "3.0.11-1~deb12u1" {
+		t.Fatalf("got %+v, want the version before u1", got)
 	}
 }
 

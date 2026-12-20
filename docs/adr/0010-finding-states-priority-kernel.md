@@ -180,7 +180,7 @@ latest snapshot):
 - The `service-restart` action takes the finding's priority (a KEV fix not restarted is P0);
   restarts without a finding are P3 (with the actions).
 
-**Known gap (2026-12-07).** A host whose fix was installed before Provenum first scanned it, with
+**Known gap (2026-12-07; closed 2026-12-20, below).** A host whose fix was installed before Provenum first scanned it, with
 the service not restarted since, is never warned: the old code still runs, but no finding was open.
 Planned for M3b (moved from M3a on 2026-12-08, ADR 0012; required for v0.1):
 - Collect each process's start time (`/proc/<pid>/stat`, field `starttime`) and the upgrade
@@ -191,6 +191,33 @@ Planned for M3b (moved from M3a on 2026-12-08, ADR 0012; required for v0.1):
   open with "restart needed".
 - Without a log entry for the upgrade (rotated log, no log): `service-restart` with the reason
   "restart needed, security relevance unknown", not downgraded to P3.
+
+*Closed 2026-12-20 (M3b PR 6), as planned, with these details:*
+- *`procmaps` records each process's start time by the host's clock (`starttime` of
+  `/proc/<pid>/stat` plus `btime` of `/proc/stat`); a new collector `dpkglog` reads
+  `/var/log/dpkg.log` and its rotated copies (`dpkg.log.1`, `dpkg.log.N.gz`, newest first, up to
+  the first missing or unreadable one), converts the local times with the root's
+  `/etc/localtime` (UTC without it), and reports the upgrades of only those packages whose
+  replaced files a running host process maps, with `since`, the oldest entry read.*
+- *An upgrade's time is that of its `status unpacked <package> <new version>` entry: files are
+  replaced between it and the `upgrade` entry (seen in a real log: `tzdata` 5 s apart). The first
+  upgrade unpacked at or after the second the process started replaced what it loaded; the same
+  second counts as after (rather too much than too little). Per package, the process that
+  started first decides (the oldest version). It assumes a process loads a package's files at
+  its start; one loaded later (`dlopen`) may run a newer version than the one reported.*
+- *The version found starts the row kept for a restart (ADR 0013 amendment), on the first scan
+  too, and takes the place of the version stored before after an upgrade seen, since the process
+  may have started earlier. Its source version is the binary's without a binNMU suffix (`+b2`)
+  when the installed binary's version is its source's or differs only by such a suffix;
+  otherwise it is unknown.*
+- *Unknown (no log, the log starts after the process, no upgrade logged since its start, a start
+  time or the source version unknown, `dpkglog` not collected or failed) and no row kept: the
+  pending restart names the package and why; `service-restart` is P2 with "restart needed,
+  security relevance unknown: …; not lowered to P3", and the target says "(security relevance
+  unknown)". A log entry that reinstalled the installed version is known: no advisory, P3.*
+- *Not covered: a package removed and installed again after the process started (no `upgrade`
+  entry: unknown), a log written in another time zone than `/etc/localtime` (a `TZ` set for
+  apt), and the hour repeated when summer time ends (the earlier time is taken).*
 
 The kernel's counterpart is the finding's `reboot` flag: the fixed kernel is installed, not
 running ("… installed, not running: reboot needed"); it leads to `host-reboot`.

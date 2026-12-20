@@ -16,6 +16,7 @@ import (
 	"github.com/ropslabs/provenum/internal/model"
 	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/store"
+	"github.com/ropslabs/provenum/internal/server/upgradelog"
 )
 
 // DefaultAptListsMaxAge is how old a host's apt lists may be before a fix
@@ -308,6 +309,7 @@ type snapshotView struct {
 	Available   []model.AvailablePackage `json:"available"`
 	Processes   []model.ProcessGroup     `json:"processes"`
 	Privileged  []model.PrivilegedFile   `json:"privileged_files"`
+	PackageLog  *model.PackageLog        `json:"package_log"`
 	Host        *struct {
 		Kernel *model.Kernel `json:"kernel"`
 	} `json:"host"`
@@ -361,6 +363,7 @@ func LoadInput(ctx context.Context, st SnapshotReader, hostID string) (DebianInp
 	switch {
 	case ok("procmaps"):
 		in.Restart = NewRestart(sv.Processes)
+		in.Restart.log = upgradelog.LogOf(sv.Collectors, sv.PackageLog)
 		in.Usage.setProcesses(sv.Processes)
 	case ran("procmaps"):
 		in.Restart, in.Usage.procUnknown = Restart{Unknown: RestartUnknown}, useProcmapsFailed
@@ -469,6 +472,11 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 	for _, c := range components {
 		list = append(list, c)
 	}
+	rows, err := v.Loaded()
+	if err != nil {
+		return nil, err
+	}
+	in.Restart.setLoaded(rows, components)
 	// What apt upgrade would install needs no advisory data, on any host
 	// with dpkg and apt (Ubuntu too, ROADMAP M4 2.3); how old the
 	// release's lists are is measured even without it.
@@ -516,9 +524,7 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 		return nil, err
 	}
 	installed := Installed(list)
-	if in.Kept, err = keptVersions(v, installed); err != nil {
-		return nil, err
-	}
+	in.Kept = keptVersions(rows, installed)
 	sources := map[string]bool{}
 	for src := range installed {
 		sources[src] = true
@@ -664,11 +670,7 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 
 // keptVersions returns, by advisory source, the oldest source version kept
 // for a restart (store.LoadedVersion) of the installed sources.
-func keptVersions(v store.MatchView, installed map[string][]store.Component) (map[string]string, error) {
-	rows, err := v.Loaded()
-	if err != nil {
-		return nil, err
-	}
+func keptVersions(rows map[string]store.LoadedVersion, installed map[string][]store.Component) map[string]string {
 	out := map[string]string{}
 	for _, l := range rows {
 		src := AdvisorySource(l.SourceName)
@@ -683,7 +685,7 @@ func keptVersions(v store.MatchView, installed map[string][]store.Component) (ma
 			out[src] = l.SourceVersion
 		}
 	}
-	return out, nil
+	return out
 }
 
 // support decides the host's OS support status (support.go).
