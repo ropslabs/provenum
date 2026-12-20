@@ -59,10 +59,11 @@ func TestWatchlistCmd(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"ID  WATCHING                STATUS ",
-		"1   " + actiontest.LibxmlUndetermined + "           open on 4 hosts: unconfirmed on 4 ",
-		"2   package openssl         1 advisory open on 4 hosts: action on 3, fix not installable on 1 ",
-		"3   binary package libssl3  1 advisory open on 4 hosts: action on 3, fix not installable on 1 ",
+		"ID  WATCHING ",
+		"1   " + actiontest.LibxmlUndetermined + " ", "  open on 4 hosts: unconfirmed on 4 ",
+		"2   package openssl ", "  1 advisory open on 4 hosts: action on 3, fix not installable on 1 ",
+		// A binary entry also matches its t64 name (demo, 2026-12-20).
+		"3   binary package libssl3, also libssl3t64 (renamed for 64-bit time_t)  1 advisory open on 4 hosts: action on 3, fix not installable on 1 ",
 		"token:",
 		"\nAlerts: provenum actions · no fix yet: provenum actions --no-fix · unconfirmed: provenum actions --unconfirmed\n",
 	} {

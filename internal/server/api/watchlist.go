@@ -42,10 +42,13 @@ type WatchlistResponse struct {
 
 // WatchEntryInfo is one entry and where its open findings stand.
 type WatchEntryInfo struct {
-	ID      int64     `json:"id"`
-	Kind    string    `json:"kind"`
-	Value   string    `json:"value"`
-	Label   string    `json:"label"` // "CVE-2024-4577", "package php8.2"
+	ID    int64  `json:"id"`
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+	Label string `json:"label"` // "CVE-2024-4577", "package php8.2"
+	// Also: what else the entry matches, "also libssl3t64 (renamed for
+	// 64-bit time_t)" for binary package libssl3.
+	Also    string    `json:"also,omitempty"`
 	AddedBy string    `json:"added_by"`
 	AddedAt time.Time `json:"added_at"`
 	// Status is one line: "4 advisories open on 3 hosts: action on 3, no
@@ -119,7 +122,7 @@ func (s *Server) listWatchlist(w http.ResponseWriter, r *http.Request) {
 }
 
 func watchEntryInfo(e store.WatchEntry, it actions.WatchedItem, computed bool, unmatchedHosts, unmatchedContainers int) WatchEntryInfo {
-	info := WatchEntryInfo{ID: e.ID, Kind: e.Kind, Value: e.Value, Label: actions.WatchLabel(e), AddedBy: e.AddedBy,
+	info := WatchEntryInfo{ID: e.ID, Kind: e.Kind, Value: e.Value, Label: actions.WatchLabel(e), Also: actions.WatchAlso(e), AddedBy: e.AddedBy,
 		AddedAt: e.AddedAt, Computed: computed, Sources: []string{}, NotAssessedWhy: []string{}}
 	if computed {
 		info.WithoutAction = it.WithoutAction()

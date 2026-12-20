@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ropslabs/provenum/internal/collect"
 	"github.com/ropslabs/provenum/internal/model"
 	"github.com/ropslabs/provenum/internal/server/actions"
 	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
@@ -237,12 +239,14 @@ func unknown(r Result) map[string][]string {
 func TestSearchPackage(t *testing.T) {
 	st := fleet(t)
 	r := run(t, st, "libssl3 3.0.15")
-	want := []string{"app-01 package openssl", "db-01 package openssl", "ubuntu-01/web package openssl", "web-01 package openssl",
-		"web-02 package openssl"}
+	// ubuntu-01 has libssl3t64, the 64-bit time_t name of libssl3: found
+	// (demo, 2026-12-20).
+	want := []string{"app-01 package openssl", "db-01 package openssl", "ubuntu-01 package openssl", "ubuntu-01/web package openssl",
+		"web-01 package openssl", "web-02 package openssl"}
 	if got := lines(r); !slices.Equal(got, want) {
 		t.Fatalf("matches:\n got %q\nwant %q", got, want)
 	}
-	if r.Hosts != 6 || r.NotInstalled != 0 { // ubuntu-01: libssl3t64 only, but libssl3 in a container
+	if r.Hosts != 6 || r.NotInstalled != 0 {
 		t.Errorf("hosts %d, not installed %d", r.Hosts, r.NotInstalled)
 	}
 	if u := unknown(r); !slices.Equal(u[reasonNeverScanned], []string{"new-01"}) ||
@@ -781,5 +785,41 @@ func TestSearchDeclared(t *testing.T) {
 	r = run(t, st, "postgres")
 	if find(r, "db", WhatDeclared) != nil || find(r, "db", WhatImage) == nil {
 		t.Errorf("postgres: %v", lines(r))
+	}
+}
+
+// A binary package name finds its t64 name, the 64-bit time_t rename of
+// Debian 13 and Ubuntu 24.04 (demo, 2026-12-20): libssl3 on the real
+// Ubuntu 24.04 package list (testdata/rootfs/ubuntu-24.04) is libssl3t64,
+// so the host has it, never "not installed". libssl3t64-dev would not be.
+func TestSearchT64(t *testing.T) {
+	f, err := os.Open("../../../testdata/rootfs/ubuntu-24.04/var/lib/dpkg/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	pkgs, err := collect.ParseDpkgStatus(f, false, func(string, ...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(pkgs, func(p model.Package) bool { return p.Name == "libssl3t64" }) {
+		t.Fatal("fixture without libssl3t64")
+	}
+	st := fleetWith(t, func(s *model.Snapshot) { s.Packages, s.Containers = pkgs, nil })
+	for _, q := range []string{"libssl3", "libssl", "libssl3t64"} {
+		r := run(t, st, q)
+		var m *Match
+		for i := range r.Matches {
+			if r.Matches[i].Host == "ubuntu-01" && r.Matches[i].Container == "" {
+				m = &r.Matches[i]
+			}
+		}
+		if m == nil || m.Name != "openssl" || !slices.ContainsFunc(m.Packages, func(p Package) bool { return p.Name == "libssl3t64" }) ||
+			m.Distribution != "Ubuntu" {
+			t.Errorf("%s on ubuntu-01: %+v", q, m)
+		}
+	}
+	if got := packageMatcher("libssl3", false); got("libssl3t64-dev") || got("libssl3-dev") || !got("libssl3t64") {
+		t.Error("packageMatcher libssl3: t64 only as the whole suffix")
 	}
 }
