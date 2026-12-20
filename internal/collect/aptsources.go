@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,7 +98,7 @@ func ReadAptLists(ctx context.Context, fsys fs.FS, installed []model.Package, wa
 			want[p.Name][p.Arch] = true
 		}
 	}
-	versions := map[string]map[string][]string{} // name\0arch -> version -> list ids
+	versions := map[string]map[string]*listed{} // name\0arch -> version -> lists
 	releaseCache := map[string]*releaseInfo{}
 	out := make([]model.AptList, 0, len(lists))
 	for _, lf := range lists {
@@ -164,9 +165,19 @@ type wantedPackages map[string]map[string]bool
 
 // listFields are the only fields read from Packages lists; every other line
 // of these (large) files is skipped without allocation.
-var listFields = []string{"Package", "Version", "Architecture"}
+// Phased-Update-Percentage (Ubuntu's phased updates, apt_preferences(5)):
+// an integer from 0 to 100.
+var listFields = []string{"Package", "Version", "Architecture", "Phased-Update-Percentage"}
 
-func readPackagesList(fsys fs.FS, name, compression, id string, limit int64, want wantedPackages, versions map[string]map[string][]string) error {
+// listed is where one version of a package appears.
+type listed struct {
+	ids []string
+	// phased: the lowest Phased-Update-Percentage of the version in its
+	// lists, -1 if none gives one.
+	phased int
+}
+
+func readPackagesList(fsys fs.FS, name, compression, id string, limit int64, want wantedPackages, versions map[string]map[string]*listed) error {
 	f, err := fsys.Open(name)
 	if err != nil {
 		return fmt.Errorf("open: %w", err)
@@ -197,9 +208,19 @@ func readPackagesList(fsys fs.FS, name, compression, id string, limit int64, wan
 		key := string(p[0]) + "\x00" + string(p[2])
 		v := string(p[1])
 		if versions[key] == nil {
-			versions[key] = map[string][]string{}
+			versions[key] = map[string]*listed{}
 		}
-		versions[key][v] = append(versions[key][v], id)
+		l := versions[key][v]
+		if l == nil {
+			l = &listed{phased: -1}
+			versions[key][v] = l
+		}
+		l.ids = append(l.ids, id)
+		// A value that is not an integer from 0 to 100 is ignored: one odd
+		// field does not make the list's versions unknown.
+		if n, err := strconv.Atoi(string(p[3])); p[3] != nil && err == nil && n >= 0 && n <= 100 && (l.phased < 0 || n < l.phased) {
+			l.phased = n
+		}
 		return nil
 	})
 	if err != nil {
@@ -208,16 +229,20 @@ func readPackagesList(fsys fs.FS, name, compression, id string, limit int64, wan
 	return nil
 }
 
-func availableFrom(versions map[string]map[string][]string) []model.AvailablePackage {
+func availableFrom(versions map[string]map[string]*listed) []model.AvailablePackage {
 	out := make([]model.AvailablePackage, 0, len(versions))
 	for _, key := range sortedKeys(versions) {
 		name, arch, _ := strings.Cut(key, "\x00")
 		ap := model.AvailablePackage{Name: name, Arch: arch}
 		parsed := make([]*debversion.Version, 0, len(versions[key])) // parse once, not per comparison
 		for _, v := range sortedKeys(versions[key]) {
-			ids := versions[key][v]
-			sort.Strings(ids)
-			ap.Versions = append(ap.Versions, model.AvailableVersion{Version: v, Lists: ids})
+			l := versions[key][v]
+			sort.Strings(l.ids)
+			av := model.AvailableVersion{Version: v, Lists: l.ids}
+			if l.phased >= 0 && l.phased < 100 {
+				av.Phased = &l.phased
+			}
+			ap.Versions = append(ap.Versions, av)
 			parsed = append(parsed, parseDebVersion(v))
 		}
 		sort.Stable(newestFirst{ap.Versions, parsed})

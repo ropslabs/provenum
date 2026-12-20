@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ropslabs/provenum/internal/server/api"
+	"github.com/ropslabs/provenum/internal/server/match"
 )
 
 func newHostsUpdatesCmd() *cobra.Command {
@@ -69,6 +70,9 @@ func printUpdates(out io.Writer, host string, l api.UpdatesResponse, security bo
 		fmt.Fprintf(out, "%s: up to date (no pending updates).\n", printable(host))
 	default:
 		head := fmt.Sprintf("%s: %d pending %s", host, n, plural(n, "update", "updates"))
+		if p := phasedCount(l.Updates); p > 0 {
+			head += fmt.Sprintf(" (%d phased: apt upgrade may hold %s back)", p, plural(p, "it", "them"))
+		}
 		switch {
 		case l.SecurityUnknown != "":
 			head += "; security fixes unknown: " + lowerFirstRune(l.SecurityUnknown)
@@ -93,7 +97,11 @@ func printUpdates(out io.Writer, host string, l api.UpdatesResponse, security bo
 			if u.Reboot {
 				restart = "reboot"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", printable(u.Name), printable(u.Installed), printable(u.Candidate), sec, printable(restart))
+			cand := u.Candidate
+			if u.Phased != nil {
+				cand += fmt.Sprintf(" (phased %d%%)", *u.Phased)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", printable(u.Name), printable(u.Installed), printable(cand), sec, printable(restart))
 		}
 		if err := tw.Flush(); err != nil {
 			return fmt.Errorf("write: %w", err)
@@ -119,6 +127,17 @@ func printUpdates(out io.Writer, host string, l api.UpdatesResponse, security bo
 		}
 	}
 	return nil
+}
+
+// phasedCount counts the updates whose candidate is a phased update.
+func phasedCount(us []match.Update) int {
+	n := 0
+	for _, u := range us {
+		if u.Phased != nil {
+			n++
+		}
+	}
+	return n
 }
 
 func lowerFirstRune(s string) string {

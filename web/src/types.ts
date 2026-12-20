@@ -167,6 +167,7 @@ export interface HostInfo {
     restart?: string[];
     restart_unknown?: string;
     reboot?: boolean;
+    phased?: number; // phased updates (Ubuntu), counted in packages: apt upgrade may hold them back
   };
   counts?: { containers: number; running: number; services: number; processes?: string[] };
   actions?: { alerts: number; planned: number; top: number };
@@ -185,6 +186,7 @@ export interface UpdateList {
     kev?: number;
     used_by?: string[];
     reboot?: boolean;
+    phased?: number; // Phased-Update-Percentage of the candidate: apt upgrade may hold it back
   }[];
   unknown?: string;
   incomplete?: string;

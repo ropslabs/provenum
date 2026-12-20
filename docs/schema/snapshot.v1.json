@@ -156,6 +156,10 @@
           },
           "type": "array"
         },
+        "phased": {
+          "description": "Lowest Phased-Update-Percentage (0 to 99) of this version in its lists: Ubuntu's phased update, which apt upgrade may hold back. Absent when not phased.",
+          "type": "integer"
+        },
         "version": {
           "type": "string"
         }

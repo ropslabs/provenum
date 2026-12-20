@@ -114,7 +114,11 @@ Notes:
   10 minutes before the scan that itself started the collector misses its own use in that scan.
 - `machine_id` is **not unique** across cloned VMs; never use it as the only identity.
 - `available[]` lists the versions present in apt's lists. It does not evaluate pinning or
-  `NotAutomatic` archives (e.g. backports); `apt_lists[]` carries that metadata.
+  `NotAutomatic` archives (e.g. backports); `apt_lists[]` carries that metadata. A version's
+  `phased` is the lowest `Phased-Update-Percentage` (0 to 99) its lists give: Ubuntu's phased
+  update, which `apt upgrade` holds back on a machine not yet in the phase (apt_preferences(5): apt
+  decides from the source package, the version and `/etc/machine-id`, which is not collected).
+  Absent when no list gives one below 100; a value that is not an integer from 0 to 100 is ignored.
 - apt lists are read uncompressed, gzip- or **lz4**-compressed (lz4 is how Docker's Debian images
   keep them, via `Acquire::GzipIndexes`). The lz4 decoder is Provenum's own
   (`internal/collect/lz4`, standard library only, verified against the reference implementation

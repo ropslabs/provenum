@@ -63,3 +63,22 @@ func TestPrintUpdatesOutdatedLists(t *testing.T) {
 		t.Errorf("some pending:\n%s", b.String())
 	}
 }
+
+// A phased update (Ubuntu) is pending, as apt list --upgradable lists it,
+// and marked: apt upgrade may hold it back.
+func TestPrintUpdatesPhased(t *testing.T) {
+	var b strings.Builder
+	pct := 15
+	l := api.UpdatesResponse{SecurityUnknown: "not matched yet", Updates: []match.Update{
+		{PendingUpdate: store.PendingUpdate{Name: "libssl3t64", Arch: "amd64", Installed: "3.0.13-0ubuntu3.16", Candidate: "3.0.13-0ubuntu3.17", Phased: &pct}},
+		{PendingUpdate: store.PendingUpdate{Name: "tzdata", Arch: "all", Installed: "2025a-1", Candidate: "2025b-1"}},
+	}}
+	if err := printUpdates(&b, "ubuntu-01", l, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ubuntu-01: 2 pending updates (1 phased: apt upgrade may hold it back);", "3.0.13-0ubuntu3.17 (phased 15%)"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in\n%s", want, b.String())
+		}
+	}
+}

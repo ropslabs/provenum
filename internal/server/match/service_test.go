@@ -681,6 +681,33 @@ func TestPendingUpdatesNotDebian(t *testing.T) {
 	}
 }
 
+// A phased candidate (Ubuntu) is a pending update, as apt list
+// --upgradable lists it, and marked: apt upgrade may hold it back.
+func TestPendingUpdatesPhased(t *testing.T) {
+	e := newEnv(t)
+	e.release = "noble"
+	e.os = &model.OSRelease{ID: "ubuntu", VersionID: "24.04", VersionCodename: "noble", PrettyName: "Ubuntu 24.04.3 LTS"}
+	pct := 15
+	installed := []model.Package{pkg("libssl3t64", "openssl", "3.0.13-0ubuntu3.16"), pkg("curl", "curl", "8.5.0-2ubuntu10.6")}
+	e.scan(installed,
+		available("libssl3t64", "amd64", model.AvailableVersion{Version: "3.0.13-0ubuntu3.17", Lists: []string{"main"}, Phased: &pct},
+			model.AvailableVersion{Version: "3.0.13-0ubuntu3.16", Lists: []string{"security"}}),
+		available("curl", "amd64", model.AvailableVersion{Version: "8.5.0-2ubuntu10.7", Lists: []string{"security"}}))
+	e.match()
+	if u := e.state().Pending.Updates; u == nil || u.Packages != 2 || u.Phased != 1 {
+		t.Fatalf("updates: %+v", u)
+	}
+	l, err := ListUpdates(t.Context(), e.st, hostID)
+	if err != nil || len(l.Updates) != 2 {
+		t.Fatalf("list: %+v %v", l, err)
+	}
+	for _, u := range l.Updates {
+		if phased := u.Phased != nil && *u.Phased == 15; phased != (u.Name == "libssl3t64") {
+			t.Errorf("%s: phased %v", u.Name, u.Phased)
+		}
+	}
+}
+
 // Run recomputes every host at start and after an accepted feed import.
 func TestRunFollowsChanges(t *testing.T) {
 	e := newEnv(t)

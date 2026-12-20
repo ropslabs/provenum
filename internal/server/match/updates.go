@@ -14,8 +14,11 @@ import (
 // routine updates): every installed binary package whose candidate in
 // apt's lists is newer, whatever its findings: apt's candidate by the
 // lists' priorities (a backports list only for a package installed from
-// there); pins are not evaluated (as for findings, ADR 0010). Sorted by
-// name and architecture.
+// there); pins are not evaluated (as for findings, ADR 0010). A phased
+// candidate (Ubuntu) counts, as apt list --upgradable lists it; it is
+// marked, since apt upgrade may hold it back: whether it does on this host
+// apt decides from the host's machine ID, which is not collected. Sorted
+// by name and architecture.
 func PendingUpdates(components []store.Component, apt *Apt) []store.PendingUpdate {
 	if apt == nil {
 		return nil
@@ -35,7 +38,8 @@ func PendingUpdates(components []store.Component, apt *Apt) []store.PendingUpdat
 		if !ok1 || !ok2 || !less(iv, cv) {
 			continue
 		}
-		out = append(out, store.PendingUpdate{Name: c.Name, Arch: c.Arch, Installed: c.Version, Candidate: cand, Source: c.SourceName})
+		out = append(out, store.PendingUpdate{Name: c.Name, Arch: c.Arch, Installed: c.Version, Candidate: cand, Source: c.SourceName,
+			Phased: apt.phased(c.Name, c.Arch, cand)})
 	}
 	slices.SortFunc(out, func(a, b store.PendingUpdate) int {
 		if n := strings.Compare(a.Name, b.Name); n != 0 {
@@ -58,6 +62,9 @@ func hostUpdates(components []store.Component, in DebianInput) *store.HostUpdate
 	for _, p := range pending {
 		if strings.HasPrefix(p.Name, "linux-image-") {
 			u.Reboot = true
+		}
+		if p.Phased != nil {
+			u.Phased++
 		}
 		for _, by := range in.Usage.inUse[p.Name] {
 			if !slices.Contains(u.Restart, by) {
@@ -82,6 +89,18 @@ func listsOutdated(in DebianInput) string {
 		}
 	}
 	return ""
+}
+
+// phased returns the Phased-Update-Percentage of a version in the lists,
+// nil when it is not phased.
+func (a *Apt) phased(name, arch, version string) *int {
+	for _, v := range a.Available[name+":"+arch] {
+		if v.Version == version && v.Phased != nil {
+			n := *v.Phased
+			return &n
+		}
+	}
+	return nil
 }
 
 // UpdateStore is what ListUpdates reads (store.Store implements it).

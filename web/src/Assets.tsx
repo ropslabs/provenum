@@ -179,6 +179,7 @@ function Updates({ h }: { h: HostInfo }) {
   return (
     <span>
       {plural(u.packages, "package")}
+      {u.phased ? <span className="block text-xs text-muted">{u.phased} phased: apt upgrade may hold back</span> : null}
       {u.lists_outdated && <span className="block text-xs text-warn">or more: {u.lists_outdated}</span>}
       {u.reboot && <span className="block text-xs text-warn">then reboot</span>}
     </span>
@@ -428,6 +429,7 @@ function RoutineUpdates({ name }: { name: string }) {
   const shown = securityOnly ? l.updates.filter((u) => (u.advisories?.length ?? 0) > 0) : l.updates;
   const outdated = l.lists_outdated ? `${l.lists_outdated}: more updates may be pending. Refresh package lists, then scan again.` : undefined;
   const after = [l.restart && l.restart.length > 0 && `restart ${names(l.restart, 6)}`, l.reboot && "reboot (a new kernel)"].filter(Boolean);
+  const phased = l.updates.filter((u) => u.phased !== undefined).length;
   const aside =
     l.updates.length === 0
       ? "up to date"
@@ -439,6 +441,12 @@ function RoutineUpdates({ name }: { name: string }) {
       <div className="space-y-1 px-5 pb-3 text-sm">
         {l.security_unknown && <p className="text-warn">Which bring security fixes is unknown: {l.security_unknown}.</p>}
         {after.length > 0 && <p>Afterwards: {after.join("; ")}.</p>}
+        {phased > 0 && (
+          <p className="text-muted">
+            {phased} phased: Ubuntu rolls {phased === 1 ? "it" : "them"} out in stages, so apt upgrade may hold {phased === 1 ? "it" : "them"} back on
+            this host for now; apt list --upgradable lists {phased === 1 ? "it" : "them"}.
+          </p>
+        )}
         {[outdated, l.restart_unknown, l.incomplete].filter(Boolean).map((n) => (
           <p key={n} className="text-warn">
             {n}
@@ -457,7 +465,10 @@ function RoutineUpdates({ name }: { name: string }) {
             <tr key={`${u.name}:${u.arch}`}>
               <td className="px-5 py-2 font-mono text-xs">{u.name}</td>
               <td className="px-5 py-2 font-mono text-xs break-all text-muted">{u.installed}</td>
-              <td className="px-5 py-2 font-mono text-xs break-all">{u.candidate}</td>
+              <td className="px-5 py-2 font-mono text-xs break-all">
+                {u.candidate}
+                {u.phased !== undefined && <span className="block font-sans text-muted">phased, {u.phased} %</span>}
+              </td>
               <td className="px-5 py-2 whitespace-nowrap" title={u.advisories?.join(", ")}>
                 {u.advisories && u.advisories.length > 0 ? (
                   <>

@@ -239,6 +239,10 @@ type HostUpdates struct {
 	RestartUnknown string   `json:"restart_unknown,omitempty"`
 	// Reboot: a kernel image upgrades.
 	Reboot bool `json:"reboot,omitempty"`
+	// Phased counts the packages whose candidate is a phased update
+	// (Ubuntu): apt list --upgradable lists them, apt upgrade may hold
+	// them back. Counted in Packages too.
+	Phased int `json:"phased,omitempty"`
 }
 
 // PendingUpdate is one installed binary package with a newer apt
@@ -249,6 +253,10 @@ type PendingUpdate struct {
 	Installed string `json:"installed"`
 	Candidate string `json:"candidate"`
 	Source    string `json:"source"`
+	// Phased is the candidate's Phased-Update-Percentage (0 to 99) when it
+	// is a phased update, which apt upgrade may hold back on this host;
+	// nil: not phased.
+	Phased *int `json:"phased,omitempty"`
 }
 
 // Security support of an installed source package (SupportLimit.Status).

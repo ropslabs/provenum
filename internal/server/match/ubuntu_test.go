@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ropslabs/provenum/internal/model"
 	"github.com/ropslabs/provenum/internal/server/feeds"
@@ -268,5 +269,26 @@ func TestUbuntuReleaseNotImported(t *testing.T) {
 	e.match()
 	if st := e.state(); st.Status != store.MatchNoAdvisoryData || !strings.Contains(st.Gaps[0].Detail, "matches Debian and Ubuntu hosts so far") {
 		t.Errorf("fedora: %+v", st)
+	}
+}
+
+// An Ubuntu host with Canonical's data: lists older than apt_lists_max_age
+// are "apt lists N days old" (apt is the package manager), in the pending
+// updates and as the cause of refreshing them, never "up to date".
+func TestUbuntuListsOutdated(t *testing.T) {
+	e := ubuntuEnv(t)
+	e.ubuntuFeed([]string{"24.04"})
+	e.listAge = 199 * 24 * time.Hour
+	e.scan([]model.Package{pkg("curl", "curl", "8.5.0-2ubuntu10.6")})
+	e.match()
+	st := e.state()
+	if st.Status != store.MatchMatched || st.Pending.Updates == nil || st.Pending.Updates.Packages != 0 ||
+		st.Pending.Updates.ListsOutdated != "apt lists 199 days old" {
+		t.Fatalf("state: %s %+v", st.Status, st.Pending.Updates)
+	}
+	if !slices.ContainsFunc(st.Pending.AptSources, func(is store.AptIssue) bool {
+		return is.Variant == store.AptRefresh && is.Short == "apt lists 199 days old"
+	}) {
+		t.Errorf("apt sources: %+v", st.Pending.AptSources)
 	}
 }
