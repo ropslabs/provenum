@@ -167,13 +167,13 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
 - [ ] Outdated package lists (`lists_outdated`, v0.1 item "Pending updates never up to date with stale package lists"): Ubuntu keeps "apt lists N days old"; hosts without apt (RHEL family, Alpine) get the cause text from their package manager, never a fixed "apt lists" (decided 2026-12-19)
 - [ ] Web UI: Canonical's data credited where it is shown and on the about/feeds page (CC BY-SA 4.0, attribution); Ubuntu-specific reasons ("fix only via Ubuntu Pro") and Livepatch states checked in the UI; container actions (`image-refresh`, `image-rebuild`) checked in the UI
 
-**Open question for the acceptance (found in PR 2, 2026-12-19):** Canonical's OSV data leaves out
-both "not affected" and "not checked" (no record for the release), so `provenum where` can answer
-"not affected" for no Ubuntu host: absent is unknown (principle 2). The "3 not affected" of the
-Ubuntu part need another source (Canonical's CVE tracker data names not-affected and DNE) or a
-changed acceptance: to decide.
+**"Not affected" on Ubuntu (found in PR 2, decided 2026-12-20):** Canonical's OSV data leaves out
+both "not affected" and "not checked" (no record for the release), so `provenum where` answers
+"not affected" for no Ubuntu host: absent is unknown (principle 2). No second source in M3b; the
+acceptance asks for installed fix versions and a correct "unknown" instead (below). Canonical's CVE
+tracker data is under "Later".
 
-**Acceptance (M3b, ADR 0012, ADR 0015):** **KEV and backport cases (Ubuntu part):** as in M4 step 2 for Ubuntu: the KEV cases complete, at least 5 backport cases, 3 "not affected", 1 "unknown", answered by `provenum where` (replaces the sample of about 25 arbitrary findings, ADR 0015). **Recall:** the M3a recall run repeated for Ubuntu with an older `ubuntu:24.04` image pinned by digest, including the kernel. **Containers and restarts (moved from M3a, ADR 0012):** on a test host with running containers, findings of Debian- and Ubuntu-based images are found and lead to `image-refresh`/`image-rebuild`; a service started before an upgrade installed before the first scan is reported as needing a restart.
+**Acceptance (M3b, ADR 0012, ADR 0015):** **KEV and backport cases (Ubuntu part):** as in M4 step 2 for Ubuntu: the KEV cases complete, at least 5 backport cases, 3 cases "fix version installed, nothing to do", 1 case where "unknown" correctly appears because Canonical does not list the CVE (no "not affected" for Ubuntu, decided 2026-12-20), answered by `provenum where` (replaces the sample of about 25 arbitrary findings, ADR 0015). **Recall:** the M3a recall run repeated for Ubuntu with an older `ubuntu:24.04` image pinned by digest, including the kernel. **Containers and restarts (moved from M3a, ADR 0012):** on a test host with running containers, findings of Debian- and Ubuntu-based images are found and lead to `image-refresh`/`image-rebuild`; a service started before an upgrade installed before the first scan is reported as needing a restart.
 
 ---
 
@@ -283,6 +283,9 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance.
 - Notifications (Matrix/Slack, webhooks) for new P0 actions
 - Signed offline bundles: the exporting server signs a bundle with its own key, and an offline server accepts only bundles signed by keys it was given (decided 2026-12-07). Today's SHA-256 sums detect damage, not a rewritten manifest
 - Fuzz target for the Debian version comparison in the matcher (epoch, tilde, backports suffixes such as `~bpo12+1`, `+deb12u5`, `~deb12u1`) (requested 2026-12-19, no milestone)
+- Canonical's CVE tracker data (`not-affected`, `DNE` per release) as a second Ubuntu source, so
+  `provenum where` can say "not affected" on Ubuntu hosts (decided 2026-12-20, M3b PR 2). Check the
+  licence first. Worth it if "unknown" on Ubuntu hosts makes too much work in practice
 - `listen` on a unix socket, for a TLS proxy on the same host (`insecure_http` stays for proxies elsewhere)
 - Cleanup of containers whose runtime is no longer installed (collector `skipped`): today they stay as stale rows (ADR 0007). Either a command (`provenum hosts forget-containers HOST --runtime docker`, journaled as removed with the reason and audited) or a rule (drop them after the runtime was reported `skipped` for N days, journaled as removed with that reason)
 
