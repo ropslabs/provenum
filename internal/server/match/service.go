@@ -38,6 +38,11 @@ type Options struct {
 	// support), with every group of its open findings. The actions
 	// recompute from it; nil: nothing is called.
 	Matched func(hostID string, groups []store.Group)
+	// Alerts returns the alert criteria beyond CISA KEV (EPSS threshold,
+	// watchlist): a kernel CVE without data for an Ubuntu host's variant
+	// that would be an alert is to check (ubuntukernel.go). nil: CISA KEV
+	// only.
+	Alerts func(ctx context.Context) (AlertCriteria, error)
 }
 
 // Service recomputes findings when a host's inventory or the advisory data
@@ -94,13 +99,20 @@ func (s *Service) HostChanged(hostID string) {
 
 // FeedChanged schedules a recompute of every host if the feed is one the
 // matcher reads. Only accepted imports call it: a rejected import leaves the
-// current data, and so the findings, as they are. KEV decides which CVEs
-// without data for an Ubuntu host's kernel variant are to check
+// current data, and so the findings, as they are. KEV and EPSS decide which
+// CVEs without data for an Ubuntu host's kernel variant are to check
 // (ubuntukernel.go).
 func (s *Service) FeedChanged(feed string) {
-	if feed != TrackerFeed && feed != feeds.UbuntuFeed && feed != feeds.EOLFeed && feed != feeds.SecuritySupportFeed && feed != feeds.KEVFeed {
-		return
+	switch feed {
+	case TrackerFeed, feeds.UbuntuFeed, feeds.EOLFeed, feeds.SecuritySupportFeed, feeds.KEVFeed, feeds.EPSSFeed:
+		s.AlertsChanged()
 	}
+}
+
+// AlertsChanged schedules a recompute of every host: the watchlist or the
+// alert policy changed, which decide which CVEs without data for an Ubuntu
+// host's kernel variant are to check.
+func (s *Service) AlertsChanged() {
 	s.mu.Lock()
 	s.all = true
 	s.mu.Unlock()
@@ -199,6 +211,11 @@ func (s *Service) Host(ctx context.Context, hostID string) (Result, error) {
 		return Result{}, err
 	}
 	in.MaxListAge = s.o.AptListsMaxAge
+	if s.o.Alerts != nil {
+		if in.alerts, err = s.o.Alerts(ctx); err != nil {
+			return Result{}, fmt.Errorf("match host %s: alert criteria: %w", hostID, err)
+		}
+	}
 	var res Result
 	var groups []store.Group
 	err = s.st.MatchHost(ctx, hostID, func(v store.MatchView) (*store.FindingChanges, error) {
@@ -571,7 +588,7 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 	outcomes := Debian(in)
 	var facts kernelFacts
 	if d.Ubuntu() && rk.source != "" {
-		if facts, err = s.kernelFacts.get(v, feed.Gen, release); err != nil {
+		if facts, err = s.kernelFacts.get(v, feed.Gen, release, in.alerts.EPSSMin); err != nil {
 			return nil, err
 		}
 		extra, gaps := missingVariant(in, rk, release, facts)
@@ -591,8 +608,8 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 				return nil, err
 			}
 			kernelListed[f.Advisory] = ok
-			if ok && NoVariantData(f.Unconfirmed) && f.Source == rk.source && !slices.Contains(facts.kev, f.Advisory) {
-				dropped[f.Source+"\x00"+f.Advisory] = reasonLeftKEV
+			if _, open := outcomes[f.Source+"\x00"+f.Advisory]; ok && NoVariantData(f.Unconfirmed) && f.Source == rk.source && !open {
+				dropped[f.Source+"\x00"+f.Advisory] = reasonNoLongerAlert
 			}
 		}
 	}

@@ -1,8 +1,11 @@
 package api
 
 import (
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/ropslabs/provenum/internal/server/store"
 )
 
 func TestCollectorGap(t *testing.T) {
@@ -23,5 +26,13 @@ func TestCollectorGap(t *testing.T) {
 		if got := age(d); got != want {
 			t.Errorf("age %v: %q", d, got)
 		}
+	}
+}
+
+// A note is shown on the host only, not among the summary's gaps.
+func TestShortGapsWithoutNotes(t *testing.T) {
+	gaps := []store.Gap{{Short: "Last scan failed"}, {Short: "Kernel variant not in Canonical's data for some CVEs", Note: true}, {Short: "Last scan failed"}}
+	if got := shortGaps(gaps); !slices.Equal(got, []string{"Last scan failed"}) {
+		t.Errorf("short gaps: %q", got)
 	}
 }

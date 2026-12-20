@@ -462,7 +462,7 @@ func TestFrozenRelease(t *testing.T) {
 	want := "advisory data for bookworm is out of date: release missing from the Debian Security Tracker since " +
 		since.UTC().Format(time.DateTime) + " UTC; its last good data is used, and an advisory missing from it closes nothing"
 	if st := e.state(); !slices.Contains(details(st.Gaps), want) {
-		t.Errorf("gaps %q", st.Gaps)
+		t.Errorf("gaps %+v", st.Gaps)
 	}
 
 	// The known fix installed, zlib removed, curl installed.
@@ -771,7 +771,7 @@ func TestKernelReboot(t *testing.T) {
 	e.match()
 	e.wantState("CVE-2099-0001", store.FindingFixAvailable)
 	if st := e.state(); len(st.Gaps) != 1 || !strings.Contains(st.Gaps[0].Detail, "build of the running kernel unknown") {
-		t.Errorf("gaps %q", st.Gaps)
+		t.Errorf("gaps %+v", st.Gaps)
 	}
 
 	e.kernel = running("6.1.0-57-amd64", "linux-image-6.1.0-57-amd64", "#1 SMP PREEMPT_DYNAMIC Debian 6.1.192-3 (2026-11-20)")
@@ -784,7 +784,7 @@ func TestKernelReboot(t *testing.T) {
 		t.Errorf("reasons %q", f.Reasons)
 	}
 	if st := e.state(); len(st.Gaps) != 0 {
-		t.Errorf("gaps %q", st.Gaps)
+		t.Errorf("gaps %+v", st.Gaps)
 	}
 }
 

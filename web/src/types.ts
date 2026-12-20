@@ -153,7 +153,9 @@ export interface HostInfo {
   };
   coverage_summary?: { ok: number; failed: number; stale: number; other: number; clock_skew_seconds?: number };
   coverage?: { collector: string; status: string; error?: string; last_run: string; last_success?: string; failures?: number }[];
-  gaps?: { short: string; detail: string }[];
+  // A note leaves the host's state as it is (e.g. kernel CVEs without data
+  // for the running variant, none of which would be an alert).
+  gaps?: { short: string; detail: string; note?: boolean }[];
   security_support?: { source: string; status: string; ends?: string; last_version?: string; details?: string }[];
   // The Assets view (absent until the host was matched).
   support?: OSSupport;

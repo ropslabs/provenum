@@ -238,6 +238,8 @@ export function HostPage({ name, show, back }: { name: string; show?: Show; back
 
 function Host({ h, show }: { h: HostInfo; show?: Show }) {
   const a = h.asset;
+  const gaps = (h.gaps ?? []).filter((g) => !g.note);
+  const notes = (h.gaps ?? []).filter((g) => g.note);
   return (
     <>
       <div>
@@ -266,13 +268,25 @@ function Host({ h, show }: { h: HostInfo; show?: Show }) {
           <Actions h={h} />
         </Fact>
       </dl>
-      {h.gaps && h.gaps.length > 0 && (
+      {gaps.length > 0 && (
         <Card title="Not known about this host" aside="never counted as fine">
           <ul className="space-y-1.5 px-5 pb-4 text-sm">
-            {h.gaps.map((g) => (
+            {gaps.map((g) => (
               <li key={g.detail}>
                 <span className="text-warn">{g.short}</span>
                 <span className="block text-xs text-muted">{g.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {notes.length > 0 && (
+        <Card title="Notes" aside="no alert would come from them">
+          <ul className="space-y-1.5 px-5 pb-4 text-sm text-muted">
+            {notes.map((g) => (
+              <li key={g.detail}>
+                {g.short}
+                <span className="block text-xs">{g.detail}</span>
               </li>
             ))}
           </ul>

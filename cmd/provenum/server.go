@@ -96,7 +96,8 @@ func newServerCmd() *cobra.Command {
 			policy := actions.Policy{EPSSMin: cfg.Alerts.EPSSMin, StaleAfter: staleAfter}
 			actionSvc := actions.New(st, log, actions.Options{Policy: policy,
 				Causes: actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}})
-			matcher, err := match.New(st, log, match.Options{AptListsMaxAge: cfg.AptListsMaxAge, Matched: actionSvc.Matched})
+			matcher, err := match.New(st, log, match.Options{AptListsMaxAge: cfg.AptListsMaxAge, Matched: actionSvc.Matched,
+				Alerts: actionSvc.KernelAlerts})
 			if err != nil {
 				return err
 			}
@@ -159,7 +160,7 @@ func newServerCmd() *cobra.Command {
 				Keys: sshprov.Scanner{Timeout: 10 * time.Second}, Scans: scans,
 				StaleAfterRuns: cfg.StaleAfterRuns, AssetStaleAfter: cfg.AssetStaleAfter,
 				ClockSkewTolerance: cfg.ClockSkewTolerance, Ingest: ingester, ScanHistory: cfg.ScanHistory,
-				Feeds: feedSvc, HostChanged: matcher.HostChanged, HostsChanged: actionSvc.Changed, UI: ui, Alerts: policy,
+				Feeds: feedSvc, HostChanged: matcher.HostChanged, HostsChanged: actionSvc.Changed, WatchlistChanged: matcher.AlertsChanged, UI: ui, Alerts: policy,
 			}).Handler(), api.ServeOptions{
 				Listener: ln, TLS: cert, ShutdownTimeout: 15 * time.Second,
 			})

@@ -281,8 +281,13 @@ func (s *Server) removeWatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, watchEntryInfo(e, actions.WatchedItem{}, false, 0, 0))
 }
 
-// watchlistChanged recomputes every action: priorities depend on the list.
+// watchlistChanged recomputes every action (priorities depend on the
+// list) and every host's findings (a watched kernel CVE without data for an
+// Ubuntu host's variant is to check).
 func (s *Server) watchlistChanged() {
+	if s.watchChanged != nil {
+		s.watchChanged()
+	}
 	if s.hostsChanged != nil {
 		s.hostsChanged()
 	}

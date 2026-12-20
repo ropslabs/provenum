@@ -26,6 +26,9 @@ const UbuntuFeed = "ubuntu-osv"
 // KEVFeed is the name of CISA's Known Exploited Vulnerabilities feed.
 const KEVFeed = "kev"
 
+// EPSSFeed is the name of FIRST's EPSS feed.
+const EPSSFeed = "epss"
+
 // UbuntuReleases are the Ubuntu releases matched by default (ADR 0009):
 // the LTS releases with standard security maintenance, and 20.04, whose
 // standard maintenance ended in 2025, through its Pro (ESM) data together
@@ -73,7 +76,7 @@ func Defaults() []Source {
 			// 2.9 MB gzip-compressed, 12.8 MB of CSV, 420,485 rows on
 			// 2026-12-07. Published daily; the URL redirects to the
 			// dated file.
-			Name: "epss", Title: "FIRST EPSS", URL: epss.URL,
+			Name: EPSSFeed, Title: "FIRST EPSS", URL: epss.URL,
 			Attribution: "FIRST Exploit Prediction Scoring System (EPSS), www.first.org/epss (free; attribution requested)",
 			Interval:    6 * time.Hour, StaleAfter: 72 * time.Hour, Timeout: 5 * time.Minute,
 			MaxDownload: 16 * mib, MaxSize: 64 * mib, Gzipped: true,

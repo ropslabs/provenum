@@ -150,9 +150,10 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
    by the meta package's candidate and that variant's own row (meta packages move to newer
    series); a missing variant is no data, secured by tests in the matcher and `provenum where`;
    Livepatch as decided. The variant query takes about 100 ms per variant and release on real
-   data, once per generation. A KEV CVE without data for the host's variant is to check
-   (unconfirmed finding, KEV alert, host gap; requested 2026-12-20); others count in the host's
-   gap.*
+   data, once per generation. A CVE without data for the host's variant that would be an
+   alert (CISA KEV, watchlist, EPSS at or above the threshold) is to check (unconfirmed finding,
+   KEV alert for a KEV one, host gap; requested 2026-12-20, extended in PR 4); the others count
+   in a quiet note on the host, which leaves the host's state as it is.*
 4. Ubuntu hosts: phased updates (moved from "Later"), outdated package lists, the UI checks.
    Seen in PR 2: the web UI still says "not from Debian" for an Ubuntu host's packages (Assets),
    "Debian's tracker does not list it" in the header of a CVE search on an Ubuntu-only fleet, and

@@ -168,6 +168,11 @@ type KernelRun struct {
 type Gap struct {
 	Short  string `json:"short"`
 	Detail string `json:"detail"`
+	// Note: a quiet note, not a gap. It leaves the host's state as it is,
+	// is not among the summary's coverage gaps, and is shown on the host
+	// only (e.g. kernel CVEs without data for the running variant, none of
+	// which would be an alert).
+	Note bool `json:"note,omitempty"`
 }
 
 // UnmarshalJSON also reads a gap stored as a plain string, before gaps
@@ -330,9 +335,10 @@ type MatchView interface {
 	// of a release list an advisory for any variant.
 	UbuntuKernelListed(release, advisory string) (bool, error)
 	// UbuntuKernelFacts returns, for the current ubuntu-osv kernel rows of a
-	// release, how many advisories they list (any variant) and which of
-	// them are in the current CISA KEV catalogue, sorted.
-	UbuntuKernelFacts(release string) (advisories int, kev []string, err error)
+	// release, the advisories they list (any variant), and those of them in
+	// the current CISA KEV catalogue or with a current EPSS score at or
+	// above epssMin (0: none by EPSS), both sorted.
+	UbuntuKernelFacts(release string, epssMin float64) (advisories, alerting []string, err error)
 	// EOLReleases returns the current endoflife.date cycles of a product.
 	EOLReleases(product string) ([]EOLRelease, error)
 	// SecuritySupport returns the current debian-security-support entries
@@ -449,32 +455,42 @@ func (t txMatch) UbuntuKernelAdvisories(release, variant string) ([]UbuntuAdviso
 	return queryUbuntuKernelAdvisories(t.ctx, t.tx, release, variant)
 }
 
-func (t txMatch) UbuntuKernelFacts(release string) (int, []string, error) {
-	var n int
-	if err := t.tx.QueryRowContext(t.ctx, `SELECT count(DISTINCT advisory) FROM feed_ubuntu_kernel
-		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') AND release = ?`, release).Scan(&n); err != nil {
-		return 0, nil, fmt.Errorf("read Ubuntu kernel advisories: %w", err)
-	}
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT DISTINCT advisory FROM feed_ubuntu_kernel
-		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') AND release = ?
-			AND advisory IN (SELECT cve FROM feed_kev WHERE gen = (SELECT gen FROM feed_state WHERE name = 'kev'))
-		ORDER BY advisory`, release)
+func (t txMatch) UbuntuKernelFacts(release string, epssMin float64) ([]string, []string, error) {
+	all, err := t.strings("Ubuntu kernel advisories", `SELECT DISTINCT advisory FROM feed_ubuntu_kernel
+		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') AND release = ? ORDER BY advisory`, release)
 	if err != nil {
-		return 0, nil, fmt.Errorf("read Ubuntu kernel advisories in KEV: %w", err)
+		return nil, nil, err
+	}
+	if epssMin <= 0 || epssMin > 1 {
+		epssMin = 2 // no score reaches it
+	}
+	alerting, err := t.strings("Ubuntu kernel advisories in KEV or above the EPSS threshold", `SELECT DISTINCT advisory FROM feed_ubuntu_kernel
+		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') AND release = ?
+			AND (advisory IN (SELECT cve FROM feed_kev WHERE gen = (SELECT gen FROM feed_state WHERE name = 'kev'))
+				OR advisory IN (SELECT cve FROM feed_epss WHERE gen = (SELECT gen FROM feed_state WHERE name = 'epss') AND epss >= ?))
+		ORDER BY advisory`, release, epssMin)
+	return all, alerting, err
+}
+
+// strings runs a query of one text column; what names it in errors.
+func (t txMatch) strings(what, query string, args ...any) ([]string, error) {
+	rows, err := t.tx.QueryContext(t.ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", what, err)
 	}
 	defer func() { _ = rows.Close() }()
-	var kev []string
+	var out []string
 	for rows.Next() {
-		var a string
-		if err := rows.Scan(&a); err != nil {
-			return 0, nil, fmt.Errorf("read Ubuntu kernel advisories in KEV: %w", err)
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, fmt.Errorf("read %s: %w", what, err)
 		}
-		kev = append(kev, a)
+		out = append(out, s)
 	}
 	if err := rows.Err(); err != nil {
-		return 0, nil, fmt.Errorf("read Ubuntu kernel advisories in KEV: %w", err)
+		return nil, fmt.Errorf("read %s: %w", what, err)
 	}
-	return n, kev, nil
+	return out, nil
 }
 
 func (t txMatch) UbuntuKernelListed(release, advisory string) (bool, error) {
