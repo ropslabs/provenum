@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -292,6 +293,13 @@ func (s *Server) getPackages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var scope int64
+	osID := ""
+	if a, err := s.store.AssetByHost(r.Context(), h.ID); err == nil {
+		osID = a.OSID
+	} else if !errors.Is(err, store.ErrNotFound) {
+		s.internalError(w, "packages failed", err)
+		return
+	}
 	if name := r.URL.Query().Get("container"); name != "" {
 		list, err := s.store.WorkloadsByHost(r.Context(), h.ID)
 		if err != nil {
@@ -310,7 +318,7 @@ func (s *Server) getPackages(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "no container "+strconv.Quote(name)+" on "+h.Name)
 			return
 		case 1:
-			scope = matches[0].ID
+			scope, osID = matches[0].ID, matches[0].OSID
 		default:
 			writeError(w, http.StatusConflict, "several containers match "+strconv.Quote(name)+"; use the container ID")
 			return
@@ -338,5 +346,17 @@ func (s *Server) getPackages(w http.ResponseWriter, r *http.Request) {
 		out = append(out, PackageInfo{Name: c.Name, Arch: c.Arch, Version: c.Version, SourceName: c.SourceName,
 			SourceVersion: c.SourceVersion, Status: c.Status, FirstSeen: c.FirstSeen, Origin: o.Origin, OriginBasis: o.Basis, OriginKind: o.Kind})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"packages": out})
+	resp := PackagesResponse{Packages: out}
+	if d, ok := match.DistroOf(osID); ok {
+		resp.Distribution = d.Name()
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// PackagesResponse is a host's or container's packages, with the name of
+// its distribution (Debian, Ubuntu) when Provenum matches it: what a
+// package without an origin is from.
+type PackagesResponse struct {
+	Packages     []PackageInfo `json:"packages"`
+	Distribution string        `json:"distribution,omitempty"`
 }

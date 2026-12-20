@@ -132,8 +132,9 @@ function FeedFreshness() {
   );
 }
 
-// The data sources with their licences, below everything: credited on the
-// page that shows their data, without stretching the status row.
+// The data sources with their licences (Canonical's data under CC BY-SA
+// 4.0 with attribution), below every page that shows data, without
+// stretching the status row.
 export function DataCredits() {
   const q = useQuery({ queryKey: ["feeds"], queryFn: () => api<Feeds>("/api/v1/feeds"), refetchInterval: 60_000 });
   if (!q.isSuccess || q.data.feeds.length === 0) return null;

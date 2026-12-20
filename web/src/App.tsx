@@ -8,6 +8,7 @@ import { Overview } from "./Overview";
 import { Link, navigate, parse, path, type Route, useRoute } from "./router";
 import { safePath } from "./safePath";
 import type { HostInfo, WhoAmI } from "./types";
+import { DataCredits } from "./Sidebar";
 import { SearchBox, WhereResults } from "./Where";
 
 export function App() {
@@ -62,7 +63,10 @@ export function App() {
   }
   return (
     <Shell user={who.data.user?.name} route={route} search={<SearchBox value={where} onSearch={(q) => navigate(path({ page: "where", q }))} />}>
-      {page}
+      <div className="space-y-6">
+        {page}
+        <DataCredits />
+      </div>
     </Shell>
   );
 }

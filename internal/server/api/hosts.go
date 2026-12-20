@@ -57,10 +57,14 @@ type HostInfo struct {
 	// Updates: its pending updates in short (ADR 0015, routine updates);
 	// Counts: containers and services; Actions: the open actions on it.
 	// Absent until the host was matched.
-	Support *store.OSSupport   `json:"support,omitempty"`
-	Updates *store.HostUpdates `json:"updates,omitempty"`
-	Counts  *store.HostCounts  `json:"counts,omitempty"`
-	Actions *HostActions       `json:"actions,omitempty"`
+	Support *store.OSSupport `json:"support,omitempty"`
+	// Livepatches: the running kernel's enabled live patches (kpatch,
+	// Canonical Livepatch); which advisories they cover is not checked,
+	// so kernel findings stay open and a reboot is still needed (ADR 0010).
+	Livepatches []string           `json:"livepatches,omitempty"`
+	Updates     *store.HostUpdates `json:"updates,omitempty"`
+	Counts      *store.HostCounts  `json:"counts,omitempty"`
+	Actions     *HostActions       `json:"actions,omitempty"`
 	// Gaps: what is not known about the host, each in short (as in the
 	// summary) and with its technical detail (single host only).
 	Gaps      []store.Gap `json:"gaps,omitempty"`
@@ -129,6 +133,9 @@ func (v fleetView) add(hostID string, hi *HostInfo) {
 	if st, ok := v.states[hostID]; ok && st.OSSupport.Status != "" {
 		sup := st.OSSupport
 		hi.Support = &sup
+	}
+	if st, ok := v.states[hostID]; ok {
+		hi.Livepatches = st.Kernel.Livepatches
 	}
 	hi.Updates = v.updates[hostID]
 	if c, ok := v.counts[hostID]; ok {

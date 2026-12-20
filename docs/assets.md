@@ -12,7 +12,7 @@ One row per active host:
 |---|---|
 | Host | name and OS release |
 | OS support | `supported`, `ending` (within 90 days), `ended`, `extended` (Debian ELTS sources) or `unknown`, with the end date that applies; the reason and its source (endoflife.date) on hover |
-| Kernel | the running kernel; "reboot needed" when a newer one is installed or `/run/reboot-required` exists |
+| Kernel | the running kernel; "reboot needed" when a newer one is installed or `/run/reboot-required` exists; on the host page "Livepatch active, coverage not checked" when live patches are enabled (`livepatches` in the API: kernel findings stay open, a reboot is still needed) |
 | Last scan | when, and its outcome; "inventory stale" when the host has not been collected for longer than `asset_stale_after` |
 | Coverage | collectors ok, or how many failed or are stale |
 | Pending updates | how many packages `apt upgrade` would install, "N phased: apt upgrade may hold back" for Ubuntu's phased updates (counted, as `apt list --upgradable` lists them), "then reboot" for a kernel, "unknown" when the package lists are unknown, "unknown" with the cause when they are older than `apt_lists_max_age` (default 48 hours, at least 1 hour, set in the server configuration or `PROVENUM_APT_LISTS_MAX_AGE`, [server.md](server.md)) or missing ("apt lists 199 days old": old lists offer nothing newer), "or more" with the cause when some are pending from such lists, "up to date". On every host with dpkg and apt, Ubuntu included: what `apt upgrade` installs needs no vulnerability data; "—" on a host without them (no package inventory yet) |
@@ -43,9 +43,13 @@ A value that was not collected is "—", never zero or "none": a host without vu
   back)").
 - **Containers** (image, state, compose project, base OS, whether its packages were collected) and
   **service units** (state, owning package), and the processes running outside units.
-- **Packages**, loaded on request, filtered by package or source name, with their origin: "Debian",
-  the repository of a package not from Debian ([where.md](where.md#packages-not-from-debian)), or
+- **Packages**, loaded on request, filtered by package or source name, with their origin: the
+  host's distribution ("Debian", "Ubuntu"; `distribution` in `GET /api/v1/hosts/{name}/packages`),
+  the repository of a package not from it ([where.md](where.md#packages-not-from-debian)), or
   "—" on a host not assessed.
+- **Notes**: what is not known but would never raise an alert, e.g. kernel CVEs Canonical lists for
+  other kernel variants only, none of them in CISA KEV, watched or above the EPSS threshold. A note
+  leaves the host's state as it is and is not among the overview's coverage gaps.
 - **Limited security support** (debian-security-support) and **collectors** with their last run
   and success.
 

@@ -132,6 +132,11 @@ function Kernel({ h, short }: { h: HostInfo; short?: boolean }) {
   return (
     <span>
       <span className="font-mono text-xs break-all">{a.kernel_running}</span>
+      {!short && h.livepatches && h.livepatches.length > 0 && (
+        <span className="block text-xs text-muted" title={h.livepatches.join(", ")}>
+          Livepatch active, coverage not checked
+        </span>
+      )}
       {rebootNeeded(h) && (
         <span className="block text-xs text-warn">
           reboot needed{!short && a.running_is_newest === false && a.kernel_newest ? ` (${a.kernel_newest} installed)` : ""}
@@ -552,8 +557,8 @@ function Workloads({ name, processes }: { name: string; processes: string[] }) {
 
 // Packages: loaded when opened, filtered by name or source.
 // Packages lists a host's packages on request. The origin is known where
-// the host was assessed (Debian so far): Debian's, or the repository of a
-// package that is not (ADR 0015, section 2).
+// the host was assessed: its distribution's (the API names it), or the
+// repository of a package that is not (ADR 0015, section 2).
 // With container, the packages of one of the host's containers.
 export function Packages({ name, assessed, container }: { name: string; assessed: boolean; container?: string }) {
   const [open, setOpen] = useState(false);
@@ -561,7 +566,7 @@ export function Packages({ name, assessed, container }: { name: string; assessed
   const q = useQuery({
     queryKey: ["packages", name, container ?? ""],
     queryFn: () =>
-      api<{ packages: PackageInfo[] }>(
+      api<{ packages: PackageInfo[]; distribution?: string }>(
         `/api/v1/hosts/${encodeURIComponent(name)}/packages${container ? `?${new URLSearchParams({ container })}` : ""}`,
       ),
     enabled: open,
@@ -576,7 +581,7 @@ export function Packages({ name, assessed, container }: { name: string; assessed
       aside={
         q.data
           ? plural(q.data.packages.length, "package") +
-            (other > 0 ? ` · ${other} not from Debian` : "") +
+            (other > 0 ? ` · ${other} not from ${q.data.distribution ?? "the distribution"}` : "") +
             (backports > 0 ? ` · ${backports} from backports` : "")
           : undefined
       }
@@ -618,12 +623,12 @@ export function Packages({ name, assessed, container }: { name: string; assessed
                     {p.origin ? (
                       <span
                         className="text-warn"
-                        title={`${p.origin_basis ?? ""}: ${p.origin_kind === "backports" ? "no security support, not assessed" : "not assessed with Debian's data"}`}
+                        title={`${p.origin_basis ?? ""}: ${p.origin_kind === "backports" ? "no security support, not assessed" : `not assessed with ${q.data.distribution ?? "the distribution"}'s data`}`}
                       >
                         {p.origin}
                       </span>
                     ) : assessed ? (
-                      <span className="text-muted">Debian</span>
+                      <span className="text-muted">{q.data.distribution ?? "—"}</span>
                     ) : (
                       <span className="text-muted" title={`origin not assessed in this ${container ? "container" : "host"}`}>—</span>
                     )}

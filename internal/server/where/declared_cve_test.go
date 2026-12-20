@@ -120,8 +120,8 @@ func TestSearchCVEDeclared(t *testing.T) {
 		t.Fatalf("declared:\n got %q\nwant %q", got, want)
 	}
 	g := r.Declared[0]
-	if !slices.Equal(g.Sources, []string{"php8.2", "php8.4"}) {
-		t.Errorf("sources %q", g.Sources)
+	if !slices.Equal(g.Sources, []string{"php8.2", "php8.4"}) || !slices.Equal(g.From, []string{"Debian"}) {
+		t.Errorf("sources %q from %q", g.Sources, g.From)
 	}
 	if app := g.Matches[0]; app.What != WhatDeclared || app.Source != "PHP_VERSION" || app.InUse != UseYes || app.Host != "docker-01" ||
 		app.Image != "php:8.3.37-apache" || app.Basis != "declared by the image (PHP_VERSION), not confirmed by the distributor: not assessed for "+phpCVE {

@@ -275,9 +275,10 @@ or logged, the container's own environment is never read, and nothing runs in th
   searched, never matched against advisories, so it makes no finding, action or alert.
 - **A CVE search lists them** for the CVE's software, so that no second search is needed: after
   the matches, a section per product ("PHP declared in images", in the CLI "PHP declared in
-  images (not assessed; Debian's php8.2, php8.4):") with each container, its image, the declared
+  images (not assessed; Debian's php8.2, php8.4):"; JSON `sources` and `from`, the distributions
+  whose data names them) with each container, its image, the declared
   version and whether it runs. A product belongs to a CVE when one of its names names one of the
-  CVE's Debian source packages by the rules of a name search (`php` names `php8.2`, `openjdk`
+  CVE's source packages (Debian's or Canonical's) by the rules of a name search (`php` names `php8.2`, `openjdk`
   names `openjdk-17`, `nodejs` names `nodejs`). They are not assessed: Debian's fixed versions are
   for Debian's packages, so compare the declared version with upstream's advisory. The answer
   counts them on their own, "declared by images (not assessed) on 2 containers", never as no
@@ -384,13 +385,16 @@ every host when the server starts. Archived hosts are left out.
 
 A CVE search adds `"cve": {"id", "kev": {"date_added", "ransomware", "name"}, "epss": {"score",
 "percentile"}, "debian": [{"release", "source", "status", "fixed_version", "urgency"}], "ubuntu":
-[{"release", "source", "pro", "fixed_version", "priority"}], "ubuntu_kernel": ["24.04"]}` and
+[{"release", "source", "pro", "fixed_version", "priority"}], "ubuntu_kernel": ["24.04"],
+"not_listed": ["Canonical's data does not list it"]}` (`not_listed`: per distribution of the active
+hosts, both without hosts, whose data does not list the CVE; the header shows it) and
 `"answer": {"level", "text"}` (level `action`; `no_fix`: no action needed, but no fix yet
 somewhere; `open`: no action needed where known, but something is unknown or unconfirmed; or
 `none`), and each match carries `state` and `detail`, and `"mitigate": true` when it has no fix but is in KEV or
 watched. A match with
 an open action for it has `"actions": [{"for", "id", "title", "priority"}]`, where `for` is the
-phrase of `fix` or the `state` it belongs to. A package not from Debian has `origin` and
+phrase of `fix` or the `state` it belongs to. A package match has `distribution` (`Debian`,
+`Ubuntu`): what a package without an origin is from. A package not from it has `origin` and
 `origin_basis` in `packages`, and `origin_kind` (`other`, or `backports` for Debian's backports). A container match has `container` and `image`. `in_use` is
 `yes`, `no` or `unknown`, with `use_note` for the last two.
 

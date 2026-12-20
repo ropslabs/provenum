@@ -102,10 +102,10 @@ function Answer({ r }: { r: WhereResult }) {
         </div>
       )}
       {(r.declared ?? []).map((g) => (
-        <Card key={g.product} title={`${g.name} declared in images`} aside={`not assessed · Debian's ${g.sources.join(", ")}`}>
+        <Card key={g.product} title={`${g.name} declared in images`} aside={`not assessed · ${declaredFrom(g.from)}${g.sources.join(", ")}`}>
           <p className="px-5 pb-3 text-sm text-muted">
-            Containers whose image declares a version of {g.name} it builds or installs itself. No advisory is matched against it, and Debian's
-            fixed versions are for Debian's packages: compare with upstream's.
+            Containers whose image declares a version of {g.name} it builds or installs itself. No advisory is matched against it, and the
+            distribution's fixed versions are for its own packages: compare with upstream's.
           </p>
           <ul className="divide-y divide-line border-t border-line">
             {g.matches.map((m, i) => (
@@ -181,7 +181,11 @@ function CVEHead({ r }: { r: WhereResult }) {
             EPSS {c.epss.score.toFixed(2)} ({Math.round(c.epss.percentile * 100)}th percentile)
           </span>
         )}
-        {c.debian.length === 0 && <span className="rounded-md bg-p1-soft px-2 py-0.5 text-p1-ink">Debian's tracker does not list it</span>}
+        {(c.not_listed ?? []).map((n) => (
+          <span key={n} className="rounded-md bg-p1-soft px-2 py-0.5 text-p1-ink">
+            {n}
+          </span>
+        ))}
       </div>
       {c.debian.length > 0 && (
         <details className="text-muted">
@@ -210,13 +214,19 @@ function CVEHead({ r }: { r: WhereResult }) {
               </li>
             ))}
             {(c.ubuntu_kernel ?? []).map((rel) => (
-              <li key={`${rel} kernel`}>{rel} kernel: listed (Ubuntu kernels are not matched yet)</li>
+              <li key={`${rel} kernel`}>{rel} kernel: listed, by kernel variant</li>
             ))}
           </ul>
         </details>
       )}
     </div>
   );
+}
+
+// declaredFrom names the distributions whose data names a declared
+// product's sources: "Debian's ", "Debian's and Ubuntu's ".
+function declaredFrom(from?: string[]): string {
+  return from && from.length > 0 ? `${from.join("'s and ")}'s ` : "";
 }
 
 // stateTone colours a CVE state. Red only for action needed where it runs,
@@ -329,7 +339,8 @@ function MatchRow({ m, ranged, where }: { m: WhereMatch; ranged: boolean; where?
         {bins.length > 0 && <p className="text-xs break-all text-muted">{bins.join(", ")}</p>}
         {origins.length > 0 && (
           <p className="text-xs text-warn" title={origins.map((o) => o.basis).join("; ")}>
-            from {origins.map((o) => o.name).join(", ")} · {origins.every((o) => o.backports) ? "not assessed" : "not from Debian"}
+            from {origins.map((o) => o.name).join(", ")} ·{" "}
+            {origins.every((o) => o.backports) ? "not assessed" : m.distribution ? `not from ${m.distribution}` : "not from the distribution"}
           </p>
         )}
       </div>

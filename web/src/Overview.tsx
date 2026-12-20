@@ -4,7 +4,7 @@ import { ActionDetailPanel } from "./ActionDetail";
 import { ActionQueue, isUrgent } from "./ActionQueue";
 import { api } from "./api";
 import { Problem } from "./App";
-import { DataCredits, Sidebar } from "./Sidebar";
+import { Sidebar } from "./Sidebar";
 import { ago, names, plural, today } from "./format";
 import { RoutineCard, RoutineLine } from "./Routine";
 import type { Action, HostInfo, RoutineHost, Summary } from "./types";
@@ -59,7 +59,6 @@ export function Overview() {
           </div>
         )}
       </div>
-      <DataCredits />
     </div>
   );
 }

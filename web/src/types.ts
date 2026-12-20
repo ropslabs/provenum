@@ -159,6 +159,7 @@ export interface HostInfo {
   security_support?: { source: string; status: string; ends?: string; last_version?: string; details?: string }[];
   // The Assets view (absent until the host was matched).
   support?: OSSupport;
+  livepatches?: string[]; // enabled live patches: coverage not checked, a reboot is still needed
   updates?: {
     packages: number;
     unknown?: string;
@@ -290,6 +291,7 @@ export interface Watchlist {
 // GET /api/v1/where (ADR 0015, section 2).
 export interface WhereMatch {
   host: string;
+  distribution?: string; // a package match: its host's or container's distribution (Debian, Ubuntu)
   container?: string;
   image?: string;
   what: "package" | "image" | "unit" | "process" | "declared"; // declared: a version the container's image declares
@@ -330,6 +332,8 @@ export interface WhereResult {
     // releases whose kernel Canonical lists for it.
     ubuntu: { release: string; source: string; pro?: boolean; fixed_version?: string; priority?: string }[];
     ubuntu_kernel?: string[];
+    // Per distribution of the fleet whose data does not list it: "Debian's tracker does not list it".
+    not_listed?: string[];
   };
   // For a CVE: is action needed? Unknown never counts as no action needed.
   answer?: { level: "action" | "no_fix" | "open" | "none"; text: string };
@@ -340,7 +344,8 @@ export interface WhereResult {
   unknown: { reason: string; where: string[] }[];
   // For a CVE: the versions containers' images declare for its software,
   // per product; not assessed, so never "no action needed".
-  declared?: { product: string; name: string; sources: string[]; matches: WhereMatch[] }[];
+  // from: the distributions whose data names the sources (Debian, Ubuntu).
+  declared?: { product: string; name: string; sources: string[]; from?: string[]; matches: WhereMatch[] }[];
   limits: string[];
 }
 
