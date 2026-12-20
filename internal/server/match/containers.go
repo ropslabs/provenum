@@ -175,7 +175,7 @@ func (s *Service) planContainer(v store.MatchView, ch *store.FindingChanges, w s
 	*ch.Origins = append(*ch.Origins, originsOf(w.ID, foreign)...)
 	in := DebianInput{Release: release, Components: list, AptUnknown: ReasonContainerFix, Uncertain: uncertain,
 		Usage: Usage{procUnknown: useContainer, privUnknown: useContainer}}
-	in.Advisories = s.assess.relevantRows(srcs, installed, runningKernel{}, open, uncertain)
+	in.Advisories = s.assess.relevantRows(srcs, installed, runningKernel{}, open, uncertain, kernelSource)
 	frozen := false
 	if _, ok := feed.Frozen(release); ok {
 		frozen = true

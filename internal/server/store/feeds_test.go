@@ -494,3 +494,50 @@ func TestSecuritySupport(t *testing.T) {
 		t.Errorf("prune: %d %v", n, err)
 	}
 }
+
+// The kernel rows of one variant: its fixed version, its priority over the
+// advisory's, and the standard and Pro rows apart. An advisory that does
+// not list the variant is left out (no data, never "not affected"), and a
+// name that is not a kernel variant never reaches the JSON path.
+func TestUbuntuKernelAdvisoriesOfVariant(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	kernel := []UbuntuKernelAdvisory{
+		{Release: "24.04", Advisory: "CVE-2025-1", Priority: "medium", Variants: map[string]UbuntuKernelFix{
+			"linux": {FixedVersion: "6.8.0-60.63", Priority: "high"}, "linux-aws": {FixedVersion: "6.8.0-1030.32"}}},
+		{Release: "24.04", Advisory: "CVE-2025-1", Pro: true, Priority: "medium", Variants: map[string]UbuntuKernelFix{"linux": {}}},
+		{Release: "24.04", Advisory: "CVE-2025-2", Priority: "low", Variants: map[string]UbuntuKernelFix{"linux-hwe-6.11": {}}},
+		{Release: "24.04", Advisory: "CVE-2025-3", Priority: "low", Variants: map[string]UbuntuKernelFix{"linux": {}}},
+		{Release: "22.04", Advisory: "CVE-2025-1", Priority: "medium", Variants: map[string]UbuntuKernelFix{"linux": {FixedVersion: "5.15.0-140.150"}}},
+	}
+	gen, _ := s.BeginFeedImport(ctx, "ubuntu-osv")
+	if err := s.InsertUbuntuKernelAdvisories(ctx, gen, kernel); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CommitFeedImport(ctx, FeedState{Name: "ubuntu-osv", Gen: gen, LastSuccess: t0, Releases: []string{"22.04", "24.04"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := queryUbuntuKernelAdvisories(ctx, s.r, "24.04", "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []UbuntuAdvisory{
+		{Release: "24.04", Source: "linux", Advisory: "CVE-2025-1", FixedVersion: "6.8.0-60.63", Priority: "high"},
+		{Release: "24.04", Source: "linux", Advisory: "CVE-2025-1", Pro: true, Priority: "medium"},
+		{Release: "24.04", Source: "linux", Advisory: "CVE-2025-3", Priority: "low"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("linux in 24.04:\n got %+v\nwant %+v", got, want)
+	}
+	if got, err := queryUbuntuKernelAdvisories(ctx, s.r, "24.04", "linux-aws"); err != nil || len(got) != 1 || got[0].FixedVersion != "6.8.0-1030.32" {
+		t.Errorf("linux-aws: %+v %v", got, err)
+	}
+	if got, err := queryUbuntuKernelAdvisories(ctx, s.r, "24.04", "linux-gcp"); err != nil || len(got) != 0 {
+		t.Errorf("a variant listed nowhere: %+v %v", got, err)
+	}
+	for _, bad := range []string{`linux"`, "openssl", "linux-aws.*", ""} {
+		if _, err := queryUbuntuKernelAdvisories(ctx, s.r, "24.04", bad); err == nil {
+			t.Errorf("variant %q accepted", bad)
+		}
+	}
+}

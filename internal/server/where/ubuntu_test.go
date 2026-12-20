@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ropslabs/provenum/internal/model"
 	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
 	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/match"
@@ -16,15 +17,28 @@ import (
 
 // Advisories only Canonical's data lists.
 const (
-	ubuntuPHP    = "CVE-2099-0301" // php8.3, fixed only in Ubuntu Pro
-	ubuntuJammy  = "CVE-2099-0302" // openssl in 22.04 only
-	ubuntuKernel = "CVE-2099-0401" // the kernel only
+	ubuntuPHP         = "CVE-2099-0301" // php8.3, fixed only in Ubuntu Pro
+	ubuntuJammy       = "CVE-2099-0302" // openssl in 22.04 only
+	ubuntuKernel      = "CVE-2099-0401" // the kernel only: linux fixed after the running build
+	ubuntuKernelFixed = "CVE-2099-0402" // linux fixed before the running build
+	ubuntuKernelOther = "CVE-2099-0403" // another kernel variant only
+	ubuntuKernelJammy = "CVE-2099-0404" // the kernel in 22.04 only
 )
 
-// ubuntuFleet is fleet with Canonical's data for ubuntu-01 (24.04).
+// ubuntuFleet is fleet with Canonical's data for ubuntu-01 (24.04), which
+// runs the GA kernel 6.8.0-90.91 (variant linux, image from linux-signed).
 func ubuntuFleet(t *testing.T) store.Store {
 	t.Helper()
-	st := fleet(t)
+	st := fleetWith(t, func(s *model.Snapshot) {
+		v := "6.8.0-90.91"
+		for _, p := range [][2]string{{"linux-image-6.8.0-90-generic", "linux-signed"}, {"linux-modules-6.8.0-90-generic", "linux"}} {
+			s.Packages = append(s.Packages, model.Package{Name: p[0], Arch: "amd64", Version: v, SourceName: p[1], SourceVersion: v, Status: "installed"})
+		}
+		s.Collectors = append(s.Collectors, model.CollectorRun{Name: "kernel", Status: model.StatusOK})
+		s.Host.Kernel = &model.Kernel{Running: "6.8.0-90-generic", Build: "#91-Ubuntu SMP PREEMPT_DYNAMIC Thu Nov 20 10:00:00 UTC 2026",
+			RunningPackage: "linux-image-6.8.0-90-generic",
+			Installed:      []model.KernelImage{{Package: "linux-image-6.8.0-90-generic", Version: v, Release: "6.8.0-90-generic"}}}
+	})
 	ctx := t.Context()
 	now := time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC)
 	gen, err := st.BeginFeedImport(ctx, feeds.UbuntuFeed)
@@ -41,8 +55,12 @@ func ubuntuFleet(t *testing.T) store.Store {
 	if err := st.InsertUbuntuAdvisories(ctx, gen, rows); err != nil {
 		t.Fatal(err)
 	}
-	kernel := []store.UbuntuKernelAdvisory{{Release: "24.04", Advisory: ubuntuKernel, Priority: "high",
-		Variants: map[string]store.UbuntuKernelFix{"linux": {FixedVersion: "6.8.0-91.92"}}}}
+	kernel := []store.UbuntuKernelAdvisory{
+		{Release: "24.04", Advisory: ubuntuKernel, Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": {FixedVersion: "6.8.0-91.92"}}},
+		{Release: "24.04", Advisory: ubuntuKernelFixed, Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": {FixedVersion: "6.8.0-88.89"}}},
+		{Release: "24.04", Advisory: ubuntuKernelOther, Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux-aws": {}}},
+		{Release: "22.04", Advisory: ubuntuKernelJammy, Priority: "high", Variants: map[string]store.UbuntuKernelFix{"linux": {}}},
+	}
 	if err := st.InsertUbuntuKernelAdvisories(ctx, gen, kernel); err != nil {
 		t.Fatal(err)
 	}
@@ -114,10 +132,25 @@ func TestSearchCVEUbuntu(t *testing.T) {
 		t.Errorf("other release: %+v", m)
 	}
 
-	// A kernel CVE: unknown until Ubuntu's kernel is matched (M3b PR 3).
+	// Kernel CVEs, by the running kernel's variant (linux): its open
+	// finding, fixed by the running build, and no data where the CVE does
+	// not list linux in 24.04 (decided 2026-12-19). Never "not installed".
 	r = run(t, st, ubuntuKernel)
-	if u := unknown(r)[reasonUbuntuKernel]; !slices.Equal(u, []string{"ubuntu-01"}) || len(r.CVE.UbuntuKernel) != 1 {
-		t.Errorf("kernel: %+v %+v", r.Unknown, r.CVE)
+	if m := byHost(r, "ubuntu-01"); m.Source != "linux" || m.State != StateFixNotInstallable || len(r.CVE.UbuntuKernel) != 1 {
+		t.Errorf("kernel finding: %+v %+v", m, r.CVE)
+	}
+	r = run(t, st, ubuntuKernelFixed)
+	if m := byHost(r, "ubuntu-01"); m.State != StateFixed || m.Detail != "fixed in 6.8.0-88.89; running kernel 6.8.0-90.91" ||
+		m.Packages[0].Name != "linux-image-6.8.0-90-generic" {
+		t.Errorf("kernel fixed: %+v", m)
+	}
+	r = run(t, st, ubuntuKernelOther)
+	if u := unknown(r)["Canonical's data lists other kernel variants for this CVE, but not linux in 24.04 (not affected, or not checked: the data does not tell)"]; !slices.Equal(u, []string{"ubuntu-01"}) || r.NotInstalled != 0 {
+		t.Errorf("other variant: %d %+v", r.NotInstalled, r.Unknown)
+	}
+	r = run(t, st, ubuntuKernelJammy)
+	if u := unknown(r)["Canonical's data lists the kernel for this CVE, but not in 24.04 (not affected, or not checked: the data does not tell)"]; !slices.Equal(u, []string{"ubuntu-01"}) || r.NotInstalled != 0 {
+		t.Errorf("other release: %d %+v", r.NotInstalled, r.Unknown)
 	}
 
 	// A package from another repository: not from Ubuntu.

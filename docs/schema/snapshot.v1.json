@@ -444,6 +444,13 @@
           },
           "type": "array"
         },
+        "livepatches": {
+          "description": "Live patches loaded into the running kernel (/sys/kernel/livepatch). Absent when unknown.",
+          "items": {
+            "$ref": "#/$defs/Livepatch"
+          },
+          "type": "array"
+        },
         "newest_installed": {
           "description": "Kernel release of the newest installed image of the running flavour. Absent when unknown.",
           "type": "string"
@@ -495,6 +502,28 @@
         "package",
         "version",
         "release"
+      ],
+      "type": "object"
+    },
+    "Livepatch": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Its enabled file is 1.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Name of the patch module (its directory in /sys/kernel/livepatch).",
+          "type": "string"
+        },
+        "transition": {
+          "description": "Its transition file is 1: being applied or removed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "enabled"
       ],
       "type": "object"
     },

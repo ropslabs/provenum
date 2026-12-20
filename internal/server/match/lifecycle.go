@@ -28,6 +28,8 @@ type lifecycle struct {
 	// runningKernel is the advisory source of the running kernel when the
 	// latest scan proves it (its build); "" otherwise.
 	runningKernel string
+	// kernel reports advisory sources of the kernel (DebianInput.kernelSource).
+	kernel func(string) bool
 	// frozen: the release is missing from the tracker and its last good
 	// data is used (ADR 0011). An advisory missing from it closes nothing;
 	// what the host shows (a fix installed, a package removed) still does.
@@ -87,7 +89,7 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 	}
 	var state, reason string
 	switch {
-	case l.runningKernel != "" && kernelSource(f.Source) && f.Source != l.runningKernel && l.dpkgOK:
+	case l.runningKernel != "" && l.isKernel(f.Source) && f.Source != l.runningKernel && l.dpkgOK:
 		// Another kernel series runs now (linux → linux-6.12): the old
 		// series' advisories no longer apply. Not a fix.
 		state, reason = store.FindingPackageRemoved, "running kernel moved to "+l.runningKernel
@@ -144,6 +146,15 @@ func (l lifecycle) next(f store.Finding, key string) (store.Finding, bool) {
 		return f, false
 	}
 	return closeFinding(f, state, reason, l.now), true
+}
+
+// isKernel reports advisory sources of the kernel; Debian's by name when
+// no predicate is set.
+func (l lifecycle) isKernel(src string) bool {
+	if l.kernel == nil {
+		return kernelSource(src)
+	}
+	return l.kernel(src)
 }
 
 // installedNow describes what is installed of a source now: its lowest

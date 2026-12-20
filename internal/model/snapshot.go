@@ -179,6 +179,16 @@ type Kernel struct {
 	RunningIsNewest        *bool    `json:"running_is_newest,omitempty" desc:"Absent when unknown (e.g. running kernel not packaged)."`
 	RebootRequired         bool     `json:"reboot_required" desc:"/run/reboot-required exists."`
 	RebootRequiredPackages []string `json:"reboot_required_packages,omitempty" desc:"Contents of /run/reboot-required.pkgs."`
+	// Livepatches is nil when unknown (/sys/kernel not readable) and empty
+	// when no live patch is loaded.
+	Livepatches []Livepatch `json:"livepatches,omitzero" desc:"Live patches loaded into the running kernel (/sys/kernel/livepatch). Absent when unknown."`
+}
+
+// Livepatch is one live patch loaded into the running kernel.
+type Livepatch struct {
+	Name       string `json:"name" desc:"Name of the patch module (its directory in /sys/kernel/livepatch)."`
+	Enabled    bool   `json:"enabled" desc:"Its enabled file is 1."`
+	Transition bool   `json:"transition,omitempty" desc:"Its transition file is 1: being applied or removed."`
 }
 
 // KernelImage is one installed kernel image package.

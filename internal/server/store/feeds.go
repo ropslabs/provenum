@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -894,6 +895,49 @@ func queryUbuntuAdvisories(ctx context.Context, q querier, release string, sourc
 			return nil, err
 		}
 		out = append(out, rs...)
+	}
+	return out, nil
+}
+
+// kernelVariantName bounds a kernel variant before it goes into a JSON path:
+// the names of Ubuntu's kernel sources (linux, linux-hwe-6.8, linux-aws).
+var kernelVariantName = regexp.MustCompile(`^linux(-[a-z0-9][a-z0-9.+]*)*$`)
+
+// queryUbuntuKernelAdvisories reads the kernel rows of one variant in one
+// release. SQLite's JSON functions pick the variant out of the variants
+// column, so only the advisories listing it are returned.
+func queryUbuntuKernelAdvisories(ctx context.Context, q querier, release, variant string) ([]UbuntuAdvisory, error) {
+	if !kernelVariantName.MatchString(variant) {
+		return nil, fmt.Errorf("read Ubuntu kernel advisories: invalid kernel variant %q", variant)
+	}
+	path := `$."` + variant + `"`
+	rows, err := q.QueryContext(ctx, `SELECT advisory, pro, priority, json_extract(variants, ?) FROM feed_ubuntu_kernel
+		WHERE gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv') AND release = ?
+			AND json_type(variants, ?) IS NOT NULL
+		ORDER BY advisory, pro`, path, release, path)
+	if err != nil {
+		return nil, fmt.Errorf("read Ubuntu kernel advisories: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []UbuntuAdvisory
+	for rows.Next() {
+		a := UbuntuAdvisory{Release: release, Source: variant}
+		var fix string
+		if err := rows.Scan(&a.Advisory, &a.Pro, &a.Priority, &fix); err != nil {
+			return nil, fmt.Errorf("read Ubuntu kernel advisories: %w", err)
+		}
+		f, err := DecodeKernelVariants(`{"v":` + fix + `}`)
+		if err != nil {
+			return nil, fmt.Errorf("read Ubuntu kernel advisories: %s %s: %w", release, a.Advisory, err)
+		}
+		a.FixedVersion = f["v"].FixedVersion
+		if p := f["v"].Priority; p != "" {
+			a.Priority = p
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read Ubuntu kernel advisories: %w", err)
 	}
 	return out, nil
 }

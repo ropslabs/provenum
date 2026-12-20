@@ -34,20 +34,33 @@ type KernelInput struct {
 	Build          string // uname -v
 	RunningPackage string // empty when the running kernel is not from a package
 	Images         []model.KernelImage
+	// Livepatches names the enabled live patches; none when empty or
+	// unknown, which changes nothing: a live patch closes no finding.
+	Livepatches []string
 }
 
 var (
 	kernelSourceRE = regexp.MustCompile(`^linux(-[0-9]+\.[0-9]+)?$`)
-	signedSourceRE = regexp.MustCompile(`^linux-signed(-[0-9]+\.[0-9]+)?-[a-z0-9]+$`)
+	signedSourceRE = regexp.MustCompile(`^linux-signed(-[0-9]+\.[0-9]+)?-(amd64|arm64|i386)$`)
+	// ubuntuSignedRE: Ubuntu's signed image sources, linux-signed and
+	// linux-signed-<variant> (ubuntukernel.go). None ends with an
+	// architecture (noble-updates and jammy-updates, 2026-12-20), so the
+	// two patterns never take the same name.
+	ubuntuSignedRE = regexp.MustCompile(`^linux-signed(-[a-z0-9][a-z0-9.+-]*)?$`)
 	debianBuildRE  = regexp.MustCompile(`\bDebian (\S+) \([0-9]{4}-[0-9]{2}-[0-9]{2}\)$`)
 )
 
 // AdvisorySource maps the source package dpkg records to the one the
-// Debian Security Tracker names: linux-signed-<arch> to linux,
-// linux-signed-<series>-<arch> to linux-<series>. Other sources are named
-// as they are.
+// advisories name. Debian's tracker: linux-signed-<arch> to linux,
+// linux-signed-<series>-<arch> to linux-<series>. Canonical's data:
+// linux-signed to linux, linux-signed-<variant> to linux-<variant>
+// (linux-signed-hwe-6.8 to linux-hwe-6.8, linux-signed-aws to linux-aws).
+// Other sources are named as they are.
 func AdvisorySource(src string) string {
 	if m := signedSourceRE.FindStringSubmatch(src); m != nil {
+		return "linux" + m[1]
+	}
+	if m := ubuntuSignedRE.FindStringSubmatch(src); m != nil {
 		return "linux" + m[1]
 	}
 	return src
@@ -217,10 +230,20 @@ func evaluateKernel(in DebianInput, a store.DebianAdvisory, rk runningKernel, in
 	f.State = store.FindingAffected
 	if fixed != nil {
 		var upgrade *store.FindingBinary
-		f.State, f.Reasons, f.Reboot, upgrade = kernelFixState(in, rk, installed[rk.source], *fixed, global)
+		if in.Distro.Ubuntu() {
+			f.State, f.Reasons, f.Reboot, upgrade = ubuntuKernelFixState(in, rk, a, *fixed, installed, global)
+		} else {
+			f.State, f.Reasons, f.Reboot, upgrade = kernelFixState(in, rk, installed[rk.source], *fixed, global)
+		}
 		if upgrade != nil && upgrade.Name != fb.Name {
 			f.Binaries = append(f.Binaries, *upgrade)
 		}
+		if a.ProOnly && f.State == store.FindingFixPublished {
+			f.Reasons = append([]string{proOnlyReason(in)}, f.Reasons...)
+		}
+	}
+	if in.Distro.Ubuntu() {
+		f.TrackerStatus = ""
 	}
 	return Outcome{Kind: Vulnerable, Finding: f, Kernel: true}, true
 }

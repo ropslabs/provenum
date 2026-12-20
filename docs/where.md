@@ -148,7 +148,7 @@ Per host and container, each of the CVE's packages that is installed gets one st
 | fixed, reboot needed | the fixed kernel is installed, not running yet |
 | not affected per Debian | the tracker lists the release as never affected |
 | unconfirmed | Provenum cannot decide reliably (Debian has not determined it, unimportant but in KEV, …), with the reason ([findings.md](findings.md)) |
-| unknown | no advisory data for the release (a release not imported, Canonical's data not loaded), the running kernel not matched (Ubuntu's kernel so far), not matched yet, a container not assessed (its packages not collected, not Debian, its release not imported); on Ubuntu also a source Canonical lists for the CVE, but not in the host's release (its data leaves out both "not affected" and "not checked"): **never shown as not affected** |
+| unknown | no advisory data for the release (a release not imported, Canonical's data not loaded), the running kernel not matched, not matched yet, a container not assessed (its packages not collected, not Debian, its release not imported); on Ubuntu also a source Canonical lists for the CVE, but not in the host's release, and a kernel CVE that does not list the running kernel's variant in the host's release (its data leaves out both "not affected" and "not checked"): **never shown as not affected** |
 | not from Debian | every installed package of the source is from another repository (PGDG, nginx.org, …): Debian's fixed versions do not apply to it, not assessed. Named on its own in the answer ("not from Debian (not assessed) on 1"), never as no action needed |
 | Debian backports | every installed package of the source is from Debian's backports (`~bpo12`): neither the release's data nor Debian's security support covers them, not assessed. Named on its own ("Debian backports (no security support, not assessed) on 1") |
 | not from Ubuntu, Ubuntu backports | the same on an Ubuntu host ([findings.md](findings.md#ubuntu-hosts)) |
@@ -158,8 +158,11 @@ host with Canonical's data (the header lists the rows of both). Hosts where none
 their distribution names for the CVE is installed are counted as "not installed". That count needs
 the data for the host's release: a host without it is named as unknown instead. A CVE its
 distribution's data does not list is unknown on the host ("Canonical's data does not list
-CVE-…"), never "not installed". A kernel CVE Canonical lists is unknown on Ubuntu hosts until
-Ubuntu's kernel is matched (ROADMAP M3b).
+CVE-…"), never "not installed". A kernel CVE Canonical lists is answered on Ubuntu hosts by the
+running kernel's variant ([findings.md](findings.md#ubuntu-hosts)): the host's open finding,
+"fixed" by the running build, or unknown when the CVE does not list the variant in the host's
+release ("Canonical's data lists other kernel variants for this CVE, but not linux in 24.04"),
+never "not installed".
 
 **A kernel CVE** (Debian source `linux` or `linux-6.12`) is answered from the running kernel of
 each host alone, as the matcher compares it ([ADR 0010](adr/0010-finding-states-priority-kernel.md)): one line per host

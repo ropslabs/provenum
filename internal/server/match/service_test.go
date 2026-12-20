@@ -788,6 +788,33 @@ func TestKernelReboot(t *testing.T) {
 	}
 }
 
+// A live patch on a Debian host (kpatch) is the same as on Ubuntu (decided
+// 2026-12-19): the finding stays as it is, reboot needed, with the note;
+// the host has the gap.
+func TestKernelLivepatchDebian(t *testing.T) {
+	e := newEnv(t)
+	signed := model.Package{Name: "linux-image-6.1.0-56-amd64", Arch: "amd64", Version: "6.1.192-2", SourceName: "linux-signed-amd64",
+		SourceVersion: "6.1.192+2", Status: "installed", Want: "install"}
+	newer := signed
+	newer.Name, newer.Version, newer.SourceVersion = "linux-image-6.1.0-57-amd64", "6.1.192-3", "6.1.192+3"
+	e.mustTracker(bookworm, adv("linux", "CVE-2099-0001", "resolved", "6.1.192-3"))
+	e.kernel = &model.Kernel{Running: "6.1.0-56-amd64", Build: "#1 SMP PREEMPT_DYNAMIC Debian 6.1.192-2 (2026-11-14)",
+		RunningPackage: "linux-image-6.1.0-56-amd64", Installed: []model.KernelImage{
+			{Package: "linux-image-6.1.0-57-amd64", Version: "6.1.192-3", Release: "6.1.0-57-amd64"},
+			{Package: "linux-image-6.1.0-56-amd64", Version: "6.1.192-2", Release: "6.1.0-56-amd64"}},
+		Livepatches: []model.Livepatch{{Name: "kpatch_cve_2099_0001", Enabled: true}}}
+	e.scan([]model.Package{signed, newer})
+	e.match()
+	f := e.wantState("CVE-2099-0001", store.FindingFixAvailable)
+	want := []string{"fixed kernel 6.1.0-57-amd64 (6.1.192-3) installed, not running: reboot needed", "Livepatch active, coverage not checked (kpatch_cve_2099_0001)"}
+	if !f.Reboot || !slices.Equal(f.Reasons, want) {
+		t.Errorf("finding: %+v", f)
+	}
+	if st := e.state(); !slices.ContainsFunc(st.Gaps, func(g store.Gap) bool { return g.Short == "Livepatch active, coverage not checked" }) {
+		t.Errorf("gaps: %+v", st.Gaps)
+	}
+}
+
 // The matcher uses a package inventory only for the release it was taken
 // on: upgraded in place with dpkg failing since, the host has no usable
 // inventory, and nothing is matched or closed until dpkg succeeds again.

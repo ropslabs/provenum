@@ -172,6 +172,29 @@ type DebianInput struct {
 	// (origin.go), with the reason. Their findings are unconfirmed, and a
 	// fix they seem to have does not close one.
 	Uncertain map[string]string
+	// kernels: Ubuntu's kernel rows the host needs, by variant
+	// (kernelVariants); only variants Canonical lists, and the running
+	// one. nil on Debian.
+	kernels map[string]*sourceRows
+}
+
+// kernelOf finds the running kernel by the scope's distribution.
+func (in DebianInput) kernelOf(installed map[string][]store.Component) runningKernel {
+	if in.Distro.Ubuntu() {
+		return ubuntuKernelOf(in, installed)
+	}
+	return kernelOf(in, installed)
+}
+
+// kernelSource reports whether an advisory source is a kernel's: Debian's
+// by name (linux, linux-6.12), Ubuntu's when Canonical's data lists it as
+// a kernel variant.
+func (in DebianInput) kernelSource(src string) bool {
+	if in.Distro.Ubuntu() {
+		_, ok := in.kernels[src]
+		return ok
+	}
+	return kernelSource(src)
 }
 
 // Outcome kinds of one advisory against one installed source package.
@@ -231,7 +254,8 @@ func (in DebianInput) ecosystem() string { return in.Distro.Ecosystem(in.feedRel
 func Debian(in DebianInput) map[string]Outcome {
 	installed := Installed(in.Components)
 	global := aptReasons(in)
-	kernel := kernelOf(in, installed)
+	kernel := in.kernelOf(installed)
+	note := livepatchNote(in)
 	out := make(map[string]Outcome, len(in.Advisories))
 	for _, a := range in.Advisories {
 		bins := installed[a.Source]
@@ -239,12 +263,16 @@ func Debian(in DebianInput) map[string]Outcome {
 			continue
 		}
 		key := a.Source + "\x00" + a.Advisory
-		if kernelSource(a.Source) {
+		if in.kernelSource(a.Source) {
 			// Only the running kernel's source; the others are a gap.
 			if a.Source == kernel.source {
 				if o, ok := evaluateKernel(in, a, kernel, installed, global); ok {
 					if o.Kind == Vulnerable {
 						o.Finding.Usage = kernelUsage()
+						if note != "" {
+							// Last: the first reason is the fix's cause.
+							o.Finding.Reasons = append(o.Finding.Reasons, note)
+						}
 					}
 					out[key] = o
 				}

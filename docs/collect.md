@@ -79,7 +79,7 @@ before trusting a section ("unknown is not absent").
 | `dpkg` | `/var/lib/dpkg/status` (or distroless `status.d/`) | `packages[]` | no |
 | `dpkgfiles` | `/var/lib/dpkg/info/*.list` | — (path → package index used by others) | no |
 | `aptsources` | `/var/lib/apt/lists/*`, `/etc/apt/sources.list`, `/etc/apt/sources.list.d/*.{list,sources}` | `apt_lists[]`, `available[]`, `apt_sources[]` | no |
-| `kernel` | `/proc/sys/kernel/{osrelease,version}`, owners of `/boot/vmlinuz-*`, `/run/reboot-required` | `host.kernel` | no |
+| `kernel` | `/proc/sys/kernel/{osrelease,version}`, owners of `/boot/vmlinuz-*`, `/run/reboot-required`, `/sys/kernel/livepatch` | `host.kernel` | no |
 | `systemd` | systemd over the system D-Bus | `units[]` | no |
 | `containers.docker` / `containers.podman` | Engine API on the unix socket | `containers[]` | socket access |
 | `containerpkgs` | `/proc/<pid>/root/…` of running containers | `containers[].inventory` | yes |
@@ -127,8 +127,13 @@ Notes:
 - `kernel.newest_installed` and `kernel.running_is_newest` are absent when unknown, e.g. when the
   running kernel is not from a distribution package (WSL, custom kernels).
 - `kernel.build` is `uname -v`. Debian kernels end it with the package version they were built
-  from (`Debian 6.1.192-3 (2026-11-20)`); the matcher compares that, because an upgrade can replace
-  the image of the running release in place.
+  from (`Debian 6.1.192-3 (2026-11-20)`), Ubuntu kernels begin it with their upload
+  (`#91-Ubuntu`); the matcher compares that, because an upgrade can replace the image of the
+  running release in place.
+- `kernel.livepatches` lists the live patches loaded into the running kernel, each with its
+  `enabled` and `transition` flags. It is empty when none is loaded (no
+  `/sys/kernel/livepatch`), and absent when unknown (`/sys/kernel` not readable). A live patch
+  closes no finding ([findings.md](findings.md#how-a-host-is-matched)).
 - A container runtime that is installed but whose socket is missing reports `failed` (its
   containers are unknown, not absent). Not installed → `skipped`. Podman needs
   `podman.socket` enabled.

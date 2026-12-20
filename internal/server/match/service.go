@@ -50,10 +50,12 @@ type Service struct {
 	rules  supportRules
 	assess assessments // Debian's tracker rows
 	ubuntu assessments // Canonical's rows (ubuntu.go)
-	mu     sync.Mutex
-	all    bool
-	hosts  map[string]bool
-	wake   chan struct{}
+	// ubuntuKernel: Canonical's kernel rows, by variant (ubuntukernel.go).
+	ubuntuKernel assessments
+	mu           sync.Mutex
+	all          bool
+	hosts        map[string]bool
+	wake         chan struct{}
 }
 
 // New returns a Service. Every host is matched once when it runs, so that
@@ -76,7 +78,7 @@ func New(st store.Store, log *slog.Logger, o Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{st: st, log: log, o: o, eolMap: m, ubuntu: assessments{read: readUbuntu}, all: true, hosts: map[string]bool{},
+	return &Service{st: st, log: log, o: o, eolMap: m, ubuntu: assessments{read: readUbuntu}, ubuntuKernel: assessments{read: readUbuntuKernel}, all: true, hosts: map[string]bool{},
 		wake: make(chan struct{}, 1)}, nil
 }
 
@@ -358,6 +360,11 @@ func LoadInput(ctx context.Context, st SnapshotReader, hostID string) (DebianInp
 			in.KernelUnknown = imagesUnknown
 		} else {
 			in.Kernel = &KernelInput{Running: k.Running, Build: k.Build, RunningPackage: k.RunningPackage, Images: k.Installed}
+			for _, lp := range k.Livepatches {
+				if lp.Enabled {
+					in.Kernel.Livepatches = append(in.Kernel.Livepatches, lp.Name)
+				}
+			}
 			in.KernelUnknown = ""
 		}
 		in.Reboot = rebootPending(k)
@@ -530,22 +537,56 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 	if len(foreign) > 0 {
 		list = slices.DeleteFunc(list, func(c store.Component) bool { _, ok := foreign[c.Ref()]; return ok })
 	}
-	var rk runningKernel // Ubuntu's kernel: M3b PR 3 (ubuntu.go)
-	if !d.Ubuntu() {
-		rk = kernelOf(in, installed)
+	in.Release = asset.OSCodename
+	rk := in.kernelOf(installed)
+	if d.Ubuntu() {
+		// Ubuntu's kernel rows are by variant (ubuntukernel.go): those the
+		// host needs join its sources' rows.
+		ks, err := s.ubuntuKernel.sources(v, feed.Gen, release, kernelVariants(in, installed, rk, srcs, open))
+		if err != nil {
+			return nil, err
+		}
+		in.kernels = map[string]*sourceRows{}
+		srcs = maps.Clone(srcs)
+		for n, sr := range ks {
+			if len(sr.rows) > 0 || n == rk.source {
+				in.kernels[n], srcs[n] = sr, sr
+			}
+		}
+		if rk.source != "" && len(ks[rk.source].rows) == 0 {
+			rk.gaps = append(rk.gaps, noVariantData(rk, release))
+		}
 	}
 	ch.State.Kernel = rk.run()
-	in.Release, in.Components, in.Advisories = asset.OSCodename, list, assess.relevantRows(srcs, installed, rk, open, uncertain)
+	if in.Kernel != nil {
+		ch.State.Kernel.Livepatches = in.Kernel.Livepatches
+	}
+	in.Components, in.Advisories = list, assess.relevantRows(srcs, installed, rk, open, uncertain, in.kernelSource)
 	if d.Ubuntu() {
 		in.ESM = esmOf(in)
 	}
 	outcomes := Debian(in)
 	in.ESM.Waiting = proOnlyWaiting(outcomes)
+	// An open kernel finding whose advisory no longer lists the host's
+	// variant: no data, never "not affected" (decided 2026-12-19), so it
+	// stays while the advisory lists other variants in the release.
+	kernelListed := map[string]bool{}
+	for _, f := range existing {
+		if d.Ubuntu() && f.Ecosystem == eco && store.FindingOpen(f.State) && in.kernelSource(f.Source) && !listed(srcs, f.Source, f.Advisory) {
+			ok, err := v.UbuntuKernelListed(release, f.Advisory)
+			if err != nil {
+				return nil, err
+			}
+			kernelListed[f.Advisory] = ok
+		}
+	}
 	dpkgOK := dpkg.Status == string(model.StatusOK)
 	l := lifecycle{now: now, ecosystem: eco, release: release, distro: d, dpkgOK: dpkgOK,
 		installed: installed, notDebian: notFromDebian(d, all, foreign), outcomes: outcomes, frozen: frozen,
-		restart: in.Restart, usage: in.Usage,
-		listed: func(source, advisory string) bool { return listed(srcs, source, advisory) }}
+		restart: in.Restart, usage: in.Usage, kernel: in.kernelSource,
+		listed: func(source, advisory string) bool {
+			return listed(srcs, source, advisory) || (in.kernelSource(source) && kernelListed[advisory])
+		}}
 	if rk.proven() {
 		l.runningKernel = rk.source
 	}
@@ -575,9 +616,12 @@ func (s *Service) planHost(v store.MatchView, hostID string, in DebianInput) (_ 
 			Detail: u + ": a fix apt does not offer from the other lists stays fix_published, with the candidate unknown"})
 	}
 	if d.Ubuntu() {
-		ch.State.Gaps = append(ch.State.Gaps, ubuntuKernelGaps(in)...)
+		ch.State.Gaps = append(ch.State.Gaps, rk.gaps...)
 	} else {
 		ch.State.Gaps = append(ch.State.Gaps, KernelGaps(in)...)
+	}
+	if g, ok := livepatchGap(in); ok {
+		ch.State.Gaps = append(ch.State.Gaps, g)
 	}
 	return ch, nil
 }

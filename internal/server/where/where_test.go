@@ -119,6 +119,12 @@ func TestImageRefs(t *testing.T) {
 // two containers, and a host never scanned.
 func fleet(t *testing.T) store.Store {
 	t.Helper()
+	return fleetWith(t, nil)
+}
+
+// fleetWith is fleet with the Ubuntu host's snapshot changed by edit.
+func fleetWith(t *testing.T, edit func(*model.Snapshot)) store.Store {
+	t.Helper()
 	ctx := t.Context()
 	st, err := store.OpenSQLite(ctx, filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
@@ -168,6 +174,9 @@ func fleet(t *testing.T) store.Store {
 			{Kind: model.WorkloadOther, Command: "php-fpm8.3", Processes: 3, PackageIndex: "ok",
 				InUse: []model.InUsePackage{{Package: "php8.3-cli:amd64"}, {Package: "libssl3t64:amd64"}}},
 		},
+	}
+	if edit != nil {
+		edit(&snap)
 	}
 	raw, err := json.Marshal(snap)
 	if err != nil {

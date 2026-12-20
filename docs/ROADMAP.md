@@ -144,7 +144,13 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
    sources build images of the same variant (`linux` builds `linux-image-unsigned-*`,
    `linux-signed` the signed `linux-image-*`; likewise `linux-hwe-6.8` and
    `linux-signed-hwe-6.8`), and Canonical's data names only the variant (`linux`,
-   `linux-hwe-6.8`). Tested with real package names (requested 2026-12-19).
+   `linux-hwe-6.8`). Tested with real package names (requested 2026-12-19). *Done 2026-12-20
+   ([findings.md](findings.md#ubuntu-hosts), ADR 0010 amendment): the variant from the image's
+   source (`linux-signed[-<variant>]`), the build from `uname -r` and `uname -v`, the next kernel
+   by the meta package's candidate and that variant's own row (meta packages move to newer
+   series); a missing variant is no data, secured by tests in the matcher and `provenum where`;
+   Livepatch as decided. The variant query takes about 100 ms per variant and release on real
+   data, once per generation.*
 4. Ubuntu hosts: phased updates (moved from "Later"), outdated package lists, the UI checks.
    Seen in PR 2: the web UI still says "not from Debian" for an Ubuntu host's packages (Assets),
    "Debian's tracker does not list it" in the header of a CVE search on an Ubuntu-only fleet, and
@@ -157,8 +163,8 @@ comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follo
 
 - [x] Canonical OSV import (`Ubuntu:*`, `Ubuntu:Pro:*`), Ubuntu priority; real excerpts (CC BY-SA 4.0, attributed); fuzz target *Done 2026-12-19 ([feeds.md](feeds.md#ubuntu-osv), ADR 0009 amendment): feed `ubuntu-osv`, option B (kernel rows compacted per release, CVE and archive): 208,641 rows, about 2 min and 100 MB per import on the development machine ([benchmarks.md](benchmarks.md#ubuntu-advisory-import)). Nothing matched yet (PR 2)*
 - [x] Reason "fix only via Ubuntu Pro" for `fix_published`, with the `apt-sources` variant `enable-esm` *Done 2026-12-19 ([actions.md](actions.md#package-sources-apt-sources)): only on a host without ESM lists or suites, and only while such a fix waits; `enable-esm` counts only those findings, the other causes do not*
-- [ ] Ubuntu kernel variants: `linux-signed-*`, `linux-image-*`, `linux-modules-*` → their variant (`linux`, `linux-hwe-*`, `linux-aws`, `linux-azure`, `linux-gcp`, …), with their own tests
-- [ ] Livepatch: collector field for enabled live patches (`/sys/kernel/livepatch`). **No false all-clear (decided 2026-12-19, amends ADR 0010):** a kernel finding stays as it is while a livepatch is active, with the note "Livepatch active, coverage not checked"; a kernel KEV entry stays an alert; `host-reboot` is never left out unless it is shown that the active livepatch covers exactly this CVE (Canonical's LSN data, later)
+- [x] Ubuntu kernel variants: `linux-signed-*`, `linux-image-*`, `linux-modules-*` → their variant (`linux`, `linux-hwe-*`, `linux-aws`, `linux-azure`, `linux-gcp`, …), with their own tests *Done 2026-12-20 (M3b PR 3)*
+- [x] Livepatch: collector field for enabled live patches (`/sys/kernel/livepatch`). **No false all-clear (decided 2026-12-19, amends ADR 0010):** a kernel finding stays as it is while a livepatch is active, with the note "Livepatch active, coverage not checked"; a kernel KEV entry stays an alert; `host-reboot` is never left out unless it is shown that the active livepatch covers exactly this CVE (Canonical's LSN data, later) *Done 2026-12-20 (M3b PR 3): `kernel.livepatches` in the snapshot; note on every kernel finding, host gap, note on `host-reboot`; Debian hosts (kpatch) the same*
 - [ ] Container package matching for Ubuntu-based images
 - Container package matching for Debian-based images: moved to M4 step 2.5 (ADR 0015, 2026-12-13); the container action kinds stay below
 - [ ] Container action kinds: `image-refresh` (digest via local data only for now), `image-rebuild` (origin rules), with container package matching (moved from M3a, ADR 0012)
@@ -283,6 +289,9 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance.
 - Notifications (Matrix/Slack, webhooks) for new P0 actions
 - Signed offline bundles: the exporting server signs a bundle with its own key, and an offline server accepts only bundles signed by keys it was given (decided 2026-12-07). Today's SHA-256 sums detect damage, not a rewritten manifest
 - Fuzz target for the Debian version comparison in the matcher (epoch, tilde, backports suffixes such as `~bpo12+1`, `+deb12u5`, `~deb12u1`) (requested 2026-12-19, no milestone)
+- Livepatch coverage from Canonical's LSN data: a kernel finding a live patch is shown to cover
+  gets that as its reason, and only then may `host-reboot` leave it out (ADR 0010 amendment
+  2026-12-19; until then every kernel finding keeps "Livepatch active, coverage not checked")
 - Canonical's CVE tracker data (`not-affected`, `DNE` per release) as a second Ubuntu source, so
   `provenum where` can say "not affected" on Ubuntu hosts (decided 2026-12-20, M3b PR 2). Check the
   licence first. Worth it if "unknown" on Ubuntu hosts makes too much work in practice

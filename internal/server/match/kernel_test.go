@@ -1,6 +1,7 @@
 package match
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -10,7 +11,8 @@ import (
 )
 
 // Source names as dpkg records them (bookworm-security Packages index,
-// 2026-12-07) and as the Debian Security Tracker names them.
+// 2026-12-07; noble-updates and jammy-updates, 2026-12-20) and as the
+// Debian Security Tracker and Canonical's data name them.
 func TestAdvisorySource(t *testing.T) {
 	for src, want := range map[string]string{
 		"linux-signed-amd64":      "linux",
@@ -20,11 +22,19 @@ func TestAdvisorySource(t *testing.T) {
 		"linux-signed-6.12-arm64": "linux-6.12",
 		"linux":                   "linux",
 		"linux-6.12":              "linux-6.12",
+		// Ubuntu: the signed image's source to the variant.
+		"linux-signed":                     "linux",
+		"linux-signed-hwe-6.17":            "linux-hwe-6.17",
+		"linux-signed-aws":                 "linux-aws",
+		"linux-signed-aws-7.0":             "linux-aws-7.0",
+		"linux-signed-azure-fde-6.14":      "linux-azure-fde-6.14",
+		"linux-signed-lowlatency-hwe-6.11": "linux-lowlatency-hwe-6.11",
+		"linux-hwe-6.17":                   "linux-hwe-6.17",
+		"linux-meta-hwe-6.17":              "linux-meta-hwe-6.17",
 		// Not the kernel.
 		"linux-atm":      "linux-atm",
 		"linux-base":     "linux-base",
 		"linuxptp":       "linuxptp",
-		"linux-signed":   "linux-signed",
 		"openssl":        "openssl",
 		"linux-ftpd":     "linux-ftpd",
 		"linux-firmware": "linux-firmware",
@@ -312,18 +322,18 @@ func TestKernelRun(t *testing.T) {
 			store.KernelRun{Unknown: "Kernel not from Debian: kernel not checked"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := kernelOf(tc.in, Installed(tc.in.Components)).run(); got != tc.want {
+			if got := kernelOf(tc.in, Installed(tc.in.Components)).run(); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("run() = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
 	unknownIn := kernelInput("", "", "", []store.Component{k})
 	unknownIn.Kernel, unknownIn.KernelUnknown = nil, KernelUnknown
-	if got := kernelOf(unknownIn, Installed(unknownIn.Components)).run(); got != (store.KernelRun{Unknown: "Kernel unknown: kernel not checked"}) {
+	if got := kernelOf(unknownIn, Installed(unknownIn.Components)).run(); !reflect.DeepEqual(got, store.KernelRun{Unknown: "Kernel unknown: kernel not checked"}) {
 		t.Errorf("collector failed: %+v", got)
 	}
 	none := baseInput()
-	if got := kernelOf(none, Installed(none.Components)).run(); got != (store.KernelRun{Unknown: noKernelPackage}) {
+	if got := kernelOf(none, Installed(none.Components)).run(); !reflect.DeepEqual(got, store.KernelRun{Unknown: noKernelPackage}) {
 		t.Errorf("no kernel package: %+v", got)
 	}
 }

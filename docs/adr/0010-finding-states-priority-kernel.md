@@ -444,3 +444,29 @@ Decision (built with M3b PR 2):
 
 Consequences: Ubuntu findings, actions and alerts follow the Debian rules without new states.
 "Not affected" for Ubuntu needs another source than OSV (ROADMAP M3b, open question).
+
+## Amendment (2026-12-20): Ubuntu's kernel by variant
+
+Context: M3b PR 3 matches Ubuntu's kernel. Canonical's data names the kernel by variant (the
+source that builds the modules and the unsigned image: `linux`, `linux-hwe-6.17`, `linux-aws`),
+the signed image the host runs comes from another source (`linux-signed[-<variant>]`), and
+Ubuntu's meta packages move on to newer series (`linux-image-generic-hwe-24.04` to
+`linux-hwe-7.0`). Verified against the noble-updates and jammy-updates indices, the `linux`
+source package and Canonical's data on 2026-12-20 ([findings.md](../findings.md#ubuntu-hosts)).
+
+Decision (built with M3b PR 3):
+
+- The running kernel's variant is the source of its image package, `linux-signed[-<variant>]`
+  counted as `linux[-<variant>]`; its build is `<ABI from uname -r>.<upload from uname -v>`.
+- A CVE that does not list the host's variant in the release has no data for it: no finding, and
+  an open finding stays while the CVE lists other variants there (maintainer, 2026-12-19). A CVE
+  gone from the release's kernel rows closes it as `advisory_removed`, as for any source.
+- The next kernel is the meta package's candidate; when it is of a newer series, that variant's
+  own row decides whether the upgrade brings the fix, and a variant the CVE does not list leaves
+  it `fix_published` with "whether it has the fix is unknown".
+- FIPS, Realtime and BlueField kernels stay "no advisory data" (decided 2026-12-19), although the
+  standard 24.04 ecosystem lists `linux-realtime` too: their fixes come through ecosystems the
+  feed does not import, so matching the standard rows alone could miss the fix.
+
+Consequences: an Ubuntu kernel is either matched by its own variant or a named gap; neither a
+missing variant nor a moved meta package reads as fixed.
