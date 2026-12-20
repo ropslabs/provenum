@@ -20,7 +20,9 @@ import (
 //     with u1 → u2 → u3 and a service running since u1 the row stays u1.
 //   - It goes when no host process maps replaced files of the package any
 //     more (restarted), when the package is removed, or when the version
-//     kept is installed again.
+//     kept is installed again. Which old version a process loaded is not
+//     known: while any host process maps replaced files, the oldest stays
+//     (A since u1 restarted, B since u2 still running: u1).
 //   - While procmaps cannot tell (failed, not collected, host processes not
 //     mapped to packages), rows stay and a new version starts one: unknown
 //     is not absent. The matcher then closes as before, with the restart

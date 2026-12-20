@@ -161,6 +161,43 @@ func TestRestartKeepsOldestLoaded(t *testing.T) {
 	}
 }
 
+// Two processes hold different old versions: cron since u1, a login shell
+// since u2, u3 installed. After cron restarts, the shell still maps
+// replaced files, so u1 stays kept and its advisory fixed in u2 stays open
+// for the shell: which version a process loaded is not known, and rather
+// too much is reported than too little (maintainer, 2026-12-20).
+func TestRestartTwoProcessesDifferentVersions(t *testing.T) {
+	const u1, u2, u3 = "3.0.21-1~deb12u1", "3.0.22-1~deb12u1", "3.0.23-1~deb12u1"
+	e := newEnv(t)
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", u2), adv("openssl", "CVE-2099-0002", "resolved", u3))
+	e.scan([]model.Package{pkg("libssl3", "openssl", u1)})
+	e.match()
+	cron, shell := stillLoaded()[:1], stillLoaded()[2:3]
+
+	e.processes = cron // the shell starts after this scan, on u2
+	e.scan([]model.Package{pkg("libssl3", "openssl", u2)})
+	e.match()
+	e.processes = append(slices.Clone(cron), shell...)
+	e.scan([]model.Package{pkg("libssl3", "openssl", u3)})
+	e.match()
+
+	e.processes = shell // cron restarted
+	e.scan([]model.Package{pkg("libssl3", "openssl", u3)})
+	e.match()
+	for _, id := range []string{"CVE-2099-0001", "CVE-2099-0002"} {
+		if f := e.wantState(id, store.FindingFixAvailable); !slices.Equal(f.Restart, []string{"bash (pid 900)"}) {
+			t.Errorf("%s: restart %q", id, f.Restart)
+		}
+	}
+	// Published now, fixed in u2: open at u1, which stays kept.
+	e.mustTracker(bookworm, adv("openssl", "CVE-2099-0001", "resolved", u2), adv("openssl", "CVE-2099-0002", "resolved", u3),
+		adv("openssl", "CVE-2099-0005", "resolved", u2))
+	if r := e.match(); r.Opened != 1 {
+		t.Fatalf("%+v", r)
+	}
+	e.wantState("CVE-2099-0005", store.FindingFixAvailable)
+}
+
 // A finding closed while procmaps could not tell reopens once procmaps
 // shows the old code still running: the version was kept meanwhile.
 func TestRestartReopensAfterUnknown(t *testing.T) {

@@ -184,3 +184,39 @@ func TestLoadedUpgradeWhileUnknown(t *testing.T) {
 		}
 	}
 }
+
+// Two processes hold different old versions (A since u1, B since u2, u3
+// installed): after A restarts, B still maps replaced files, so the row
+// stays at u1. procmaps does not tell which version a process loaded:
+// rather too much than too little (maintainer, 2026-12-20).
+func TestLoadedStaysWhileAnyProcessMapsOldFiles(t *testing.T) {
+	e := newEnv(t)
+	at := e.now
+	base := e.snapshot(at)
+	u1 := version(base.Packages, "libssl3")
+	e.mustIngest("web-01", withProcesses(base))
+	a := mapsOldSSL(model.WorkloadUnit)
+	b := mapsOldSSL(model.WorkloadUnit)
+	b.Unit, b.RestartNeeded[0].PID, b.RestartNeeded[0].Comm = "cron.service", 160, "cron"
+
+	at = at.Add(time.Hour)
+	s := withProcesses(e.snapshot(at), a) // u2: B starts after this scan
+	s.Packages = setPackage(s.Packages, "libssl3", "3.0.99-1~deb12u1")
+	e.mustIngest("web-01", s)
+	for _, groups := range [][]model.ProcessGroup{{a, b}, {b}} { // u3; then A restarted
+		at = at.Add(time.Hour)
+		s = withProcesses(e.snapshot(at), groups...)
+		s.Packages = setPackage(s.Packages, "libssl3", "3.0.99-1~deb12u2")
+		e.mustIngest("web-01", s)
+		if got := e.loaded("web-01")["libssl3:amd64"]; got.Version != u1 {
+			t.Fatalf("%d processes left: %+v, want u1 %s", len(groups), got, u1)
+		}
+	}
+	at = at.Add(time.Hour)
+	s = withProcesses(e.snapshot(at))
+	s.Packages = setPackage(s.Packages, "libssl3", "3.0.99-1~deb12u2")
+	e.mustIngest("web-01", s)
+	if got := e.loaded("web-01"); len(got) != 0 {
+		t.Fatalf("both restarted: %+v", got)
+	}
+}

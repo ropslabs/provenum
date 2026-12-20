@@ -150,7 +150,9 @@ process still maps deleted files of the source's packages (from `procmaps`, whic
   fixed by the installed one is `fix_available` with "restart needed", also one published after
   the upgrade, and one closed while procmaps could not tell (it reopens). While procmaps cannot
   tell, the kept version stays; it goes when no host process maps the replaced files any more,
-  the package is removed, or the kept version is installed again.
+  the package is removed, or the kept version is installed again. Which old version a process
+  loaded is not known: with one process since 3.0.21 and another since 3.0.22, 3.0.21 stays kept
+  while either still runs (rather too much than too little).
 - A fix that is already installed when Provenum first sees the host opens no finding, even while
   old code still runs: the version before is unknown, so none is kept. This is a known gap: a
   service not restarted since an upgrade before Provenum was set up is not reported yet (planned:
