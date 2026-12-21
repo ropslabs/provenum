@@ -383,6 +383,9 @@ type Store interface {
 	ActionsBrief(ctx context.Context, closed bool) ([]Action, error)
 	// ActionByID returns one action (ErrNotFound if there is none).
 	ActionByID(ctx context.Context, id string) (Action, error)
+	// OpenActionsOfKind returns the open actions of one kind, with their
+	// targets (the image actions of a container).
+	OpenActionsOfKind(ctx context.Context, kind string) ([]Action, error)
 
 	// The operator's watchlist (ADR 0015).
 

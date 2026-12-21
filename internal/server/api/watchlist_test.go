@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/actions/actiontest"
+	"github.com/ropslabs/provenum/internal/server/store"
 )
 
 // TestWatchlist: reading needs read, changing plan; a watched package's
@@ -202,9 +203,9 @@ func TestWatchlistImages(t *testing.T) {
 		t.Errorf("image app: %+v", e)
 	}
 
-	var s SummaryResponse
-	f.get(t, "/api/v1/summary", &s)
-	if len(s.ContainerAlerts) != 1 || !slices.Contains(s.ContainerAlerts[0].Why, "on the watchlist: image app, package policykit-1") {
-		t.Errorf("container alerts: %+v", s.ContainerAlerts)
+	var d ActionDetail
+	f.get(t, "/api/v1/actions/"+store.ActionID("image-refresh:app:1.0"), &d)
+	if !slices.Contains(d.Reasons, "in CISA KEV since 2022-06-27; on the watchlist: image app, package policykit-1") {
+		t.Errorf("image action: %+v", d)
 	}
 }

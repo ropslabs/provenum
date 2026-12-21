@@ -21,7 +21,7 @@ import (
 type ActionInfo struct {
 	ID      string `json:"id"`
 	Kind    string `json:"kind"`
-	Variant string `json:"variant,omitempty"` // apt-sources: refresh, add-security, enable-esm
+	Variant string `json:"variant,omitempty"` // apt-sources: refresh, add-security, enable-esm; image-rebuild: ubuntu-pro
 	Title   string `json:"title"`
 	// Source is the source package of a package-upgrade (what the UI's
 	// "watch" button puts on the watchlist).
@@ -41,7 +41,8 @@ type ActionInfo struct {
 	Advisories int `json:"advisories,omitempty"`
 	// InUse is how many targets use what it fixes.
 	InUse int `json:"in_use"`
-	// Hosts are the names of its targets, most urgent first.
+	// Hosts are the names of its targets' hosts, most urgent first, each
+	// once (an image action has several containers on one host).
 	Hosts     []string   `json:"hosts"`
 	Status    string     `json:"status"` // open, closed
 	OpenedAt  time.Time  `json:"opened_at"`
@@ -54,14 +55,17 @@ type ActionsResponse struct {
 	Actions []ActionInfo `json:"actions"`
 }
 
-// ActionTargetInfo is one host of an action (level 2): its priority there,
-// what the action does on it, and what runs there.
+// ActionTargetInfo is one host of an action (level 2), or one container
+// of an image action: its priority there, what the action does on it, and
+// what runs there.
 type ActionTargetInfo struct {
-	Host     string   `json:"host"`
-	HostID   string   `json:"host_id"`
-	Archived bool     `json:"archived,omitempty"`
-	Priority int      `json:"priority"`
-	Detail   []string `json:"detail,omitempty"`
+	Host   string `json:"host"`
+	HostID string `json:"host_id"`
+	// Container is the container's name (image actions).
+	Container string   `json:"container,omitempty"`
+	Archived  bool     `json:"archived,omitempty"`
+	Priority  int      `json:"priority"`
+	Detail    []string `json:"detail,omitempty"`
 	// Packages: what a package-upgrade installs there (binary package,
 	// architecture, installed version, apt candidate).
 	Packages []store.PackageUpgrade `json:"packages,omitempty"`
@@ -89,8 +93,10 @@ type ActionDetail struct {
 
 // FindingEvidence is one finding with everything it is based on (level 3).
 type FindingEvidence struct {
-	ID          int64                 `json:"id"`
-	Host        string                `json:"host"`
+	ID   int64  `json:"id"`
+	Host string `json:"host"`
+	// Container is the container's name for a finding in a container.
+	Container   string                `json:"container,omitempty"`
 	Ecosystem   string                `json:"ecosystem"`
 	Source      string                `json:"source"`
 	Advisory    string                `json:"advisory"`
@@ -162,7 +168,9 @@ func actionInfo(a store.Action, names map[string]string) ActionInfo {
 		Reasons: nonNil(a.Reasons), Impact: a.Impact, NotClosed: a.NotClosed, Closes: a.Closes, Advisories: a.Advisories, InUse: a.InUse,
 		Hosts: []string{}, Status: a.Status, OpenedAt: a.OpenedAt, UpdatedAt: a.UpdatedAt, ClosedAt: optTime(a.ClosedAt)}
 	for _, t := range a.Targets {
-		ai.Hosts = append(ai.Hosts, hostName(names, t.HostID))
+		if n := hostName(names, t.HostID); !slices.Contains(ai.Hosts, n) {
+			ai.Hosts = append(ai.Hosts, n)
+		}
 	}
 	if a.Kind == store.ActionPackageUpgrade {
 		if i := strings.LastIndexByte(a.Key, ':'); i >= 0 {
@@ -224,7 +232,7 @@ func parseActionQuery(q url.Values, hostID func(string) (string, error)) (action
 		aq.priorities[n] = true
 	}
 	kinds := []string{store.ActionPackageUpgrade, store.ActionServiceRestart, store.ActionHostReboot, store.ActionOSMigration,
-		store.ActionAptSources}
+		store.ActionAptSources, store.ActionImageRefresh, store.ActionImageRebuild}
 	for _, k := range splitList(q["kind"]) {
 		if !slices.Contains(kinds, k) {
 			return aq, fmt.Errorf("kind %q: want one of %s", k, strings.Join(kinds, ", "))
@@ -362,8 +370,13 @@ func (s *Server) getAction(w http.ResponseWriter, r *http.Request) {
 	}
 	d := ActionDetail{ActionInfo: actionInfo(a, names), Targets: []ActionTargetInfo{}}
 	for _, t := range a.Targets {
-		ti := ActionTargetInfo{Host: hostName(names, t.HostID), HostID: t.HostID, Archived: archived[t.HostID],
-			Priority: t.Priority, Detail: t.Detail, Packages: t.Packages, Findings: t.Findings}
+		ti := ActionTargetInfo{Host: hostName(names, t.HostID), HostID: t.HostID, Container: t.Container,
+			Archived: archived[t.HostID], Priority: t.Priority, Detail: t.Detail, Packages: t.Packages, Findings: t.Findings}
+		if t.Container != "" {
+			// The use of packages in a container is not recorded.
+			d.Targets = append(d.Targets, ti)
+			continue
+		}
 		var usages []store.Usage
 		for _, id := range t.Findings {
 			if f, ok := byID[id]; ok {
@@ -392,6 +405,7 @@ func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[s
 		return nil, err
 	}
 	states := map[string]store.MatchState{}
+	containers := map[string]map[int64]actions.ContainerInfo{} // host ID -> workload ID
 	out := make([]FindingEvidence, 0, len(findings))
 	for _, f := range findings {
 		st, ok := states[f.HostID]
@@ -402,7 +416,20 @@ func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[s
 			states[f.HostID] = st
 		}
 		p, basis := actions.Explain(f, data)
-		fe := FindingEvidence{ID: f.ID, Host: hostName(names, f.HostID), Ecosystem: f.Ecosystem, Source: f.Source,
+		var container string
+		if f.Scope != 0 {
+			cs, ok := containers[f.HostID]
+			if !ok {
+				if cs, err = s.containerInfos(r, f.HostID); err != nil {
+					return nil, err
+				}
+				containers[f.HostID] = cs
+			}
+			c := cs[f.Scope]
+			container = c.Name
+			p, basis = actions.ExplainContainer(f, data, c)
+		}
+		fe := FindingEvidence{ID: f.ID, Host: hostName(names, f.HostID), Container: container, Ecosystem: f.Ecosystem, Source: f.Source,
 			Advisory: f.Advisory, State: f.State, Unconfirmed: f.Unconfirmed, Installed: f.Installed, Fixed: f.FixedVersion,
 			Binaries: f.Binaries, Reasons: f.Reasons, Restart: f.Restart, Reboot: f.Reboot, Usage: f.Usage,
 			Priority: p, Basis: basis, Urgency: f.Urgency, TrackerStatus: f.TrackerStatus, NoDSA: f.NoDSA,
@@ -428,6 +455,22 @@ func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[s
 	slices.SortStableFunc(out, func(a, b FindingEvidence) int {
 		return cmp.Or(cmp.Compare(a.Priority, b.Priority), strings.Compare(a.Advisory, b.Advisory), strings.Compare(a.Host, b.Host))
 	})
+	return out, nil
+}
+
+// containerInfos are a host's containers by workload ID, as the actions
+// see them.
+func (s *Server) containerInfos(r *http.Request, hostID string) (map[int64]actions.ContainerInfo, error) {
+	ws, err := s.store.WorkloadsByHost(r.Context(), hostID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]actions.ContainerInfo{}
+	for _, w := range ws {
+		if w.Kind == store.WorkloadContainer {
+			out[w.ID] = actions.ContainerInfoOf(store.HostWorkload{HostID: hostID, Workload: w})
+		}
+	}
 	return out, nil
 }
 

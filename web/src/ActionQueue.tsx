@@ -143,7 +143,7 @@ function ContainerRow({ c }: { c: ContainerAlert }) {
         </Link>
         <span className="block text-sm text-ink/80">{c.why.join(" · ")}</span>
         <span className="block font-mono text-xs text-muted">
-          container {c.container} · {plural(c.advisories, "advisory", "advisories")} · no action until image actions (M3b) ·{" "}
+          container {c.container} · {plural(c.advisories, "advisory", "advisories")} · no fix in a public image ·{" "}
           <Link to={path({ page: "where", q: c.search })} className="font-sans text-brand hover:underline">
             evidence in the search
           </Link>

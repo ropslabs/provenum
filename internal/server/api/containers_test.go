@@ -37,10 +37,11 @@ func TestContainers(t *testing.T) {
 		app.Distribution != "Debian" || app.NotAssessed != "" || app.Advisories != 1 || app.Fixed != 1 || app.Unconfirmed != 0 || len(app.Origins) != 0 {
 		t.Errorf("app: %+v", app)
 	}
-	if app.Alert == nil || app.Alert.Priority != 0 || app.Alert.Title != "Pull or rebuild image app:1.0 · web-02" {
-		t.Errorf("app alert: %+v", app.Alert)
+	if app.Alert != nil || app.Action == nil || app.Action.Priority != 0 || app.Action.Title != "Pull and recreate app:1.0 · app on web-02" ||
+		app.Action.Effect != "closes 1 CVE, 1 known exploited" {
+		t.Errorf("app: action %+v, alert %+v", app.Action, app.Alert)
 	}
-	if old.Name != "old" || old.Running || old.State != "exited" || old.Alert != nil || old.Advisories != 1 {
+	if old.Name != "old" || old.Running || old.State != "exited" || old.Alert != nil || old.Action != nil || old.Advisories != 1 {
 		t.Errorf("old (stopped, no alert): %+v", old)
 	}
 	if code := f.get(t, "/api/v1/containers?host=web-01", &list); code != http.StatusOK || len(list.Containers) != 0 {

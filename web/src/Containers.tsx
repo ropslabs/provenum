@@ -66,7 +66,7 @@ export function ContainersPage({ back }: { back: React.ReactNode }) {
             </span>
           }
         >
-          <Table head={["Container", "State", "Base OS", "Holds", "Open findings", "Alert"]}>
+          <Table head={["Container", "State", "Base OS", "Holds", "Open findings", "Action or alert"]}>
             {g.containers.map((c) => (
               <tr key={`${c.host}/${c.id}`}>
                 <td className="px-5 py-2">
@@ -92,15 +92,20 @@ export function ContainersPage({ back }: { back: React.ReactNode }) {
                 <td className="px-5 py-2">
                   <Findings c={c} />
                 </td>
-                <td className="px-5 py-2">
-                  {c.alert ? (
+                <td className="space-y-1 px-5 py-2">
+                  {c.action && (
+                    <Link to={path({ page: "action", id: c.action.id })} className="flex items-start gap-2 hover:underline">
+                      <Pill priority={c.action.priority} />
+                      <span className="text-xs text-brand">{c.action.title}</span>
+                    </Link>
+                  )}
+                  {c.alert && (
                     <span className="flex items-start gap-2">
                       <Pill priority={c.alert.priority} />
                       <span className="text-xs">{c.alert.title}</span>
                     </span>
-                  ) : (
-                    <span className="text-muted">—</span>
                   )}
+                  {!c.action && !c.alert && <span className="text-muted">—</span>}
                 </td>
               </tr>
             ))}
@@ -228,13 +233,25 @@ function Container({ c }: { c: ContainerDetail }) {
           <Findings c={c} />
         </Fact>
       </dl>
+      {c.action && (
+        <section aria-label="Action" className="flex items-start gap-4 rounded-xl border border-line bg-white px-5 py-4">
+          <Pill priority={c.action.priority} />
+          <span className="space-y-1">
+            <Link to={path({ page: "action", id: c.action.id })} className="block font-medium text-brand hover:underline">
+              {c.action.title}
+            </Link>
+            {c.action.effect && <span className="block text-sm text-ink/80">{c.action.effect}</span>}
+            <span className="block text-xs text-muted">{c.action.kind}: the image action for this container</span>
+          </span>
+        </section>
+      )}
       {c.alert && (
         <section aria-label="Alert" className="flex items-start gap-4 rounded-xl border border-line bg-white px-5 py-4">
           <Pill priority={c.alert.priority} />
           <span className="space-y-1">
             <span className="block font-medium">{c.alert.title}</span>
             <span className="block text-sm text-ink/80">{c.alert.why.join(" · ")}</span>
-            <span className="block text-xs text-muted">a container alert: no action until image actions (ROADMAP M3b)</span>
+            <span className="block text-xs text-muted">a container alert: no image action fixes this, there is no fix in a public image</span>
           </span>
         </section>
       )}

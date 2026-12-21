@@ -122,13 +122,14 @@ Asset (host)
   | `host-reboot` | host | Reboot 3 hosts running an outdated kernel |
   | `os-migration` | host | Debian 11 support ends in 74 days on 9 hosts — plan migration |
   | `apt-sources` | host | web-01 has no security repository — 3 published fixes not installable (variants `refresh`, `add-security`, `enable-esm`) |
-  | `image-refresh` | container (upstream image) | New digest for `nginx:1.27` — pull and recreate 4 containers |
+  | `image-refresh` | container (upstream image) | `nginx:1.27` fixed in Debian — pull and recreate 4 containers (a new digest is checked with M5) |
   | `image-version-bump` | container (upstream image) | `postgres:13` track reaches EOL — move to a newer major (breaking) |
   | `image-rebuild` | container (own image) | Base image of `registry.example/app` has fixes — rebuild via your CI/CD |
 
-  Image origin (upstream vs. own) is decided by configurable rules (e.g. registry hosts and
-  namespaces you own). `image-rebuild` actions are informational for Provenum — the fix happens
-  in the user's pipeline; Provenum verifies the result after redeploy.
+  Image origin (upstream vs. own) is decided by `images.own` (references or patterns such as
+  `registry.example/*`) and by the image having no repository digest (built locally).
+  `image-rebuild` actions are informational for Provenum — the fix happens in the user's
+  pipeline; Provenum verifies the result after redeploy (docs/actions.md, M3b PR 7).
 - **Operation**: one execution of an action with a concrete plan. See §9.
 
 ### Coverage — unknown is not absent

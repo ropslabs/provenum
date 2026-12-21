@@ -107,13 +107,25 @@ func (s *Server) loadFleetView(ctx context.Context) (fleetView, error) {
 	if err != nil {
 		return v, err
 	}
-	v.actions = map[string]*HostActions{}
+	v.actions = hostActionCounts(open)
+	return v, nil
+}
+
+// hostActionCounts counts the open actions per host: an image action with
+// several containers on one host counts once there.
+func hostActionCounts(open []store.Action) map[string]*HostActions {
+	out := map[string]*HostActions{}
 	for _, a := range open {
+		seen := map[string]bool{}
 		for _, t := range a.Targets {
-			ha := v.actions[t.HostID]
+			if seen[t.HostID] {
+				continue
+			}
+			seen[t.HostID] = true
+			ha := out[t.HostID]
 			if ha == nil {
 				ha = &HostActions{Top: -1}
-				v.actions[t.HostID] = ha
+				out[t.HostID] = ha
 			}
 			if a.Priority <= 1 {
 				ha.Alerts++
@@ -125,7 +137,7 @@ func (s *Server) loadFleetView(ctx context.Context) (fleetView, error) {
 			}
 		}
 	}
-	return v, nil
+	return out
 }
 
 // add sets the Assets view's fields of a host.

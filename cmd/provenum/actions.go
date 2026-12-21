@@ -213,7 +213,7 @@ func printActions(out io.Writer, q queue, status string) error {
 		if len(as) > 0 {
 			fmt.Fprintln(out)
 		}
-		fmt.Fprintf(out, "Containers, %d %s (no action until image actions come, ROADMAP M3b):\n", len(q.Containers),
+		fmt.Fprintf(out, "Containers, %d %s without a fix in a public image:\n", len(q.Containers),
 			plural(len(q.Containers), "alert", "alerts"))
 		printContainerAlerts(out, q.Containers, "")
 	}
@@ -341,9 +341,16 @@ func printAction(out io.Writer, d api.ActionDetail) error {
 	printLabelled(out, "    ", "not closed", d.NotClosed)
 	printLabelled(out, "    ", "impact", d.Impact)
 
-	fmt.Fprintf(out, "\n%d %s:\n", len(d.Targets), plural(len(d.Targets), "host", "hosts"))
+	noun := plural(len(d.Targets), "host", "hosts")
+	if d.Kind == store.ActionImageRefresh || d.Kind == store.ActionImageRebuild {
+		noun = plural(len(d.Targets), "container", "containers")
+	}
+	fmt.Fprintf(out, "\n%d %s:\n", len(d.Targets), noun)
 	for _, t := range d.Targets {
 		line := fmt.Sprintf("  %s  %s", priority(t.Priority), printable(t.Host))
+		if t.Container != "" {
+			line += "/" + printable(t.Container)
+		}
 		if t.Archived {
 			line += " (archived)"
 		}
@@ -397,7 +404,11 @@ func printEvidence(out io.Writer, ev []api.FindingEvidence, sources []string) {
 		if e.Unconfirmed != "" {
 			state += ", unconfirmed: " + e.Unconfirmed
 		}
-		fmt.Fprintf(out, "\n  %s  %s · %s on %s · %s\n", priority(e.Priority), printable(e.Advisory), printable(e.Source), printable(e.Host), printable(state))
+		where := printable(e.Host)
+		if e.Container != "" {
+			where += "/" + printable(e.Container) + " (container)"
+		}
+		fmt.Fprintf(out, "\n  %s  %s · %s on %s · %s\n", priority(e.Priority), printable(e.Advisory), printable(e.Source), where, printable(state))
 		fixed := "no fix yet"
 		if e.Fixed != "" {
 			fixed = "fixed in " + e.Fixed

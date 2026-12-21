@@ -114,8 +114,10 @@ func TestActionsCmd(t *testing.T) {
 	}
 }
 
-// TestActionsCmdContainers: the container alerts follow the actions in the
-// queue and the alerts line of the summary, with where their evidence is.
+// TestActionsCmdContainers: a running container whose image has a fix in
+// its distribution is an image action in the queue, its targets the
+// containers; `actions show` lists them with their digests and the
+// evidence names the container.
 func TestActionsCmdContainers(t *testing.T) {
 	var st *store.SQLite
 	startAPIFull(t, tableKeys{}, nil, func(s *store.SQLite, _ *api.Options) { st = s })
@@ -127,19 +129,30 @@ func TestActionsCmdContainers(t *testing.T) {
 	if err := actiontest.SeedContainers(t.Context(), st, now, fl); err != nil {
 		t.Fatal(err)
 	}
-	alert := "P0  Pull or rebuild image app:1.0 · web-02\n" +
-		"    1 CVE in CISA KEV (policykit-1) · fixed in Debian: pull or rebuild the image (container packages are not upgraded in place)\n" +
-		"    container app · evidence: provenum where policykit-1\n"
+	id := store.ActionID("image-refresh:app:1.0")
+	action := "P0  Pull and recreate app:1.0 · app on web-02\n" +
+		"    closes 1 CVE, 1 known exploited\n" +
+		"    " + id + " · image-refresh · web-02\n"
 	out, err := cli(t, "", "actions")
-	if err != nil || !strings.Contains(out, "3 open alerts: 2 P0, 1 P1. Details: provenum actions show ID\n\n"+
-		"Containers, 1 alert (no action until image actions come, ROADMAP M3b):\n"+alert+"\nRoutine updates") {
+	if err != nil || !strings.Contains(out, action) || strings.Contains(out, "Containers,") ||
+		!strings.Contains(out, "4 open alerts: 3 P0, 1 P1.") {
 		t.Errorf("queue: %v\n%s", err, out)
 	}
-	if out, err := cli(t, "", "actions", "--host", "web-01"); err != nil || strings.Contains(out, "Containers") {
+	if out, err := cli(t, "", "actions", "--host", "web-01"); err != nil || strings.Contains(out, "app:1.0") {
 		t.Errorf("another host: %v\n%s", err, out)
 	}
+	if out, err := cli(t, "", "actions", "--kind", "image-refresh"); err != nil || !strings.HasPrefix(out, action) {
+		t.Errorf("by kind: %v\n%s", err, out)
+	}
+	out, err = cli(t, "", "actions", "show", id, "--raw")
+	if err != nil || !strings.Contains(out, "\n1 container:\n  P0  web-02/app\n        digest sha256:c1c1c1c1c1c1\n        policykit-1 (Debian bookworm): 1 CVE fixed\n") ||
+		!strings.Contains(out, "why: in CISA KEV since 2022-06-27\n") || !strings.Contains(out, "upstream image (not in images.own)") ||
+		!strings.Contains(out, " · policykit-1 on web-02/app (container) · fix_published\n") ||
+		!strings.Contains(out, "in a container: the use of its packages is not recorded") {
+		t.Errorf("show: %v\n%s", err, out)
+	}
 	out, err = cli(t, "", "actions", "--summary")
-	if err != nil || !strings.Contains(out, "Alerts: 3 P0, 1 P1 on 3 hosts. Queue: provenum actions\n  "+strings.ReplaceAll(alert, "\n    ", "\n      ")) {
+	if err != nil || !strings.Contains(out, "Alerts: 3 P0, 1 P1 on 3 hosts. Queue: provenum actions\n") {
 		t.Errorf("summary: %v\n%s", err, out)
 	}
 }

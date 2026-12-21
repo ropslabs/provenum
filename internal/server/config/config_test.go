@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,11 @@ func TestFileAndEnv(t *testing.T) {
 	if c, err := Load(write(t, ""), true, env(map[string]string{"PROVENUM_ALERTS_EPSS_MIN": "0.3"})); err != nil || c.Alerts.EPSSMin != 0.3 {
 		t.Errorf("PROVENUM_ALERTS_EPSS_MIN: %v %v", c.Alerts.EPSSMin, err)
 	}
+	// Own images (image-rebuild instead of image-refresh).
+	if c, err := Load(write(t, "images:\n  own: [registry.example/*, ghcr.io/org/app]\n"), true, env(nil)); err != nil ||
+		!slices.Equal(c.Images.Own, []string{"registry.example/*", "ghcr.io/org/app"}) {
+		t.Errorf("images.own: %v %v", c.Images.Own, err)
+	}
 	c, err = Load(write(t, "feeds:\n  contact: ops@example.org\n  sources:\n    kev:\n      interval: 1h\n      max_size_mib: 16\n    debian-tracker:\n      releases: [bookworm, trixie]\n"), true,
 		env(map[string]string{"PROVENUM_FEEDS_OFFLINE": "true"}))
 	if err != nil || !c.Feeds.Offline || c.Feeds.Contact != "ops@example.org" ||
@@ -119,6 +125,8 @@ func TestRejects(t *testing.T) {
 		"epss_min zero":       {"alerts:\n  epss_min: 0\n", nil, "alerts.epss_min"},
 		"epss_min above 1":    {"alerts:\n  epss_min: 1.5\n", nil, "alerts.epss_min"},
 		"bad epss_min env":    {"", map[string]string{"PROVENUM_ALERTS_EPSS_MIN": "high"}, "PROVENUM_ALERTS_EPSS_MIN"},
+		"empty own image":     {"images:\n  own: [\"\"]\n", nil, "images.own"},
+		"own image space":     {"images:\n  own: [\"registry.example/ app\"]\n", nil, "images.own"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(write(t, tt.file), true, env(tt.env))

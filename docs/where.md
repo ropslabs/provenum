@@ -188,11 +188,11 @@ The answer names these limits each time:
 - A package from another repository (PGDG, nginx.org, packages.sury.org) is told by its version:
   a marker such as `pgdg` or `~bookworm`, or a version newer than Debian's. One with neither is
   taken as Debian's ([below](#packages-not-from-debian)).
-- Container packages are matched for Debian-based images; their use inside the container is not
-  recorded, and no action is created for them yet (ROADMAP M3b): a fix in Debian comes with
-  pulling or rebuilding the image. A running container with a finding in CISA KEV or on the
-  watchlist (its CVE, its package, or the container's image) is a container alert
-  ([actions.md](actions.md#container-alerts)).
+- Container packages are matched for Debian- and Ubuntu-based images; their use inside the
+  container is not recorded. A fix in the distribution comes with pulling or rebuilding the image:
+  an image action ([actions.md](actions.md#images-image-refresh-image-rebuild)). A running container
+  with a finding in CISA KEV or on the watchlist (its CVE, its package, or the container's image)
+  that no image fixes is a container alert ([actions.md](actions.md#container-alerts)).
 - Software an image builds from source or installs from its own repository (the `php` image's
   PHP) is known only by the version the image declares: not confirmed by the distributor, and no
   advisory is matched against it ([below](#versions-an-image-declares)). A CVE search does not find
@@ -300,10 +300,11 @@ for its host, and an action never mixes them. What differs:
 
 - A fix is "fixed in Debian: pull or rebuild the image" ("fixed in Ubuntu: …" in an Ubuntu
   container): container packages are not upgraded in place, pulling or rebuilding the image brings
-  it. Whether a newer image exists is not known before ROADMAP M5. Actions for containers
-  (`image-refresh`, `image-rebuild`) come with ROADMAP M3b; until then a container's findings
-  appear in the search, and a running container with a finding in CISA KEV (P0) or on the
-  watchlist (P1) is a container alert on the summary ([actions.md](actions.md#container-alerts)).
+  it. Whether a newer image exists is not known before ROADMAP M5. A running container's fixed
+  findings make an image action (`image-refresh` for an upstream image, `image-rebuild` for an own
+  one, [actions.md](actions.md#images-image-refresh-image-rebuild)); one with a finding in CISA KEV
+  (P0) or on the watchlist (P1) that no image fixes is a container alert on the summary
+  ([actions.md](actions.md#container-alerts)).
 - A fix only Ubuntu Pro has (ESM) is in no public image, so pulling or rebuilding does not bring
   it: for the container there is no fix ("affected, no fix yet", with the reason "fix only via
   Ubuntu Pro (ESM): not in the public images; only an image built with Ubuntu Pro attached has

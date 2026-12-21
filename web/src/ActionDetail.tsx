@@ -27,6 +27,8 @@ function Detail({ a, hosts }: { a: ActionDetail; hosts?: HostInfo[] }) {
   const os = new Map((hosts ?? []).map((h) => [h.name, osName(h)]));
   const shown = a.targets.slice(0, maxTargets);
   const withPackages = a.targets.some((t) => t.packages && t.packages.length > 0);
+  const containers = a.targets.some((t) => t.container);
+  const unit = containers ? "container" : "host";
   return (
     <div className="space-y-5">
       <div className="space-y-1">
@@ -38,7 +40,8 @@ function Detail({ a, hosts }: { a: ActionDetail; hosts?: HostInfo[] }) {
         </div>
         {a.effect && <p className="text-[15px]">{a.effect}</p>}
         <p className="font-mono text-xs text-muted">
-          {a.variant ? `${a.kind} (${a.variant})` : a.kind} · {plural(a.hosts.length, "host")}
+          {a.variant ? `${a.kind} (${a.variant})` : a.kind} · {containers && `${plural(a.targets.length, "container")} on `}
+          {plural(a.hosts.length, "host")}
           {a.in_use > 0 && ` · in use on ${a.in_use}`} · id {a.id}
         </p>
       </div>
@@ -54,7 +57,7 @@ function Detail({ a, hosts }: { a: ActionDetail; hosts?: HostInfo[] }) {
             <thead className="bg-page text-xs font-semibold">
               <tr>
                 <th scope="col" className="px-3 py-2">
-                  Host
+                  {containers ? "Container" : "Host"}
                 </th>
                 {withPackages ? (
                   <>
@@ -70,21 +73,23 @@ function Detail({ a, hosts }: { a: ActionDetail; hosts?: HostInfo[] }) {
                     What it does there
                   </th>
                 )}
-                <th scope="col" className="px-3 py-2">
-                  Affected services
-                </th>
+                {!containers && (
+                  <th scope="col" className="px-3 py-2">
+                    Affected services
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
               {shown.map((t) => (
-                <TargetRow key={t.host_id} t={t} os={os.get(t.host)} />
+                <TargetRow key={`${t.host_id}/${t.container ?? ""}`} t={t} os={os.get(t.host)} />
               ))}
             </tbody>
           </table>
         </div>
         {a.targets.length > shown.length && (
           <p className="text-xs text-muted">
-            and {plural(a.targets.length - shown.length, "more host")}: <code className="font-mono">provenum actions show {a.id}</code> lists all
+            and {plural(a.targets.length - shown.length, `more ${unit}`)}: <code className="font-mono">provenum actions show {a.id}</code> lists all
           </p>
         )}
       </div>
@@ -133,10 +138,16 @@ function TargetRow({ t, os }: { t: ActionTarget; os?: string }) {
   return (
     <tr className="align-top">
       <td className="px-3 py-2.5">
-        <Link to={path({ page: "host", name: t.host })} className="block text-brand hover:underline">
-          {t.host}
-        </Link>
-        {os && <span className="block text-xs text-muted">{os}</span>}
+        {t.container ? (
+          <Link to={path({ page: "container", host: t.host, name: t.container })} className="block text-brand hover:underline">
+            {t.host}/{t.container}
+          </Link>
+        ) : (
+          <Link to={path({ page: "host", name: t.host })} className="block text-brand hover:underline">
+            {t.host}
+          </Link>
+        )}
+        {os && !t.container && <span className="block text-xs text-muted">{os}</span>}
         {t.archived && <span className="block text-xs text-muted">archived</span>}
       </td>
       {pkgs.length > 0 ? (
@@ -158,9 +169,11 @@ function TargetRow({ t, os }: { t: ActionTarget; os?: string }) {
           ))}
         </td>
       )}
-      <td className="px-3 py-2.5">
-        <Use t={t} />
-      </td>
+      {!t.container && (
+        <td className="px-3 py-2.5">
+          <Use t={t} />
+        </td>
+      )}
     </tr>
   );
 }

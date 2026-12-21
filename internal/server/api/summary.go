@@ -107,7 +107,6 @@ type ContainerAlertInfo struct {
 	Why        []string `json:"why"`
 	Advisories int      `json:"advisories"`
 	KEV        int      `json:"kev"`
-	Fixed      int      `json:"fixed"` // advisories with a fix in Debian
 	Sources    []string `json:"sources"`
 	Search     string   `json:"search"`
 }
@@ -118,7 +117,7 @@ func containerAlerts(cs []actions.ContainerAlert, a *AlertCount) []ContainerAler
 	out := []ContainerAlertInfo{}
 	for _, c := range cs {
 		out = append(out, ContainerAlertInfo{Priority: c.Priority, Title: c.Title, Host: c.Host, Container: c.Container,
-			Image: c.Image, Why: c.Why, Advisories: len(c.Advisories), KEV: c.KEV, Fixed: c.Fixed, Sources: c.Sources,
+			Image: c.Image, Why: c.Why, Advisories: len(c.Advisories), KEV: c.KEV, Sources: c.Sources,
 			Search: c.Search})
 		a.Open++
 		a.Containers++

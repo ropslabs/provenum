@@ -34,6 +34,9 @@ type Options struct {
 	// Causes sort the reasons of findings for the overview; nil: each
 	// reason is its own cause.
 	Causes Causes
+	// OwnImages: images.own, the images the operator builds
+	// (image-rebuild instead of image-refresh).
+	OwnImages []string
 }
 
 // Service keeps the stored actions and the overview in line with the
@@ -98,6 +101,8 @@ func (sc *scope) inScope(key string) bool {
 		return sc.hosts[id]
 	case store.ActionOSMigration:
 		return true // recomputed every time, from the match states
+	case store.ActionImageRefresh, store.ActionImageRebuild:
+		return true // recomputed every time, from the parts of all groups
 	}
 	return false
 }
@@ -226,6 +231,7 @@ func (s *Service) input(ctx context.Context) (Input, error) {
 		return in, fmt.Errorf("feed states: %w", err)
 	}
 	in.Notes = feedNotes(feeds, s.o.Policy.StaleAfter, in.Now)
+	in.Images = NewImageRules(s.o.OwnImages)
 	return in, nil
 }
 

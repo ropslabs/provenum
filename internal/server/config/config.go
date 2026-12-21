@@ -62,6 +62,7 @@ type Config struct {
 	SSHTempDir string `yaml:"ssh_temp_dir"`
 	Feeds      Feeds  `yaml:"feeds"`
 	Alerts     Alerts `yaml:"alerts"`
+	Images     Images `yaml:"images"`
 	Log        Log    `yaml:"log"`
 }
 
@@ -93,6 +94,15 @@ type Alerts struct {
 	// in use (or privileged, or of unknown use) is an alert (P1); 1 turns
 	// the class off.
 	EPSSMin float64 `yaml:"epss_min"`
+}
+
+// Images configures the image actions (ROADMAP M3b PR 7, docs/actions.md).
+type Images struct {
+	// Own: references of images the operator builds (image-rebuild instead
+	// of image-refresh), in the syntax of the watchlist's image entries:
+	// "registry.example/*", "ghcr.io/org/*". An image without a repository
+	// digest (built locally, never pulled or pushed) counts as own too.
+	Own []string `yaml:"own"`
 }
 
 // Log configures logging to stderr.
@@ -273,6 +283,9 @@ func (c Config) Validate() error {
 	if !(c.Alerts.EPSSMin > 0 && c.Alerts.EPSSMin <= 1) {
 		return fmt.Errorf("alerts.epss_min %v: want more than 0 and at most 1 (1 turns the EPSS alert off)", c.Alerts.EPSSMin)
 	}
+	if err := c.Images.validate(); err != nil {
+		return err
+	}
 	if c.ScanWorkers < 1 || c.ScanWorkers > 1024 {
 		return fmt.Errorf("scan_workers %d: want 1 to 1024", c.ScanWorkers)
 	}
@@ -284,6 +297,18 @@ func (c Config) Validate() error {
 	}
 	if c.Log.Format != "text" && c.Log.Format != "json" {
 		return fmt.Errorf("log.format %q: want text or json", c.Log.Format)
+	}
+	return nil
+}
+
+func (im Images) validate() error {
+	if len(im.Own) > 1000 {
+		return errors.New("images.own: at most 1000 patterns")
+	}
+	for _, p := range im.Own {
+		if p == "" || len(p) > 255 || strings.IndexFunc(p, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
+			return fmt.Errorf("images.own %q: want an image reference or pattern such as registry.example/*, without spaces", p)
+		}
 	}
 	return nil
 }
