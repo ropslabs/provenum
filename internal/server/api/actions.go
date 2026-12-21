@@ -123,9 +123,13 @@ type FindingEvidence struct {
 	// SecuritySupport: Debian limits or ends the security support of the
 	// source package (debian-security-support), e.g. "Debian security
 	// support for mupdf ended on 2026-03-01: no further security fixes".
-	SecuritySupport string    `json:"security_support,omitempty"`
-	Links           []string  `json:"links"`
-	OpenedAt        time.Time `json:"opened_at"`
+	SecuritySupport string `json:"security_support,omitempty"`
+	// NewerReleases: for a finding in an Ubuntu container only Ubuntu Pro
+	// fixes, what the standard archive of each newer release with standard
+	// support has (the ubuntu-pro image action counts them).
+	NewerReleases []string  `json:"newer_releases,omitempty"`
+	Links         []string  `json:"links"`
+	OpenedAt      time.Time `json:"opened_at"`
 	// Events are the finding's state changes, oldest first (the journal).
 	Events []FindingEventInfo `json:"events"`
 }
@@ -404,6 +408,10 @@ func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[s
 	if err != nil {
 		return nil, err
 	}
+	ubuntu, err := s.ubuntuReleases(r, findings)
+	if err != nil {
+		return nil, err
+	}
 	states := map[string]store.MatchState{}
 	containers := map[string]map[int64]actions.ContainerInfo{} // host ID -> workload ID
 	out := make([]FindingEvidence, 0, len(findings))
@@ -443,6 +451,9 @@ func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[s
 		if l, ok := actions.SupportOf(st, f.Source); ok {
 			fe.SecuritySupport = actions.SupportNote(l)
 		}
+		if base, ok := proOnlyBase(f); ok && ubuntu != nil {
+			fe.NewerReleases = ubuntu.Evidence(base, f.Advisory, f.Source)
+		}
 		events, err := s.store.FindingEvents(r.Context(), f.ID)
 		if err != nil {
 			return nil, err
@@ -456,6 +467,29 @@ func (s *Server) evidence(r *http.Request, findings []store.Finding, names map[s
 		return cmp.Or(cmp.Compare(a.Priority, b.Priority), strings.Compare(a.Advisory, b.Advisory), strings.Compare(a.Host, b.Host))
 	})
 	return out, nil
+}
+
+// proOnlyBase is the Ubuntu release of a container finding only Ubuntu Pro
+// fixes.
+func proOnlyBase(f store.Finding) (string, bool) {
+	base, ok := strings.CutPrefix(f.Ecosystem, "Ubuntu:")
+	return base, ok && f.Scope != 0 && actions.ProOnly(f)
+}
+
+// ubuntuReleases reads, when a container finding only Ubuntu Pro fixes is
+// among findings, what newer Ubuntu releases have of them; nil otherwise.
+func (s *Server) ubuntuReleases(r *http.Request, findings []store.Finding) (*actions.UbuntuReleases, error) {
+	var advs []string
+	for _, f := range findings {
+		if _, ok := proOnlyBase(f); ok {
+			advs = append(advs, f.Advisory)
+		}
+	}
+	if advs == nil {
+		return nil, nil
+	}
+	slices.Sort(advs)
+	return actions.LoadUbuntuReleases(r.Context(), s.store, s.alerts, s.now(), slices.Compact(advs))
 }
 
 // containerInfos are a host's containers by workload ID, as the actions

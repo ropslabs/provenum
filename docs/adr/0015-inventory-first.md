@@ -420,6 +420,11 @@ by the KEV and backport cases above.
   image, or wait for the upstream image") once a target runs another image than when the open
   action last listed it (its digest line) and still has fixes pending, kept in the target's detail
   while it runs that image. That needs no new state: the stored action is the memory.
+- Decided by the user on 2026-12-21, reviewing PR 7b: of what a newer release does not fix (both
+  parts), those in CISA KEV and on the watchlist are **counted** in the action's reasons ("in
+  CISA KEV: 1, on the watchlist: 1"), and their **IDs are evidence**: each finding's evidence
+  says what each newer release's standard archive has. ADR 0014 stays as it is (no advisory ID at
+  levels 0 to 2).
 - Refined when implementing versions from image metadata (step 2.6, 2026-12-16), within section
   2a: the allowlist checked against the official Dockerfiles is `PHP_VERSION`, `NODE_VERSION`,
   `JAVA_VERSION`, `PYTHON_VERSION`, `TOMCAT_VERSION`, `NGINX_VERSION`, `PG_VERSION`,

@@ -90,13 +90,7 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 	}, ""); err != nil {
 		return fl, err
 	}
-	if err := feed(ctx, st, now, "kev", func(gen int64) error {
-		return st.InsertKEV(ctx, gen, []store.KEVEntry{
-			{CVE: PolkitCVE, DateAdded: "2022-06-27", Name: "Polkit Out-of-Bounds Read and Write", RequiredAction: "Apply updates per vendor instructions."},
-			{CVE: LibxmlKEV, DateAdded: "2099-01-15", DueDate: "2099-02-05", Ransomware: true, Name: "libxml2 Use-After-Free Vulnerability",
-				RequiredAction: KEVAction, Notes: KEVNotes},
-			{CVE: LibxmlKEVMinor, DateAdded: "2099-01-20", Name: "libxml2 Out-of-Bounds Read", RequiredAction: KEVAction}})
-	}, ""); err != nil {
+	if err := feed(ctx, st, now, "kev", func(gen int64) error { return st.InsertKEV(ctx, gen, kevEntries()) }, ""); err != nil {
 		return fl, err
 	}
 	if err := feed(ctx, st, now, "epss", func(gen int64) error {
@@ -145,6 +139,15 @@ func Seed(ctx context.Context, st *store.SQLite, now time.Time) (Fleet, error) {
 	return fl, nil
 }
 
+// kevEntries are the fleet's CISA KEV entries.
+func kevEntries() []store.KEVEntry {
+	return []store.KEVEntry{
+		{CVE: PolkitCVE, DateAdded: "2022-06-27", Name: "Polkit Out-of-Bounds Read and Write", RequiredAction: "Apply updates per vendor instructions."},
+		{CVE: LibxmlKEV, DateAdded: "2099-01-15", DueDate: "2099-02-05", Ransomware: true, Name: "libxml2 Use-After-Free Vulnerability",
+			RequiredAction: KEVAction, Notes: KEVNotes},
+		{CVE: LibxmlKEVMinor, DateAdded: "2099-01-20", Name: "libxml2 Out-of-Bounds Read", RequiredAction: KEVAction}}
+}
+
 func feed(ctx context.Context, st *store.SQLite, now time.Time, name string, insert func(gen int64) error, dataDate string) error {
 	gen, err := st.BeginFeedImport(ctx, name)
 	if err != nil {
@@ -154,8 +157,11 @@ func feed(ctx context.Context, st *store.SQLite, now time.Time, name string, ins
 		return fmt.Errorf("feed %s: %w", name, err)
 	}
 	fs := store.FeedState{Name: name, Gen: gen, LastAttempt: now, LastSuccess: now, LastChange: now, Records: 2, DataDate: dataDate}
-	if name == match.TrackerFeed {
+	switch name {
+	case match.TrackerFeed:
 		fs.Releases = []string{"bookworm"}
+	case feeds.UbuntuFeed:
+		fs.Releases = []string{"20.04", "22.04", "24.04"}
 	}
 	if err := st.CommitFeedImport(ctx, fs, nil); err != nil {
 		return fmt.Errorf("feed %s: %w", name, err)
@@ -267,6 +273,98 @@ func SeedContainers(ctx context.Context, st *store.SQLite, now time.Time, fl Fle
 	}
 	if _, err := m.Host(ctx, id); err != nil {
 		return fmt.Errorf("match web-02: %w", err)
+	}
+	svc := actions.New(st, log, actions.Options{Now: clock, Causes: actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}})
+	if _, err := svc.Recompute(ctx); err != nil {
+		return fmt.Errorf("actions: %w", err)
+	}
+	return nil
+}
+
+// Advisories only Ubuntu Pro fixes in Ubuntu 20.04 (SeedUbuntuPro):
+// ProKEV in curl is in CISA KEV; ProWatched in libssh is on the watchlist
+// (package libssh). Ubuntu 22.04 fixes ProKEV and does not list
+// ProWatched; 24.04 fixes ProKEV and lists ProWatched without a fix.
+const (
+	ProKEV     = "CVE-2099-0901"
+	ProWatched = "CVE-2099-0902"
+)
+
+// SeedUbuntuPro scans app-01 again with two running Ubuntu 20.04
+// containers from pulled images that hold fixes only Ubuntu Pro has:
+// "edge" (ubuntu:20.04, curl, ProKEV) and "api" (api:1.0, libssh,
+// ProWatched). It imports Canonical's and endoflife.date's data, adds
+// ProKEV to CISA KEV and libssh to the watchlist, matches the host and
+// recomputes the actions and the overview.
+func SeedUbuntuPro(ctx context.Context, st *store.SQLite, now time.Time, fl Fleet) error {
+	if err := feed(ctx, st, now, feeds.UbuntuFeed, func(gen int64) error {
+		return st.InsertUbuntuAdvisories(ctx, gen, []store.UbuntuAdvisory{
+			{Release: "20.04", Source: "curl", Advisory: ProKEV, Pro: true, FixedVersion: "7.68.0-1ubuntu2.25+esm1", Priority: "medium"},
+			{Release: "20.04", Source: "libssh", Advisory: ProWatched, Pro: true, FixedVersion: "0.9.3-2ubuntu2.5+esm1", Priority: "medium"},
+			{Release: "22.04", Source: "curl", Advisory: ProKEV, FixedVersion: "7.81.0-1ubuntu1.20", Priority: "medium"},
+			{Release: "24.04", Source: "curl", Advisory: ProKEV, FixedVersion: "8.5.0-2ubuntu10.6", Priority: "medium"},
+			{Release: "24.04", Source: "libssh", Advisory: ProWatched, Priority: "medium"},
+		})
+	}, ""); err != nil {
+		return err
+	}
+	if err := feed(ctx, st, now, feeds.EOLFeed, func(gen int64) error {
+		return st.InsertEOLReleases(ctx, gen, []store.EOLRelease{
+			{Product: "ubuntu", Release: "24.04", LTS: true, EOLFrom: "2029-05-31"},
+			{Product: "ubuntu", Release: "22.04", LTS: true, EOLFrom: "2027-06-01"},
+			{Product: "ubuntu", Release: "20.04", LTS: true, EOLFrom: "2025-05-31", EOL: true},
+		})
+	}, ""); err != nil {
+		return err
+	}
+	if err := feed(ctx, st, now, "kev", func(gen int64) error {
+		return st.InsertKEV(ctx, gen, append(kevEntries(), store.KEVEntry{CVE: ProKEV, DateAdded: "2099-02-01",
+			Name: "curl Heap Overflow", RequiredAction: KEVAction}))
+	}, ""); err != nil {
+		return err
+	}
+	if _, err := st.AddWatch(ctx, store.WatchEntry{Kind: store.WatchPackage, Value: "libssh", AddedBy: "test", AddedAt: now},
+		func(e store.WatchEntry) store.AuditEntry {
+			return store.AuditEntry{Actor: "test", Action: "watchlist.add", Target: e.Value, At: now}
+		}); err != nil {
+		return fmt.Errorf("watchlist: %w", err)
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	clock := func() time.Time { return now }
+	id := fl.Hosts["app-01"]
+	s := snapshot("app-01", now, false, true, true)
+	s.Collectors = append(s.Collectors, model.CollectorRun{Name: "containers.docker", Status: model.StatusOK},
+		model.CollectorRun{Name: "containerpkgs", Status: model.StatusOK})
+	focal := &model.OSRelease{ID: "ubuntu", VersionID: "20.04", VersionCodename: "focal"}
+	pkg := func(name, version string) model.Package {
+		return model.Package{Name: name, Arch: "amd64", Version: version, SourceName: name, SourceVersion: version,
+			Status: "installed", Want: "install"}
+	}
+	for _, c := range []struct {
+		id, name, image, repo string
+		pkg                   model.Package
+	}{
+		{"e1", "edge", "ubuntu:20.04", "ubuntu", pkg("curl", "7.68.0-1ubuntu2.24")},
+		{"a1", "api", "api:1.0", "api", pkg("libssh", "0.9.3-2ubuntu2.4")},
+	} {
+		s.Containers = append(s.Containers, model.Container{ID: c.id, Name: c.name, Runtime: "docker", Image: c.image,
+			ImageID: "sha256:" + strings.Repeat(c.id, 32), RepoDigests: []string{c.repo + "@sha256:" + strings.Repeat(c.id, 32)},
+			State: "running", Inventory: &model.ContainerInventory{Status: model.StatusOK, OS: focal, Packages: []model.Package{c.pkg}}})
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return fmt.Errorf("snapshot: %w", err)
+	}
+	if _, err := ingest.New(st, log, ingest.Options{Now: clock}).Ingest(ctx, id, raw, now); err != nil {
+		return fmt.Errorf("ingest app-01: %w", err)
+	}
+	m, err := match.New(st, log, match.Options{Now: clock})
+	if err != nil {
+		return fmt.Errorf("matcher: %w", err)
+	}
+	if _, err := m.Host(ctx, id); err != nil {
+		return fmt.Errorf("match app-01: %w", err)
 	}
 	svc := actions.New(st, log, actions.Options{Now: clock, Causes: actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}})
 	if _, err := svc.Recompute(ctx); err != nil {

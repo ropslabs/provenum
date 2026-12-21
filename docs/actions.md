@@ -442,8 +442,8 @@ P0  Pull and recreate nginx:1.27 · 4 containers on 3 hosts
         image from it with Ubuntu Pro attached while it builds (keep the token out of the image)
       or move to the base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per
         endoflife.date): 1 of 3 fixed in its standard archive, 1 without a fix there (none yet, or
-        only in Ubuntu Pro), 1 unknown (Canonical's data does not list it for 22.04 under the same
-        source package)
+        only in Ubuntu Pro; in CISA KEV: 1), 1 unknown (Canonical's data does not list it for 22.04
+        under the same source package)
       or move to the base release Ubuntu 24.04 (…): 2 of 3 fixed in its standard archive, 1 without
         a fix there (none yet, or only in Ubuntu Pro)
   ```
@@ -455,8 +455,13 @@ P0  Pull and recreate nginx:1.27 · 4 containers on 3 hosts
     data, each with how many of the action's advisories its standard archive fixes ("N of M"),
     how many it lists without a fix there (none yet, or only in Ubuntu Pro, as `esm-apps` for
     universe), and how many Canonical's data does not list for it under the same source package:
-    those are unknown, never "not affected" (Canonical leaves out both, decided 2026-12-20). A
-    package renamed in the newer release (`python3.8` → `python3.12`) is unknown so. When a
+    those are unknown, never "not affected" (Canonical leaves out both, decided 2026-12-20). Of
+    those two, the ones in CISA KEV and on the watchlist are counted ("in CISA KEV: 1, on the
+    watchlist: 1"); their IDs are evidence (ADR 0014): each finding's evidence says per newer
+    release what its standard archive has (`newer_releases`; CLI `show ID --raw`: "newer
+    releases"), e.g. "base release Ubuntu 22.04 (…): unknown: Canonical's data does not list it
+    for 22.04 under curl". A package renamed in the newer release (`python3.8` → `python3.12`) is
+    unknown so. When a
     release fixes at least one, the title adds "or on a newer base release". Without fresh
     endoflife.date data the releases are not named ("newer base releases not named: …"); without a
     newer release the action says so.

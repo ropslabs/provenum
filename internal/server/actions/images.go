@@ -195,7 +195,7 @@ func rateContainer(adv, ecosystem, urgency, watch string, d Data) rated {
 	}
 	if watch != "" {
 		r.basis = append(r.basis, watch)
-		r.weight = max(r.weight, watchWeight)
+		r.weight, r.watched = max(r.weight, watchWeight), true
 		if r.p > P1 {
 			r.p, r.inUse, r.brief = P1, true, []string{watch}
 		}
@@ -240,6 +240,8 @@ type imageAction struct {
 type advCount struct {
 	r rated
 	n int
+	// kev, watched: in CISA KEV, on the watchlist in any of its containers.
+	kev, watched bool
 }
 
 // imageTarget collects one container of an image action.
@@ -362,13 +364,15 @@ func imageActionsOf(in Input, parts map[store.Group]*part, pro bool) []store.Act
 				ac := x.advs[adv]
 				switch {
 				case ac == nil:
-					x.advs[adv] = &advCount{r: *r, n: 1}
+					ac = &advCount{r: *r, n: 1}
+					x.advs[adv] = ac
 				case r.p < ac.r.p:
 					ac.r = *r
 					ac.n++
 				default:
 					ac.n++
 				}
+				ac.kev, ac.watched = ac.kev || r.kev, ac.watched || r.watched
 				if pro {
 					x.proSources[adv] = appendUnique(x.proSources[adv], g.Source)
 				}
@@ -634,7 +638,10 @@ func (x *imageAction) proReasons(in Input, a *store.Action) string {
 			"with Ubuntu Pro attached while it builds (keep the token out of the image)")
 	}
 	base := slices.Max(x.bases)
-	lines, helps := in.Ubuntu.newerReleases(base, x.proSources)
+	lines, helps := in.Ubuntu.newerReleases(base, x.proSources, func(adv string) (kev, watched bool) {
+		ac := x.advs[adv]
+		return ac.kev, ac.watched
+	})
 	a.Reasons = append(a.Reasons, lines...)
 	if helps {
 		return "Rebuild " + x.img.name + " with Ubuntu Pro or on a newer base release"

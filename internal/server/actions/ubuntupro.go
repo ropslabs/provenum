@@ -3,12 +3,14 @@ package actions
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/feeds"
+	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
@@ -114,50 +116,108 @@ func (u UbuntuReleases) fix(release, advisory string, sources []string) releaseF
 
 // newerReleases says, for each newer release with standard support than
 // base (the newest base release of the image's containers), how many of
-// the advisories (with their source packages) its standard archive fixes.
-// helps reports whether one fixes any.
-func (u *UbuntuReleases) newerReleases(base string, advs map[string][]string) (lines []string, helps bool) {
+// the advisories (with their source packages) its standard archive fixes;
+// of those it does not fix, how many are in CISA KEV or on the watchlist
+// (flags; their IDs are evidence, ADR 0014). helps reports whether one
+// fixes any.
+func (u *UbuntuReleases) newerReleases(base string, advs map[string][]string, flags func(adv string) (kev, watched bool)) (lines []string, helps bool) {
 	if u == nil {
 		return []string{"which newer base releases have these fixes is not known"}, false
 	}
 	if u.Unknown != "" {
 		return []string{"newer base releases not named: " + u.Unknown}, false
 	}
-	ids := slices.Sorted(func(yield func(string) bool) {
-		for id := range advs {
-			if !yield(id) {
-				return
+	ids := slices.Sorted(maps.Keys(advs))
+	for _, r := range u.newer(base) {
+		var n, kev, watched [releaseFixed + 1]int
+		for _, id := range ids {
+			f := u.fix(r.Release, id, advs[id])
+			n[f]++
+			if k, w := flags(id); f != releaseFixed {
+				kev[f] += b2i(k)
+				watched[f] += b2i(w)
 			}
 		}
-	})
-	for _, r := range u.Supported {
-		if r.Release <= base {
-			continue
-		}
-		var n [releaseFixed + 1]int
-		for _, id := range ids {
-			n[u.fix(r.Release, id, advs[id])]++
-		}
 		helps = helps || n[releaseFixed] > 0
-		until := "standard security maintenance, no end announced per endoflife.date"
-		if r.Until != "" {
-			until = "standard security maintenance until " + r.Until + " per endoflife.date"
-		}
 		line := fmt.Sprintf("or move to the base release Ubuntu %s (%s): %d of %d fixed in its standard archive",
-			r.Release, until, n[releaseFixed], len(ids))
+			r.Release, r.support(), n[releaseFixed], len(ids))
 		if k := n[releaseNoFix]; k > 0 {
-			line += fmt.Sprintf(", %d without a fix there (none yet, or only in Ubuntu Pro)", k)
+			line += fmt.Sprintf(", %d without a fix there (none yet, or only in Ubuntu Pro%s)", k,
+				notable(kev[releaseNoFix], watched[releaseNoFix]))
 		}
 		if k := n[releaseUnlisted]; k > 0 {
-			line += fmt.Sprintf(", %d unknown (Canonical's data does not list %s for %s under the same source package)",
-				k, pronoun(k), r.Release)
+			line += fmt.Sprintf(", %d unknown (Canonical's data does not list %s for %s under the same source package%s)",
+				k, pronoun(k), r.Release, notable(kev[releaseUnlisted], watched[releaseUnlisted]))
 		}
 		lines = append(lines, line)
 	}
 	if lines == nil {
-		lines = []string{"no newer Ubuntu LTS release than " + base + " with standard security maintenance per endoflife.date"}
+		lines = []string{u.noneNewer(base)}
 	}
 	return lines, helps
+}
+
+// Evidence says, for one finding only Ubuntu Pro fixes (advisory of source
+// in a container on release base), what the standard archive of each newer
+// release with standard support has (level 3).
+func (u *UbuntuReleases) Evidence(base, advisory, source string) []string {
+	if u.Unknown != "" {
+		return []string{"newer base releases not named: " + u.Unknown}
+	}
+	var out []string
+	for _, r := range u.newer(base) {
+		what := "fixed in its standard archive"
+		switch u.fix(r.Release, advisory, []string{source}) {
+		case releaseNoFix:
+			what = "no fix in its standard archive (none yet, or only in Ubuntu Pro)"
+		case releaseUnlisted:
+			what = "unknown: Canonical's data does not list it for " + r.Release + " under " + source
+		}
+		out = append(out, "base release Ubuntu "+r.Release+" ("+r.support()+"): "+what)
+	}
+	if out == nil {
+		out = []string{u.noneNewer(base)}
+	}
+	return out
+}
+
+// newer are the releases with standard support newer than base.
+func (u *UbuntuReleases) newer(base string) []SupportedRelease {
+	return slices.DeleteFunc(slices.Clone(u.Supported), func(r SupportedRelease) bool { return r.Release <= base })
+}
+
+func (u *UbuntuReleases) noneNewer(base string) string {
+	return "no newer Ubuntu LTS release than " + base + " with standard security maintenance per endoflife.date"
+}
+
+// support says until when the release has standard security maintenance.
+func (r SupportedRelease) support() string {
+	if r.Until == "" {
+		return "standard security maintenance, no end announced per endoflife.date"
+	}
+	return "standard security maintenance until " + r.Until + " per endoflife.date"
+}
+
+// notable counts, after a "; ", those in CISA KEV and on the watchlist.
+func notable(kev, watched int) string {
+	var parts []string
+	if kev > 0 {
+		parts = append(parts, fmt.Sprintf("in CISA KEV: %d", kev))
+	}
+	if watched > 0 {
+		parts = append(parts, fmt.Sprintf("on the watchlist: %d", watched))
+	}
+	if parts == nil {
+		return ""
+	}
+	return "; " + strings.Join(parts, ", ")
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func pronoun(n int) string {
@@ -186,27 +246,38 @@ func (s *Service) imageInput(ctx context.Context, in *Input) error {
 	if len(advs) == 0 {
 		return nil
 	}
+	in.Ubuntu, err = LoadUbuntuReleases(ctx, s.st, s.o.Policy, in.Now, advs)
+	return err
+}
+
+// LoadUbuntuReleases reads the Ubuntu releases with standard support at
+// now and their standard archives' data of the advisories.
+func LoadUbuntuReleases(ctx context.Context, st store.Store, p Policy, now time.Time, advs []string) (*UbuntuReleases, error) {
 	m, err := eolMap()
 	if err != nil {
-		return fmt.Errorf("endoflife.date mapping: %w", err)
+		return nil, fmt.Errorf("endoflife.date mapping: %w", err)
 	}
-	rows, err := s.st.UbuntuAdvisoriesOf(ctx, advs)
+	rows, err := st.UbuntuAdvisoriesOf(ctx, advs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	product := m.OS["ubuntu"].Product
-	eol, err := s.st.EOLReleases(ctx, product)
+	eol, err := st.EOLReleases(ctx, product)
 	if err != nil {
-		return fmt.Errorf("%s releases: %w", product, err)
+		return nil, fmt.Errorf("%s releases: %w", product, err)
 	}
-	states, err := s.st.FeedStates(ctx)
+	states, err := st.FeedStates(ctx)
 	if err != nil {
-		return fmt.Errorf("feed states: %w", err)
+		return nil, fmt.Errorf("feed states: %w", err)
 	}
-	u := NewUbuntuReleases(m, eol, states[feeds.EOLFeed], s.o.Policy.StaleAfter[feeds.EOLFeed], states[feeds.UbuntuFeed].Releases,
-		rows, in.Now)
-	in.Ubuntu = &u
-	return nil
+	u := NewUbuntuReleases(m, eol, states[feeds.EOLFeed], p.StaleAfter[feeds.EOLFeed], states[feeds.UbuntuFeed].Releases, rows, now)
+	return &u, nil
+}
+
+// ProOnly reports whether only Ubuntu Pro fixes the finding.
+func ProOnly(f store.Finding) bool {
+	fixed := f.State == store.FindingFixPublished || f.State == store.FindingFixAvailable
+	return !fixed && len(f.Reasons) > 0 && match.ProOnly(f.Reasons[0])
 }
 
 // proAdvisories are the advisories only Ubuntu Pro fixes in the running

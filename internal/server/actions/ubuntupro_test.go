@@ -130,7 +130,7 @@ func TestUbuntuProImageActions(t *testing.T) {
 	wantReasons := []string{
 		"in CISA KEV since 2026-11-01 (1 of 2 containers)",
 		"fix only in Ubuntu Pro (ESM), in no public image, so pulling does not help: build your own image from it with Ubuntu Pro attached while it builds (keep the token out of the image)",
-		"or move to the base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per endoflife.date): 1 of 3 fixed in its standard archive, 1 without a fix there (none yet, or only in Ubuntu Pro), 1 unknown (Canonical's data does not list it for 22.04 under the same source package)",
+		"or move to the base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per endoflife.date): 1 of 3 fixed in its standard archive, 1 without a fix there (none yet, or only in Ubuntu Pro; in CISA KEV: 1), 1 unknown (Canonical's data does not list it for 22.04 under the same source package)",
 		"or move to the base release Ubuntu 24.04 (standard security maintenance until 2029-05-31 per endoflife.date): 2 of 3 fixed in its standard archive, 1 without a fix there (none yet, or only in Ubuntu Pro)",
 		"upstream image (not in images.own)",
 		"1 of 3 running containers of ubuntu:20.04 updated: their packages, read from the running container, have none of these fixes pending; the action closes when every container is",
@@ -161,7 +161,7 @@ func TestUbuntuProImageActions(t *testing.T) {
 	none := NewUbuntuReleases(m, ubuntuEOL, store.FeedState{Gen: 1, LastSuccess: now}, 0, []string{"20.04", "22.04", "24.04"}, proRows[:3], now)
 	in.Ubuntu = &none
 	if a := byKey(Build(in))["image-rebuild:ubuntu-pro:ubuntu:20.04"]; a.Title != "Rebuild ubuntu:20.04 with Ubuntu Pro · 2 containers on a" ||
-		a.Reasons[2] != "or move to the base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per endoflife.date): 0 of 3 fixed in its standard archive, 3 unknown (Canonical's data does not list them for 22.04 under the same source package)" {
+		a.Reasons[2] != "or move to the base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per endoflife.date): 0 of 3 fixed in its standard archive, 3 unknown (Canonical's data does not list them for 22.04 under the same source package; in CISA KEV: 1)" {
 		t.Errorf("no newer release with the fixes: %+v", a)
 	}
 	// Support unknown: the releases are not named.
@@ -177,6 +177,59 @@ func TestUbuntuProImageActions(t *testing.T) {
 	}
 	if a := byKey(Build(in))["image-rebuild:ubuntu-pro:ubuntu:20.04"]; a.Reasons[2] != "no newer Ubuntu LTS release than 24.04 with standard security maintenance per endoflife.date" {
 		t.Errorf("newest release: %q", a.Reasons)
+	}
+}
+
+// Of the fixes a newer release does not have, those in CISA KEV and on
+// the watchlist are counted (level 2); the evidence of each finding says
+// what each newer release has (level 3, ADR 0014).
+func TestUbuntuProNotable(t *testing.T) {
+	m, err := feeds.LoadEOLMap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := NewUbuntuReleases(m, ubuntuEOL, store.FeedState{Gen: 1, LastSuccess: now}, 0, []string{"20.04", "22.04", "24.04"}, proRows, now)
+	advs := map[string][]string{"CVE-2099-0301": {"curl"}, "CVE-2099-0302": {"curl"}, "CVE-2099-0303": {"curl"}}
+	flags := func(adv string) (kev, watched bool) {
+		return adv == "CVE-2099-0303", adv != "CVE-2099-0301"
+	}
+	lines, helps := u.newerReleases("20.04", advs, flags)
+	want := []string{
+		"or move to the base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per endoflife.date): 1 of 3 fixed in its standard archive, 1 without a fix there (none yet, or only in Ubuntu Pro; on the watchlist: 1), 1 unknown (Canonical's data does not list it for 22.04 under the same source package; in CISA KEV: 1, on the watchlist: 1)",
+		"or move to the base release Ubuntu 24.04 (standard security maintenance until 2029-05-31 per endoflife.date): 2 of 3 fixed in its standard archive, 1 without a fix there (none yet, or only in Ubuntu Pro; in CISA KEV: 1, on the watchlist: 1)",
+	}
+	if !helps || !slices.Equal(lines, want) {
+		t.Errorf("lines (helps %v):\n got %q\nwant %q", helps, lines, want)
+	}
+	// A fixed one is not counted, whatever its flags.
+	if lines, _ := u.newerReleases("20.04", advs, func(string) (bool, bool) { return true, true }); !strings.HasSuffix(lines[1],
+		"2 of 3 fixed in its standard archive, 1 without a fix there (none yet, or only in Ubuntu Pro; in CISA KEV: 1, on the watchlist: 1)") {
+		t.Errorf("fixed ones counted: %q", lines[1])
+	}
+
+	for _, c := range []struct {
+		adv  string
+		want []string
+	}{
+		{"CVE-2099-0301", []string{
+			"base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per endoflife.date): fixed in its standard archive",
+			"base release Ubuntu 24.04 (standard security maintenance until 2029-05-31 per endoflife.date): fixed in its standard archive"}},
+		{"CVE-2099-0303", []string{
+			"base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per endoflife.date): unknown: Canonical's data does not list it for 22.04 under curl",
+			"base release Ubuntu 24.04 (standard security maintenance until 2029-05-31 per endoflife.date): no fix in its standard archive (none yet, or only in Ubuntu Pro)"}},
+	} {
+		if got := u.Evidence("20.04", c.adv, "curl"); !slices.Equal(got, c.want) {
+			t.Errorf("evidence of %s:\n got %q\nwant %q", c.adv, got, c.want)
+		}
+	}
+	if got := u.Evidence("24.04", "CVE-2099-0303", "curl"); !slices.Equal(got,
+		[]string{"no newer Ubuntu LTS release than 24.04 with standard security maintenance per endoflife.date"}) {
+		t.Errorf("evidence on the newest release: %q", got)
+	}
+	stale := UbuntuReleases{Unknown: "no endoflife.date data yet: which releases have standard support is unknown"}
+	if got := stale.Evidence("20.04", "CVE-2099-0303", "curl"); !slices.Equal(got,
+		[]string{"newer base releases not named: no endoflife.date data yet: which releases have standard support is unknown"}) {
+		t.Errorf("evidence without support data: %q", got)
 	}
 }
 

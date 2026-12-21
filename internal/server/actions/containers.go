@@ -148,7 +148,7 @@ func (p *part) addContainer(in Input, f store.Finding) {
 	}
 	adv := in.Data.intern.s(f.Advisory)
 	fixed := f.State == store.FindingFixPublished || f.State == store.FindingFixAvailable
-	pro := !fixed && len(f.Reasons) > 0 && match.ProOnly(f.Reasons[0])
+	pro := ProOnly(f)
 	if !fixed {
 		n := p.containerOpen[f.Scope]
 		n.open = min(n.open+1, math.MaxUint16-1)
