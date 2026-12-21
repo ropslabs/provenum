@@ -64,7 +64,7 @@ where, or to act quickly on an important vulnerability?** If not, it goes here f
 
 *Acceptance run 2026-12-16 (`tools/testvm/hetzner/ACCEPTANCE.md`, "M4 step 2 acceptance run"; numbers in [benchmarks.md](benchmarks.md#m4-step-2-acceptance-search-at-1000-hosts-reference-test-vm)): every item above met, after three fixes found by the run (#100 backports as apt candidates, #101 KEV entries Debian rates unimportant in the search, #102 name searches 8.5 s at 1,000 hosts). * *Emergency drill repeated on the VMs 2026-12-17, met: three CVEs answered in the real browser, right, 0 false statements; times estimated (no T0), see ACCEPTANCE.md "Run 2026-12-17". With it every item of the step 2 acceptance is met; ticking it off is the user's decision.**Open: the emergency drill**, to be repeated on the VMs in a real browser: the web UI did not open on the VM (Ed25519 certificate), and the user's first pass on the local demo (under 2 minutes per CVE) found three issues to fix first: kernel CVEs counting `linux-libc-dev` in containers, the colours of the CVE answer (red only for action needed, RUNNING badge), and the versions images declare missing on the CVE page.*
 
-Next decision after step 2: an inventory of the `.jar` files Java processes have open ([ADR 0016](adr/0016-java-archive-inventory.md), proposed).
+Next decision after step 2: an inventory of the Java archives of running processes (open, on the class path, in Tomcat's `webapps`; [ADR 0016](adr/0016-java-archive-inventory.md), proposed, revised 2026-12-21).
 
 **After step 1:**
 
