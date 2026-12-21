@@ -337,11 +337,18 @@ func (s *Service) syncDue(ctx context.Context) {
 	}
 }
 
+// due reports whether a feed is to be fetched at now. A recorded time
+// after now means the wall clock stepped back since (NTP, a resumed VM):
+// its age is unknown, so it does not keep the feed from being fetched,
+// which would otherwise last as long as the step.
 func due(src Source, st store.FeedState, now time.Time) bool {
+	if st.LastAttempt.After(now) {
+		return true
+	}
 	if now.Sub(st.LastAttempt) < min(retryAfter, src.Interval) {
 		return false
 	}
-	return st.Gen == 0 || now.Sub(st.LastSuccess) >= src.Interval
+	return st.Gen == 0 || st.LastSuccess.After(now) || now.Sub(st.LastSuccess) >= src.Interval
 }
 
 // Start syncs the named feeds (all if none) in the background, also when
