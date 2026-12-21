@@ -1,6 +1,6 @@
 # ADR 0018: Alpine containers
 
-- Status: proposed
+- Status: accepted (2026-12-21)
 - Date: 2026-12-21
 
 ## Context
@@ -67,8 +67,11 @@ Alpine containers are inventoried and matched. Alpine hosts stay under "Later". 
 ### 2. Source: secdb is the only one
 
 `main` and `community` of the release branches, fetched from Alpine. OSV.dev is not used for
-Alpine: it is a copy that loses the `0` entries. Feed data is untrusted (ADR 0011). Fixtures are
-small real excerpts with the licence noted next to them; the UI credits the data.
+Alpine: it is a copy that loses the `0` entries. Feed data is untrusted (ADR 0011).
+
+secdb is under CC BY-SA 4.0 (decided 2026-12-21): the feed's attribution names Alpine's secdb and
+the licence in the data sources of the UI, as for Canonical's data, and the fixtures are small
+real excerpts with a README next to them naming source, date and licence.
 
 ### 3. Inventory
 
@@ -98,7 +101,9 @@ version that cannot be parsed makes the finding `unconfirmed`.
   finding has no *published fix pending*; the container and `where` views say so.
 - **No priority of its own:** CISA KEV is P0, the watchlist P1, everything else follows the policy
   as for other container findings. EPSS stays a reason.
-- A release out of support (endoflife.date) is shown as such: its data may miss newer fixes.
+- A branch out of support on endoflife.date shows "end of life" in the container, as a Debian
+  release does (decided 2026-12-21): the container's base OS and its support, decided like a
+  host's. Its secdb data may miss newer fixes.
 - A package from another source (`testing`, a third-party repository) is not in the data: its
   CVEs are unknown.
 
@@ -114,20 +119,20 @@ its origin with a note, as for Debian.
 2. secdb feed and apk version comparison.
 3. Matching, image actions, watchlist, `where`, UI, docs.
 
-**Acceptance:** containers from `alpine:3.19`, `3.20` and `3.21` and one outdated image pinned by
-digest on a test host: packages and origins agree with `apk info`; the pending fixes agree with
+**Acceptance:** containers from `alpine:3.19`, `3.20`, `3.21` and `3.24` (a supported branch,
+added 2026-12-21) and one outdated image pinned by digest on a test host: packages and origins agree with `apk info`; the pending fixes agree with
 what `apk upgrade --simulate` shows as security fixes per secdb; a KEV or watched finding raises
-its alert or image action; a CVE that is not listed appears as unknown.
+its alert or image action; a CVE that is not listed appears as unknown; 3.19–3.21 show "end of
+life", 3.24 does not.
 
 ## Consequences
 
 - `alpine:3.19` (support ended 2025-11-01), `3.20` (2026-04-01) and `3.21` (2026-11-01) are all
-  out of support on the day of this ADR. They test matching and the "out of support" notice, not a
-  supported release. Open question below.
+  out of support on the day of this ADR: they test matching and "end of life"; `3.24` tests a
+  supported branch.
 - "No findings" means less for Alpine than for Debian; the views have to say it.
 - We own a version comparison and its tests. CLAUDE.md names `go-apk-version` as the later choice;
   it changes with the acceptance of this ADR.
-
-## Open question
-
-Add a supported release (`alpine:3.24` or newer) to the acceptance?
+- Paths inside a container are now resolved two ways: `os.Root` with our own symlink resolution
+  (`containerpkgs`, and apk with it) and `openat2` with `RESOLVE_IN_ROOT` (ADR 0016). Merging them
+  into one mechanism is under "Later" in the roadmap (decided 2026-12-21).

@@ -12,7 +12,8 @@ so users immediately see *why* Provenum is worth running next to their existing 
    the flaky tests, the third-party licence notices, the release.
 2. **v0.2:** the inventory of Java archives as the main topic
    ([ADR 0016](adr/0016-java-archive-inventory.md)).
-3. Then the exposure signal within alerts ([ADR 0017](adr/0017-exposure-signal.md)).
+3. Then Alpine containers ([ADR 0018](adr/0018-alpine-containers.md)).
+4. Then the exposure signal within alerts ([ADR 0017](adr/0017-exposure-signal.md)).
 
 ---
 
@@ -261,11 +262,27 @@ item per PR; details and limits are in the ADR.
 
 ---
 
-## Exposure signal within alerts (after the Java archive inventory; ADR 0017)
+## Alpine containers (after the Java archive inventory; ADR 0018; version open)
+
+[ADR 0018](adr/0018-alpine-containers.md) accepted 2026-12-21: containers only (hosts stay under
+"Later"), data from Alpine's secdb (CC BY-SA 4.0, credited in the UI), about three PRs. Third in
+the order (decided 2026-12-21): after the Java archive inventory, before the exposure signal.
+
+- [x] ADR 0018 decided (2026-12-21)
+- [ ] PR 1: collector: apk database and release in containers, fixtures, fuzz target
+- [ ] PR 2: secdb feed and apk version comparison
+- [ ] PR 3: matching, image actions, watchlist, `where`, UI ("end of life" for branches out of
+      support, secdb in the data sources), docs
+
+**Acceptance:** in ADR 0018.
+
+---
+
+## Exposure signal within alerts (after Alpine containers; ADR 0017)
 
 [ADR 0017](adr/0017-exposure-signal.md) accepted 2026-12-19: only the order of the targets within
 one alert, never an alert's class, priority or visibility; UDP included; `unknown` before
-`loopback`. Third in the order (decided 2026-12-21): not part of v0.1.
+`loopback`. Fourth in the order (decided 2026-12-21): not part of v0.1.
 
 - [x] ADR 0017 decided (2026-12-19)
 - [ ] Collector `listeners` (`/proc/net/{tcp,tcp6,udp,udp6}`, sockets attributed through
@@ -277,21 +294,6 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
       real anonymised response shown before committing)
 - [ ] Exposure per alert target at levels 2 and 3 in API, CLI and UI, always marked as an
       approximation; `unknown` for snapshots without the collector
-
----
-
-## Alpine containers (after the Java archive inventory; ADR 0018; version open)
-
-[ADR 0018](adr/0018-alpine-containers.md), proposed 2026-12-21: containers only (hosts stay under
-"Later"), data from Alpine's secdb, about three PRs. Its order relative to the exposure signal is
-not decided.
-
-- [ ] ADR 0018 decided
-- [ ] PR 1: collector: apk database and release in containers, fixtures, fuzz target
-- [ ] PR 2: secdb feed and apk version comparison
-- [ ] PR 3: matching, image actions, watchlist, `where`, UI, docs
-
-**Acceptance:** in ADR 0018.
 
 ---
 
@@ -348,6 +350,9 @@ not decided.
 ## Later
 
 - RHEL family (Rocky, Alma, RHEL) and Alpine hosts (Alpine containers: ADR 0018); Podman rootless. Their pending updates (dnf, apk) with the cause of outdated metadata from their own package manager, never "apt lists" (decided 2026-12-19, ROADMAP M4 2.3)
+- One mechanism for paths inside a container: `os.Root` with own symlink resolution
+  (`containerpkgs`, apk, ADR 0018) and `openat2` with `RESOLVE_IN_ROOT` (ADR 0016) merged
+  (decided 2026-12-21)
 - Postgres backend; OIDC login; RBAC by label
 - Compliance evidence export (journal + actions over time)
 - OS release upgrade assistant (e.g. Debian 11 → 12 readiness report)
