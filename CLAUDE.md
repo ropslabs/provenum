@@ -71,7 +71,8 @@ Do not port x3f wholesale. x3f may be cloned read-only; reuse individual pieces 
   CLI (`provenum-collect` uses the standard library `flag` package).
 - Storage: SQLite via `modernc.org/sqlite` (pure Go, WAL mode). Keep the store behind an
   interface so Postgres can be added later. Migrations are embedded SQL files.
-- Version comparison: `github.com/knqyf263/go-deb-version` (later `go-rpm-version`, `go-apk-version`).
+- Version comparison: `github.com/knqyf263/go-deb-version` (later `go-rpm-version`); apk versions with our own
+  comparison (ADR 0018).
 - systemd: D-Bus via `github.com/coreos/go-systemd/v22/dbus`.
 - Docker/Podman: Engine API over the unix socket with a minimal HTTP client (only the few
   endpoints we need) — avoid pulling in the full Docker SDK unless clearly necessary.
