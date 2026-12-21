@@ -6,6 +6,14 @@ Tick checkboxes as items land. Scope changes go through an ADR.
 First public release (v0.1) = inventory + correct findings + actions + a minimal web UI,
 so users immediately see *why* Provenum is worth running next to their existing tools.
 
+**Order (decided 2026-12-21):**
+
+1. **v0.1:** acceptance of M4 and M3b on the VMs, UI polish including the level 3 evidence view,
+   the flaky tests, the third-party licence notices, the release.
+2. **v0.2:** the inventory of Java archives as the main topic
+   ([ADR 0016](adr/0016-java-archive-inventory.md)).
+3. Then the exposure signal within alerts ([ADR 0017](adr/0017-exposure-signal.md)).
+
 ---
 
 ## M0–M3 (accepted; details in [roadmap-archive.md](roadmap-archive.md))
@@ -63,8 +71,6 @@ where, or to act quickly on an important vulnerability?** If not, it goes here f
 **Step 2 acceptance (ADR 0015):** KEV cases: an independently prepared list (KEV × tracker × installed sources) shown completely as P0 alerts and found by `provenum where CVE-…`, KEV entries Debian rates `unimportant` as P1 or "to check". Backport cases: at least 5 CVEs fixed by a Debian backport answered "fixed (backport)" where installed and "affected" where not; at least 3 "not affected per Debian" and 1 "unknown". Search p95 < 500 ms for package, version, image and CVE queries at 1,000 hosts with real package lists and their containers, server RSS < 500 MB, on the reference VM. Image metadata: `where php`/`where node` show official images with their declared version; no environment variable outside the allowlist in the snapshot; only list and inspect endpoints called. PGDG and nginx.org packages "not from Debian, not assessed". Routine: pending updates equal `apt list --upgradable`; no advisory counts outside alerts at levels 0 and 1 (UI, CLI, JSON).
 
 *Acceptance run 2026-12-16 (`tools/testvm/hetzner/ACCEPTANCE.md`, "M4 step 2 acceptance run"; numbers in [benchmarks.md](benchmarks.md#m4-step-2-acceptance-search-at-1000-hosts-reference-test-vm)): every item above met, after three fixes found by the run (#100 backports as apt candidates, #101 KEV entries Debian rates unimportant in the search, #102 name searches 8.5 s at 1,000 hosts). * *Emergency drill repeated on the VMs 2026-12-17, met: three CVEs answered in the real browser, right, 0 false statements; times estimated (no T0), see ACCEPTANCE.md "Run 2026-12-17". With it every item of the step 2 acceptance is met; ticking it off is the user's decision.**Open: the emergency drill**, to be repeated on the VMs in a real browser: the web UI did not open on the VM (Ed25519 certificate), and the user's first pass on the local demo (under 2 minutes per CVE) found three issues to fix first: kernel CVEs counting `linux-libc-dev` in containers, the colours of the CVE answer (red only for action needed, RUNNING badge), and the versions images declare missing on the CVE page.*
-
-Decided 2026-12-21, not yet scheduled: an inventory of the Java archives of running processes (open, on the class path, in Tomcat's `webapps`; [ADR 0016](adr/0016-java-archive-inventory.md), accepted).
 
 **After step 1:**
 
@@ -207,25 +213,6 @@ tracker data is under "Later".
 
 ---
 
-## Exposure signal within alerts (after M3b, not a v0.1 condition; ADR 0017)
-
-[ADR 0017](adr/0017-exposure-signal.md) accepted 2026-12-19: only the order of the targets within
-one alert, never an alert's class, priority or visibility; UDP included; `unknown` before
-`loopback`. Released with v0.1 if done by then, otherwise v0.2.
-
-- [x] ADR 0017 decided (2026-12-19)
-- [ ] Collector `listeners` (`/proc/net/{tcp,tcp6,udp,udp6}`, sockets attributed through
-      `/proc/<pid>/fd` in the `procmaps` pass), with tests on a fake `/proc`; runtime measured with
-      120 containers. The process → package attribution (libraries from `/proc/<pid>/maps`) is the
-      one `procmaps` builds and the M3b restart gap uses: one attribution, not two (built in M3b
-      PR 6: `collect.ProcMapsResult.Processes`, see the ADR 0017 note)
-- [ ] Container port bindings and network mode from the Engine API's inspect (format checked,
-      real anonymised response shown before committing)
-- [ ] Exposure per alert target at levels 2 and 3 in API, CLI and UI, always marked as an
-      approximation; `unknown` for snapshots without the collector
-
----
-
 ## v0.1 release (after M3a, M4 and M3b, ADR 0012)
 
 Released only when M3a, M4 and M3b are complete, each with its acceptance.
@@ -256,7 +243,44 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance.
 
 ---
 
-## M5 — Container registries and versions → v0.2
+## v0.2 — Java archive inventory (ADR 0016)
+
+[ADR 0016](adr/0016-java-archive-inventory.md) accepted 2026-12-21; the main topic of v0.2. One
+item per PR; details and limits are in the ADR.
+
+- [ ] PR 1: collector `javaarchives`: JVM detection, open descriptors, metadata, nested
+      archives, limits, fuzz target
+- [ ] PR 2: process path and Tomcat `webapps`, resolution inside the process's root, hostile
+      symlink test
+- [ ] PR 3: snapshot model and schema, ingest, storage, journal
+- [ ] PR 4: `where`, watchlist entries with version ranges, Assets view, Maven version
+      comparison. A package-owned match that Debian lists as fixed raises no P1; it is shown as
+      "range matches · fixed by Debian" (decided 2026-12-21, ADR 0016 amendment). To settle
+      before this PR: a watchlist entry names no CVE, while Debian lists fixes per CVE
+- [ ] PR 5: acceptance on a test VM (the cases listed in the ADR)
+
+---
+
+## Exposure signal within alerts (after the Java archive inventory; ADR 0017)
+
+[ADR 0017](adr/0017-exposure-signal.md) accepted 2026-12-19: only the order of the targets within
+one alert, never an alert's class, priority or visibility; UDP included; `unknown` before
+`loopback`. Third in the order (decided 2026-12-21): not part of v0.1.
+
+- [x] ADR 0017 decided (2026-12-19)
+- [ ] Collector `listeners` (`/proc/net/{tcp,tcp6,udp,udp6}`, sockets attributed through
+      `/proc/<pid>/fd` in the `procmaps` pass), with tests on a fake `/proc`; runtime measured with
+      120 containers. The process → package attribution (libraries from `/proc/<pid>/maps`) is the
+      one `procmaps` builds and the M3b restart gap uses: one attribution, not two (built in M3b
+      PR 6: `collect.ProcMapsResult.Processes`, see the ADR 0017 note)
+- [ ] Container port bindings and network mode from the Engine API's inspect (format checked,
+      real anonymised response shown before committing)
+- [ ] Exposure per alert target at levels 2 and 3 in API, CLI and UI, always marked as an
+      approximation; `unknown` for snapshots without the collector
+
+---
+
+## M5 — Container registries and versions (after v0.2; version open)
 
 - [ ] Registry client (Distribution API, token auth, Docker Hub rate-limit aware, per-repo cache, optional credentials)
 - [ ] Digest drift for running tags; newer tags in same track; patch/minor/major classification

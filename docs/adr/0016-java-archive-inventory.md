@@ -228,3 +228,10 @@ About five PRs, more than `procmaps` plus `containerpkgs`:
 
 Accepted as revised after the measurement, with one addition: package-owned archives are read and
 appear as artifacts (collector, point 6).
+
+## Amendment (2026-12-21): a fix Debian lists raises no alert
+
+A watchlist match on a package-owned archive that Debian lists as fixed raises **no P1 alert**. It
+is still shown, as "range matches · fixed by Debian". Reason: the `pom.properties` version is the
+upstream version, which a backported fix does not change (Limits). This narrows "A match raises an
+alert (P1) per place found" under Server; other places are unchanged.

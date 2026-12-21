@@ -383,7 +383,7 @@ A finding whose fix is installed but not yet loaded leads to `service-restart` (
 container. Each action carries `reasons[]` strings explaining exactly why it got its priority,
 including what it could not be based on (KEV or EPSS data missing or stale).
 
-**Context modifiers (from v0.2, via asset labels):** `env` (prod/staging/dev), `exposure`
+**Context modifiers (from M5, via asset labels):** `env` (prod/staging/dev), `exposure`
 (public/internal), `criticality` (high/normal/low). Rules stay explainable, e.g. "P1 → P2 because
 env=dev". Operational impact (restart/downtime needed) is shown next to priority, not mixed into it.
 
