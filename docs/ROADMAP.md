@@ -8,8 +8,8 @@ so users immediately see *why* Provenum is worth running next to their existing 
 
 **Order (decided 2026-12-21):**
 
-1. **v0.1:** acceptance of M4 and M3b on the VMs, UI polish including the level 3 evidence view,
-   the flaky tests, the third-party licence notices, the release.
+1. **v0.1:** the scope in the section "v0.1 release" (cut on 2026-12-21), linux/amd64 only, then
+   the release.
 2. **v0.2:** the inventory of Java archives as the main topic
    ([ADR 0016](adr/0016-java-archive-inventory.md)).
 3. Then Alpine containers ([ADR 0018](adr/0018-alpine-containers.md)).
@@ -95,8 +95,7 @@ where, or to act quickly on an important vulnerability?** If not, it goes here f
 - [x] A long queue keeps the selected action in view *Seen 2026-12-12 on the realistic demo: with 34 actions the level 2 panel was about 3,500 px below the top. Done 2026-12-12: P0 and P1 always shown, P2 and P3 folded behind one row ("28 planned actions · show") while anything is more urgent; from 1280 px the level 2 panel is next to the queue and stays in view while it scrolls, below it on narrower screens; attention, coverage gaps, watchlist and feed freshness in one row below the counts, the data sources at the bottom*
 - [x] "Affected services" names the process when there is no unit *Seen 2026-12-12: on hosts without systemd (the demo containers) procmaps reported nginx as "other processes". Done 2026-12-12: procmaps groups other processes by process name (`command`, up to 32 names)*
 - [ ] The pages Actions, Assets, Journal and Feeds: the navigation shows them, not yet clickable
-- [ ] "Plan this action" (with M6) and "Show evidence" (level 3): shown, not yet clickable; the panel names the CLI command instead
-- [ ] Level 3 evidence panels: advisories, exact versions, finding state history
+- [ ] "Plan this action" (with M6) and "Show evidence" (level 3, under "Later"): shown, not yet clickable; the panel names the CLI command instead
 - [ ] Data sources credited in the UI wherever their data is shown, and on an about/feeds page *2026-12-10: credited under feed freshness on the overview; since 2026-12-12 in full at the bottom of the overview; since 2026-12-20 (M3b PR 4) at the bottom of every page, Canonical's data included; an about/feeds page is still to do*: Debian Security Tracker, CISA KEV, FIRST EPSS, endoflife.date (as in `provenum feeds` and `docs/feeds.md`)
 - [ ] Asset detail page (host → units/containers → components, coverage per collector)
 - [ ] Dark mode (the first stage follows the light design only), keyboard navigation, responsive
@@ -216,7 +215,24 @@ tracker data is under "Later".
 
 ## v0.1 release (after M3a, M4 and M3b, ADR 0012)
 
-Released only when M3a, M4 and M3b are complete, each with its acceptance.
+Released only when M3a, M4 and M3b are complete, each with its acceptance. v0.1 is
+**linux/amd64 only**.
+
+**Scope (cut on 2026-12-21).** In v0.1, each an item below:
+
+- the VM round: acceptance of M4 step 2 and of M3b, with the reference measurement of the
+  `ubuntu-osv` import
+- containers say unknown for a CVE their distribution does not list, as hosts do
+- "unconfirmed" counted in the same unit everywhere
+- "Refresh package lists" also without advisory data
+- KEV fallback
+- third-party licence notices
+- the three flaky tests
+- small UI items
+- the Ubuntu Pro image action shows its CVE IDs
+
+Moved to "Later": arm64 and the full level 3 evidence view. The other open items of this section
+were not part of the cut and stay.
 
 - [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM
 - [x] Branch protection on `main` with the CI jobs as required checks, as soon as the repository is public (not available for this private repository on the current GitHub plan) *Public since 2026-12-09; ruleset active since 2026-12-09 with the six required checks, secret scanning with push protection on; settings in [repository.md](repository.md)*
@@ -230,17 +246,28 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance.
   - **Scan schedule** (`TestSchedule`, `internal/server/scan`): failed once in `make check` on 2026-12-19 ("calls after 3 rounds: map[a:1 b:1]") and passed 5 times alone; the scheduler waits with timers and compares wall-clock times (see also the item "Scan schedule and daily rematch follow the wall clock")
   - **Scan rejected as older** (`TestScanJournalAndInventory`): ingest orders snapshots by the server's receipt time (ADR 0007 amendment) and rejects one received "before" the last ingested; after a step back the next scan of the host fails with "snapshot was received before the last one ingested" (`TestScanJournalAndInventory`). Fix: order the ingests of one host by a sequence the server assigns (per host, under the ingest lock), keeping the receipt time for display and staleness only
 - [ ] Third-party licence notices shipped with the binaries and packages (Go modules, the web UI's npm runtime dependencies and fonts): so far only the two font licences are served by the UI under `/licenses/`
-- [ ] arm64 on real hardware (ADR 0008): an arm64 target in SSH installed mode (arm64 `.deb` via the role) and in temporary mode with `/tmp` noexec, steps 2–4 of `tools/testvm/hetzner/ACCEPTANCE.md`; the arm64 server package installed, initialised and started, with login and one scan
 - [x] Pending updates never "up to date" with stale package lists (drill 2026-12-17, moved to v0.1 on 2026-12-19: it can falsely reassure in an emergency, also item (a) below): snapshot12 with lists 199 days old showed "up to date" in the assets view; it must read "unknown: package lists N days old" (same rule in `provenum hosts updates`, API and UI) *Done 2026-12-19 ([assets.md](assets.md)): the match state's pending updates carry `lists_outdated`, the cause of "refresh package lists" (lists older than `apt_lists_max_age`, none for the release or its security suite), measured also before advisory data is loaded; `GET /api/v1/hosts/{name}/updates` takes it from the match state. None pending with it is "unknown: apt lists 199 days old" in the host list, the host page and `provenum hosts updates` ("refresh package lists, then scan again"); with packages pending, "or more" and a note that more may be pending. The wording stays "apt lists N days old", as in the routine line and the refresh action.*
 - [ ] "Refresh package lists" also without advisory data (seen 2026-12-19 while fixing the item above, v0.1 as the same topic): for a host whose release has no advisory data (tracker not loaded, release not imported) the routine line and `pending.apt_sources` get no "refresh package lists", although its pending updates say "unknown: apt lists N days old". `aptIssues` needs `in.Release`, which `match.Service.plan` sets only after the tracker check; measure the package sources with the asset's codename before it, as the pending updates already are, and test the routine line without tracker data
 - [x] CVE answer line: never "No action needed: …" while unknown or "declared by images (not assessed)" remain (drill 2026-12-17, moved to v0.1 on 2026-12-19: it can falsely reassure in an emergency). Limit the statement to the hosts it covers, e.g. "No action needed on 3 hosts · unknown on 1 · declared by images (not assessed) on 1 container" *Done 2026-12-19 ([where.md](where.md#a-cve)): "No action needed on N hosts and M containers: …" counts the hosts and containers it covers, as "Action needed on …" does, with one state named in the head ("No action needed on 1 host: not installed · declared by images (not assessed) on 2 containers"); also when nothing is unknown, so the line always says how far it reaches. API level and colours unchanged*
 - [ ] `aptsources` dominates the collector runtime (M1 open point, 2026-12-03: 1.4–1.9 s with 50 containers, 2.6 s with 120) because it reads every apt list in full on each run. Candidate fix: cache the parsed result per list, keyed by file size and mtime (lists change only on `apt-get update`). The container chain (`containers.docker` → `containerpkgs`, about 2.3 s with 120 containers) scales linearly with running containers; measure both again before v0.1
 - [ ] A CVE the container's distribution does not list: containers say "unknown", as hosts do (requested 2026-12-20 after M3b PR 5). For a host, `provenum where CVE-…` says "Debian's tracker does not list CVE-…" or "Canonical's data does not list CVE-…" (unknown); a Debian or Ubuntu container whose distribution's data does not list the CVE gets no match at all, so the search looks like "not affected" for it. Give every assessed container the same unknown, with its distribution's wording, in the answer line and the matches (`internal/server/where/cve.go`, the loop over `inContainers`: today the container's sources are filtered by `lists[distro]` and nothing is said when none is left); test for both distributions
-- [ ] UI polish before v0.1 (seen in the demo on 2026-12-20, not built yet): (a) host page: drop the "Open actions" fact, the split into alerts and planned below says it; (b) overview: the headline says what it counts ("6 P0 alerts on 3 hosts"), and "unconfirmed" counts the same unit everywhere, findings or CVEs, not mixed (the watchlist shows the KEV CVE "unconfirmed on 3 hosts" next to counts of findings); (c) "CVEs" instead of "advisories" in the pending updates table, as elsewhere
+- [ ] "unconfirmed" counts the same unit everywhere, findings or CVEs, not mixed (seen in the demo on
+      2026-12-20: the watchlist shows the KEV CVE "unconfirmed on 3 hosts" next to counts of
+      findings)
+- [ ] Small UI items (seen in the demo on 2026-12-20): (a) host page: drop the "Open actions" fact, the
+      split into alerts and planned below says it; (b) overview: the headline says what it counts
+      ("6 P0 alerts on 3 hosts"); (c) "CVEs" instead of "advisories" in the pending updates table,
+      as elsewhere
+- [ ] The `image-rebuild` of variant `ubuntu-pro` shows its CVE IDs directly (decided 2026-12-21: the
+      minimum instead of the evidence view)
 
-- [ ] With the test before v0.1, on the reference test VM (decided 2026-12-19): the acceptance of M4 step 2 again, and the `ubuntu-osv` import measured (database size, import time with `modernc`, peak during an import; development machine: [benchmarks.md](benchmarks.md#ubuntu-advisory-import))
+- [ ] VM round before v0.1, on the reference test VM (decided 2026-12-19, M3b added 2026-12-21): the
+      acceptance of M4 step 2 again and the acceptance of M3b, and the `ubuntu-osv` import
+      measured (database size, import time with `modernc`, peak during an import; development
+      machine: [benchmarks.md](benchmarks.md#ubuntu-advisory-import))
 
-**Acceptance:** arm64 packages are released only after the run on real arm64 hardware has passed (ADR 0008); otherwise v0.1 ships amd64 only.
+**Acceptance:** v0.1 ships amd64 packages only; arm64 packages are released only after the run on
+real arm64 hardware has passed (ADR 0008).
 
 ---
 
@@ -256,8 +283,10 @@ item per PR; details and limits are in the ADR.
 - [ ] PR 3: snapshot model and schema, ingest, storage, journal
 - [ ] PR 4: `where`, watchlist entries with version ranges, Assets view, Maven version
       comparison. A package-owned match that Debian lists as fixed raises no P1; it is shown as
-      "range matches · fixed by Debian" (decided 2026-12-21, ADR 0016 amendment). To settle
-      before this PR: a watchlist entry names no CVE, while Debian lists fixes per CVE
+      "range matches · fixed by Debian" (decided 2026-12-21, ADR 0016 amendment). A watchlist
+      entry of kind `artifact` takes an optional `--cve`, which is how a fix Debian lists is
+      found. Without a CVE the match stays P1, with the note "Debian status not checked: add the
+      CVE to the entry" (decided 2026-12-21)
 - [ ] PR 5: acceptance on a test VM (the cases listed in the ADR)
 
 ---
@@ -349,6 +378,13 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
 
 ## Later
 
+- arm64: not in v0.1 because it cannot be tested on the x86 (CPX) test VMs. The run on real
+  hardware (ADR 0008): an arm64 target in SSH installed mode (arm64 `.deb` via the role) and in
+  temporary mode with `/tmp` noexec, steps 2–4 of `tools/testvm/hetzner/ACCEPTANCE.md`; the
+  arm64 server package installed, initialised and started, with login and one scan
+- Full level 3 evidence view (panels with advisories, exact versions, finding state history): not
+  in v0.1 because the CLI shows the evidence and v0.1 only needs the CVE IDs on the Ubuntu Pro
+  image action
 - RHEL family (Rocky, Alma, RHEL) and Alpine hosts (Alpine containers: ADR 0018); Podman rootless. Their pending updates (dnf, apk) with the cause of outdated metadata from their own package manager, never "apt lists" (decided 2026-12-19, ROADMAP M4 2.3)
 - One mechanism for paths inside a container: `os.Root` with own symlink resolution
   (`containerpkgs`, apk, ADR 0018) and `openat2` with `RESOLVE_IN_ROOT` (ADR 0016) merged

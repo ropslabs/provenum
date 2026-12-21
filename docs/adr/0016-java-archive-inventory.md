@@ -175,7 +175,7 @@ About five PRs, more than `procmaps` plus `containerpkgs`:
 2. Collector: process path and Tomcat webapps, resolution inside the root, hostile symlink test.
 3. Snapshot model and schema, ingest, storage, journal.
 4. `where`, watchlist entries with ranges and Assets view for artifacts; Maven version comparison
-   with table tests.
+   with table tests. With the optional `--cve` (amendment below).
 5. Acceptance on a test VM, host and container, each case found by `where log4j-core` with the
    right version, place and source, after at least a minute without requests, and nothing written
    on the host:
@@ -235,3 +235,9 @@ A watchlist match on a package-owned archive that Debian lists as fixed raises *
 is still shown, as "range matches · fixed by Debian". Reason: the `pom.properties` version is the
 upstream version, which a backported fix does not change (Limits). This narrows "A match raises an
 alert (P1) per place found" under Server; other places are unchanged.
+
+## Amendment (2026-12-21): `--cve` on an artifact entry (PR 4)
+
+A watchlist entry of kind `artifact` takes an optional `--cve`, which is how a fix Debian lists is
+found. Without a CVE the match stays P1, with the note "Debian status not checked: add the CVE to
+the entry".
