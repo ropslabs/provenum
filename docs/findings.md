@@ -121,6 +121,9 @@ Reasons for `fix_published`:
 - `no package lists for bookworm (apt update has not run, or the lists were removed)`
 - `no package list for bookworm-security (the security repository is not configured, or apt update has not run since it was added)` (the configured sources are unknown)
 - `apt lists N days old` (older than `apt_lists_max_age`, default 48 hours, at collection time)
+- `bookworm-security lists N days old` (the newest list of the security suite is older than 7 days, or than
+  `apt_lists_max_age` if that is longer, while lists of other suites are newer: a security mirror that
+  stands still; measured by the list file's mtime, which apt sets to the server's `Last-Modified`)
 - `not in the configured package sources: …`
 - `the configured package sources offer … at most (…), older than the fix`
 - `candidate version not comparable: …`

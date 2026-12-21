@@ -611,6 +611,16 @@ func aptReasons(in DebianInput) []string {
 	return reasons
 }
 
+// SecurityListsMaxAge is how old the newest list of a release's security
+// suite may be (measured by its mtime, which apt sets to the server's
+// Last-Modified) when lists of other suites are newer; apt_lists_max_age
+// when that is longer. Debian and Ubuntu publish to their security suites
+// every few days (largest gap 3 days in the 90 days before 2026-12-21,
+// counted from the DSAs and the USNs for 24.04), and Debian's security
+// Release is valid for 7 days (Valid-Until): a quiet week is not a mirror
+// that stands still.
+const SecurityListsMaxAge = 7 * 24 * time.Hour
+
 // aptIssues are the host-wide causes in the package sources, at most one
 // per variant of an apt-sources action (ADR 0010, decided 2026-12-08).
 // A missing list is not a missing repository: the configured sources
@@ -622,12 +632,15 @@ func aptIssues(in DebianInput) []store.AptIssue {
 	}
 	security := in.Release + "-security"
 	hasLists, hasSecurity := false, false
-	var newest time.Time
+	var newest, newestSecurity time.Time
 	for _, l := range in.Apt.Lists {
 		// A list that could not be read still exists (and has its age):
 		// it is not a missing repository.
 		if l.Codename == security || l.Suite == security {
 			hasSecurity = true
+			if l.ModifiedAt.After(newestSecurity) {
+				newestSecurity = l.ModifiedAt
+			}
 		}
 		if l.Codename == in.Release || strings.HasPrefix(l.Codename, in.Release+"-") {
 			hasLists = true
@@ -660,6 +673,16 @@ func aptIssues(in DebianInput) []store.AptIssue {
 		days := int(math.Floor(in.CollectedAt.Sub(newest).Hours() / 24))
 		refresh = append(refresh, fmt.Sprintf("apt lists %d days old", days))
 		refreshShort = append(refreshShort, fmt.Sprintf("apt lists %d days old", days))
+	}
+	// The security suite on its own: a security mirror that stands still
+	// next to fresh lists of the other suites (updates, a third-party
+	// repository named after the release) is hidden in the newest list.
+	// Said only when the security list is not that newest list.
+	if !newestSecurity.IsZero() && newestSecurity.Before(newest) && in.MaxListAge > 0 &&
+		in.CollectedAt.Sub(newestSecurity) > max(SecurityListsMaxAge, in.MaxListAge) {
+		days := int(math.Floor(in.CollectedAt.Sub(newestSecurity).Hours() / 24))
+		refresh = append(refresh, fmt.Sprintf("%s lists %d days old", security, days))
+		refreshShort = append(refreshShort, fmt.Sprintf("security lists %d days old", days))
 	}
 	if len(refresh) > 0 {
 		issues = append(issues, store.AptIssue{Variant: store.AptRefresh, Reason: strings.Join(refresh, "; "),
