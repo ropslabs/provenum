@@ -280,6 +280,21 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
 
 ---
 
+## Alpine containers (after the Java archive inventory; ADR 0018; version open)
+
+[ADR 0018](adr/0018-alpine-containers.md), proposed 2026-12-21: containers only (hosts stay under
+"Later"), data from Alpine's secdb, about three PRs. Its order relative to the exposure signal is
+not decided.
+
+- [ ] ADR 0018 decided
+- [ ] PR 1: collector: apk database and release in containers, fixtures, fuzz target
+- [ ] PR 2: secdb feed and apk version comparison
+- [ ] PR 3: matching, image actions, watchlist, `where`, UI, docs
+
+**Acceptance:** in ADR 0018.
+
+---
+
 ## M5 — Container registries and versions (after v0.2; version open)
 
 - [ ] Registry client (Distribution API, token auth, Docker Hub rate-limit aware, per-repo cache, optional credentials)
@@ -332,7 +347,7 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
 
 ## Later
 
-- RHEL family (Rocky, Alma, RHEL) and Alpine; Podman rootless. Their pending updates (dnf, apk) with the cause of outdated metadata from their own package manager, never "apt lists" (decided 2026-12-19, ROADMAP M4 2.3)
+- RHEL family (Rocky, Alma, RHEL) and Alpine hosts (Alpine containers: ADR 0018); Podman rootless. Their pending updates (dnf, apk) with the cause of outdated metadata from their own package manager, never "apt lists" (decided 2026-12-19, ROADMAP M4 2.3)
 - Postgres backend; OIDC login; RBAC by label
 - Compliance evidence export (journal + actions over time)
 - OS release upgrade assistant (e.g. Debian 11 → 12 readiness report)
