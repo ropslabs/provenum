@@ -254,7 +254,7 @@ scan schedule after a pause and "Fix package sources".
 - [ ] The `image-rebuild` of variant `ubuntu-pro` shows its CVE IDs directly (decided 2026-12-21: the
       minimum instead of the evidence view)
 
-- [ ] An upload must never be lost after its retries (from ADR 0013 step 2b, in v0.1 on 2026-12-21:
+- [x] An upload must never be lost after its retries (from ADR 0013 step 2b, in v0.1 on 2026-12-21:
       data loss). Seen in the M4 step 2 acceptance (2026-12-16, reference VM, all 1,000 uploads at
       once): 999 stored, **1 refused on every attempt** (M3a: all 1,000 stored), 387 retried,
       upload p50 15 s (M3a 5.1 s), full rematch 45 s (M3a 19 s). Container package matching (step
@@ -272,6 +272,19 @@ scan schedule after a pause and "Fix package sources".
       `asset_stale_after` (24 h) without any upload, which the next upload 15 minutes later prevents.
       So it stays in v0.1, as its own PR. [hosts.md](hosts.md) claims "delays their data but loses
       nothing": correct it with the fix*
+      *Done 2026-12-21 ([server.md](server.md), [hosts.md](hosts.md#upload-hosts)): `ingestGate`
+      has two queues; a host refused within its `Retry-After` plus a minute goes before first
+      attempts. The host comes from the ingest token, so curl's identical retries need nothing new.
+      A refusal is logged as a warning with the host's name (never the token), and its `503` says
+      "not stored, retry after N seconds". `TestNoUploadRefusedOnEveryAttempt`
+      runs the run above through the gate in simulated time: 0 lost over 8 seeds (0 over 100, also
+      with 3 s per ingest); with one queue 1–2 per seed, the numbers of the #139 simulation on the
+      old code. Retries rise (565–697 against 377–427): first attempts are refused more often and
+      come back. The Ansible role's upload unit had no `--retry` at all, so every 503 lost the
+      upload: now `--retry 5`, as in hosts.md. A finally refused upload is not silent on the host:
+      curl exits 22 and the unit fails. The next upload is a complete snapshot; only the states the
+      lost one alone showed are missing (hosts.md). Measuring uploads at once and spread over 15
+      minutes again belongs to the VM round below*
 - [x] The age of the apt lists is the newest list of any suite of the release (`aptIssues`), so a
       security mirror that stands still next to fresh lists is not reported, and pending updates
       can read "up to date" (found 2026-12-21 by reading the code). In v0.1 (decided 2026-12-21):
@@ -297,7 +310,8 @@ scan schedule after a pause and "Fix package sources".
       content had not changed for 500 days (bookworm-updates); it may be the better signal for
       "the mirror is alive" (collected as `release_date`, not used for the age yet)
 - [ ] VM round before v0.1, on the reference test VM (decided 2026-12-19, M3b added 2026-12-21): the
-      acceptance of M4 step 2 again and the acceptance of M3b, and the `ubuntu-osv` import
+      acceptance of M4 step 2 again (uploads all at once and spread over 15 minutes: none refused
+      on every attempt) and the acceptance of M3b, and the `ubuntu-osv` import
       measured (database size, import time with `modernc`, peak during an import; development
       machine: [benchmarks.md](benchmarks.md#ubuntu-advisory-import))
 

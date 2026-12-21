@@ -93,7 +93,7 @@ type Server struct {
 	hostChanged     func(hostID string)
 	hostsChanged    func()
 	watchChanged    func()
-	ingestSlots     chan struct{}
+	gate            *ingestGate
 	retries         retryQueue
 	ingestWait      time.Duration
 	requestTimeout  time.Duration
@@ -131,7 +131,7 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	if o.MaxIngests <= 0 {
 		o.MaxIngests = DefaultMaxIngests
 	}
-	s.ingestSlots = make(chan struct{}, o.MaxIngests)
+	s.gate = newIngestGate(o.MaxIngests)
 	if s.ingestWait = o.IngestWait; s.ingestWait <= 0 {
 		s.ingestWait = DefaultIngestWait
 	}

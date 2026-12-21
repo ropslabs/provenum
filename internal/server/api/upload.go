@@ -93,7 +93,7 @@ func (s *Server) postSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	release, ok := s.admitIngest(w, r)
+	release, ok := s.admitIngest(w, r, h.ID, h.Name)
 	if !ok {
 		return
 	}
