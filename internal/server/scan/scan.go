@@ -382,12 +382,24 @@ func (s *Service) Run(ctx context.Context) {
 			if skipReason(h) != "" {
 				continue
 			}
+			if s.opt.Now().Before(round) {
+				break
+			}
 			if !sleepUntil(ctx, round.Add(offset(h.ID, s.opt.Interval)), s.opt.Now) {
 				return
 			}
 			if _, err := s.Start(ctx, []string{h.Name}, "schedule"); err != nil && !errors.Is(err, ErrUnknownHost) {
 				s.log.Error("schedule: start scan failed", "host", h.Name, "err", err)
 			}
+		}
+		// A round that began after now means the wall clock stepped back
+		// (NTP, a resumed VM): waiting for its times would pause the scans
+		// for as long as the step, so a new round begins at once.
+		if s.opt.Now().Before(round) {
+			if ctx.Err() != nil {
+				return
+			}
+			continue
 		}
 		if !sleepUntil(ctx, round.Add(s.opt.Interval), s.opt.Now) {
 			return

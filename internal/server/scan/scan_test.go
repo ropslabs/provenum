@@ -210,6 +210,36 @@ func TestSchedule(t *testing.T) {
 	}
 }
 
+// TestScheduleAfterClockStepsBack: a clock that ran a day ahead is
+// corrected right after a round began. Scans go on at once, not a day
+// later.
+func TestScheduleAfterClockStepsBack(t *testing.T) {
+	st, coll, _ := setup(t, map[string]store.KeyStatus{"a": store.KeyConfirmed, "b": store.KeyConfirmed})
+	ctx, cancel := context.WithCancel(context.Background())
+	// Only the first reading, the start of the first round, is a day ahead.
+	var read atomic.Bool
+	s := New(ctx, st, coll, quiet, Options{Interval: 100 * time.Millisecond, Now: func() time.Time {
+		if read.CompareAndSwap(false, true) {
+			return time.Now().Add(24 * time.Hour)
+		}
+		return time.Now()
+	}})
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done; s.Wait() }()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		coll.mu.Lock()
+		a, b := coll.calls["a"], coll.calls["b"]
+		coll.mu.Unlock()
+		if a >= 2 && b >= 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after the clock stepped back: calls a=%d b=%d, want 2 each", a, b)
+		}
+	}
+}
+
 // pruneRecorder records the history cut-offs the service asks for.
 type pruneRecorder struct {
 	store.Store

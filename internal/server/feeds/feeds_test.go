@@ -427,6 +427,10 @@ func TestDue(t *testing.T) {
 		{"fresh", store.FeedState{Gen: 1, LastAttempt: now.Add(-time.Hour), LastSuccess: now.Add(-time.Hour)}, false},
 		{"interval passed", store.FeedState{Gen: 1, LastAttempt: now.Add(-6 * time.Hour), LastSuccess: now.Add(-6 * time.Hour)}, true},
 		{"interval passed, failed recently", store.FeedState{Gen: 1, LastAttempt: now.Add(-5 * time.Minute), LastSuccess: now.Add(-7 * time.Hour)}, false},
+		{"attempt in the future", store.FeedState{Gen: 1, LastAttempt: now.Add(24 * time.Hour), LastSuccess: now.Add(24 * time.Hour)}, true},
+		{"no data, attempt in the future", store.FeedState{LastAttempt: now.Add(24 * time.Hour)}, true},
+		{"success in the future, failed a minute ago", store.FeedState{Gen: 1, LastAttempt: now.Add(-time.Minute), LastSuccess: now.Add(24 * time.Hour)}, false},
+		{"success in the future, failed 15 minutes ago", store.FeedState{Gen: 1, LastAttempt: now.Add(-15 * time.Minute), LastSuccess: now.Add(24 * time.Hour)}, true},
 	} {
 		if got := due(src, tc.st, now); got != tc.want {
 			t.Errorf("%s: due %v, want %v", tc.name, got, tc.want)
@@ -703,5 +707,33 @@ func TestFailingAfterClockStepsBack(t *testing.T) {
 				t.Fatalf("success after the failure still failing: %+v", st[0])
 			}
 		})
+	}
+}
+
+// TestDueAfterClockStepsBack: a clock that ran a day ahead is corrected
+// after a sync. The feed is due at once, not a day later.
+func TestDueAfterClockStepsBack(t *testing.T) {
+	f := newFixture(t, nil)
+	ctx := context.Background()
+	now := f.now
+	f.now = now.Add(24 * time.Hour)
+	if err := f.svc.Sync(ctx, nil, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	f.now = now
+	states, err := f.st.FeedStates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !due(f.src, states[f.src.Name], f.now) {
+		t.Fatalf("not due after the clock stepped back: %+v", states[f.src.Name])
+	}
+	// The sync records the corrected time: not due again right away.
+	f.svc.syncDue(ctx)
+	if states, err = f.st.FeedStates(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := states[f.src.Name]; len(f.srv.requests) != 2 || !st.LastSuccess.Equal(now.Truncate(time.Second)) || due(f.src, st, f.now) {
+		t.Fatalf("requests %d, state %+v", len(f.srv.requests), st)
 	}
 }
