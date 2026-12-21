@@ -43,8 +43,7 @@ type Overview struct {
 	WatchUnmatched           int           `json:",omitempty"`
 	WatchUnmatchedContainers int           `json:",omitempty"`
 	// Containers: the running containers with findings in CISA KEV or on
-	// the watchlist, until the image actions of ROADMAP M3b
-	// (containers.go).
+	// the watchlist that no image action fixes (containers.go).
 	Containers []ContainerAlert `json:",omitempty"`
 }
 
@@ -239,6 +238,18 @@ type NoFixItem struct {
 // Summarise computes the overview from in.Findings. The service computes
 // the same from findings read one group at a time (part, merge).
 func Summarise(in Input, causes Causes) Overview {
+	return merge(in, partsOf(in, causes))
+}
+
+// partsOf computes the parts of in.Findings, one per group.
+func partsOf(in Input, causes Causes) map[store.Group]*part {
+	same := func(r string) string { return r }
+	if causes.Fix == nil {
+		causes.Fix = same
+	}
+	if causes.Unconfirmed == nil {
+		causes.Unconfirmed = same
+	}
 	parts := map[store.Group]*part{}
 	for _, f := range in.Findings {
 		g := store.Group{Ecosystem: f.Ecosystem, Source: f.Source}
@@ -249,7 +260,7 @@ func Summarise(in Input, causes Causes) Overview {
 		}
 		p.add(in, f, causes)
 	}
-	return merge(in, parts)
+	return parts
 }
 
 // urgencyNote says how the distribution rates a KEV advisory without a

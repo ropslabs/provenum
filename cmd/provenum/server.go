@@ -94,7 +94,7 @@ func newServerCmd() *cobra.Command {
 				staleAfter[src.Name] = src.StaleAfter
 			}
 			policy := actions.Policy{EPSSMin: cfg.Alerts.EPSSMin, StaleAfter: staleAfter}
-			actionSvc := actions.New(st, log, actions.Options{Policy: policy,
+			actionSvc := actions.New(st, log, actions.Options{Policy: policy, OwnImages: cfg.Images.Own,
 				Causes: actions.Causes{Fix: match.FixCause, Unconfirmed: match.UnconfirmedCause}})
 			matcher, err := match.New(st, log, match.Options{AptListsMaxAge: cfg.AptListsMaxAge, Matched: actionSvc.Matched,
 				Alerts: actionSvc.KernelAlerts})

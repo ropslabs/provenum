@@ -105,6 +105,9 @@ func printContainers(out io.Writer, list []api.ContainerItem) {
 		if len(c.Declared) > 0 {
 			fmt.Fprintf(out, "    declares %s\n", declaredText(c.Declared))
 		}
+		if a := c.Action; a != nil {
+			fmt.Fprintf(out, "    P%d  %s · %s\n", a.Priority, printable(a.Title), a.ID)
+		}
 		if a := c.Alert; a != nil {
 			fmt.Fprintf(out, "    P%d  %s\n", a.Priority, printable(a.Title))
 		}
@@ -181,6 +184,9 @@ func printContainer(out io.Writer, d api.ContainerDetail) {
 	if len(c.Declared) > 0 {
 		fmt.Fprintf(out, "  declares %s\n          (versions the image declares, not confirmed by the distributor: no advisory is matched against them)\n",
 			declaredText(c.Declared))
+	}
+	if a := c.Action; a != nil {
+		fmt.Fprintf(out, "\nP%d  %s\n    %s · provenum actions show %s\n", a.Priority, printable(a.Title), printable(a.Effect), a.ID)
 	}
 	if a := c.Alert; a != nil {
 		fmt.Fprintf(out, "\nP%d  %s\n    %s\n", a.Priority, printable(a.Title), printable(strings.Join(a.Why, " · ")))

@@ -52,8 +52,9 @@ For work on the web UI, `cd web && npm run dev` serves it with hot reload on
   fixed digest, pulled by digest and tagged with their version: `web` from `nginx:1.30.4` (trixie,
   built 2026-09-03) and `db` from `postgres:17.10-bookworm` (built 2026-08-05). Both are older than
   Debian's current packages, so their findings are "fixed in Debian: pull or rebuild the image";
-  `nginx` from nginx.org and PostgreSQL from PGDG are "not from Debian"; a finding in CISA KEV
-  makes a container alert on the summary ([actions.md](actions.md#container-alerts)). `app` from
+  `nginx` from nginx.org and PostgreSQL from PGDG are "not from Debian"; the fixed findings make an
+  `image-refresh` action per image, P0 with a finding in CISA KEV
+  ([actions.md](actions.md#images-image-refresh-image-rebuild)). `app` from
   `php:8.3.37-apache` (built 2026-11-24) and `api` from `node:22.24.0-bookworm-slim` (built
   2026-12-09) build PHP and Node.js from source: no package list holds them, and the images
   declare their versions (`PHP_VERSION`, `NODE_VERSION`), which the search finds
@@ -81,8 +82,9 @@ provenum where nginx                         # nginx in the container: from ngin
 provenum where php '<8.3.40'                 # the php image's PHP 8.3.37, declared by the image: in range
 provenum where node                          # Node.js 22.24.0 in the api container (NODE_VERSION)
 provenum where openssl                       # the containers' openssl: fixed in Debian, pull or rebuild the image
-provenum actions                             # container alerts after the actions (a KEV finding, or one you watch)
-provenum watchlist add --package openssl      # a watched package in a container makes a P1 container alert
+provenum actions                             # image actions among the alerts (a KEV finding, or one you watch)
+provenum actions --kind image-refresh --priority all   # every image action, routine ones too
+provenum watchlist add --package openssl      # a watched package in a container makes its image action P1
 provenum watchlist add --image postgres       # every open finding in the postgres containers, P1
 provenum watchlist list                       # where each entry stands, on hosts and in containers
 ```

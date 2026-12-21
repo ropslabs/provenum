@@ -244,10 +244,11 @@ func TestSummarySentence(t *testing.T) {
 	}
 }
 
-// TestSummaryContainerAlerts: a running container with a finding in CISA
-// KEV is a P0 alert on the summary, counted with the alerts and their
-// hosts; a stopped one is not. No advisory ID at level 0 or 1 (ADR 0014).
-func TestSummaryContainerAlerts(t *testing.T) {
+// TestSummaryImageActions: a running container whose image has a fix in
+// its distribution is an image action, counted with the alerts and their
+// hosts, not a container alert; its targets are containers, and the
+// container list names it. No advisory ID at level 0 or 1 (ADR 0014).
+func TestSummaryImageActions(t *testing.T) {
 	f := setup(t)
 	fl := f.seed(t)
 	if err := actiontest.SeedContainers(t.Context(), f.st, time.Unix(f.now.Load(), 0).UTC(), fl); err != nil {
@@ -257,22 +258,40 @@ func TestSummaryContainerAlerts(t *testing.T) {
 	if code := f.get(t, "/api/v1/summary", &s); code != http.StatusOK {
 		t.Fatalf("summary: %d", code)
 	}
-	want := []ContainerAlertInfo{{Priority: 0, Title: "Pull or rebuild image app:1.0 · web-02", Host: "web-02", Container: "app",
-		Image: "app:1.0", Why: []string{"1 CVE in CISA KEV (policykit-1)",
-			"fixed in Debian: pull or rebuild the image (container packages are not upgraded in place)"},
-		Advisories: 1, KEV: 1, Fixed: 1, Sources: []string{"policykit-1 (Debian bookworm)"}, Search: "policykit-1"}}
-	if !reflect.DeepEqual(s.ContainerAlerts, want) {
-		t.Errorf("container alerts\n got %+v\nwant %+v", s.ContainerAlerts, want)
+	if len(s.ContainerAlerts) != 0 {
+		t.Errorf("container alerts: %+v", s.ContainerAlerts)
 	}
-	// web-02 has an alert action too (polkit on the host): a host counts once.
-	if s.Alerts != (AlertCount{Open: 4, P0: 3, P1: 1, Containers: 1, Hosts: 3}) {
+	// web-02 has an alert action on the host too (polkit): a host counts once.
+	if s.Alerts != (AlertCount{Open: 4, P0: 3, P1: 1, Hosts: 3}) {
 		t.Errorf("alerts %+v", s.Alerts)
 	}
-	if !strings.HasPrefix(s.Sentence, "4 hosts: 4 alerts (3 P0, 1 P1, 1 for a container) on 3 hosts;") {
+	if !strings.HasPrefix(s.Sentence, "4 hosts: 4 alerts (3 P0, 1 P1) on 3 hosts;") {
 		t.Errorf("sentence %q", s.Sentence)
 	}
 	raw, _ := json.Marshal(s)
 	if strings.Contains(string(raw), "CVE-") {
 		t.Errorf("an advisory ID in the summary: %s", raw)
+	}
+
+	id := store.ActionID("image-refresh:app:1.0")
+	var d ActionDetail
+	if code := f.get(t, "/api/v1/actions/"+id, &d); code != http.StatusOK {
+		t.Fatalf("action: %d", code)
+	}
+	if d.Kind != "image-refresh" || d.Priority != 0 || !reflect.DeepEqual(d.Hosts, []string{"web-02"}) || len(d.Targets) != 1 ||
+		d.Targets[0].Container != "app" || d.Targets[0].Host != "web-02" || d.Targets[0].Use != "" {
+		t.Errorf("image action: %+v", d)
+	}
+	var cs ContainersResponse
+	if code := f.get(t, "/api/v1/containers", &cs); code != http.StatusOK {
+		t.Fatalf("containers: %d", code)
+	}
+	for _, c := range cs.Containers {
+		switch {
+		case c.Name == "app" && (c.Action == nil || c.Action.ID != id || c.Action.Kind != "image-refresh" || c.Alert != nil):
+			t.Errorf("app: action %+v, alert %+v", c.Action, c.Alert)
+		case c.Name == "old" && c.Action != nil:
+			t.Errorf("a stopped container is no target: %+v", c.Action)
+		}
 	}
 }

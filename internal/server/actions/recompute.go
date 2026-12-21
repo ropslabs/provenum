@@ -25,8 +25,9 @@ type Stored struct {
 	// copy), RoutineCounts their sums (level 0). ADR 0015.
 	Routine       []RoutineHost `json:",omitempty"`
 	RoutineCounts RoutineCounts
-	// AlertHosts counts the active hosts with an alert: a P0 or P1 action,
-	// or a container alert (Overview.Containers).
+	// AlertHosts counts the active hosts with an alert: a P0 or P1 action
+	// (image actions included), or a container alert
+	// (Overview.Containers).
 	AlertHosts int
 }
 
@@ -123,8 +124,20 @@ func (s *Service) recompute(ctx context.Context, sc scope) (store.ActionChanges,
 	if err != nil {
 		return store.ActionChanges{}, err
 	}
+	if sc.all {
+		s.parts = parts
+	} else {
+		for g := range sc.groups {
+			if p, ok := parts[g]; ok {
+				s.parts[g] = p
+			} else {
+				delete(s.parts, g)
+			}
+		}
+	}
 	want = append(want, hostActs...)
 	want = append(want, migrations(in, activeHosts(in))...)
+	want = append(want, imageActions(in, s.parts)...)
 	sortActions(want)
 
 	ch, err := s.st.ApplyActions(ctx, want, sc.inScope, in.Now)
@@ -145,17 +158,6 @@ func (s *Service) recompute(ctx context.Context, sc scope) (store.ActionChanges,
 			s.routine[id] = r
 		} else {
 			delete(s.routine, id)
-		}
-	}
-	if sc.all {
-		s.parts = parts
-	} else {
-		for g := range sc.groups {
-			if p, ok := parts[g]; ok {
-				s.parts[g] = p
-			} else {
-				delete(s.parts, g)
-			}
 		}
 	}
 	counts, err := s.st.ActionCounts(ctx)

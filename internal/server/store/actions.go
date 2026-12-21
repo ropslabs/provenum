@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// Action kinds for hosts (ARCHITECTURE §3). Container kinds come with
-// container matching.
+// Action kinds (ARCHITECTURE §3): for hosts, and for the images of
+// containers.
 const (
 	ActionPackageUpgrade = "package-upgrade"
 	ActionServiceRestart = "service-restart"
@@ -22,6 +22,11 @@ const (
 	// ActionAptSources: the host's package sources keep a published fix
 	// from being installable; Variant names the cause.
 	ActionAptSources = "apt-sources"
+	// ActionImageRefresh: pull an upstream image again and recreate its
+	// containers; ActionImageRebuild: rebuild an own image (images.own, or
+	// built locally). Their targets are containers (ActionTarget.Container).
+	ActionImageRefresh = "image-refresh"
+	ActionImageRebuild = "image-rebuild"
 )
 
 // Variants of apt-sources (ADR 0010, decided 2026-12-08).
@@ -70,12 +75,14 @@ type Action struct {
 	ClosedAt  time.Time // zero: open
 }
 
-// ActionTarget is one host of an action.
+// ActionTarget is one host of an action, or one container of an image
+// action (its host and name).
 type ActionTarget struct {
-	HostID   string   `json:"host_id"`
-	Priority int      `json:"priority"`
-	Findings []int64  `json:"findings,omitempty"`
-	Detail   []string `json:"detail,omitempty"` // plain English, e.g. "openssl 3.0.23-1~deb12u1 from bookworm-security"
+	HostID    string   `json:"host_id"`
+	Container string   `json:"container,omitempty"`
+	Priority  int      `json:"priority"`
+	Findings  []int64  `json:"findings,omitempty"`
+	Detail    []string `json:"detail,omitempty"` // plain English, e.g. "openssl 3.0.23-1~deb12u1 from bookworm-security"
 	// Packages: what a package-upgrade installs on the target, the
 	// installed binary packages of the source (ARCHITECTURE §3), sorted.
 	Packages []PackageUpgrade `json:"packages,omitempty"`
@@ -355,6 +362,11 @@ func (s *SQLite) ActionByID(ctx context.Context, id string) (Action, error) {
 		return Action{}, ErrNotFound
 	}
 	return out[0], nil
+}
+
+// OpenActionsOfKind implements Store.
+func (s *SQLite) OpenActionsOfKind(ctx context.Context, kind string) ([]Action, error) {
+	return queryActions(ctx, s.r, "WHERE status = 'open' AND kind = ?", kind)
 }
 
 func queryActions(ctx context.Context, q querier, where string, args ...any) ([]Action, error) {

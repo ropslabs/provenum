@@ -67,8 +67,21 @@ type ContainerItem struct {
 	Advisories  int `json:"advisories"`
 	Fixed       int `json:"fixed"`
 	Unconfirmed int `json:"unconfirmed"`
-	// Alert is the container alert of a running container, if any.
+	// Action is the open image action whose targets include the
+	// container (image-refresh, image-rebuild), if any.
+	Action *ContainerActionBrief `json:"action,omitempty"`
+	// Alert is the container alert of a running container, if any: what
+	// no image action fixes.
 	Alert *ContainerAlertBrief `json:"alert,omitempty"`
+}
+
+// ContainerActionBrief is a container's image action at level 1.
+type ContainerActionBrief struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Title    string `json:"title"`
+	Effect   string `json:"effect,omitempty"`
+	Priority int    `json:"priority"`
 }
 
 // OriginCount counts a container's packages from one origin.
@@ -106,6 +119,7 @@ type containerFacts struct {
 	hosts    map[string]string // ID -> name
 	counts   map[int64]store.ContainerCounts
 	alerts   map[string]actions.ContainerAlert // host ID + "/" + name
+	actions  map[string]store.Action           // host ID + "/" + name -> its image action
 	eolMap   feeds.EOLMap
 	eolState store.FeedState
 	eolRows  map[string][]store.EOLRelease // product -> releases
@@ -117,8 +131,8 @@ type containerFacts struct {
 var loadEOLMap = sync.OnceValues(feeds.LoadEOLMap)
 
 func (s *Server) containerFacts(ctx context.Context) (*containerFacts, error) {
-	f := &containerFacts{hosts: map[string]string{}, alerts: map[string]actions.ContainerAlert{}, eolRows: map[string][]store.EOLRelease{},
-		now: s.now().UTC()}
+	f := &containerFacts{hosts: map[string]string{}, alerts: map[string]actions.ContainerAlert{}, actions: map[string]store.Action{},
+		eolRows: map[string][]store.EOLRelease{}, now: s.now().UTC()}
 	hosts, err := s.store.ListHosts(ctx)
 	if err != nil {
 		return nil, err
@@ -137,6 +151,17 @@ func (s *Server) containerFacts(ctx context.Context) (*containerFacts, error) {
 	}
 	for _, a := range stored.Overview.Containers {
 		f.alerts[a.HostID+"/"+a.Container] = a
+	}
+	for _, kind := range []string{store.ActionImageRefresh, store.ActionImageRebuild} {
+		acts, err := s.store.OpenActionsOfKind(ctx, kind)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range acts {
+			for _, t := range a.Targets {
+				f.actions[t.HostID+"/"+t.Container] = a
+			}
+		}
 	}
 	if f.eolMap, err = loadEOLMap(); err != nil {
 		return nil, err
@@ -194,6 +219,9 @@ func (f *containerFacts) item(w store.HostWorkload) ContainerItem {
 	}
 	if c.NotAssessed == "" {
 		c.Advisories, c.Fixed, c.Unconfirmed = n.Advisories, n.Fixed, n.Unconfirmed
+	}
+	if a, ok := f.actions[w.HostID+"/"+w.Name]; ok && c.Running {
+		c.Action = &ContainerActionBrief{ID: a.ID, Kind: a.Kind, Title: a.Title, Effect: a.Effect, Priority: a.Priority}
 	}
 	if a, ok := f.alerts[w.HostID+"/"+w.Name]; ok && c.Running {
 		c.Alert = &ContainerAlertBrief{Priority: a.Priority, Title: a.Title, Why: a.Why}

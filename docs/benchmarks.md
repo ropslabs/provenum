@@ -248,6 +248,23 @@ without any match 8.6 s): the package query read every package row. Image search
 130 ms and CVE searches about 225 ms then, as after. Server peak memory during the searches 218 MiB. All queries are under the
 500 ms target of the step 2 acceptance; the largest range search is the closest.
 
+### Image actions (development machine, not a reference)
+
+Laptop as above, Go 1.27.5, branch of ROADMAP M3b PR 7a, 2026-12-21:
+`go test -run XXX -bench BenchmarkImageActions -benchmem -benchtime 5x ./internal/server/actions`.
+Synthetic fleet at the internal target: 1,000 hosts with 5 running containers each, 300 open
+advisories per container in 60 source packages, about a quarter fixed, from 50 images. `parts-MiB`
+is what the action service keeps between recomputes for the containers; the time is one pass that
+makes the image actions and container alerts from it (at most one recompute every 5 s).
+
+| Version | Parts kept | One pass | Allocated per pass |
+|---|---|---|---|
+| First draft: every container's advisories as objects | 170 MiB | 830 ms | 146 MB |
+| Fixed advisories as plain lists, the others only counted | 51 MiB | 446 ms | 109 MB |
+| Plus one map access per container and advisory, three detail lines | **51 MiB** | **194 ms** | **50 MB** |
+
+To be measured on the reference VM with the M3b acceptance run (loadgen with real package lists).
+
 ## Ubuntu advisory import
 
 `ubuntu-osv` (M3b PR 1, [feeds.md](feeds.md#ubuntu-osv)): Canonical's `osv-all.tar.xz` of

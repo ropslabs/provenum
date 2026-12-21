@@ -376,6 +376,30 @@ by the KEV and backport cases above.
   running containers by state (fixed in Debian, no fix yet, unconfirmed) next to the hosts; stopped
   containers are counted apart and make no alert; for an image entry its containers not assessed
   are named with why, and "no running container of this image" is said, never "no finding".
+- Decided by the user on 2026-12-21, for the image actions of ROADMAP M3b PR 7: they **replace
+  the container alerts** for what an image fixes. A running container's open, confirmed findings
+  that its distribution fixed make one action per image across hosts, its targets the containers:
+  `image-refresh:<repository>:<tag>` for an upstream image ("Pull and recreate nginx:1.27 · 4
+  containers on 3 hosts"), `image-rebuild:<repository>` for an own one, every tag together. An
+  image is **own** when its reference matches `images.own` in the server configuration (the
+  watchlist's image syntax) **or it has no repository digest** (built locally). The alert classes
+  stay: CISA KEV P0, the watchlist at least P1; the rest is P2 (P3 when the distribution rates it
+  unimportant), and an EPSS score stays a reason in containers, since their use is not recorded
+  (as decided on 2026-12-15). Container alerts remain only for findings in CISA KEV or on the
+  watchlist that **no image fixes** ("Mitigate in image …": no fix in the distribution, or only
+  in Ubuntu Pro), the containers' counterpart of the hosts' known exploited vulnerabilities without
+  a fix. Fixes only Ubuntu Pro has get **one** `image-rebuild` action of variant `ubuntu-pro`
+  ("rebuild with Ubuntu Pro attached, or move to a newer base release", naming the newer releases
+  with standard support whose archive has the fixes), for upstream images too; it is PR 7b, after
+  the image actions themselves (PR 7a).
+- Refined when implementing PR 7a (2026-12-21), within the decision above: a KEV advisory the
+  distribution rates unimportant is P1 in a container with a fix, as on hosts (the container alert
+  had none: there it means no fix). What an image action leaves open is counted **per container**,
+  not by distinct advisory ("up to 12 advisories per container: no fix in Debian yet"): keeping
+  every container's advisories without a fix in memory measured 170 MiB at the internal target of
+  5,000 containers, counting them 51 MiB ([benchmarks.md](../benchmarks.md#image-actions-development-machine-not-a-reference)).
+  The container's page lists them. Whether the registry has a newer image is not checked before
+  ROADMAP M5; the action names the digests the hosts report.
 - Refined when implementing versions from image metadata (step 2.6, 2026-12-16), within section
   2a: the allowlist checked against the official Dockerfiles is `PHP_VERSION`, `NODE_VERSION`,
   `JAVA_VERSION`, `PYTHON_VERSION`, `TOMCAT_VERSION`, `NGINX_VERSION`, `PG_VERSION`,

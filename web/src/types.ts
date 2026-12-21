@@ -117,6 +117,8 @@ export interface Action {
 export interface ActionTarget {
   host: string;
   host_id: string;
+  container?: string; // image actions: the container's name
+
   archived?: boolean;
   priority: number;
   detail?: string[];
@@ -361,7 +363,6 @@ export interface ContainerAlert {
   why: string[];
   advisories: number;
   kev: number;
-  fixed: number;
   sources: string[];
   search: string;
 }
@@ -399,6 +400,8 @@ export interface ContainerItem {
   advisories: number; // open
   fixed: number; // of them fixed in the distribution: pull or rebuild the image
   unconfirmed: number;
+  // The open image action whose targets include the container.
+  action?: { id: string; kind: string; title: string; effect?: string; priority: number };
   alert?: { priority: number; title: string; why: string[] };
 }
 

@@ -175,36 +175,34 @@ fix are not counted on the summary (ADR 0015): `provenum actions --no-fix` lists
 
 ### Container alerts
 
-Container packages are matched (ROADMAP M4 step 2.5, [where.md](where.md#containers)), but the
-image actions that fix them (`image-refresh`, `image-rebuild`) come with ROADMAP M3b. Until then a
-**running** container with an open finding in CISA KEV is a P0 alert, one with a finding on the
-watchlist (a CVE, source or binary package entry, or an image entry for the container's
-image: then every open finding in it) a P1 alert, one per container. The summary, the
-queue (`provenum actions`, `GET /api/v1/summary` field `container_alerts`) and the overview show
-them among the alerts of their priority; on the overview the title opens the container
+What an image fixes is an [image action](#images-image-refresh-image-rebuild) (since ROADMAP M3b
+PR 7). A **running** container with an open finding in CISA KEV (P0) or on the watchlist (P1: a
+CVE, source or binary package entry, or an image entry for the container's image, which watches
+every open finding in it) that **no image fixes**, because its distribution has no fix yet or only
+Ubuntu Pro has one, is a container alert, one per container: the containers' counterpart of the
+hosts' known exploited vulnerabilities without a fix. The summary, the queue (`provenum actions`,
+`GET /api/v1/summary` field `container_alerts`) and the overview show them among the alerts of
+their priority; on the overview the title opens the container
 ([assets.md](assets.md#one-container-assetshostshostcontainersname): its open findings per source
 package and its packages):
 
 ```
-P0  Pull or rebuild image nginx:1.27 · web-01
-    1 CVE in CISA KEV (openssl) · fixed in Debian: pull or rebuild the image (container packages are not upgraded in place)
-    container web · evidence: provenum where openssl
+P0  Mitigate in image nginx:1.27 · web-01: no fix in Debian yet
+    1 CVE in CISA KEV (openssl) · no fix in Debian yet: pulling or rebuilding the image does not help
+    container web · 1 advisory · no fix in a public image · evidence: provenum where openssl
 ```
 
-- The title says what to do: "Pull or rebuild image …" when the container's distribution (Debian,
-  Ubuntu) has a fix for at least one of its advisories (whether a newer image exists is not known
-  before ROADMAP M5), "Mitigate in image … : no fix in Debian yet" when it has none. A fix only
-  Ubuntu Pro has is in no public image and counts as none: "Mitigate in image … : fix only in
-  Ubuntu Pro" ("fix only in Ubuntu Pro (ESM): in no public image, so pulling or rebuilding does not
-  help; an image built with Ubuntu Pro attached has it"), or "… : no fix in a public image" with
-  advisories Ubuntu has not fixed at all. In a mix the reason counts each ("fixed in Ubuntu for 1
-  of 3: pull or rebuild the image; no fix in Ubuntu yet for 1, fix only in Ubuntu Pro (in no
-  public image) for 1").
+- The title says why nothing can be pulled: "… : no fix in Debian yet" (Ubuntu likewise). A fix
+  only Ubuntu Pro has is in no public image and counts as none: "… : fix only in Ubuntu Pro" ("fix
+  only in Ubuntu Pro (ESM): in no public image, so pulling or rebuilding does not help; an image
+  built with Ubuntu Pro attached has it"), or "… : no fix in a public image" with advisories Ubuntu
+  has not fixed at all, counted in the reason ("no fix in Ubuntu yet for 1, fix only in Ubuntu Pro
+  (in no public image) for 1"). Actions for the fixes only Ubuntu Pro has follow (ROADMAP M3b PR
+  7b).
 - The reasons name no advisory ID (ADR 0014); the search for the source package (the `where` page,
   `provenum where`) lists the container's package with its open advisories, and the CVE search
   their state per container. The source is the one of the KEV advisory, else of one a CVE or
-  package entry watches, else (an image entry, which watches every finding) the one with the most
-  advisories fixed in the container's distribution.
+  package entry watches, else the first.
 - A container alert is not an action: no ID, no plan, no approval. It counts in the alerts (the
   sentence says "2 alerts (1 P0, 1 P1, 1 for a container)", the start page's headline "N urgent
   alerts today") and its host among their hosts.
@@ -326,8 +324,8 @@ ID  WATCHING        STATUS                                                      
   queue, with the reason "on the watchlist: package php8.2"), where Debian has no fix yet, where a
   published fix is not installable, and where it is unconfirmed (a host with findings in several
   states counts in each). The same for running containers: where Debian has a fix (pull or
-  rebuild the image: a [container alert](#container-alerts), P1, P0 in CISA KEV), no fix yet, or
-  unconfirmed; stopped containers with open findings are counted apart and make no alert. Findings
+  rebuild the image: an [image action](#images-image-refresh-image-rebuild), P1, P0 in CISA KEV), no
+  fix yet (a [container alert](#container-alerts)), or unconfirmed; stopped containers with open findings are counted apart and make no alert. Findings
   no action or container alert fixes are named on the summary ("Watched: 1 of 3 entries with
   findings no action fixes") and in the UI. Hosts and containers not assessed (no inventory, not
   Debian, or no advisory data for their release) are named as unknown, never as clean; for an
@@ -349,6 +347,8 @@ The watchlist is not `provenum watch`, the terminal client for operations that c
 | `host-reboot` | host | a fixed kernel is installed but not running; or a newer kernel is installed, or `/run/reboot-required` exists |
 | `os-migration` | OS release (e.g. Debian 11) | the release's support has ended, or ends within 90 days ([findings.md](findings.md#support-of-the-os-release)) |
 | `apt-sources` | host and cause (`variant`) | a fix is published but apt cannot install it (`fix_published`) because of the host's package sources (below) |
+| `image-refresh` | upstream image, by repository and tag (e.g. `nginx:1.27`) | a running container of the image has an advisory its distribution fixed ([below](#images-image-refresh-image-rebuild)) |
+| `image-rebuild` | own image, by repository (every tag) | the same, for an image the operator builds |
 
 An action keeps its ID while it is needed, also when hosts join or leave it; when it is needed
 again later, it reopens with the same ID. Unconfirmed findings create no action. Archived hosts
@@ -394,6 +394,51 @@ package, a lagging mirror) makes no
 action; its reason is on the finding and in the `package-upgrade` of its package ("… not closed by
 this upgrade: …").
 
+### Images (`image-refresh`, `image-rebuild`)
+
+Container packages are not upgraded in place: a fix in the container's distribution (Debian,
+Ubuntu) comes with a new image. One action per image, across hosts, with the running containers
+as targets (`targets[].container` next to the host):
+
+```
+P0  Pull and recreate nginx:1.27 · 4 containers on 3 hosts
+    closes 2 CVEs, 1 known exploited
+    a1b2c3d4e5f6 · image-refresh · web-01, web-02, web-03
+```
+
+- **Upstream or own.** An image is the operator's own when its reference matches a pattern of
+  `images.own` in the server configuration ([server.md](server.md#configuration); the syntax of the
+  watchlist's image entries: `registry.example/*`, `ghcr.io/org/*`), or when it has no repository
+  digest: built locally, never pulled from or pushed to a registry. An image whose inspection failed
+  on the host has no digest either and counts as built locally; the collector's warning says so.
+  The reasons say which rule decided ("own image: matches images.own registry.example/*", "own image:
+  built locally (no repository digest)", "upstream image (not in images.own)").
+- **`image-refresh`** (upstream): "Pull and recreate nginx:1.27 · …", one per repository and tag
+  (Docker Hub's implicit `docker.io/library/` dropped, an untagged image is `:latest`). Whether the
+  registry has a newer image is not checked yet (registries come with ROADMAP M5): the reason says
+  so. A container pinned to a digest (`nginx@sha256:…`) gets "pin a newer one" instead: pulling
+  brings the same image.
+- **`image-rebuild`** (own): "Rebuild registry.example/shop/api · …", one per repository, every tag
+  together: the fix happens in the operator's pipeline (rebuild on a freshly pulled base image with
+  the packages upgraded, then redeploy); Provenum sees the result in the next scan.
+- **Targets**: each container with its priority there and what the hosts report of its image (the
+  repository digest, else the image ID: local image data), and the source packages with fixes
+  ("openssl (Debian bookworm): 2 CVEs fixed", the three with the most, then "and 4 more source
+  packages with fixes"). When the containers run more than one digest, a reason says so ("its
+  containers run 2 digests of nginx:1.27 (local image data)").
+- **Effect and not closed**: "closes N CVEs" counts the distinct advisories fixed in its containers.
+  What stays open in them is counted per container, not by advisory (the container's page lists
+  them): "12 advisories: no fix in Debian yet", "up to 12 advisories per container: …" when the
+  containers differ, and "… : fix only in Ubuntu Pro (in no public image)".
+- **Priority** per container: CISA KEV P0 (P1 when the distribution rates it `unimportant` or
+  `negligible`, as on hosts), on the watchlist at least P1, rated `unimportant` P3, otherwise P2.
+  Which packages a container uses is not recorded, so nothing is lowered by use and an EPSS score
+  is a reason only ("EPSS 0.62, no alert in a container (use not recorded)"): containers alert only
+  by CISA KEV and the watchlist (decided 2026-12-15). P2 and P3 image actions are routine: `provenum
+  actions --kind image-refresh,image-rebuild --priority all` lists them.
+- Not for a stopped container (its findings stay in the search), an unconfirmed finding, or an
+  archived host. The container list and page name a running container's image action.
+
 ## Priority
 
 | Priority | When |
@@ -402,6 +447,9 @@ this upgrade: …").
 | P1 (alert) | On the operator's [watchlist](#watchlist) (in use or not, any Debian urgency); EPSS at least `alerts.epss_min` (default 0.5) on a package in use, holding a privileged program, or of unknown use; OS release support has ended; in CISA KEV, but Debian urgency `unimportant` (Ubuntu priority `negligible`) |
 | P2 (routine) | Other fixable vulnerabilities, Debian urgency `high` included; OS release support ends within 90 days |
 | P3 (routine) | Debian urgency `unimportant` or Ubuntu priority `negligible` (unless in KEV); P2 findings not in use (below); restarts and reboots no finding waits for |
+
+In containers only CISA KEV and the watchlist make alerts; the rest is P2 (P3 when rated
+`unimportant`), whatever the EPSS score: their use is not recorded ([images](#images-image-refresh-image-rebuild)).
 
 On Ubuntu hosts, Ubuntu's priority stands where Debian's urgency does: `negligible` means what
 `unimportant` means (no meaningful impact on Ubuntu's package), the others are reasons that do not

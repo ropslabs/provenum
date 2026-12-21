@@ -38,6 +38,11 @@ type part struct {
 	watched map[int64]*watchedPart // watchlist entry ID
 
 	containers map[int64]*containerPart // scope: the container's workload ID
+	// containerOpen counts per container what has no fix in a public image;
+	// urgency: the distribution's severity of the fixed container
+	// advisories (the same in every container of the group's release).
+	containerOpen map[int64]openCount
+	urgency       map[string]string
 }
 
 // Where a watched finding stands (WatchedItem).
@@ -117,7 +122,8 @@ func newPart() *part {
 	return &part{kev: map[string]*kevPart{}, niHosts: map[string]bool{}, niCauses: map[string]*causePart{},
 		watch: map[string]*watchPart{}, uncHosts: map[string]bool{}, uncKEV: map[string]bool{},
 		uncCauses: map[string]*causePart{}, uncItems: map[string]*uncPart{}, support: map[string]map[string]bool{},
-		watched: map[int64]*watchedPart{}, containers: map[int64]*containerPart{}}
+		watched: map[int64]*watchedPart{}, containers: map[int64]*containerPart{}, containerOpen: map[int64]openCount{},
+		urgency: map[string]string{}}
 }
 
 func (c *causePart) add(hostID string) {
@@ -143,7 +149,8 @@ func causeOf(m map[string]*causePart, cause string) *causePart {
 //     whose security support ended;
 //   - the advisories of packages with limited support for SupportItem.
 //
-// A container's finding counts only for the container alerts.
+// A container's finding counts only for the image actions and the
+// container alerts (and the watchlist).
 func (p *part) add(in Input, f store.Finding, causes Causes) {
 	if !store.FindingOpen(f.State) {
 		return

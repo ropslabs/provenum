@@ -21,8 +21,10 @@ type Input struct {
 	// Containers: the container workloads of the active hosts, by ID (a
 	// container finding's scope).
 	Containers map[int64]ContainerInfo
-	Findings   []store.Finding // open
-	Data       Data
+	// Images tell own images from upstream ones (images.own).
+	Images   ImageRules
+	Findings []store.Finding // open
+	Data     Data
 	// Notes are added to the reasons of every vulnerability action: what
 	// the priority could not be based on (e.g. "no CISA KEV data yet").
 	Notes []string
@@ -71,6 +73,7 @@ func Build(in Input) []store.Action {
 		out = append(out, hostActions(in, id, hostLevel[id])...)
 	}
 	out = append(out, migrations(in, hostIDs)...)
+	out = append(out, imageActions(in, partsOf(in, Causes{}))...)
 	sortActions(out)
 	return out
 }
@@ -339,6 +342,9 @@ func topReasons(rs []rated, p, hosts int) []string {
 // advisory.
 type reasonAcc struct {
 	byP [P3 + 1]map[string]*advReason
+	// unit names what is counted: "hosts" when empty, "containers" for
+	// image actions.
+	unit string
 }
 
 type advReason struct {
@@ -348,7 +354,10 @@ type advReason struct {
 	weight float64
 }
 
-func (acc *reasonAcc) add(r rated) {
+func (acc *reasonAcc) add(r rated) { acc.addN(r, 1) }
+
+// addN adds a finding's advisory as found on n hosts (or containers).
+func (acc *reasonAcc) addN(r rated, n int) {
 	m := acc.byP[r.p]
 	if m == nil {
 		m = map[string]*advReason{}
@@ -363,7 +372,7 @@ func (acc *reasonAcc) add(r rated) {
 		a = &advReason{basis: basis, weight: r.weight}
 		m[r.f.Advisory] = a
 	}
-	a.hosts++
+	a.hosts += n
 	if r.shown != "" && !slices.Contains(a.uses, r.shown) {
 		a.uses = append(a.uses, r.shown)
 	}
@@ -419,12 +428,13 @@ func (acc *reasonAcc) reasons(p, hosts int) []string {
 		if len(g.ids) > 1 {
 			why = fmt.Sprintf("%d %s: %s", len(g.ids), advisoryNoun(g.ids), why)
 		}
+		unit := cmp.Or(acc.unit, "hosts")
 		switch {
 		case hosts <= 1:
 		case g.minH == g.maxH:
-			why += fmt.Sprintf(" (%d of %d hosts)", g.maxH, hosts)
+			why += fmt.Sprintf(" (%d of %d %s)", g.maxH, hosts, unit)
 		default:
-			why += fmt.Sprintf(" (%d to %d of %d hosts)", g.minH, g.maxH, hosts)
+			why += fmt.Sprintf(" (%d to %d of %d %s)", g.minH, g.maxH, hosts, unit)
 		}
 		add(why)
 		slices.Sort(g.uses)
@@ -433,7 +443,7 @@ func (acc *reasonAcc) reasons(p, hosts int) []string {
 				add(u)
 			}
 		} else {
-			add(fmt.Sprintf("use differs between hosts (%d cases)", len(g.uses)))
+			add(fmt.Sprintf("use differs between %s (%d cases)", cmp.Or(acc.unit, "hosts"), len(g.uses)))
 		}
 	}
 	if len(rest) > 0 {
