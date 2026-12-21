@@ -212,13 +212,13 @@ if the host's clock is off, a warning. The same snapshot sent again (a retry) is
 `"duplicate": true` and changes nothing. A busy server answers `503` with `Retry-After` and has
 stored nothing; `--retry 5` makes curl send the snapshot again after the time the server asks for
 ([server.md](server.md#configuration)), and the server lets such a return go before first
-attempts. If every attempt is refused, curl exits with code 22 (`The requested URL returned error:
-503`), the unit fails, and the server logs the warning `upload refused: no ingest slot` with the
-host's name; that snapshot is not stored. Every snapshot is complete, so the next upload brings the
-host's whole current state, its package upgrade history from the dpkg logs included. What the lost
-one alone showed is missing: in the change journal, a change since the last stored snapshot is
-dated to the next upload instead, and a state that came and went in between (a container that
-only ran then, a package installed and removed again) is not recorded. An invalid snapshot (`400`) counts as a failed run in the
+attempts. Each refusal says `not stored, retry after N seconds`. If every attempt is refused,
+curl exits with code 22 (`The requested URL returned error: 503`), the unit fails, and the server
+logs the warning `upload refused: no ingest slot` with the host's name; that snapshot is not
+stored. The current state comes with the next upload: every snapshot is complete, the package
+upgrade history from the dpkg logs included. States that existed only between two stored uploads
+are missing from the change journal (a container that only ran then, a package installed and
+removed again), and a change since the last stored upload is dated to the next one. An invalid snapshot (`400`) counts as a failed run in the
 host's coverage. Every upload is a run in `provenum hosts list` (trigger `upload`). A host that stops
 sending turns stale after `asset_stale_after`. Use HTTPS (see [server.md](server.md)): the token
 travels with every upload.

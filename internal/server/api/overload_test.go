@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -97,12 +96,18 @@ func TestUploadRefusedWhenIngestSlotsAreTaken(t *testing.T) {
 		t.Fatalf("second upload: %d Retry-After=%q %s", resp.StatusCode, resp.Header.Get("Retry-After"), raw)
 	}
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil || !strings.Contains(fmt.Sprint(m["error"]), "busy") {
+	if err := json.Unmarshal(raw, &m); err != nil || m["error"] != "the server is busy with other uploads: not stored, retry after 10 seconds" {
 		t.Errorf("refusal body %s", raw)
 	}
-	// A refusal is a warning: the upload's data was not stored.
-	if l := logs.String(); !strings.Contains(l, `level=WARN msg="upload refused: no ingest slot" host=db-01`) {
+	// A refusal is a warning: the upload's data was not stored. It names the
+	// host, never the ingest token, not even the part kept as its hint
+	// ("pvn_ing_" and 6 characters).
+	l := logs.String()
+	if !strings.Contains(l, `level=WARN msg="upload refused: no ingest slot" host=db-01`) {
 		t.Errorf("log %s", l)
+	}
+	if body := strings.TrimPrefix(tok, "pvn_ing_"); len(body) < 6 || strings.Contains(l, body[:6]) {
+		t.Errorf("the log holds the ingest token or its hint: %s", l)
 	}
 
 	// The admitted upload completes normally and frees the slot.

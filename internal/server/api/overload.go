@@ -72,7 +72,7 @@ func (s *Server) admitIngest(w http.ResponseWriter, r *http.Request, hostID, hos
 			s.gate.refused(hostID, now, now.Add(after))
 			secs := strconv.Itoa(int(after / time.Second))
 			w.Header().Set("Retry-After", secs)
-			writeError(w, http.StatusServiceUnavailable, "the server is busy with other uploads; retry after "+secs+" seconds")
+			writeError(w, http.StatusServiceUnavailable, "the server is busy with other uploads: not stored, retry after "+secs+" seconds")
 			s.log.Warn("upload refused: no ingest slot", "host", hostName, "waited", s.ingestWait, "retry_after", after,
 				"waiting", s.gate.waiting())
 			return nil, false

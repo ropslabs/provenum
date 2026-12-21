@@ -275,7 +275,8 @@ scan schedule after a pause and "Fix package sources".
       *Done 2026-12-21 ([server.md](server.md), [hosts.md](hosts.md#upload-hosts)): `ingestGate`
       has two queues; a host refused within its `Retry-After` plus a minute goes before first
       attempts. The host comes from the ingest token, so curl's identical retries need nothing new.
-      A refusal is logged as a warning with the host's name. `TestNoUploadRefusedOnEveryAttempt`
+      A refusal is logged as a warning with the host's name (never the token), and its `503` says
+      "not stored, retry after N seconds". `TestNoUploadRefusedOnEveryAttempt`
       runs the run above through the gate in simulated time: 0 lost over 8 seeds (0 over 100, also
       with 3 s per ingest); with one queue 1–2 per seed, the numbers of the #139 simulation on the
       old code. Retries rise (565–697 against 377–427): first attempts are refused more often and
