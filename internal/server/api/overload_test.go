@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,15 +9,36 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+// lockedBuffer is a log destination for handlers running concurrently.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
 
 // An upload that finds every ingest slot taken is answered with 503 and
 // Retry-After, not left to run into the server's write timeout (which closes
 // the connection without an answer).
 func TestUploadRefusedWhenIngestSlotsAreTaken(t *testing.T) {
 	f := setup(t, func(o *Options) { o.MaxIngests = 1; o.IngestWait = 50 * time.Millisecond })
+	var logs lockedBuffer
+	f.api.log = slog.New(slog.NewTextHandler(&logs, nil)) // info and above
 	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "db-01", Mode: "upload"}); code != http.StatusCreated {
 		t.Fatalf("create host: %d %v", code, body)
 	}
@@ -51,7 +73,7 @@ func TestUploadRefusedWhenIngestSlotsAreTaken(t *testing.T) {
 	if _, err := pw.Write(body[:10]); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); len(f.api.ingestSlots) == 0; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); f.api.gate.busy() == 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the first upload never took the ingest slot")
 		}
@@ -77,6 +99,10 @@ func TestUploadRefusedWhenIngestSlotsAreTaken(t *testing.T) {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil || !strings.Contains(fmt.Sprint(m["error"]), "busy") {
 		t.Errorf("refusal body %s", raw)
+	}
+	// A refusal is a warning: the upload's data was not stored.
+	if l := logs.String(); !strings.Contains(l, `level=WARN msg="upload refused: no ingest slot" host=db-01`) {
+		t.Errorf("log %s", l)
 	}
 
 	// The admitted upload completes normally and frees the slot.
@@ -180,5 +206,77 @@ func TestRetryQueue(t *testing.T) {
 	// Another day later, with the queue run empty: back to the minimum.
 	if d := q.next(later.Add(24*time.Hour), 4); d != minRetryAfter {
 		t.Errorf("a day later %s", d)
+	}
+}
+
+// A freed ingest slot goes to a refused host that comes back before first
+// attempts that waited longer; a host counts as coming back until the time
+// it was told plus retryGrace, and no longer once admitted.
+func TestIngestGateReturnsFirst(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	g := newIngestGate(1)
+	slot := func() *slotWaiter { return &slotWaiter{granted: make(chan struct{})} }
+	granted := func(w *slotWaiter) bool {
+		select {
+		case <-w.granted:
+			return true
+		default:
+			return false
+		}
+	}
+
+	held := slot()
+	if !g.take(held, "a", now) || g.busy() != 1 {
+		t.Fatal("a free slot was not taken")
+	}
+	// c waits and is refused, told to come back in 10 s.
+	c := slot()
+	if g.take(c, "c", now) || !g.leave(c) {
+		t.Fatal("c was not queued")
+	}
+	g.refused("c", now, now.Add(10*time.Second))
+
+	b, cAgain, d := slot(), slot(), slot()
+	g.take(b, "b", now.Add(time.Second))         // first attempt
+	g.take(cAgain, "c", now.Add(11*time.Second)) // c's return, after b
+	g.take(d, "d", now.Add(12*time.Second))      // first attempt
+	if g.waiting() != 3 {
+		t.Fatalf("waiting %d", g.waiting())
+	}
+	g.release()
+	if !granted(cAgain) || granted(b) || granted(d) {
+		t.Fatal("the slot did not go to c's return")
+	}
+	g.admitted("c")
+	g.release()
+	if !granted(b) || granted(d) {
+		t.Fatal("first attempts are not in arrival order")
+	}
+	// Granted while it gave up: leave says so, and the slot is its own.
+	g.release()
+	if g.leave(d) || !granted(d) || g.busy() != 1 {
+		t.Fatal("a granted slot was taken back")
+	}
+	g.release()
+	if g.busy() != 0 {
+		t.Fatalf("busy %d after every release", g.busy())
+	}
+
+	// c was admitted: a later upload is a first attempt again. e comes back
+	// too late (after 10 s plus retryGrace): a first attempt as well.
+	g.refused("e", now, now.Add(10*time.Second))
+	g.take(held, "a", now)
+	late, cLater, ePunctual := slot(), slot(), slot()
+	g.take(late, "e", now.Add(10*time.Second+retryGrace+time.Second))
+	g.take(cLater, "c", now.Add(10*time.Second+retryGrace+2*time.Second))
+	g.refused("e", now.Add(time.Hour), now.Add(time.Hour+10*time.Second))
+	g.take(ePunctual, "e", now.Add(time.Hour+10*time.Second))
+	g.release()
+	if !granted(ePunctual) || granted(late) || granted(cLater) {
+		t.Fatal("only e's punctual return goes first")
+	}
+	g.release()
+	if !granted(late) {
+		t.Fatal("a late return waits as a first attempt, in arrival order")
 	}
 }

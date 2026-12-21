@@ -190,7 +190,10 @@ stored, and the client should send it again then (`curl --retry`, see
 [hosts.md](hosts.md#upload-hosts)). `Retry-After` gives each refused upload its own time, as in a
 queue: behind the uploads already waiting for a slot, one after the other at the rate the server
 admits uploads while others wait (measured), at least 10 s and at most 15 minutes. A fleet refused at once comes back spread out instead of all
-again. An admitted upload is answered however long the ingest takes
+again. That time reserves no slot, so a host that comes back within it (plus a minute) waits
+before the uploads arriving for the first time: otherwise those could keep taking the slots, and
+the same host could be refused on every attempt. Each refusal is logged as a warning
+(`upload refused: no ingest slot`, with the host). An admitted upload is answered however long the ingest takes
 (up to 5 minutes). Any other request that is not done within 50 s is answered with `503` and a JSON
 error, before the connection's 60 s write timeout would cut it off. Offline feed bundles
 (`feeds export`, `feeds import`) have their own, longer limit.
