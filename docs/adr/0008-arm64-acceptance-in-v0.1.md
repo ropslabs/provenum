@@ -41,3 +41,10 @@ Neither has run on arm64 hardware yet.
   available by then, v0.1 ships without arm64 packages rather than with untested ones.
 - An arm64 CI job (GitHub's arm64 runners) can add continuous coverage. It does not replace the
   run on a real host with systemd, sudo and SSH.
+
+## Amendment (2026-12-21): arm64 is shipped as not tested
+
+v0.1 supports and tests linux/amd64 only; arm64 builds are shipped but not tested. The test VMs
+are x86 (CPX), so the run cannot be done. This replaces the rule above that v0.1 ships no arm64
+packages without the run. The run stays the condition for calling arm64 tested; it is under
+"Later" in `docs/ROADMAP.md`.
