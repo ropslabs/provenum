@@ -27,6 +27,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -65,8 +66,13 @@ type entry struct {
 // Result counts what Parse read.
 type Result struct {
 	Version string // catalogVersion
-	Records int64  // entries passed to emit
-	Dropped int64  // invalid or duplicate entries skipped
+	// Released is dateReleased in RFC 3339, UTC; empty when the catalog has
+	// none or an invalid one. CISA's GitHub repository serves the same
+	// catalog, so it dates the data whichever source it came from (checked
+	// 2026-12-21: "2026-12-18T19:46:51.5617Z" in both).
+	Released string
+	Records  int64 // entries passed to emit
+	Dropped  int64 // invalid or duplicate entries skipped
 }
 
 // Parse reads a catalog from r and passes every valid entry to emit, each CVE
@@ -96,6 +102,14 @@ func Parse(r io.Reader, emit func(store.KEVEntry) error) (Result, error) {
 				return res, errors.New("catalogVersion: invalid")
 			}
 			res.Version = v
+		case "dateReleased":
+			var v string
+			if err := dec.Decode(&v); err != nil {
+				return res, fmt.Errorf("dateReleased: %w", err)
+			}
+			if t, err := time.Parse(time.RFC3339Nano, v); err == nil && len(v) <= 64 {
+				res.Released = t.UTC().Format(time.RFC3339Nano)
+			}
 		case "count":
 			if err := dec.Decode(&count); err != nil {
 				return res, fmt.Errorf("count: %w", err)

@@ -53,7 +53,7 @@ type FeedInfo struct {
 	FrozenReleases map[string]time.Time `json:"frozen_releases,omitempty"`
 	Size           int64                `json:"size"`
 	// DataVersion and DataDate are what the source says its data is (EPSS:
-	// model version and score date).
+	// model version and score date; KEV: catalog version and release time).
 	DataVersion string `json:"data_version,omitempty"`
 	DataDate    string `json:"data_date,omitempty"`
 	SHA256      string `json:"sha256,omitempty"`

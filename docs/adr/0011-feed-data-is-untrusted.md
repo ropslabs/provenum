@@ -70,7 +70,11 @@ If such data replaced the stored data, findings would silently disappear, the wo
   Provenum sends no personal or installation-specific data.
 - **Offline:** with `feeds.offline: true` nothing is fetched. `provenum feeds export` writes a
   bundle with a manifest and SHA-256 sums. `provenum feeds import` checks it in exactly the same
-  way as a download.
+  way as a download. *Amended 2026-12-21:* it replaces a feed's data only when the bundle's data is
+  shown to be at least as new, by the best evidence both have: the data's own date, else the
+  source's `Last-Modified`, else when each was last confirmed current at the source; otherwise the
+  feed is rejected with the reason ([feeds.md](../feeds.md#offline-servers)). Comparing only
+  `Last-Modified` let an older bundle replace endoflife.date data, which has none.
 - **No Debian tracker data in the offline bundle** until the licence of that data is clarified
   (ADR 0009; decided 2026-12-06, a v0.1 release item, section "v0.1 release" since ADR 0012). The manifest lists the feed as
   omitted, with the reason. On a server that imports such a bundle, the Debian advisory feed is

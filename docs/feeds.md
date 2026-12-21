@@ -101,7 +101,7 @@ The import is rejected when a product of `eol_map.yaml` is missing from the data
 published daily, imported in about two seconds): the probability of exploitation activity in the
 next 30 days and its percentile. The model version and the date of the scores, from the file's
 comment line, are kept with the feed state (`provenum feeds --json`: `data_version`,
-`data_date`). Priorities use it (a score of at least `alerts.epss_min`, default 0.5, on a package
+`data_date`; for `kev` the catalog's `catalogVersion` and `dateReleased`). Priorities use it (a score of at least `alerts.epss_min`, default 0.5, on a package
 in use is an alert, P1; [ADR 0015](adr/0015-inventory-first.md), [actions.md](actions.md#priority))
 and name the score and its date in their reasons. Stale EPSS data raises nothing.
 
@@ -325,8 +325,16 @@ left out   debian-tracker: the licence of the Debian tracker data is not clarifi
   is checked by the server completely (manifest, sizes, SHA-256 sums) before anything is imported.
   A damaged bundle changes nothing. Each feed is then imported like a download, with the same
   size limits, parser and plausibility rules ([What is rejected](#what-is-rejected)). In addition,
-  data older than the server's current data is rejected. `--force` accepts a feed that fails only
-  a plausibility rule; it is written to the audit log.
+  a feed's data is replaced only when the bundle's data is shown to be at least as new, by the best
+  evidence both have: the date the data gives itself (`kev`: the catalog's `dateReleased`; `epss`:
+  the date of the scores), else the source's `Last-Modified`, else when each was last confirmed
+  current at the source (the bundle's checked time against the server's last successful check;
+  endoflife.date and the debian-security-support archive send no `Last-Modified`). Older data is
+  rejected with the reason, for example "the data was last confirmed at the source on 2026-12-12
+  20:00:00 UTC, so it is older than the current data, confirmed on 2026-12-13 12:55:00 UTC (the
+  source gives no date for its data)"; the server keeps its data, and the feed shows the rejection
+  as its last error until its next successful check. `--force` accepts a feed that fails only a
+  plausibility rule or this check; it is written to the audit log.
 - **Freshness:** a feed's freshness starts when the exporting server last checked it, not at the
   import. An old bundle shows as `stale`.
 - **Trust:** the SHA-256 sums detect a damaged or altered file, but not one whose manifest was

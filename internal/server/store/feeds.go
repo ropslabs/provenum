@@ -40,7 +40,8 @@ type FeedState struct {
 	// imported with; empty: the data selected the releases.
 	Selected []string
 	// DataVersion and DataDate are what the source says its data is, for
-	// EPSS the model version and the date of the scores; "" if nothing.
+	// EPSS the model version and the date of the scores, for KEV the
+	// catalog version and its release time; "" if nothing.
 	DataVersion string
 	DataDate    string
 }

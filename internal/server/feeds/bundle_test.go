@@ -3,6 +3,7 @@ package feeds
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/server/feeds/bundle"
+	"github.com/ropslabs/provenum/internal/server/store"
 )
 
 // bundleFixture is a server with the kev and debian-tracker sources; kev is
@@ -216,5 +218,194 @@ func TestExportNothing(t *testing.T) {
 	m, err := f.svc.ExportBundle(context.Background(), &b)
 	if !errors.Is(err, ErrNothingToExport) || len(m.Omitted) != 1 || !strings.Contains(m.Omitted[0].Reason, "does not match") {
 		t.Fatalf("%+v %v", m, err)
+	}
+}
+
+// endoflife.date sends no Last-Modified and its data gives no date (checked
+// 2026-12-21). Seen 2026-12-13: a bundle checked 17 h earlier replaced the
+// server's data checked 5 min before. Without a date from the source, the
+// data last confirmed current at the source is the newer.
+func TestBundleKeepsNewerDataWithoutSourceDate(t *testing.T) {
+	ctx := context.Background()
+	data, err := os.ReadFile(eolFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newEOL := func(t *testing.T) *fixture {
+		t.Helper()
+		f := newFixture(t, func(s *Source, _ *Options) {
+			url := s.URL
+			*s = Defaults()[2]
+			s.URL = url
+		})
+		f.srv.noModified = true
+		return f
+	}
+	bookworm := func(t *testing.T, f *fixture) string {
+		t.Helper()
+		rows, err := f.st.EOLReleases(ctx, "debian")
+		if err != nil || len(rows) < 2 || rows[1].Release != "12" {
+			t.Fatalf("debian rows %+v %v", rows, err)
+		}
+		return rows[1].EOLFrom
+	}
+
+	src := newEOL(t)
+	src.srv.set(data)
+	if err := src.svc.Sync(ctx, nil, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	older, m := exportBundle(t, src)
+	if !m.Feeds[0].SourceModified.IsZero() {
+		t.Fatalf("source date %s", m.Feeds[0].SourceModified)
+	}
+
+	// Online, 17 h later, with changed data.
+	dst := newEOL(t)
+	dst.srv.set(bytes.Replace(data, []byte(`"2028-06-30"`), []byte(`"2028-07-01"`), 1))
+	dst.now = src.now.Add(17 * time.Hour)
+	if err := dst.svc.Sync(ctx, nil, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	current := dst.feed(t, EOLFeed)
+	dst.now = dst.now.Add(5 * time.Minute)
+	res, err := dst.svc.ImportBundle(ctx, bytes.NewReader(older), false, "user:admin")
+	if err != nil || res.Feeds[0].Outcome != OutcomeFailed || !strings.Contains(res.Feeds[0].Error, "older than the current data") {
+		t.Fatalf("older bundle: %+v %v", res, err)
+	}
+	if st := dst.feed(t, EOLFeed); st.SHA256 != current.SHA256 || !st.LastSuccess.Equal(current.LastSuccess) || bookworm(t, dst) != "2028-07-01" {
+		t.Fatalf("after the older bundle: %+v, bookworm %s", st, bookworm(t, dst))
+	}
+
+	// A bundle checked after the server's last check is newer: an offline
+	// server keeps taking bundles.
+	src.now = dst.now.Add(time.Hour)
+	src.srv.set(bytes.Replace(data, []byte(`"2028-06-30"`), []byte(`"2028-07-02"`), 1))
+	if err := src.svc.Sync(ctx, nil, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	newer, _ := exportBundle(t, src)
+	dst.now = src.now.Add(time.Minute)
+	res, err = dst.svc.ImportBundle(ctx, bytes.NewReader(newer), false, "user:admin")
+	if err != nil || res.Feeds[0].Outcome != OutcomeUpdated || bookworm(t, dst) != "2028-07-02" {
+		t.Fatalf("newer bundle: %+v %v, bookworm %s", res, err, bookworm(t, dst))
+	}
+}
+
+// kevCatalog is catalog(n) with the catalog's version and release time.
+func kevCatalog(n int, released string) []byte {
+	var c map[string]any
+	_ = json.Unmarshal(catalog(n), &c)
+	c["catalogVersion"] = strings.ReplaceAll(released[:len(time.DateOnly)], "-", ".")
+	c["dateReleased"] = released
+	b, _ := json.Marshal(c)
+	return b
+}
+
+// KEV from cisa.gov comes with a Last-Modified, from CISA's GitHub
+// repository (the planned fallback, raw.githubusercontent.com) without one
+// (both checked 2026-12-21); both give the catalog's dateReleased. A bundle
+// checked later can hold an older catalog: the repository lagged 53 min to
+// 12 h behind cisa.gov (ROADMAP). Replacing the newer catalog could hide a
+// CVE just added.
+func TestBundleKeepsNewerKEVWithoutLastModified(t *testing.T) {
+	const (
+		older = "2026-12-17T19:12:40.1234Z"
+		newer = "2026-12-18T19:46:51.5617Z"
+	)
+	for _, tc := range []struct {
+		name                string
+		currentLM, bundleLM bool
+		bundle              string
+		want                string
+	}{
+		{"current from cisa.gov, older bundle from the fallback", true, false, older, OutcomeFailed},
+		{"current from the fallback, older bundle from cisa.gov", false, true, older, OutcomeFailed},
+		{"newer bundle from the fallback", true, false, "2026-12-19T18:00:00.5Z", OutcomeUpdated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			dst := bundleFixture(t, false)
+			dst.srv.noModified = !tc.currentLM
+			dst.srv.modified = "Fri, 18 Dec 2026 19:46:52 GMT"
+			dst.srv.set(kevCatalog(11, newer))
+			dst.now = time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)
+			if err := dst.svc.Sync(ctx, nil, false, "test"); err != nil {
+				t.Fatal(err)
+			}
+			current := dst.state(t)
+
+			// Checked an hour after the server's own check.
+			src := bundleFixture(t, false)
+			src.srv.noModified = !tc.bundleLM
+			src.srv.modified = "Thu, 17 Dec 2026 19:12:41 GMT"
+			src.srv.set(kevCatalog(11, tc.bundle))
+			src.now = dst.now.Add(time.Hour)
+			if err := src.svc.Sync(ctx, nil, false, "test"); err != nil {
+				t.Fatal(err)
+			}
+			b, _ := exportBundle(t, src)
+
+			dst.now = src.now.Add(time.Minute)
+			res, err := dst.svc.ImportBundle(ctx, bytes.NewReader(b), false, "user:admin")
+			if err != nil || res.Feeds[0].Outcome != tc.want {
+				t.Fatalf("import: %+v %v", res, err)
+			}
+			st := dst.state(t)
+			if tc.want == OutcomeFailed {
+				if !strings.Contains(res.Feeds[0].Error, "older than the current data") || st.SHA256 != current.SHA256 {
+					t.Fatalf("older catalog: %+v, state %+v", res, st)
+				}
+				return
+			}
+			if st.SHA256 == current.SHA256 {
+				t.Fatalf("newer catalog not imported: %+v", st)
+			}
+		})
+	}
+}
+
+// Imported data replaces the current data only when the best evidence both
+// have shows it is not older.
+func TestNotOlder(t *testing.T) {
+	at := func(s string) time.Time {
+		v, err := time.Parse(time.DateTime, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	cur := store.FeedState{Gen: 3, DataDate: "2026-12-18T19:46:51.5617Z", SourceModified: at("2026-12-18 19:46:52"),
+		LastSuccess: at("2026-12-21 10:00:00")}
+	for _, tc := range []struct {
+		name      string
+		prev      store.FeedState
+		next      store.FeedState
+		wantError string
+	}{
+		{"no current data", store.FeedState{}, store.FeedState{LastSuccess: at("2026-12-01 00:00:00")}, ""},
+		{"older data date", cur, store.FeedState{DataDate: "2026-12-17T19:12:40Z", SourceModified: at("2026-12-19 00:00:00"),
+			LastSuccess: at("2026-12-21 11:00:00")}, "dated 2026-12-17 19:12:40 UTC, older than the current data dated 2026-12-18 19:46:51 UTC"},
+		{"same data date", cur, store.FeedState{DataDate: cur.DataDate, LastSuccess: at("2026-12-20 00:00:00")}, ""},
+		{"older score date", store.FeedState{Gen: 1, DataDate: "2026-12-21"}, store.FeedState{DataDate: "2026-12-20"},
+			"dated 2026-12-20, older than the current data dated 2026-12-21"},
+		{"data date on one side: Last-Modified", cur, store.FeedState{SourceModified: at("2026-12-17 19:12:41"),
+			LastSuccess: at("2026-12-21 11:00:00")}, "from 2026-12-17 19:12:41 UTC, older than the current data from 2026-12-18 19:46:52 UTC"},
+		{"invalid data date: Last-Modified", cur, store.FeedState{DataDate: "yesterday", SourceModified: at("2026-12-19 00:00:00")}, ""},
+		{"no source date: checked earlier", cur, store.FeedState{LastSuccess: at("2026-12-20 17:00:00")},
+			"confirmed at the source on 2026-12-20 17:00:00 UTC, so it is older than the current data, confirmed on 2026-12-21 10:00:00 UTC"},
+		{"no source date: checked later", cur, store.FeedState{LastSuccess: at("2026-12-21 10:00:01")}, ""},
+		{"Last-Modified on one side: checked earlier", store.FeedState{Gen: 1, LastSuccess: at("2026-12-21 10:00:00")},
+			store.FeedState{SourceModified: at("2026-12-21 09:00:00"), LastSuccess: at("2026-12-21 09:30:00")}, "older than the current data"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := notOlder(tc.prev, tc.next)
+			switch {
+			case tc.wantError == "" && err != nil:
+				t.Fatalf("rejected: %v", err)
+			case tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)):
+				t.Fatalf("got %v, want %q", err, tc.wantError)
+			}
+		})
 	}
 }

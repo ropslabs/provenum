@@ -30,7 +30,7 @@ type Imported struct {
 	// ReleaseRecords are the records per release (feeds with releases).
 	ReleaseRecords map[string]int64
 	// DataVersion and DataDate are what the data says it is (EPSS: model
-	// version and score date).
+	// version and score date; KEV: catalogVersion and dateReleased).
 	DataVersion string
 	DataDate    string
 }
@@ -670,14 +670,70 @@ func mandatory(got Imported) error {
 	return nil
 }
 
-// notOlder rejects data that the source published before the current data,
-// for example an old offline bundle imported after a newer one.
+// notOlder rejects data that is not shown to be at least as new as the
+// current data, for example an old offline bundle imported after a newer
+// one. It decides by the best evidence both have:
+//  1. the date the data gives itself (KEV dateReleased, EPSS score date),
+//     the same whichever server or source it came from;
+//  2. else the source's Last-Modified (endoflife.date and the
+//     debian-security-support archive send none, nor does CISA's GitHub
+//     repository; checked 2026-12-21);
+//  3. else when each was last confirmed current at the source: next's
+//     check (a bundle's checked time, from the exporting server's clock)
+//     against the current data's last successful check. Data that was
+//     current later is at least as new, as long as both came from the same
+//     source; a feed with a second source that lags (the KEV fallback)
+//     needs a date of the data itself.
+//
+// Seen 2026-12-13: comparing only Last-Modified, a bundle checked 17 h
+// earlier replaced endoflife.date data checked 5 minutes before.
 func notOlder(prev, next store.FeedState) error {
-	if prev.Gen == 0 || prev.SourceModified.IsZero() || next.SourceModified.IsZero() || !next.SourceModified.Before(prev.SourceModified) {
+	if prev.Gen == 0 {
 		return nil
 	}
-	return fmt.Errorf("the data is from %s, older than the current data from %s",
-		next.SourceModified.UTC().Format(time.DateTime+" UTC"), prev.SourceModified.UTC().Format(time.DateTime+" UTC"))
+	if p, n, ok := dataDates(prev, next); ok {
+		if n.Before(p) {
+			return fmt.Errorf("the data is dated %s, older than the current data dated %s", day(n), day(p))
+		}
+		return nil
+	}
+	if !prev.SourceModified.IsZero() && !next.SourceModified.IsZero() {
+		if next.SourceModified.Before(prev.SourceModified) {
+			return fmt.Errorf("the data is from %s, older than the current data from %s",
+				next.SourceModified.UTC().Format(time.DateTime+" UTC"), prev.SourceModified.UTC().Format(time.DateTime+" UTC"))
+		}
+		return nil
+	}
+	if next.LastSuccess.Before(prev.LastSuccess) {
+		return fmt.Errorf("the data was last confirmed at the source on %s, so it is older than the current data, "+
+			"confirmed on %s (the source gives no date for its data)", next.LastSuccess.UTC().Format(time.DateTime+" UTC"),
+			prev.LastSuccess.UTC().Format(time.DateTime+" UTC"))
+	}
+	return nil
+}
+
+// dataDates parses the data dates of prev and next; ok is false unless both
+// have one.
+func dataDates(prev, next store.FeedState) (p, n time.Time, ok bool) {
+	parse := func(s string) (time.Time, bool) {
+		for _, layout := range []string{time.RFC3339Nano, time.DateOnly} {
+			if t, err := time.Parse(layout, s); err == nil {
+				return t, true
+			}
+		}
+		return time.Time{}, false
+	}
+	p, okp := parse(prev.DataDate)
+	n, okn := parse(next.DataDate)
+	return p, n, okp && okn
+}
+
+// day formats a data date: the time only when it has one.
+func day(t time.Time) string {
+	if t.Equal(t.Truncate(24 * time.Hour)) {
+		return t.UTC().Format(time.DateOnly)
+	}
+	return t.UTC().Format(time.DateTime + " UTC")
 }
 
 // FrozenRetention is how long frozen data is kept once no active host

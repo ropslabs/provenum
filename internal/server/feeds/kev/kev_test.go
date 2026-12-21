@@ -30,7 +30,7 @@ func TestParseFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Version != "2026.12.04" || res.Records != 4 || res.Dropped != 0 || len(got) != 4 {
+	if res.Version != "2026.12.04" || res.Released != "2026-12-04T18:49:17.5459Z" || res.Records != 4 || res.Dropped != 0 || len(got) != 4 {
 		t.Fatalf("result %+v, %d entries", res, len(got))
 	}
 	want := store.KEVEntry{CVE: "CVE-2024-1086", DateAdded: "2024-05-30", DueDate: "2024-06-20", Ransomware: true,
