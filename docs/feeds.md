@@ -330,11 +330,13 @@ left out   debian-tracker: the licence of the Debian tracker data is not clarifi
   the date of the scores), else the source's `Last-Modified`, else when each was last confirmed
   current at the source (the bundle's checked time against the server's last successful check;
   endoflife.date and the debian-security-support archive send no `Last-Modified`). Older data is
-  rejected with the reason, for example "the data was last confirmed at the source on 2026-12-12
-  20:00:00 UTC, so it is older than the current data, confirmed on 2026-12-13 12:55:00 UTC (the
-  source gives no date for its data)"; the server keeps its data, and the feed shows the rejection
-  as its last error until its next successful check. `--force` accepts a feed that fails only a
-  plausibility rule or this check; it is written to the audit log.
+  left out with the reason, and the feed is `unchanged`, for example
+  `unchanged  endoflife: current data newer: the data was last confirmed at the source on
+  2026-12-12 20:00:00 UTC, so it is older than the current data, confirmed on 2026-12-13 12:55:00
+  UTC (the source gives no date for its data) (to import it anyway: provenum feeds import --force)`.
+  This is not a feed error: the feed's status stays as it was, an earlier error included, and the
+  command does not fail for it. `--force` accepts a feed that fails only a plausibility rule or this
+  check; it is written to the audit log.
 - **Freshness:** a feed's freshness starts when the exporting server last checked it, not at the
   import. An old bundle shows as `stale`.
 - **Trust:** the SHA-256 sums detect a damaged or altered file, but not one whose manifest was

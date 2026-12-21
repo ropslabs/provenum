@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,11 +137,11 @@ func TestBundleRejectsOlderAndImplausibleData(t *testing.T) {
 		t.Fatalf("newer: %+v %v", res, err)
 	}
 	res, err := dst.svc.ImportBundle(ctx, bytes.NewReader(older), false, "user:admin")
-	if err != nil || res.Feeds[0].Outcome != OutcomeFailed || !strings.Contains(res.Feeds[0].Error, "older than the current data") ||
-		!strings.Contains(res.Feeds[0].Error, "provenum feeds import --force") {
+	if err != nil || res.Feeds[0].Outcome != OutcomeUnchanged || !strings.Contains(res.Feeds[0].Reason, "older than the current data") ||
+		!strings.Contains(res.Feeds[0].Reason, "provenum feeds import --force") || res.Feeds[0].Error != "" {
 		t.Fatalf("older: %+v %v", res, err)
 	}
-	if st := dst.state(t); st.Records != 11 || !strings.Contains(st.LastError, "offline bundle: ") {
+	if st := dst.state(t); st.Records != 11 || st.LastError != "" {
 		t.Fatalf("after the older bundle: %+v", st)
 	}
 	res, err = dst.svc.ImportBundle(ctx, bytes.NewReader(shrunk), false, "user:admin")
@@ -270,7 +271,7 @@ func TestBundleKeepsNewerDataWithoutSourceDate(t *testing.T) {
 	current := dst.feed(t, EOLFeed)
 	dst.now = dst.now.Add(5 * time.Minute)
 	res, err := dst.svc.ImportBundle(ctx, bytes.NewReader(older), false, "user:admin")
-	if err != nil || res.Feeds[0].Outcome != OutcomeFailed || !strings.Contains(res.Feeds[0].Error, "older than the current data") {
+	if err != nil || res.Feeds[0].Outcome != OutcomeUnchanged || !strings.Contains(res.Feeds[0].Reason, "older than the current data") {
 		t.Fatalf("older bundle: %+v %v", res, err)
 	}
 	if st := dst.feed(t, EOLFeed); st.SHA256 != current.SHA256 || !st.LastSuccess.Equal(current.LastSuccess) || bookworm(t, dst) != "2028-07-01" {
@@ -319,8 +320,8 @@ func TestBundleKeepsNewerKEVWithoutLastModified(t *testing.T) {
 		bundle              string
 		want                string
 	}{
-		{"current from cisa.gov, older bundle from the fallback", true, false, older, OutcomeFailed},
-		{"current from the fallback, older bundle from cisa.gov", false, true, older, OutcomeFailed},
+		{"current from cisa.gov, older bundle from the fallback", true, false, older, OutcomeUnchanged},
+		{"current from the fallback, older bundle from cisa.gov", false, true, older, OutcomeUnchanged},
 		{"newer bundle from the fallback", true, false, "2026-12-19T18:00:00.5Z", OutcomeUpdated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -352,8 +353,8 @@ func TestBundleKeepsNewerKEVWithoutLastModified(t *testing.T) {
 				t.Fatalf("import: %+v %v", res, err)
 			}
 			st := dst.state(t)
-			if tc.want == OutcomeFailed {
-				if !strings.Contains(res.Feeds[0].Error, "older than the current data") || st.SHA256 != current.SHA256 {
+			if tc.want == OutcomeUnchanged {
+				if !strings.Contains(res.Feeds[0].Reason, "older than the current data") || st.SHA256 != current.SHA256 {
 					t.Fatalf("older catalog: %+v, state %+v", res, st)
 				}
 				return
@@ -407,5 +408,46 @@ func TestNotOlder(t *testing.T) {
 				t.Fatalf("got %v, want %q", err, tc.wantError)
 			}
 		})
+	}
+}
+
+// A bundle older than the current data is not a feed error: the import names
+// the reason for the feed, which stays unchanged, and the feed's status keeps
+// what it had, a real error from before included.
+func TestBundleOlderIsNotAFeedError(t *testing.T) {
+	ctx := context.Background()
+	src := bundleFixture(t, false)
+	if err := src.svc.Sync(ctx, nil, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	older, _ := exportBundle(t, src)
+
+	for _, failedBefore := range []bool{false, true} {
+		dst := bundleFixture(t, false)
+		dst.srv.set(catalog(4))
+		dst.srv.modified = "Sat, 05 Dec 2026 18:49:17 GMT"
+		if err := dst.svc.Sync(ctx, nil, false, "test"); err != nil {
+			t.Fatal(err)
+		}
+		if failedBefore {
+			dst.now = dst.now.Add(7 * time.Hour)
+			dst.srv.status = http.StatusForbidden
+			_ = dst.svc.Sync(ctx, nil, false, "test")
+		}
+		before := dst.state(t)
+		dst.now = dst.now.Add(time.Minute)
+		res, err := dst.svc.ImportBundle(ctx, bytes.NewReader(older), false, "user:admin")
+		if err != nil || len(res.Feeds) != 1 || res.Feeds[0].Outcome != OutcomeUnchanged || res.Feeds[0].Error != "" ||
+			!strings.HasPrefix(res.Feeds[0].Reason, "current data newer: the data is from 2026-12-04 18:49:17 UTC, older than the current data") {
+			t.Fatalf("failed before %v: %+v %v", failedBefore, res.Feeds, err)
+		}
+		st := dst.state(t)
+		if st.SHA256 != before.SHA256 || st.LastError != before.LastError || !st.LastAttempt.Equal(before.LastAttempt) {
+			t.Fatalf("failed before %v: state %+v, before %+v", failedBefore, st, before)
+		}
+		sts, err := dst.svc.Status(ctx)
+		if err != nil || sts[0].Failing() != failedBefore {
+			t.Fatalf("failed before %v: status %+v %v", failedBefore, sts, err)
+		}
 	}
 }

@@ -227,10 +227,12 @@ scan schedule after a pause and "Fix package sources".
       carry the catalog's `dateReleased`, now kept as the feed's `data_date` (`catalogVersion` as
       `data_version`). A bundle replaces a feed's data only when the best evidence both have shows
       it is at least as new: the data's own date (KEV, EPSS), else `Last-Modified`, else the bundle's
-      checked time against the server's last successful check; otherwise the feed is rejected with
-      the reason (`--force` overrides, audited), as older `Last-Modified` data already was.
+      checked time against the server's last successful check; otherwise the feed is `unchanged`
+      with the reason "current data newer: …" (`--force` overrides, audited). Not a feed error, also
+      for older `Last-Modified` data (until then `failed` and a `last_error`): the feed's status,
+      `Failing()` and an earlier real error stay as they were.
       `TestBundleKeepsNewerDataWithoutSourceDate`, `TestBundleKeepsNewerKEVWithoutLastModified`,
-      `TestNotOlder`. The checked-time rule holds only for one source: the KEV fallback relies on
+      `TestNotOlder`, `TestBundleOlderIsNotAFeedError`. The checked-time rule holds only for one source: the KEV fallback relies on
       `dateReleased` (a later check at the lagging repository can return an older catalog)*
 - [ ] **Flaky tests: `TestScanJournalAndInventory`, `TestFeedsListAndSync`, `TestSchedule`** (merged into one item on 2026-12-19; likely one cause). Wall clock stepping backwards (an NTP step, a resumed VM; on the WSL development machine about 2.9 s every 32 s, measured 2026-12-13) breaks orderings by wall-clock time. The three tests fail now and then in `make check` and pass alone (about 1 run in 40 each, more often under load); to be resolved for good before v0.1 (decided 2026-12-13): the cause fixed and shown by a test with a clock that steps back, not hidden by retries or longer waits. First code PR after the scope cut; `TestFeedsListAndSync` failed in 4 of 6 local runs on 2026-12-21 (3 in a row), so find the cause first (dates or clock in the test data?) instead of rerunning until green. First check whether `TestSchedule` has the same cause:
   - **Feed failures hidden** (`TestFeedsListAndSync`): *fixed 2026-12-21.* `feeds.Status.Failing()` ignored an error dated before the last success, so after a step back a fresh failure was not shown (API, CLI, web UI: a silent all-clear on real servers too, for as long as the step). Every success already clears the error, so a stored error alone now means "the latest attempt failed"; `TestFailingAfterClockStepsBack`
@@ -258,6 +260,18 @@ scan schedule after a pause and "Fix package sources".
       upload p50 15 s (M3a 5.1 s), full rematch 45 s (M3a 19 s). Container package matching (step
       2.5) makes each upload heavier. Spread over 15 minutes (the realistic case) was not measured
       that time: measure both again
+      *Cause found 2026-12-21 (not the #137 bug, which answers 409): the refusal was a `503` from
+      `admitIngest` (no ingest slot within 15 s). A `Retry-After` time reserves no slot: first
+      attempts that arrive meanwhile queue before the returning upload, which can again wait 15 s,
+      five times. Simulated with the run's parameters (1,000 hosts, concurrency 64, 4 slots, 5
+      attempts, 2.2 s mean ingest): 1–2 of 1,000 refused on every attempt over 8 seeds (VM: 1);
+      with returning retries queued first, 0 lost. Test code in the description of PR #139. Not
+      visible in Provenum: `postSnapshot` returns at `admitIngest` before `RecordScan` and
+      `CollectFailed` (`internal/server/api/upload.go`), so there is no failed run and no coverage
+      failure; the server logs it at debug level only; the host turns "inventory stale" only after
+      `asset_stale_after` (24 h) without any upload, which the next upload 15 minutes later prevents.
+      So it stays in v0.1, as its own PR. [hosts.md](hosts.md) claims "delays their data but loses
+      nothing": correct it with the fix*
 - [x] The age of the apt lists is the newest list of any suite of the release (`aptIssues`), so a
       security mirror that stands still next to fresh lists is not reported, and pending updates
       can read "up to date" (found 2026-12-21 by reading the code). In v0.1 (decided 2026-12-21):

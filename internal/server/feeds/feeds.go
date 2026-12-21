@@ -670,6 +670,13 @@ func mandatory(got Imported) error {
 	return nil
 }
 
+// OlderError rejects imported data that is older than the current data:
+// the current data stays, and the feed's status is left as it was, since
+// nothing failed.
+type OlderError struct{ msg string }
+
+func (e *OlderError) Error() string { return "current data newer: " + e.msg }
+
 // notOlder rejects data that is not shown to be at least as new as the
 // current data, for example an old offline bundle imported after a newer
 // one. It decides by the best evidence both have:
@@ -693,21 +700,21 @@ func notOlder(prev, next store.FeedState) error {
 	}
 	if p, n, ok := dataDates(prev, next); ok {
 		if n.Before(p) {
-			return fmt.Errorf("the data is dated %s, older than the current data dated %s", day(n), day(p))
+			return &OlderError{fmt.Sprintf("the data is dated %s, older than the current data dated %s", day(n), day(p))}
 		}
 		return nil
 	}
 	if !prev.SourceModified.IsZero() && !next.SourceModified.IsZero() {
 		if next.SourceModified.Before(prev.SourceModified) {
-			return fmt.Errorf("the data is from %s, older than the current data from %s",
-				next.SourceModified.UTC().Format(time.DateTime+" UTC"), prev.SourceModified.UTC().Format(time.DateTime+" UTC"))
+			return &OlderError{fmt.Sprintf("the data is from %s, older than the current data from %s",
+				next.SourceModified.UTC().Format(time.DateTime+" UTC"), prev.SourceModified.UTC().Format(time.DateTime+" UTC"))}
 		}
 		return nil
 	}
 	if next.LastSuccess.Before(prev.LastSuccess) {
-		return fmt.Errorf("the data was last confirmed at the source on %s, so it is older than the current data, "+
+		return &OlderError{fmt.Sprintf("the data was last confirmed at the source on %s, so it is older than the current data, "+
 			"confirmed on %s (the source gives no date for its data)", next.LastSuccess.UTC().Format(time.DateTime+" UTC"),
-			prev.LastSuccess.UTC().Format(time.DateTime+" UTC"))
+			prev.LastSuccess.UTC().Format(time.DateTime+" UTC"))}
 	}
 	return nil
 }
