@@ -518,10 +518,85 @@ func TestSnapshotOrderByReceipt(t *testing.T) {
 	if sum, err := e.ingestAt("web-01", e.snapshot(t4.Add(-4*time.Minute)), t4); err != nil || sum.ClockSkew != -240 || len(sum.Warnings) != 0 {
 		t.Errorf("small skew: %+v %v", sum, err)
 	}
+}
 
-	// Received before the last ingest (two ingests raced): refused.
-	if _, err := e.ingestAt("web-01", e.snapshot(t4.Add(time.Second)), t4.Add(-time.Second)); !errors.Is(err, ErrOlderSnapshot) {
-		t.Errorf("earlier receipt: %v", err)
+// TestIngestAfterRestart: the sequence that orders a host's ingests lives
+// in memory only. After a restart (a new Ingester on the same database)
+// the next snapshot is written, although the new sequence starts below the
+// last number the old Ingester used, and also when the server's clock
+// stepped back across the restart.
+func TestIngestAfterRestart(t *testing.T) {
+	e := newEnv(t)
+	t0 := e.now
+	for i := range 3 {
+		s := e.snapshot(t0.Add(time.Duration(i) * time.Minute))
+		s.Packages = s.Packages[i:]
+		if _, err := e.ingestAt("web-01", s, t0.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.in = New(e.st, quiet, Options{Now: func() time.Time { return e.now }})
+	t1 := t0.Add(-time.Hour)
+	s := e.snapshot(t1)
+	s.Packages = s.Packages[3:]
+	if sum, err := e.ingestAt("web-01", s, t1); err != nil || sum.Journal != 1 {
+		t.Fatalf("first ingest after the restart: %+v %v", sum, err)
+	}
+	if a, _ := e.st.AssetByHost(context.Background(), "id-web-01"); !a.LastSeen.Equal(t1) {
+		t.Errorf("last_seen %s, want %s", a.LastSeen, t1)
+	}
+}
+
+// TestIngestRaceKeepsNewer: two snapshots of a host reach Ingest, and the
+// later one is written first. The earlier one is refused, whatever the
+// receipt times say, so the inventory is not rolled back.
+func TestIngestRaceKeepsNewer(t *testing.T) {
+	e := newEnv(t)
+	t0 := e.now
+	e.mustIngest("web-01", e.snapshot(t0))
+	first, second := e.in.seq.Add(1), e.in.seq.Add(1)
+	newer := e.snapshot(t0.Add(time.Minute))
+	newer.Packages = newer.Packages[1:]
+	if _, err := e.in.ingest(context.Background(), "id-web-01", mustJSON(t, newer), t0.Add(time.Minute), second); err != nil {
+		t.Fatal(err)
+	}
+	// The receipt time of the earlier one is even later: the clock stepped.
+	if _, err := e.in.ingest(context.Background(), "id-web-01", mustJSON(t, e.snapshot(t0.Add(2*time.Minute))), t0.Add(2*time.Minute), first); !errors.Is(err, ErrOlderSnapshot) {
+		t.Fatalf("earlier snapshot written last: %v", err)
+	}
+	if a, _ := e.st.AssetByHost(context.Background(), "id-web-01"); !a.LastSeen.Equal(t0.Add(time.Minute)) {
+		t.Errorf("last_seen %s: the earlier snapshot was written", a.LastSeen)
+	}
+	// The next one is accepted.
+	if _, err := e.ingestAt("web-01", e.snapshot(t0.Add(3*time.Minute)), t0.Add(3*time.Minute)); err != nil {
+		t.Errorf("next snapshot: %v", err)
+	}
+}
+
+// TestIngestAfterClockStepsBack: the server's clock steps back between two
+// scans of a host (NTP, a resumed VM; about 3 s on WSL). The second
+// snapshot is newer and is ingested at its receipt time, not refused as
+// older (TestScanJournalAndInventory was flaky on this).
+func TestIngestAfterClockStepsBack(t *testing.T) {
+	for _, step := range []time.Duration{3 * time.Second, 24 * time.Hour} {
+		t.Run(step.String(), func(t *testing.T) {
+			e := newEnv(t)
+			t0 := e.now
+			e.mustIngest("web-01", e.snapshot(t0))
+			t1 := t0.Add(-step)
+			s := e.snapshot(t1)
+			s.Packages = s.Packages[1:]
+			if sum, err := e.ingestAt("web-01", s, t1); err != nil || sum.Journal != 1 {
+				t.Fatalf("after the clock stepped back: %+v %v", sum, err)
+			}
+			a, _ := e.st.AssetByHost(context.Background(), "id-web-01")
+			if !a.LastSeen.Equal(t1) {
+				t.Errorf("last_seen %s, want the receipt time %s", a.LastSeen, t1)
+			}
+			if c := e.coverage("web-01")["dpkg"]; !c.LastRun.Equal(t1) || !c.LastSuccess.Equal(t1) {
+				t.Errorf("coverage %+v", c)
+			}
+		})
 	}
 }
 

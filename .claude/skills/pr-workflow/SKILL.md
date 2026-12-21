@@ -34,11 +34,13 @@ the maintainer's approval in the chat). This skill has the steps.
 
 Rerun the test alone, then `make check` again. Report the flake; never retry silently in a loop.
 
-- `TestScanJournalAndInventory` (`cmd/provenum`).
-- `TestSchedule` (`internal/server/scan`): `go test -race ./internal/server/scan -run TestSchedule -count=5`.
+- `TestSchedule` (`internal/server/scan`): probably fixed by #136, to be observed:
+  `go test -race ./internal/server/scan -run TestSchedule -count=5`. If it fails again, report it
+  under the ROADMAP v0.1 item "Flaky tests" with the failure text.
 
-Both are one ROADMAP v0.1 item ("Flaky tests"), likely one cause: the WSL wall clock steps
-backwards.
+`TestScanJournalAndInventory` and `TestFeedsListAndSync` had a cause found and fixed (the WSL wall
+clock steps backwards; #135 and the ingest order of ADR 0007, amendment of 2026-12-21). A
+failure of either is a new bug, not a flake.
 
 ## Merge (only after the maintainer approved this PR in the chat)
 
