@@ -117,7 +117,8 @@ outside that container.
   arm64). Go's `os.Root` is not used: it refuses absolute symlinks, which are legitimate inside a
   container.
 - Without `openat2` (kernel before 5.6, or blocked by seccomp) there is **no own resolution in
-  its place**: the two path sources are a gap, `opened` still works.
+  its place**: the two path sources are a gap, `opened` still works. That concerns, for example,
+  Debian 10 and Ubuntu 20.04 with its GA kernel (5.4); Debian 11 (5.10) has `openat2`.
 - The collector PR and the acceptance include a hostile symlink (absolute and `../..`) pointing
   at a marker archive outside the container; it must not be found.
 
@@ -126,10 +127,12 @@ Snapshot: per JVM process group the artifacts (`group`, `artifact`, `version`, `
 the outer archive; nested path). Collector status and coverage as every collector: a JVM whose
 descriptors cannot be read (collector not root) is a coverage gap, not "no libraries".
 
-**Every JVM that is not recognised as a standalone Tomcat** (Jetty, WildFly, embedded servers, a
-Spring Boot application, anything else) carries the gap **"artifacts may be incomplete: only open
-archives"**: it may load from places Provenum does not know. What its command line names is listed
-all the same. An empty list is never shown as "no libraries".
+**Application servers with library directories of their own** that are recognised but not read,
+such as WildFly (`jboss-modules.jar`) and Jetty (`start.jar`), carry the gap **"artifacts may be
+incomplete: only open archives"**, also when they are started with `-jar` or `-cp`. The markers
+that recognise them are checked against real installations in the collector PR. Spring Boot and
+other JVMs started with `-jar` or `-cp` carry no such gap. An empty list is never shown as "no
+libraries".
 
 ### Server
 
@@ -173,7 +176,7 @@ About five PRs, more than `procmaps` plus `containerpkgs`:
    - a shaded jar and a package-owned jar;
    - the hostile symlink, not followed;
    - a watchlist entry with a range raises the alert;
-   - a JVM that is not a Tomcat shows the gap.
+   - a Jetty or WildFly shows the gap, a Spring Boot application does not.
 
 ## Later
 
@@ -188,8 +191,11 @@ About five PRs, more than `procmaps` plus `containerpkgs`:
 - **`opened` is a matter of timing.** Tomcat closes a webapp's archives within a minute
   (measured above); an archive loaded only that way is usually missed.
 - **Deployed elsewhere:** `appBase` or `docBase` outside `webapps` are not found (Later).
-- **Jetty and WildFly are untested** and not supported as application servers; so are embedded
-  servers and other class loaders: open archives and the command line only, with the gap above.
+- **Jetty and WildFly are untested** and their library directories are not read: open archives
+  and the command line only, with the gap above.
+- **Other class loaders** (an application server not recognised, plugins) can load from places
+  neither open nor named, without a gap. Measured complete is the Spring Boot fat jar; other
+  `-jar` and `-cp` applications were not measured.
 - **Not read:** the class path from `CLASSPATH`, `JDK_JAVA_OPTIONS` or `JAVA_TOOL_OPTIONS`
   (environment), a manifest's `Class-Path`, the module path.
 - **A webapp directory is not proof of use:** an archive there may never be loaded.
