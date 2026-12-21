@@ -22,7 +22,7 @@ so users immediately see *why* Provenum is worth running next to their existing 
 - M0 — Repository bootstrap: accepted 2026-12-02 ([archive](roadmap-archive.md#m0--repository-bootstrap))
 - M1 — Collectors: accepted 2026-12-03 ([archive](roadmap-archive.md#m1--collectors-provenum-collect-local-no-server))
 - M2 — Server, auth, agentless collection, ingest, journal: accepted 2026-12-06; arm64 moved to v0.1 ([archive](roadmap-archive.md#m2--server-auth-agentless-collection-ingest-journal))
-- M3a — Feeds, matching, actions (Debian): accepted 2026-12-13; its open items continue in "ADR 0013 step 2b" and M3b, its deferred points in v0.1 ([archive](roadmap-archive.md#m3--feeds-matching-actions-hosts-and-containers))
+- M3a — Feeds, matching, actions (Debian): accepted 2026-12-13; its open items continue in M3b and under "Later", its deferred points in v0.1 ([archive](roadmap-archive.md#m3--feeds-matching-actions-hosts-and-containers))
 
 ---
 
@@ -103,36 +103,6 @@ where, or to act quickly on an important vulnerability?** If not, it goes here f
 - [ ] Seen in the M4 step 2 acceptance (2026-12-16), not blocking it: (a) *done 2026-12-19 (v0.1 item "Pending updates never up to date with stale package lists")* `provenum hosts updates` and the UI's pending updates say "up to date" for a host whose apt lists are 198 days old (the M3a snapshot host); the routine line already says "refresh package lists, then apt upgrade" (`routine[].sources`), so the per-host list should say the same instead of "up to date" (principle 8). (b) A unit whose `ExecStart` is a trivial binary is shown "from package coreutils" (`postgresql.service`, `ExecStart=/bin/true`); the collector already reports the unit file's package (`unit_file_package`, postgresql-common), which the server does not store yet. (c) Under a CVE the second line ("8 matches on 4 hosts · not installed on 0 hosts · unknown on 0") counts the inventory and says "unknown on 0" while the answer line above names an unknown host (no data for Ubuntu): name it "inventory unknown" or drop it under a CVE. (d) The P0 "Refresh package lists" reasons list KEV dates without saying what they belong to ("in CISA KEV since 2023-10-10"): name the source package with each.
 
 **Acceptance:** met on Debian hosts. A new user answers "what do I do today and why?" from the home screen without clicking, and "where does X run, am I affected?" from the search in under a minute (ADR 0015); install-to-first-action in < 15 minutes following the README on a fresh Debian 12 VM, **without installing anything on the scanned hosts** (SSH temporary mode).
-
----
-
-## ADR 0013 step 2b (after M4, before v0.1)
-
-Moved here from M3a on 2026-12-10: all ADR 0013 targets are met with step 2a, and 2b is an internal
-rebuild that the web UI does not need. Since 2026-12-19: only the item "rows kept for a restart"
-comes right before M3b PR 6 (the restart gap builds on it); the rest of 2b follows after PR 6.
-
-- [ ] Asset sources, the join of installed versions with the shared assessments, the history
-      (asset and assessment events), the finding keys (asset, ecosystem, source, advisory) in the
-      API, and the migration ([ADR 0013](adr/0013-shared-assessments.md), amendment)
-- [x] Rows kept for a restart: the **oldest version whose files are still loaded** stays; a newer
-      version installed in between does not replace it while the process keeps running. When the
-      version before an upgrade is unknown (first scan), no row is kept (known gap, M3b). Tests
-      for both cases: u1 → u2 → u3 between two scans with a service running since u1 keeps u1;
-      an unknown previous version keeps nothing *Done 2026-12-20 ([findings.md](findings.md#restart-needed),
-      ADR 0013 and ADR 0010 amendments): ingest keeps the rows (`loaded_versions`, per binary
-      package of the host); the matcher opens every advisory open at the kept version that the
-      installed one fixes, with "restart needed", also one published after the upgrade or closed
-      while procmaps could not tell; tests in ingest and the matcher, both with and without a scan
-      of u2 in between*
-- [ ] Steps 3 (incremental rematch) and 4 (rest of the SQL aggregation) of ADR 0013, if a
-      measurement still needs them
-- [ ] Measured with loadgen before and after (1,000 hosts, same targets as step 2a)
-- [ ] Seen in the M4 step 2 acceptance (2026-12-16, reference VM, all 1,000 uploads at once): 999
-      stored, **1 refused on every attempt** (M3a: all 1,000 stored), 387 retried, upload p50 15 s
-      (M3a 5.1 s), full rematch 45 s (M3a 19 s). Container package matching (step 2.5) makes each
-      upload heavier. Spread over 15 minutes (the realistic case) not measured this time; measure
-      both again with step 2b, and an upload must never be lost after its retries
 
 ---
 
@@ -227,6 +197,8 @@ tests linux/amd64 only**; arm64 builds are shipped but not tested.
 - KEV fallback
 - licence notices: third-party, and the licence of the Debian Security Tracker data
 - a bundle import does not replace newer data
+- no upload lost after its retries
+- the apt list age of a frozen security mirror
 - README quickstart and the release
 - the three flaky tests, as the first code PR
 - small UI items
@@ -247,8 +219,8 @@ scan schedule after a pause and "Fix package sources".
 - [ ] Feed import: a bundle replaces newer data of feeds without a data date (endoflife, debian-security-support) *Seen 2026-12-13: importing a bundle checked 17 h earlier replaced the server's endoflife data checked 5 min before (9,560 → 9,539 records). Compare the time the data was checked when there is no data date*
       *In v0.1 (decided 2026-12-21): older data can hide a new KEV CVE. Read in the code that day:
       `notOlder` compares the source's `Last-Modified`, so a feed is protected only when both the
-      current and the bundled data have one; check KEV with it, above all data from the fallback
-      source above*
+      current and the bundled data have one. The PR checks for KEV, and for the KEV fallback source
+      above, whether `Last-Modified` can be missing*
 - [ ] **Flaky tests: `TestScanJournalAndInventory`, `TestFeedsListAndSync`, `TestSchedule`** (merged into one item on 2026-12-19; likely one cause). Wall clock stepping backwards (an NTP step, a resumed VM; on the WSL development machine about 2.9 s every 32 s, measured 2026-12-13) breaks orderings by wall-clock time. The three tests fail now and then in `make check` and pass alone (about 1 run in 40 each, more often under load); to be resolved for good before v0.1 (decided 2026-12-13): the cause fixed and shown by a test with a clock that steps back, not hidden by retries or longer waits. First code PR after the scope cut; `TestFeedsListAndSync` failed in 4 of 6 local runs on 2026-12-21 (3 in a row), so find the cause first (dates or clock in the test data?) instead of rerunning until green. First check whether `TestSchedule` has the same cause:
   - **Feed failures hidden** (`TestFeedsListAndSync`): `feeds.Status.Failing()` ignores an error whose time is before the last success; after a step back a fresh failure looks older than the previous success, the API leaves `last_error` out and `provenum feeds sync` says `unchanged` instead of `failed` (`TestFeedsListAndSync`). Fix: "the latest attempt failed" as a state of its own (cleared by every success, also by an import), not a comparison of times
   - **Scan schedule** (`TestSchedule`, `internal/server/scan`): failed once in `make check` on 2026-12-19 ("calls after 3 rounds: map[a:1 b:1]") and passed 5 times alone; the scheduler waits with timers and compares wall-clock times (see also "Scan schedule and daily rematch follow the wall clock" under "Later")
@@ -263,14 +235,21 @@ scan schedule after a pause and "Fix package sources".
 - [ ] Small UI items (seen in the demo on 2026-12-20): (a) host page: drop the "Open actions" fact, the
       split into alerts and planned below says it; (b) overview: the headline says what it counts
       ("6 P0 alerts on 3 hosts"); (c) "CVEs" instead of "advisories" in the pending updates table,
-      as elsewhere
+      as elsewhere; (d) the overview counts the hosts whose inventory is stale (the host list and
+      the host page already say "inventory stale" per host)
 - [ ] The `image-rebuild` of variant `ubuntu-pro` shows its CVE IDs directly (decided 2026-12-21: the
       minimum instead of the evidence view)
 
-- [ ] To decide, v0.1 or "Later" (found 2026-12-21 by reading the code, not reproduced): the age of
-      the apt lists is the newest list of any suite of the release (`aptIssues`), so a security
-      mirror that stands still next to fresh lists is not reported, and pending updates can read
-      "up to date"
+- [ ] An upload must never be lost after its retries (from ADR 0013 step 2b, in v0.1 on 2026-12-21:
+      data loss). Seen in the M4 step 2 acceptance (2026-12-16, reference VM, all 1,000 uploads at
+      once): 999 stored, **1 refused on every attempt** (M3a: all 1,000 stored), 387 retried,
+      upload p50 15 s (M3a 5.1 s), full rematch 45 s (M3a 19 s). Container package matching (step
+      2.5) makes each upload heavier. Spread over 15 minutes (the realistic case) was not measured
+      that time: measure both again
+- [ ] The age of the apt lists is the newest list of any suite of the release (`aptIssues`), so a
+      security mirror that stands still next to fresh lists is not reported, and pending updates
+      can read "up to date" (found 2026-12-21 by reading the code). In v0.1 (decided 2026-12-21):
+      reproduce it with a test first, then fix it
 - [ ] VM round before v0.1, on the reference test VM (decided 2026-12-19, M3b added 2026-12-21): the
       acceptance of M4 step 2 again and the acceptance of M3b, and the `ubuntu-osv` import
       measured (database size, import time with `modernc`, peak during an import; development
@@ -399,6 +378,14 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
 - "Fix package sources" instead of "Refresh package lists" when refreshing cannot help (seen on the M3a snapshot host, 2026-12-13; kept as an item of its own on 2026-12-13): package lists fetched today whose `Release` date is 195 days old (a frozen mirror or snapshot) still say "Refresh package lists". Name the cause with the reason (the age of the `Release` date), at level 2 the affected suites, never URIs
   *Later (decided 2026-12-21): only the advice is wrong; such lists count as outdated, so it leads
   neither to "up to date" nor to "not affected"*
+- ADR 0013 step 2b (moved from "before v0.1" to "Later" on 2026-12-21: an internal rebuild the web
+  UI does not need; its one point that can lose data is a v0.1 item above). Its sub-item "rows kept
+  for a restart" is done (2026-12-20, #126). What is left: asset sources, the join of installed
+  versions with the shared assessments, the history (asset and assessment events), the finding keys
+  (asset, ecosystem, source, advisory) in the API and the migration
+  ([ADR 0013](adr/0013-shared-assessments.md), amendment); steps 3 (incremental rematch) and 4
+  (rest of the SQL aggregation), if a measurement still needs them; measured with loadgen before
+  and after (1,000 hosts, same targets as step 2a)
 - Full level 3 evidence view (panels with advisories, exact versions, finding state history): not
   in v0.1 because the CLI shows the evidence and v0.1 only needs the CVE IDs on the Ubuntu Pro
   image action
