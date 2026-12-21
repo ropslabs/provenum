@@ -1,6 +1,6 @@
 # ADR 0016: inventory of the Java archives of running processes
 
-- Status: proposed (2026-12-13), to be decided after M4 step 2 (ADR 0015)
+- Status: accepted (2026-12-21)
 - Date: 2026-12-13, revised 2026-12-21 after a measurement (below)
 
 ## Context
@@ -81,9 +81,16 @@ one source is not enough.
 5. **Nested archives:** a fat jar (Spring Boot `BOOT-INF/lib/`) or a packed WAR keeps its
    libraries inside. Nested archives are read one level deep (they are usually stored
    uncompressed and can be read in place).
-6. **Package-owned archives** (`/usr/share/java/*.jar` from `dpkgfiles`) are reported as the
-   package, not as an artifact, so Debian's data keeps deciding them. The JDK's own jars (Java 8)
-   belong to the JVM, not to the application.
+6. **Package-owned archives** (`/usr/share/java/*.jar`, by the file index of `dpkgfiles` on the
+   host and of `containerpkgs` in a container, decided by the resolved path): they stay with the
+   package, and Debian's data keeps deciding their fix status. Their metadata is **read all the
+   same**, and they are artifacts in `where` and for watchlist entries of kind `artifact`, marked
+   "owned by package liblog4j2-java · fix status from Debian". Version ranges are compared with
+   the `pom.properties` version. Reason: on a Log4Shell day the operator searches for
+   `org.apache.logging.log4j:log4j-core`, and a Tomcat using `liblog4j2-java` must not be missing.
+   The package's jar carries `pom.properties` (checked 2026-12-21: `liblog4j2-java` 2.19.0-2 on
+   Debian 12, Debian 13 and Ubuntu 24.04). The JDK's own jars (Java 8) belong to the JVM, not to
+   the application.
 7. **Limits** (container contents are untrusted, ADR 0011): archives per JVM (e.g. 2,000), central
    directory entries per archive (e.g. 100,000), size of a metadata entry (64 KiB), nested depth 1,
    nested archives per archive, size of an argument file (64 KiB), entries per wildcard or webapps
@@ -146,7 +153,9 @@ libraries".
   `watchlist add --artifact org.apache.logging.log4j:log4j-core '<2.17.1'`; without a range, any
   version. A match raises an alert (P1) **per place found** (host, unit or container, archive),
   from all three sources, reading "… · version not confirmed by the distributor · source:
-  webapp directory". An artifact of unknown version matches a ranged entry as "version unknown"
+  webapp directory"; a package-owned one reads "owned by package … · fix status from Debian"
+  instead. **The queue groups them:** one entry per watch entry and host ("log4j-core <2.17.1 ·
+  app-01 · 3 places"), the places underneath at level 2. An artifact of unknown version matches a ranged entry as "version unknown"
   (unknown is not absent). As a container alert, it is not an action.
 - Assets view: "log4j-core 2.14.1 · in tomcat9.service on app-01 (webapps/shop/WEB-INF/lib) ·
   webapp directory · version not confirmed by the distributor".
@@ -173,7 +182,10 @@ About five PRs, more than `procmaps` plus `containerpkgs`:
    - Tomcat with an unpacked webapp and with a WAR kept packed (`unpackWARs=false`);
    - Java 8 (a Tomcat and a Spring Boot fat jar) and a current Java;
    - an application started with a `-cp` wildcard and one with an `@argfile`;
-   - a shaded jar and a package-owned jar;
+   - a shaded jar;
+   - a package-owned log4j (`liblog4j2-java`), found by the artifact search and by a watchlist
+     entry, with its package and Debian's fix status;
+   - several places on one host, grouped and easy to read in the queue;
    - the hostile symlink, not followed;
    - a watchlist entry with a range raises the alert;
    - a Jetty or WildFly shows the gap, a Spring Boot application does not.
@@ -199,6 +211,8 @@ About five PRs, more than `procmaps` plus `containerpkgs`:
 - **Not read:** the class path from `CLASSPATH`, `JDK_JAVA_OPTIONS` or `JAVA_TOOL_OPTIONS`
   (environment), a manifest's `Class-Path`, the module path.
 - **A webapp directory is not proof of use:** an archive there may never be loaded.
+- **A package's pom version is the upstream version.** A fix Debian backports does not change it,
+  so a range can match a package Debian has fixed: the fix status shown beside it decides.
 - **No metadata, no reliable version:** a jar without `pom.properties` or manifest versions gets
   its version from the file name or none. Relocated (shaded) classes without kept metadata are
   not recognised; Provenum does not look into class files.
@@ -209,3 +223,8 @@ About five PRs, more than `procmaps` plus `containerpkgs`:
   (root via the installed mode's sudo rule, or `SYS_PTRACE`); without them a gap.
 - **No vulnerability verdict** in this step (above): Provenum says where which version runs, not
   whether it is exploitable.
+
+## Decision (2026-12-21)
+
+Accepted as revised after the measurement, with one addition: package-owned archives are read and
+appear as artifacts (collector, point 6).
