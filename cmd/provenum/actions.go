@@ -453,6 +453,7 @@ func printEvidence(out io.Writer, ev []api.FindingEvidence, sources []string) {
 			data = append(data, e.SecuritySupport)
 		}
 		printLabelled(out, "      ", "data", data)
+		printLabelled(out, "      ", "newer releases", e.NewerReleases)
 		printLabelled(out, "      ", "state", append(append([]string{}, e.Reasons...), restartText(e)...))
 		var history []string
 		for _, h := range e.Events {

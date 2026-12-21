@@ -262,6 +262,12 @@ makes the image actions and container alerts from it (at most one recompute ever
 | First draft: every container's advisories as objects | 170 MiB | 830 ms | 146 MB |
 | Fixed advisories as plain lists, the others only counted | 51 MiB | 446 ms | 109 MB |
 | Plus one map access per container and advisory, three detail lines | **51 MiB** | **194 ms** | **50 MB** |
+| M3b PR 7b: a second pass for variant `ubuntu-pro` (fixes only Ubuntu Pro has kept in a map of their own) | 51 MiB | 206–265 ms | |
+
+PR 7b, `-benchtime 10x -count 3`: the synthetic fleet has no fix only Ubuntu Pro has, so this shows
+what the second pass costs the others. Keeping those lists in `containerPart` itself had cost
+64 MiB (two slice headers per container and source package); a container with such fixes keeps
+them as plain lists, like the fixed ones.
 
 To be measured on the reference VM with the M3b acceptance run (loadgen with real package lists).
 

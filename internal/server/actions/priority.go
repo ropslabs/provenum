@@ -76,6 +76,8 @@ type rated struct {
 	// weight orders reasons of the same priority, strongest first: KEV
 	// (with known ransomware use above), then the EPSS score.
 	weight float64
+	// watched: the watchlist matches it (containers only).
+	watched bool
 }
 
 // KEVUnimportantBasis is the reason of a finding in CISA KEV that Debian

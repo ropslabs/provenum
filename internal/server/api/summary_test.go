@@ -307,10 +307,138 @@ func TestSummaryImageActions(t *testing.T) {
 	}
 	for _, c := range cs.Containers {
 		switch {
-		case c.Name == "app" && (c.Action == nil || c.Action.ID != id || c.Action.Kind != "image-refresh" || c.Alert != nil):
-			t.Errorf("app: action %+v, alert %+v", c.Action, c.Alert)
-		case c.Name == "old" && c.Action != nil:
-			t.Errorf("a stopped container is no target: %+v", c.Action)
+		case c.Name == "app" && (len(c.Actions) != 1 || c.Actions[0].ID != id || c.Actions[0].Kind != "image-refresh" || c.Alert != nil):
+			t.Errorf("app: actions %+v, alert %+v", c.Actions, c.Alert)
+		case c.Name == "old" && c.Actions != nil:
+			t.Errorf("a stopped container is no target: %+v", c.Actions)
+		}
+	}
+}
+
+// TestSummaryUbuntuProActions: fixes only Ubuntu Pro has in running
+// containers are image actions of variant ubuntu-pro, as visible as the
+// container alerts they replace (decided 2026-12-21): in CISA KEV a P0,
+// on the watchlist a P1, each counted with the alerts and their hosts on
+// the summary and on the Docker host's page, in the action queue and in
+// the container list, without advisory IDs at levels 0 to 2 (ADR 0014).
+// What a newer base release lacks is counted with those in CISA KEV and
+// on the watchlist; their IDs are in the evidence.
+func TestSummaryUbuntuProActions(t *testing.T) {
+	f := setup(t)
+	fl := f.seed(t)
+	var before SummaryResponse
+	if code := f.get(t, "/api/v1/summary", &before); code != http.StatusOK {
+		t.Fatalf("summary: %d", code)
+	}
+	var hostBefore HostInfo
+	if code := f.get(t, "/api/v1/hosts/app-01", &hostBefore); code != http.StatusOK {
+		t.Fatalf("host: %d", code)
+	}
+	if err := actiontest.SeedUbuntuPro(t.Context(), f.st, time.Unix(f.now.Load(), 0).UTC(), fl); err != nil {
+		t.Fatal(err)
+	}
+
+	// Summary: one more P0 and one more P1, on one more host (app-01 had no
+	// alert), no container alert.
+	var s SummaryResponse
+	if code := f.get(t, "/api/v1/summary", &s); code != http.StatusOK {
+		t.Fatalf("summary: %d", code)
+	}
+	b := before.Alerts
+	if want := (AlertCount{Open: b.Open + 2, P0: b.P0 + 1, P1: b.P1 + 1, Hosts: b.Hosts + 1}); s.Alerts != want {
+		t.Errorf("alerts: before %+v, after %+v, want %+v", b, s.Alerts, want)
+	}
+	if len(s.ContainerAlerts) != 0 {
+		t.Errorf("container alerts: %+v", s.ContainerAlerts)
+	}
+	raw, _ := json.Marshal(s)
+	if strings.Contains(string(raw), "CVE-") {
+		t.Errorf("an advisory ID in the summary: %s", raw)
+	}
+
+	// The Docker host's page counts both with its alerts.
+	var host HostInfo
+	if code := f.get(t, "/api/v1/hosts/app-01", &host); code != http.StatusOK || host.Actions == nil {
+		t.Fatalf("host app-01: %d %+v", code, host.Actions)
+	}
+	alerts, planned := 0, 0
+	if hostBefore.Actions != nil {
+		alerts, planned = hostBefore.Actions.Alerts, hostBefore.Actions.Planned
+	}
+	if want := (HostActions{Alerts: alerts + 2, Planned: planned, Top: 0}); *host.Actions != want {
+		t.Errorf("host app-01: before %+v, after %+v, want %+v", hostBefore.Actions, host.Actions, want)
+	}
+
+	// The action queue (alerts first) has both, on app-01.
+	var queue ActionsResponse
+	if code := f.get(t, "/api/v1/actions", &queue); code != http.StatusOK {
+		t.Fatalf("actions: %d", code)
+	}
+	kevID, watchID := store.ActionID("image-rebuild:ubuntu-pro:ubuntu:20.04"), store.ActionID("image-rebuild:ubuntu-pro:api:1.0")
+	for id, p := range map[string]int{kevID: 0, watchID: 1} {
+		i := slices.IndexFunc(queue.Actions, func(a ActionInfo) bool { return a.ID == id })
+		if i < 0 {
+			t.Errorf("%s not in the queue: %+v", id, queue.Actions)
+			continue
+		}
+		if a := queue.Actions[i]; a.Priority != p || a.Kind != "image-rebuild" || a.Variant != "ubuntu-pro" || !slices.Equal(a.Hosts, []string{"app-01"}) {
+			t.Errorf("%s: %+v", id, a)
+		}
+	}
+	raw, _ = json.Marshal(queue)
+	if strings.Contains(string(raw), "CVE-") {
+		t.Errorf("an advisory ID in the action queue: %s", raw)
+	}
+
+	// Level 2: the reasons count what a newer release lacks, with those in
+	// CISA KEV and on the watchlist.
+	for id, want := range map[string][]string{
+		kevID: {"in CISA KEV since 2099-02-01",
+			"or move to the base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per endoflife.date): 1 of 1 fixed in its standard archive"},
+		watchID: {"on the watchlist: package libssh",
+			"or move to the base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per endoflife.date): 0 of 1 fixed in its standard archive, 1 unknown (Canonical's data does not list it for 22.04 under the same source package; on the watchlist: 1)",
+			"or move to the base release Ubuntu 24.04 (standard security maintenance until 2029-05-31 per endoflife.date): 0 of 1 fixed in its standard archive, 1 without a fix there (none yet, or only in Ubuntu Pro; on the watchlist: 1)"},
+	} {
+		var d ActionDetail
+		if code := f.get(t, "/api/v1/actions/"+id, &d); code != http.StatusOK {
+			t.Fatalf("action %s: %d", id, code)
+		}
+		for _, w := range want {
+			if !slices.ContainsFunc(d.Reasons, func(r string) bool { return strings.HasPrefix(r, w) }) {
+				t.Errorf("%s: no reason %q in %q", id, w, d.Reasons)
+			}
+		}
+		raw, _ := json.Marshal(d)
+		if strings.Contains(string(raw), "CVE-") {
+			t.Errorf("an advisory ID at level 2: %s", raw)
+		}
+	}
+
+	// Level 3: the evidence names the advisory and what each newer release has.
+	var ev ActionDetail
+	if code := f.get(t, "/api/v1/actions/"+watchID+"?evidence=true", &ev); code != http.StatusOK || len(ev.Evidence) != 1 {
+		t.Fatalf("evidence: %d %+v", code, ev.Evidence)
+	}
+	if e := ev.Evidence[0]; e.Advisory != actiontest.ProWatched || e.Container != "api" || e.Priority != 1 || !slices.Equal(e.NewerReleases, []string{
+		"base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per endoflife.date): unknown: Canonical's data does not list it for 22.04 under libssh",
+		"base release Ubuntu 24.04 (standard security maintenance until 2029-05-31 per endoflife.date): no fix in its standard archive (none yet, or only in Ubuntu Pro)",
+	}) {
+		t.Errorf("evidence: %+v", e)
+	}
+
+	// The container list names each container's action, no alert.
+	var cs ContainersResponse
+	if code := f.get(t, "/api/v1/containers", &cs); code != http.StatusOK {
+		t.Fatalf("containers: %d", code)
+	}
+	for name, id := range map[string]string{"edge": kevID, "api": watchID} {
+		i := slices.IndexFunc(cs.Containers, func(c ContainerItem) bool { return c.Name == name })
+		if i < 0 {
+			t.Errorf("no container %s", name)
+			continue
+		}
+		if c := cs.Containers[i]; len(c.Actions) != 1 || c.Actions[0].ID != id || c.Actions[0].Variant != "ubuntu-pro" || c.Alert != nil {
+			t.Errorf("%s: actions %+v, alert %+v", name, c.Actions, c.Alert)
 		}
 	}
 }

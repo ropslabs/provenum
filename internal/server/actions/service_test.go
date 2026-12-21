@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/feeds"
 	"github.com/ropslabs/provenum/internal/server/ingest"
 	"github.com/ropslabs/provenum/internal/server/match"
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -29,6 +30,8 @@ type e2e struct {
 	// noSecurity: the next scan has no bookworm-security list and source;
 	// noLists: no lists at all, the sources unchanged.
 	noSecurity, noLists bool
+	// containers: the containers of the next scans.
+	containers []model.Container
 	// matched: the groups the matcher reported last.
 	matched []store.Group
 }
@@ -93,6 +96,10 @@ func (e *e2e) scan(hostID, version string, processes []model.ProcessGroup) {
 	if e.noLists {
 		snap.AptLists, snap.Available = nil, nil
 	}
+	if e.containers != nil {
+		snap.Collectors = append(snap.Collectors, ok("containers.docker"), ok("containerpkgs"))
+		snap.Containers = e.containers
+	}
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		e.t.Fatal(err)
@@ -121,8 +128,11 @@ func (e *e2e) feed(name string, insert func(gen int64) error, records int64, dat
 	}
 	st := store.FeedState{Name: name, Gen: gen, LastAttempt: e.now, LastSuccess: e.now, LastChange: e.now, Records: records,
 		DataDate: dataDate}
-	if name == match.TrackerFeed {
+	switch name {
+	case match.TrackerFeed:
 		st.Releases = []string{"bookworm"}
+	case feeds.UbuntuFeed:
+		st.Releases = []string{"20.04", "22.04", "24.04"}
 	}
 	if err := e.st.CommitFeedImport(ctx, st, nil); err != nil {
 		e.t.Fatal(err)

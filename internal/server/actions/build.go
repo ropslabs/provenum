@@ -22,7 +22,13 @@ type Input struct {
 	// container finding's scope).
 	Containers map[int64]ContainerInfo
 	// Images tell own images from upstream ones (images.own).
-	Images   ImageRules
+	Images ImageRules
+	// Ubuntu is what "move to a newer base release" needs (variant
+	// ubuntu-pro); nil: not loaded, the releases are not named.
+	Ubuntu *UbuntuReleases
+	// Previous: the targets of the open image-refresh actions as stored,
+	// by host ID and container name (PreviousTargets).
+	Previous map[string]PreviousTarget
 	Findings []store.Finding // open
 	Data     Data
 	// Notes are added to the reasons of every vulnerability action: what

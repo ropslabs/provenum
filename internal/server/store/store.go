@@ -435,6 +435,10 @@ type Store interface {
 	// UbuntuAdvisoryRows returns the current ubuntu-osv rows of one
 	// advisory, in every release and archive (kernel rows apart).
 	UbuntuAdvisoryRows(ctx context.Context, advisory string) ([]UbuntuAdvisory, error)
+	// UbuntuAdvisoriesOf returns the current ubuntu-osv rows of several
+	// advisories, in every release and archive (kernel rows apart),
+	// ordered by release, source, advisory and archive.
+	UbuntuAdvisoriesOf(ctx context.Context, advisories []string) ([]UbuntuAdvisory, error)
 	// UbuntuKernelAdvisoryRows returns the current ubuntu-osv kernel rows
 	// of one advisory, in every release and archive.
 	UbuntuKernelAdvisoryRows(ctx context.Context, advisory string) ([]UbuntuKernelAdvisory, error)

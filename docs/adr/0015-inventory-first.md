@@ -406,6 +406,25 @@ by the KEV and backport cases above.
   updated", the image's running containers with no fix pending among all its assessed ones), and
   the image's running containers whose packages were not read or not matched are named as not
   assessed, never as updated (principle 8). A stopped container is no target.
+- Decided by the user on 2026-12-21, for PR 7b: the `ubuntu-pro` image action **replaces the
+  container alert** for fixes only Ubuntu Pro has, as the image actions of PR 7a did for public
+  fixes; "Mitigate in image …" remains only for advisories without a fix in the distribution. And
+  for each newer release the action names, what its standard archive does not fix is **split in
+  two**: listed there without a fix (none yet, or only in Ubuntu Pro there), and not listed under
+  the same source package, which is unknown (absent is not "not affected", as decided on
+  2026-12-20). Refined when implementing it, within these decisions: the newer releases are the
+  LTS releases of Canonical's data newer than the newest base release of the image's containers
+  with standard security maintenance per fresh endoflife.date data (none named without it); the
+  action is keyed like the image's other action (`image-rebuild:ubuntu-pro:<repo>[:<tag>]`); and
+  an `image-refresh` says that **pulling brought no fix** ("rebuild it on a freshly pulled base
+  image, or wait for the upstream image") once a target runs another image than when the open
+  action last listed it (its digest line) and still has fixes pending, kept in the target's detail
+  while it runs that image. That needs no new state: the stored action is the memory.
+- Decided by the user on 2026-12-21, reviewing PR 7b: of what a newer release does not fix (both
+  parts), those in CISA KEV and on the watchlist are **counted** in the action's reasons ("in
+  CISA KEV: 1, on the watchlist: 1"), and their **IDs are evidence**: each finding's evidence
+  says what each newer release's standard archive has. ADR 0014 stays as it is (no advisory ID at
+  levels 0 to 2).
 - Refined when implementing versions from image metadata (step 2.6, 2026-12-16), within section
   2a: the allowlist checked against the official Dockerfiles is `PHP_VERSION`, `NODE_VERSION`,
   `JAVA_VERSION`, `PYTHON_VERSION`, `TOMCAT_VERSION`, `NGINX_VERSION`, `PG_VERSION`,
