@@ -35,11 +35,14 @@ func TestFeedsListAndSync(t *testing.T) {
 	}))
 	t.Cleanup(src.Close)
 
+	// A clock of its own: the test must not depend on the machine's wall
+	// clock, which may step (TestFailingAfterClockStepsBack in feeds).
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	startAPIFull(t, nil, nil, func(st *store.SQLite, o *api.Options) {
 		sources := feeds.Defaults()[:1]
 		sources[0].URL = src.URL + "/kev.json"
 		svc, err := feeds.New(t.Context(), st, slog.New(slog.NewTextHandler(io.Discard, nil)), sources,
-			feeds.Options{Dir: t.TempDir(), HTTPClient: src.Client()})
+			feeds.Options{Dir: t.TempDir(), HTTPClient: src.Client(), Now: func() time.Time { return now }})
 		if err != nil {
 			t.Fatal(err)
 		}

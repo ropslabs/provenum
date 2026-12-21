@@ -21,16 +21,20 @@ type fakeFeeds struct {
 	offline bool
 	calls   []string
 	export  string // "", "nothing" or "fail-midway"
+	failing bool   // the latest attempt failed, after the clock stepped back
 }
 
 func (f *fakeFeeds) Status(context.Context) ([]feeds.Status, error) {
 	ok := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
-	return []feeds.Status{{
-		Source: feeds.Source{Name: "kev", Title: "KEV", URL: "https://example.org/kev.json", Attribution: "CISA (CC0 1.0)", Interval: time.Hour, StaleAfter: 2 * time.Hour},
-		State:  feeds.StateOK,
-		FeedState: store.FeedState{Name: "kev", Gen: 2, Records: 3, LastSuccess: ok,
-			LastError: "fetch: HTTP 502", LastErrorAt: ok.Add(-time.Hour)},
-	}}, nil
+	st := feeds.Status{
+		Source:    feeds.Source{Name: "kev", Title: "KEV", URL: "https://example.org/kev.json", Attribution: "CISA (CC0 1.0)", Interval: time.Hour, StaleAfter: 2 * time.Hour},
+		State:     feeds.StateOK,
+		FeedState: store.FeedState{Name: "kev", Gen: 2, Records: 3, LastSuccess: ok},
+	}
+	if f.failing {
+		st.LastError, st.LastErrorAt = "fetch: HTTP 502", ok.Add(-time.Hour)
+	}
+	return []feeds.Status{st}, nil
 }
 
 func (f *fakeFeeds) Start(names []string, force bool, actor string) ([]string, error) {
@@ -137,6 +141,7 @@ func TestFeedsEndpoints(t *testing.T) {
 	}
 	reader, _ := body["secret"].(string)
 
+	f.feeds.failing = true
 	code, body, _ = f.do(t, http.MethodGet, "/api/v1/feeds", reader, nil)
 	if code != http.StatusOK {
 		t.Fatalf("list: %d %v", code, body)
@@ -149,8 +154,8 @@ func TestFeedsEndpoints(t *testing.T) {
 	if kev["name"] != "kev" || kev["records"] != float64(3) || kev["state"] != "ok" || kev["attribution"] != "CISA (CC0 1.0)" {
 		t.Fatalf("feeds %v", body)
 	}
-	if _, ok := kev["last_error"]; ok {
-		t.Errorf("an error older than the last success is shown: %v", kev)
+	if kev["last_error"] != "fetch: HTTP 502" {
+		t.Errorf("an error dated before the last success is not shown: %v", kev)
 	}
 
 	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/feeds/sync", reader, FeedSyncRequest{}); code != http.StatusForbidden {
