@@ -272,6 +272,28 @@ func TestUbuntuReleaseNotImported(t *testing.T) {
 	}
 }
 
+// An Ubuntu host whose security mirror stands still while noble-updates is
+// fresh (found 2026-12-21): the pending updates are unknown with the age of
+// the security lists, never "up to date".
+func TestUbuntuSecurityListsOutdated(t *testing.T) {
+	e := ubuntuEnv(t)
+	e.ubuntuFeed([]string{"24.04"})
+	e.listAge = 10 * 24 * time.Hour // main and security
+	e.lists = []model.AptList{{ID: "updates", Codename: "noble-updates", ModifiedAt: e.now}}
+	e.scan([]model.Package{pkg("curl", "curl", "8.5.0-2ubuntu10.6")})
+	e.match()
+	st := e.state()
+	if st.Pending.Updates == nil || st.Pending.Updates.Packages != 0 ||
+		st.Pending.Updates.ListsOutdated != "security lists 10 days old" {
+		t.Fatalf("state: %s %+v", st.Status, st.Pending.Updates)
+	}
+	if !slices.ContainsFunc(st.Pending.AptSources, func(is store.AptIssue) bool {
+		return is.Variant == store.AptRefresh && is.Reason == "noble-security lists 10 days old"
+	}) {
+		t.Errorf("apt sources: %+v", st.Pending.AptSources)
+	}
+}
+
 // An Ubuntu host with Canonical's data: lists older than apt_lists_max_age
 // are "apt lists N days old" (apt is the package manager), in the pending
 // updates and as the cause of refreshing them, never "up to date".

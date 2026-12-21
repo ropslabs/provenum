@@ -365,7 +365,7 @@ cause, named by its `variant`:
 
 | Variant | Cause | Title |
 |---|---|---|
-| `refresh` | the apt lists are older than `apt_lists_max_age` (default 48 hours, [server.md](server.md)); the host has no lists of its release at all; or the security suite is configured but has no list | "Refresh package lists · web-01", effect "3 fixes waiting"; the cause ("apt lists 9 days old") is its first reason |
+| `refresh` | the apt lists are older than `apt_lists_max_age` (default 48 hours, [server.md](server.md)); the security suite's lists are older than 7 days while other lists are newer (a security mirror that stands still); the host has no lists of its release at all; or the security suite is configured but has no list | "Refresh package lists · web-01", effect "3 fixes waiting"; the cause ("apt lists 9 days old") is its first reason |
 | `add-security` | the security suite is not configured (`/etc/apt/sources.list*`) | "Add security repository bookworm-security · web-01", effect "3 fixes waiting" |
 
 | `enable-esm` | an Ubuntu host without Ubuntu Pro (no ESM sources) has a fix only Ubuntu Pro has | "Enable Ubuntu Pro (ESM) · ubu-01", effect "1 fix waiting" |

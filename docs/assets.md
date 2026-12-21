@@ -15,7 +15,7 @@ One row per active host:
 | Kernel | the running kernel; "reboot needed" when a newer one is installed or `/run/reboot-required` exists; on the host page "Livepatch active, coverage not checked" when live patches are enabled (`livepatches` in the API: kernel findings stay open, a reboot is still needed) |
 | Last scan | when, and its outcome; "inventory stale" when the host has not been collected for longer than `asset_stale_after` |
 | Coverage | collectors ok, or how many failed or are stale |
-| Pending updates | how many packages `apt upgrade` would install, "N phased: apt upgrade may hold back" for Ubuntu's phased updates (counted, as `apt list --upgradable` lists them), "then reboot" for a kernel, "unknown" when the package lists are unknown, "unknown" with the cause when they are older than `apt_lists_max_age` (default 48 hours, at least 1 hour, set in the server configuration or `PROVENUM_APT_LISTS_MAX_AGE`, [server.md](server.md)) or missing ("apt lists 199 days old": old lists offer nothing newer), "or more" with the cause when some are pending from such lists, "up to date". On every host with dpkg and apt, Ubuntu included: what `apt upgrade` installs needs no vulnerability data; "—" on a host without them (no package inventory yet) |
+| Pending updates | how many packages `apt upgrade` would install, "N phased: apt upgrade may hold back" for Ubuntu's phased updates (counted, as `apt list --upgradable` lists them), "then reboot" for a kernel, "unknown" when the package lists are unknown, "unknown" with the cause when they are older than `apt_lists_max_age` (default 48 hours, at least 1 hour, set in the server configuration or `PROVENUM_APT_LISTS_MAX_AGE`, [server.md](server.md)) or missing ("apt lists 199 days old": old lists offer nothing newer), or when the security suite alone is older than 7 days while other lists are newer ("security lists 10 days old": a security mirror that stands still), "or more" with the cause when some are pending from such lists, "up to date". On every host with dpkg and apt, Ubuntu included: what `apt upgrade` installs needs no vulnerability data; "—" on a host without them (no package inventory yet) |
 | Open actions | the most urgent priority, alerts (P0, P1) and planned actions (P2, P3); each count links to the host's action list filtered to it |
 | What runs | running and all containers, active service units, and processes outside units that use the host's packages (procmaps, e.g. "nginx, sshd" on a host without systemd); "—" only when none of them was recorded |
 
@@ -125,7 +125,9 @@ latest snapshot:
 the security fixes cannot be told (no advisory data for the release), `incomplete` which apt lists
 could not be read, `restart_unknown` why the use of the packages is unknown. `lists_outdated`
 says why apt's lists may not offer every update: the newest list of the release was older than
-`apt_lists_max_age` (default 48 hours) when the snapshot was collected, or there is no list for the
+`apt_lists_max_age` (default 48 hours) when the snapshot was collected, the newest list of its
+security suite was older than 7 days (or `apt_lists_max_age` if longer) while other lists were
+newer ("security lists 10 days old"), or there is no list for the
 release or its security suite ("apt lists 199 days old", the cause of "refresh package lists",
 taken from the host's match state); with an empty list the pending updates are unknown, never up
 to date, with packages more may be pending. `phased` on an update is the candidate's

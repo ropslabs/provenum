@@ -324,6 +324,19 @@ func TestAptIssues(t *testing.T) {
 			Reason: "apt lists 2 days old", Short: "apt lists 2 days old"}}},
 		"both": {in(lists[:1], []model.AptSource{main}, 9*24*time.Hour), []store.AptIssue{notConfigured,
 			{Variant: store.AptRefresh, Reason: "apt lists 9 days old", Short: "apt lists 9 days old"}}},
+		// A security mirror that stands still next to fresh lists (found
+		// 2026-12-21): the security suite's age counts on its own.
+		"security mirror stands still": {in(securityAged(10*24*time.Hour, time.Hour), []model.AptSource{main, sec}, 100*24*time.Hour),
+			[]store.AptIssue{{Variant: store.AptRefresh, Reason: "bookworm-security lists 10 days old", Short: "security lists 10 days old"}}},
+		"security stale, others stale too": {in(securityAged(10*24*time.Hour, 3*24*time.Hour), []model.AptSource{main, sec}, 100*24*time.Hour),
+			[]store.AptIssue{{Variant: store.AptRefresh, Reason: "apt lists 3 days old; bookworm-security lists 10 days old",
+				Short: "apt lists 3 days old, security lists 10 days old"}}},
+		// Debian and Ubuntu publish security updates at least every few
+		// days (largest gap 3 days in the 90 days before 2026-12-21): a
+		// quiet week is not a stale mirror.
+		"security quiet for 6 days": {in(securityAged(6*24*time.Hour, time.Hour), []model.AptSource{main, sec}, 100*24*time.Hour), nil},
+		"security the newest: said once": {in(securityAged(9*24*time.Hour, 20*24*time.Hour), []model.AptSource{main, sec}, 100*24*time.Hour),
+			[]store.AptIssue{{Variant: store.AptRefresh, Reason: "apt lists 9 days old", Short: "apt lists 9 days old"}}},
 		"security list unreadable: it exists": {in([]model.AptList{lists[0], {ID: "security", Codename: "bookworm-security",
 			ModifiedAt: t0, Error: "unsupported compression zst"}}, nil, time.Hour), nil},
 		"aptsources failed: unknown, no cause": {DebianInput{Release: "bookworm", AptUnknown: AptUnknown}, nil},
@@ -334,6 +347,18 @@ func TestAptIssues(t *testing.T) {
 				t.Errorf("got  %+v\nwant %+v", got, c.want)
 			}
 		})
+	}
+}
+
+// securityAged are the lists of a host scanned at t0+100 days whose
+// security list is security old and whose updates list is updates old;
+// main is 100 days old, as Debian's main between point releases.
+func securityAged(security, updates time.Duration) []model.AptList {
+	scanned := t0.Add(100 * 24 * time.Hour)
+	return []model.AptList{
+		{ID: "main", Codename: "bookworm", ModifiedAt: t0},
+		{ID: "updates", Codename: "bookworm-updates", ModifiedAt: scanned.Add(-updates)},
+		{ID: "security", Codename: "bookworm-security", ModifiedAt: scanned.Add(-security)},
 	}
 }
 
