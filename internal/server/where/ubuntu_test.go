@@ -118,12 +118,13 @@ func TestSearchCVEUbuntu(t *testing.T) {
 		t.Errorf("backport: %+v", m)
 	}
 
-	// Fixed only in Ubuntu Pro; Debian's tracker does not list it.
+	// Fixed only in Ubuntu Pro; Debian's tracker does not list it, also
+	// for ubuntu-01's Debian container.
 	r = run(t, st, ubuntuPHP)
 	if m := byHost(r, "ubuntu-01"); m.State != StateFixNotInstallable || !strings.Contains(m.Detail, "fix only via Ubuntu Pro (ESM)") {
 		t.Errorf("Pro only: %+v", m)
 	}
-	if u := unknown(r)["Debian's tracker does not list "+ubuntuPHP]; !slices.Equal(u, []string{"app-01", "db-01", "web-01", "web-02"}) {
+	if u := unknown(r)["Debian's tracker does not list "+ubuntuPHP]; !slices.Equal(u, []string{"app-01", "db-01", "ubuntu-01/web", "web-01", "web-02"}) {
 		t.Errorf("Debian hosts: %+v", r.Unknown)
 	}
 	// The header names the distribution that does not list it, from the
@@ -248,5 +249,87 @@ func TestSearchUbuntuContainer(t *testing.T) {
 	r = run(t, st, "openssl")
 	if m := api(r); m.Fix != "1 open advisory: fixed in Ubuntu for 1 (pull or rebuild the image)" {
 		t.Errorf("name search: %+v", m)
+	}
+}
+
+// A container whose distribution's data does not list the CVE is unknown,
+// with its distribution's wording, as a host of that distribution is:
+// never silent, which reads as "not affected" (ROADMAP v0.1). Here each
+// container holds a package of the CVE's source that only the other
+// distribution lists.
+func TestSearchContainerCVENotListed(t *testing.T) {
+	st := ubuntuFleetWith(t, func(s *model.Snapshot) {
+		pkg := func(name, src, version string) model.Package {
+			return model.Package{Name: name, Arch: "amd64", Version: version, SourceName: src, SourceVersion: version, Status: "installed"}
+		}
+		web := &s.Containers[0].Inventory.Packages // debian:bookworm
+		*web = append(*web, pkg("php8.3-cli", "php8.3", "8.3.14-1~deb12u1"))
+		s.Containers = append(s.Containers, model.Container{ID: "c3", Name: "api", Runtime: "docker", Image: "docker.io/library/ubuntu:24.04",
+			ImageID: "sha256:3333cccc", State: "running", Inventory: &model.ContainerInventory{Status: model.StatusOK,
+				OS:       &model.OSRelease{ID: "ubuntu", VersionID: "24.04", VersionCodename: "noble"},
+				Packages: []model.Package{pkg("libxml2", "libxml2", "2.9.14+dfsg-1.3ubuntu3")}}})
+	})
+	noMatch := func(t *testing.T, r Result) {
+		t.Helper()
+		for _, m := range r.Matches {
+			if m.Container == "web" && m.Source == "php8.3" || m.Container == "api" && m.Source == "libxml2" {
+				t.Errorf("a source the container's data does not list: %+v", m)
+			}
+		}
+	}
+	tests := []struct {
+		name, cve, reason string
+		where             []string
+		answer            string
+	}{
+		// Canonical lists php8.3, Debian's tracker does not list the CVE.
+		{"debian", ubuntuPHP, "Debian's tracker does not list " + ubuntuPHP,
+			[]string{"app-01", "db-01", "ubuntu-01/web", "web-01", "web-02"},
+			"Action needed on 1 host: fix not installable · unknown on 5 hosts and 2 containers"},
+		// Debian lists libxml2, Canonical's data does not list the CVE.
+		{"ubuntu", actiontest.LibxmlUndetermined, "Canonical's data does not list " + actiontest.LibxmlUndetermined,
+			[]string{"ubuntu-01", "ubuntu-01/api"}, "Cannot tell yet: unconfirmed on 4, unknown on 2 hosts and 2 containers"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := run(t, st, tt.cve)
+			if u := unknown(r)[tt.reason]; !slices.Equal(u, tt.where) {
+				t.Errorf("%s: %q, want %q (all %+v)", tt.reason, u, tt.where, r.Unknown)
+			}
+			noMatch(t, r)
+			wantAnswer(t, r, r.Answer.Level, tt.answer)
+			// No finding in a container, so no image action carries it:
+			// the matcher, like the search, has no row to match.
+			open, err := st.WhereOpenFindings(t.Context(), nil, tt.cve)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range open {
+				if f.Scope != 0 {
+					t.Errorf("container finding: %+v", f)
+				}
+			}
+		})
+	}
+
+	// Neither distribution lists it: each container says its own.
+	r := run(t, st, "CVE-2099-9999")
+	if u := unknown(r)["Debian's tracker does not list CVE-2099-9999"]; !slices.Equal(u,
+		[]string{"app-01", "db-01", "new-01", "ubuntu-01/web", "web-01", "web-02"}) {
+		t.Errorf("Debian: %q (all %+v)", u, r.Unknown)
+	}
+	if u := unknown(r)["Canonical's data does not list CVE-2099-9999"]; !slices.Equal(u, []string{"ubuntu-01", "ubuntu-01/api"}) {
+		t.Errorf("Ubuntu: %q (all %+v)", u, r.Unknown)
+	}
+	if u := unknown(r)[reasonContainerPkgs]; !slices.Equal(u, []string{"ubuntu-01/cache"}) {
+		t.Errorf("not collected: %q (all %+v)", u, r.Unknown)
+	}
+	wantAnswer(t, r, AnswerOpen, "Cannot tell yet: unknown on 6 hosts and 3 containers")
+
+	// A kernel CVE Canonical lists: the Ubuntu container has no kernel of
+	// its own and says nothing; the Debian one is unknown, as Debian hosts.
+	r = run(t, st, ubuntuKernel)
+	if u := unknown(r)["Debian's tracker does not list "+ubuntuKernel]; !slices.Contains(u, "ubuntu-01/web") || slices.Contains(u, "ubuntu-01/api") {
+		t.Errorf("kernel: %q (all %+v)", u, r.Unknown)
 	}
 }
