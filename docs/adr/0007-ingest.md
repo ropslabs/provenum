@@ -4,6 +4,8 @@
 - Date: 2026-12-04
 - Amended: 2026-12-04, before release: snapshots ordered by receipt time, duplicates, archived
   hosts (see "Amendment" below; the text above it is updated to match)
+- Amended: 2026-12-21, before release: the order comes from a sequence, not the server's clock
+  (see "Amendment (2026-12-21)")
 
 ## Context
 
@@ -55,9 +57,10 @@ them with the snapshot and writes only the differences (inserts, version updates
 their journal entries. A per-section hash of the normalised section is stored with the coverage
 row. An unchanged section is not diffed again, and only `last_success` moves.
 
-**Order by receipt.** Snapshots are ordered by the time the server received them (end of the SSH
-collection, or the upload request). The host's clock decides nothing. A snapshot received before
-the last one ingested is refused; that happens only when two ingests of one host race. All times
+**Order by receipt.** Snapshots are ordered by when the server received them (end of the SSH
+collection, or the upload request). Neither clock decides the order: the server numbers
+snapshots as they reach ingest, in memory. A snapshot of a host whose number is lower than the
+last one written is refused; that happens only when two ingests of one host race. All times
 ingest writes (`last_seen`, coverage `last_run` and `last_success`, journal `observed_at`) are
 receipt times, so a host whose clock jumped back keeps being collected and does not go stale.
 `collected_at` is kept for plausibility: beyond `clock_skew_tolerance` (5 minutes) the skew is
@@ -129,3 +132,19 @@ Decided after review, before any release, so there is no migration of meaning fo
 - `hosts remove` archives; `hosts purge` deletes (above). The first version deleted the host's
   journal with it.
 - Containers of a `skipped` runtime: unchanged for M2, cleanup planned (ROADMAP, Later).
+
+## Amendment (2026-12-21)
+
+The order of a host's snapshots no longer compares receipt times. The server's wall clock can
+step back (NTP, a resumed VM; about 3 s every 32 s on WSL). Every scan of a host was then
+refused as "received before the last one ingested" until the clock caught up, for as long as the
+step, and the host went stale. The flaky `TestScanJournalAndInventory` showed this.
+
+- The ingester numbers each snapshot when it reaches ingest and serialises the ingests of a host.
+  A snapshot whose number is lower than the last one written for the host is refused.
+  The numbers live in memory: no ingest outlives the process, so a restart needs none.
+- The receipt time is still recorded as `last_seen`, coverage and journal time, and is used for
+  display and staleness. After a step back it can be earlier than the time before it, so journal
+  entries of that host can be listed slightly out of order for the size of the step.
+- Races are possible only between two uploads of one host. SSH scans of a host never overlap, and
+  an SSH host does not accept uploads.

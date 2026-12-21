@@ -256,8 +256,9 @@ example Podman not installed), not failures.
 **Identity.** The machine ID a host reports is shown, and hosts that share one (cloned VMs, golden
 images) are listed in `shares_machine_id_with`. They are never merged.
 
-**Time.** Snapshots are ordered by the time the server received them, never by the host's clock:
-a host whose clock jumped back keeps being collected and does not go stale. The host's clock is
+**Time.** Snapshots are ordered by when the server received them, never by the host's clock or
+the server's: a host whose clock jumped back keeps being collected and does not go stale, and so
+does every host after the server's clock stepped back. The host's clock is
 only checked for plausibility. `collected_at` minus the receipt time is kept as
 `clock_skew_seconds` (in `hosts show`). Beyond `clock_skew_tolerance` (5 minutes) the coverage
 shows it (`clock 2h behind` in `hosts list`, `clock_skew_seconds` in the coverage summary), and the

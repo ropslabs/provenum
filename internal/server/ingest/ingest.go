@@ -14,15 +14,17 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ropslabs/provenum/internal/model"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
 
-// ErrOlderSnapshot means the server received the snapshot before the one
-// already ingested (two ingests of one host raced); it would roll the
-// inventory back. The host's clock plays no part in it.
+// ErrOlderSnapshot means a snapshot of the host that reached the server
+// after this one was ingested first (two ingests of one host raced); it
+// would roll the inventory back. Neither clock plays a part in it.
 var ErrOlderSnapshot = errors.New("snapshot was received before the last one ingested")
 
 // ErrInvalidSnapshot means the data is not a snapshot this server reads.
@@ -59,6 +61,30 @@ type Ingester struct {
 	store store.Store
 	log   *slog.Logger
 	opt   Options
+	// seq numbers snapshots in the order they reach Ingest; it orders the
+	// ingests of one host instead of the wall clock, which can step back
+	// (NTP, a resumed VM). Kept in memory: no ingest outlives the process.
+	seq   atomic.Uint64
+	mu    sync.Mutex
+	hosts map[string]*hostOrder
+}
+
+// hostOrder serialises the ingests of one host and holds the sequence
+// number of the last one written.
+type hostOrder struct {
+	mu   sync.Mutex
+	last uint64
+}
+
+func (in *Ingester) order(hostID string) *hostOrder {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	h := in.hosts[hostID]
+	if h == nil {
+		h = &hostOrder{}
+		in.hosts[hostID] = h
+	}
+	return h
 }
 
 // New returns an Ingester.
@@ -72,7 +98,7 @@ func New(st store.Store, log *slog.Logger, o Options) *Ingester {
 	if o.ClockSkewTolerance <= 0 {
 		o.ClockSkewTolerance = DefaultClockSkewTolerance
 	}
-	return &Ingester{store: st, log: log, opt: o}
+	return &Ingester{store: st, log: log, opt: o, hosts: map[string]*hostOrder{}}
 }
 
 // Summary says what an ingest changed.
@@ -113,9 +139,14 @@ func Parse(raw []byte) (*model.Snapshot, error) {
 }
 
 // Ingest writes one snapshot of the host, received by the server at
-// received. Snapshots are ordered by the time the server received them; the
+// received. Snapshots of a host are ordered by when they reach Ingest, not
+// by a clock: received is recorded as the time the host was seen, and the
 // host's clock (collected_at) is only checked for plausibility.
 func (in *Ingester) Ingest(ctx context.Context, hostID string, raw []byte, received time.Time) (Summary, error) {
+	return in.ingest(ctx, hostID, raw, received, in.seq.Add(1))
+}
+
+func (in *Ingester) ingest(ctx context.Context, hostID string, raw []byte, received time.Time, seq uint64) (Summary, error) {
 	snap, err := Parse(raw)
 	if err != nil {
 		return Summary{}, err
@@ -130,8 +161,12 @@ func (in *Ingester) Ingest(ctx context.Context, hostID string, raw []byte, recei
 	// included (nanoseconds, written by provenum-collect): two runs on an
 	// unchanged host differ, so only a resent snapshot is a duplicate.
 	digest := sha256.Sum256(raw)
+	order := in.order(hostID)
+	order.mu.Lock()
+	defer order.mu.Unlock()
 	err = in.store.Ingest(ctx, hostID, func(inv store.Inventory) (*store.InventoryChanges, error) {
-		p := &planner{inv: inv, snap: snap, observed: received, now: in.opt.Now().UTC(), skew: skew, digest: digest[:]}
+		p := &planner{inv: inv, snap: snap, observed: received, now: in.opt.Now().UTC(), skew: skew, digest: digest[:],
+			older: seq < order.last}
 		ch, err := p.plan()
 		sum.Duplicate, sum.Journal, sum.Unchanged, sum.Kept = p.sum.Duplicate, p.sum.Journal, p.sum.Unchanged, p.sum.Kept
 		return ch, err
@@ -139,6 +174,7 @@ func (in *Ingester) Ingest(ctx context.Context, hostID string, raw []byte, recei
 	if err != nil {
 		return Summary{}, fmt.Errorf("ingest: %w", err)
 	}
+	order.last = max(order.last, seq)
 	return sum, nil
 }
 
@@ -187,6 +223,7 @@ type planner struct {
 	now      time.Time
 	skew     time.Duration
 	digest   []byte                    // of the raw snapshot
+	older    bool                      // a later snapshot of the host was written first
 	cov      map[string]store.Coverage // previous
 	runs     map[string]model.CollectorRun
 	next     map[string]*store.Coverage // new rows, by collector
@@ -206,9 +243,8 @@ func (p *planner) plan() (*store.InventoryChanges, error) {
 		p.sum.Duplicate = true
 		return nil, nil //nolint:nilnil // nothing to write
 	}
-	if cur != nil && p.observed.Before(cur.LastSeen) {
-		return nil, fmt.Errorf("%w: received %s, last ingested %s", ErrOlderSnapshot,
-			p.observed.Format(time.RFC3339), cur.LastSeen.Format(time.RFC3339))
+	if p.older {
+		return nil, ErrOlderSnapshot
 	}
 	if p.cov, err = p.inv.Coverage(); err != nil {
 		return nil, err

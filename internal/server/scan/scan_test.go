@@ -319,30 +319,33 @@ func TestScanIngests(t *testing.T) {
 	}
 }
 
-// Snapshots are ordered by the server's receipt time: a scan finishing
-// before an ingest that already happened (a race) does not roll back.
-func TestScanKeepsALaterReceipt(t *testing.T) {
+// TestScanAfterClockStepsBack: the server's clock steps back after an
+// ingest, so the next scan finishes "before" it. The scan is newer and is
+// ingested and stored, not refused as older (ADR 0007, amendment of
+// 2026-12-21).
+func TestScanAfterClockStepsBack(t *testing.T) {
 	st, coll, _ := setup(t, map[string]store.KeyStatus{"ok-01": store.KeyConfirmed})
 	ctx := context.Background()
 	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
-	later := []byte(strings.Replace(snap, "2026-12-03T10:00:00Z", "2026-12-03T09:00:00Z", 1))
+	earlier := []byte(strings.Replace(snap, "2026-12-03T10:00:00Z", "2026-12-03T09:00:00Z", 1))
 	in := ingest.New(st, quiet, ingest.Options{})
-	if _, err := in.Ingest(ctx, "id-ok-01", later, now.Add(time.Minute)); err != nil {
+	if _, err := in.Ingest(ctx, "id-ok-01", earlier, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.RecordScan(ctx, store.ScanRun{HostID: "id-ok-01", Trigger: "manual", Status: "ok"},
-		&store.Snapshot{HostID: "id-ok-01", JSON: later}); err != nil {
+		&store.Snapshot{HostID: "id-ok-01", JSON: earlier}); err != nil {
 		t.Fatal(err)
 	}
 	s := New(ctx, st, coll, quiet, Options{Ingest: in, Now: func() time.Time { return now }})
 	job, _ := s.Start(ctx, nil, "manual")
-	r := byName(wait(t, s, job.ID))
-	if r["ok-01"].Status != StatusFailed || !strings.Contains(r["ok-01"].Error, "received before the last one ingested") {
-		t.Errorf("result %+v", r["ok-01"])
+	if r := byName(wait(t, s, job.ID)); r["ok-01"].Status != StatusOK {
+		t.Fatalf("result %+v", r["ok-01"])
 	}
-	got, _ := st.LatestSnapshot(ctx, "id-ok-01")
-	if string(got.JSON) != string(later) {
-		t.Error("the earlier receipt replaced the later one")
+	if got, _ := st.LatestSnapshot(ctx, "id-ok-01"); string(got.JSON) != snap {
+		t.Error("the scan's snapshot was not stored")
+	}
+	if a, err := st.AssetByHost(ctx, "id-ok-01"); err != nil || !a.LastSeen.Equal(now) {
+		t.Errorf("asset %+v %v", a, err)
 	}
 }
 
