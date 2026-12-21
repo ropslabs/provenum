@@ -8,8 +8,8 @@ so users immediately see *why* Provenum is worth running next to their existing 
 
 **Order (decided 2026-12-21):**
 
-1. **v0.1:** the scope in the section "v0.1 release" (cut on 2026-12-21), linux/amd64 only, then
-   the release.
+1. **v0.1:** the scope in the section "v0.1 release" (cut on 2026-12-21), supported and tested
+   on linux/amd64 only, then the release.
 2. **v0.2:** the inventory of Java archives as the main topic
    ([ADR 0016](adr/0016-java-archive-inventory.md)).
 3. Then Alpine containers ([ADR 0018](adr/0018-alpine-containers.md)).
@@ -90,7 +90,6 @@ where, or to act quickly on an important vulnerability?** If not, it goes here f
 - [ ] Search with a non-version second word (drill 2026-12-17): "Apache Tomcat" and "CVSS 9.1" end with "… is not a version". Text pasted from advisories must not fail: search the last known word as a name, or offer "Did you mean: tomcat?"
 - [ ] Note under range searches (text only, drill 2026-12-17): ranges know no release branches (8.2.36 is "< 8.3.37" but fixed); for a CVE, search the CVE
 - [ ] Linked action in a match: say where its priority comes from (drill 2026-12-17: the PHP match showed "P0 · Refresh package lists", the P0 came from the kernel's KEV entry), e.g. "P0 (from CVE-2026-52910, CISA KEV)"
-- [ ] "Fix package sources" instead of "Refresh package lists" when refreshing cannot help (seen on the M3a snapshot host, 2026-12-13; to be done before v0.1, kept as an item of its own on 2026-12-13): package lists fetched today whose `Release` date is 195 days old (a frozen mirror or snapshot) still say "Refresh package lists". Name the cause with the reason (the age of the `Release` date), at level 2 the affected suites, never URIs
 - [ ] Level 2 action detail: targets, what runs there, restart/downtime needed *First version 2026-12-10 below the queue, since 2026-12-12 next to it: reasons, impact, per host OS, installed and fixed versions (or what the action does there) and what uses the packages. Missing: downtime per host (the design's "Downtime" column), which needs the server to say per target what restarts or reboots*
 - [x] A long queue keeps the selected action in view *Seen 2026-12-12 on the realistic demo: with 34 actions the level 2 panel was about 3,500 px below the top. Done 2026-12-12: P0 and P1 always shown, P2 and P3 folded behind one row ("28 planned actions · show") while anything is more urgent; from 1280 px the level 2 panel is next to the queue and stays in view while it scrolls, below it on narrower screens; attention, coverage gaps, watchlist and feed freshness in one row below the counts, the data sources at the bottom*
 - [x] "Affected services" names the process when there is no unit *Seen 2026-12-12: on hosts without systemd (the demo containers) procmaps reported nginx as "other processes". Done 2026-12-12: procmaps groups other processes by process name (`command`, up to 32 names)*
@@ -215,8 +214,8 @@ tracker data is under "Later".
 
 ## v0.1 release (after M3a, M4 and M3b, ADR 0012)
 
-Released only when M3a, M4 and M3b are complete, each with its acceptance. v0.1 is
-**linux/amd64 only**.
+Released only when M3a, M4 and M3b are complete, each with its acceptance. v0.1 **supports and
+tests linux/amd64 only**; arm64 builds are shipped but not tested.
 
 **Scope (cut on 2026-12-21).** In v0.1, each an item below:
 
@@ -226,30 +225,37 @@ Released only when M3a, M4 and M3b are complete, each with its acceptance. v0.1 
 - "unconfirmed" counted in the same unit everywhere
 - "Refresh package lists" also without advisory data
 - KEV fallback
-- third-party licence notices
-- the three flaky tests
+- licence notices: third-party, and the licence of the Debian Security Tracker data
+- a bundle import does not replace newer data
+- README quickstart and the release
+- the three flaky tests, as the first code PR
 - small UI items
 - the Ubuntu Pro image action shows its CVE IDs
 
-Moved to "Later": arm64 and the full level 3 evidence view. The other open items of this section
-were not part of the cut and stay.
+Moved to "Later": arm64 testing, the full level 3 evidence view, the `aptsources` runtime, the
+scan schedule after a pause and "Fix package sources".
 
 - [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM
 - [x] Branch protection on `main` with the CI jobs as required checks, as soon as the repository is public (not available for this private repository on the current GitHub plan) *Public since 2026-12-09; ruleset active since 2026-12-09 with the six required checks, secret scanning with push protection on; settings in [repository.md](repository.md)*
 - [x] The web UI opens in every common browser: the server certificate must be one Chrome, Firefox and Safari accept, and TLS 1.2 only with the cipher suites they offer (requested 2026-12-16 after the M4 step 2 acceptance: the Ed25519 certificate of ACCEPTANCE step 1 worked with the CLI and `curl`, and Chrome refused it with `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`) *Done 2026-12-16 ([server.md](server.md#tls)): the server checks the key at start against the signature schemes of Chrome, Firefox and Safari and refuses Ed25519, ECDSA P-521 and RSA under 2,048 bits, naming the browsers; TLS 1.2 with the ECDHE AEAD suites only; handshake test with browser settings; ACCEPTANCE creates an ECDSA P-256 certificate, and opening the web UI in a real browser is a required step. `--ca-file`, the Ansible role (`curl --cacert`) and loadgen take the certificate as their CA whatever its key and are unaffected*
-- [ ] Licence of the Debian Security Tracker data clarified (ADR 0009, ADR 0011): test data excerpts, passing the data on in the offline bundle, licence or attribution; docs, fixtures and the offline export follow the answer
-- [ ] Scan schedule and daily rematch follow the wall clock after a pause of the machine (standby, a paused VM): `sleepUntil` in `internal/server/scan` and the day timer in `internal/server/match` wait with monotonic timers, which do not count the pause, so due scans run that much later instead of right after the pause. Wait in short steps (as the feed scheduler's minute ticker does) and compare with the wall clock; test with a fake clock that jumps *Found 2026-12-11: the demo on WSL showed "last scan 2 h ago" after the laptop slept; the server had run throughout*
+- [ ] Licence notices: (a) third-party notices shipped with the binaries and packages (Go modules,
+      the web UI's npm runtime dependencies and fonts): so far only the two font licences are
+      served by the UI under `/licenses/`; (b) licence of the Debian Security Tracker data
+      clarified (ADR 0009, ADR 0011): test data excerpts, passing the data on in the offline
+      bundle, licence or attribution; docs, fixtures and the offline export follow the answer
 - [ ] KEV with CISA's GitHub repository `cisagov/kev-data` as fallback source (requested 2026-12-13 after cisa.gov refused the test VM with HTTP 403; no working around blocks). Checked 2026-12-13: the repository belongs to CISA's verified GitHub organisation, is CC0 like the catalog and was byte for byte identical that day (`catalogVersion` 2026.12.11). Its README says "within minutes", but over the last 30 catalog versions the commit came 53 min to 12 h after `dateReleased` (median about 3 h, 8–12 h in five of the last eight). Decided 2026-12-13 because of that lag: **cisa.gov stays first, `cisagov/kev-data` only as the fallback** when cisa.gov fails (refused, unreachable, invalid data); `provenum feeds` and `GET /api/v1/feeds` show the source the current data came from; the credit stays CISA (CC0)
 - [ ] Feed import: a bundle replaces newer data of feeds without a data date (endoflife, debian-security-support) *Seen 2026-12-13: importing a bundle checked 17 h earlier replaced the server's endoflife data checked 5 min before (9,560 → 9,539 records). Compare the time the data was checked when there is no data date*
-- [ ] **Flaky tests: `TestScanJournalAndInventory`, `TestFeedsListAndSync`, `TestSchedule`** (merged into one item on 2026-12-19; likely one cause). Wall clock stepping backwards (an NTP step, a resumed VM; on the WSL development machine about 2.9 s every 32 s, measured 2026-12-13) breaks orderings by wall-clock time. The three tests fail now and then in `make check` and pass alone (about 1 run in 40 each, more often under load); to be resolved for good before v0.1 (decided 2026-12-13): the cause fixed and shown by a test with a clock that steps back, not hidden by retries or longer waits. First check whether `TestSchedule` has the same cause:
+      *In v0.1 (decided 2026-12-21): older data can hide a new KEV CVE. Read in the code that day:
+      `notOlder` compares the source's `Last-Modified`, so a feed is protected only when both the
+      current and the bundled data have one; check KEV with it, above all data from the fallback
+      source above*
+- [ ] **Flaky tests: `TestScanJournalAndInventory`, `TestFeedsListAndSync`, `TestSchedule`** (merged into one item on 2026-12-19; likely one cause). Wall clock stepping backwards (an NTP step, a resumed VM; on the WSL development machine about 2.9 s every 32 s, measured 2026-12-13) breaks orderings by wall-clock time. The three tests fail now and then in `make check` and pass alone (about 1 run in 40 each, more often under load); to be resolved for good before v0.1 (decided 2026-12-13): the cause fixed and shown by a test with a clock that steps back, not hidden by retries or longer waits. First code PR after the scope cut; `TestFeedsListAndSync` failed in 4 of 6 local runs on 2026-12-21 (3 in a row), so find the cause first (dates or clock in the test data?) instead of rerunning until green. First check whether `TestSchedule` has the same cause:
   - **Feed failures hidden** (`TestFeedsListAndSync`): `feeds.Status.Failing()` ignores an error whose time is before the last success; after a step back a fresh failure looks older than the previous success, the API leaves `last_error` out and `provenum feeds sync` says `unchanged` instead of `failed` (`TestFeedsListAndSync`). Fix: "the latest attempt failed" as a state of its own (cleared by every success, also by an import), not a comparison of times
-  - **Scan schedule** (`TestSchedule`, `internal/server/scan`): failed once in `make check` on 2026-12-19 ("calls after 3 rounds: map[a:1 b:1]") and passed 5 times alone; the scheduler waits with timers and compares wall-clock times (see also the item "Scan schedule and daily rematch follow the wall clock")
+  - **Scan schedule** (`TestSchedule`, `internal/server/scan`): failed once in `make check` on 2026-12-19 ("calls after 3 rounds: map[a:1 b:1]") and passed 5 times alone; the scheduler waits with timers and compares wall-clock times (see also "Scan schedule and daily rematch follow the wall clock" under "Later")
   - **Scan rejected as older** (`TestScanJournalAndInventory`): ingest orders snapshots by the server's receipt time (ADR 0007 amendment) and rejects one received "before" the last ingested; after a step back the next scan of the host fails with "snapshot was received before the last one ingested" (`TestScanJournalAndInventory`). Fix: order the ingests of one host by a sequence the server assigns (per host, under the ingest lock), keeping the receipt time for display and staleness only
-- [ ] Third-party licence notices shipped with the binaries and packages (Go modules, the web UI's npm runtime dependencies and fonts): so far only the two font licences are served by the UI under `/licenses/`
 - [x] Pending updates never "up to date" with stale package lists (drill 2026-12-17, moved to v0.1 on 2026-12-19: it can falsely reassure in an emergency, also item (a) below): snapshot12 with lists 199 days old showed "up to date" in the assets view; it must read "unknown: package lists N days old" (same rule in `provenum hosts updates`, API and UI) *Done 2026-12-19 ([assets.md](assets.md)): the match state's pending updates carry `lists_outdated`, the cause of "refresh package lists" (lists older than `apt_lists_max_age`, none for the release or its security suite), measured also before advisory data is loaded; `GET /api/v1/hosts/{name}/updates` takes it from the match state. None pending with it is "unknown: apt lists 199 days old" in the host list, the host page and `provenum hosts updates` ("refresh package lists, then scan again"); with packages pending, "or more" and a note that more may be pending. The wording stays "apt lists N days old", as in the routine line and the refresh action.*
 - [ ] "Refresh package lists" also without advisory data (seen 2026-12-19 while fixing the item above, v0.1 as the same topic): for a host whose release has no advisory data (tracker not loaded, release not imported) the routine line and `pending.apt_sources` get no "refresh package lists", although its pending updates say "unknown: apt lists N days old". `aptIssues` needs `in.Release`, which `match.Service.plan` sets only after the tracker check; measure the package sources with the asset's codename before it, as the pending updates already are, and test the routine line without tracker data
 - [x] CVE answer line: never "No action needed: …" while unknown or "declared by images (not assessed)" remain (drill 2026-12-17, moved to v0.1 on 2026-12-19: it can falsely reassure in an emergency). Limit the statement to the hosts it covers, e.g. "No action needed on 3 hosts · unknown on 1 · declared by images (not assessed) on 1 container" *Done 2026-12-19 ([where.md](where.md#a-cve)): "No action needed on N hosts and M containers: …" counts the hosts and containers it covers, as "Action needed on …" does, with one state named in the head ("No action needed on 1 host: not installed · declared by images (not assessed) on 2 containers"); also when nothing is unknown, so the line always says how far it reaches. API level and colours unchanged*
-- [ ] `aptsources` dominates the collector runtime (M1 open point, 2026-12-03: 1.4–1.9 s with 50 containers, 2.6 s with 120) because it reads every apt list in full on each run. Candidate fix: cache the parsed result per list, keyed by file size and mtime (lists change only on `apt-get update`). The container chain (`containers.docker` → `containerpkgs`, about 2.3 s with 120 containers) scales linearly with running containers; measure both again before v0.1
 - [ ] A CVE the container's distribution does not list: containers say "unknown", as hosts do (requested 2026-12-20 after M3b PR 5). For a host, `provenum where CVE-…` says "Debian's tracker does not list CVE-…" or "Canonical's data does not list CVE-…" (unknown); a Debian or Ubuntu container whose distribution's data does not list the CVE gets no match at all, so the search looks like "not affected" for it. Give every assessed container the same unknown, with its distribution's wording, in the answer line and the matches (`internal/server/where/cve.go`, the loop over `inContainers`: today the container's sources are filtered by `lists[distro]` and nothing is said when none is left); test for both distributions
 - [ ] "unconfirmed" counts the same unit everywhere, findings or CVEs, not mixed (seen in the demo on
       2026-12-20: the watchlist shows the KEV CVE "unconfirmed on 3 hosts" next to counts of
@@ -261,13 +267,17 @@ were not part of the cut and stay.
 - [ ] The `image-rebuild` of variant `ubuntu-pro` shows its CVE IDs directly (decided 2026-12-21: the
       minimum instead of the evidence view)
 
+- [ ] To decide, v0.1 or "Later" (found 2026-12-21 by reading the code, not reproduced): the age of
+      the apt lists is the newest list of any suite of the release (`aptIssues`), so a security
+      mirror that stands still next to fresh lists is not reported, and pending updates can read
+      "up to date"
 - [ ] VM round before v0.1, on the reference test VM (decided 2026-12-19, M3b added 2026-12-21): the
       acceptance of M4 step 2 again and the acceptance of M3b, and the `ubuntu-osv` import
       measured (database size, import time with `modernc`, peak during an import; development
       machine: [benchmarks.md](benchmarks.md#ubuntu-advisory-import))
 
-**Acceptance:** v0.1 ships amd64 packages only; arm64 packages are released only after the run on
-real arm64 hardware has passed (ADR 0008).
+**Acceptance:** v0.1 is accepted on linux/amd64; arm64 builds are shipped as not tested (ADR 0008
+amendment).
 
 ---
 
@@ -378,10 +388,17 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
 
 ## Later
 
-- arm64: not in v0.1 because it cannot be tested on the x86 (CPX) test VMs. The run on real
-  hardware (ADR 0008): an arm64 target in SSH installed mode (arm64 `.deb` via the role) and in
+- arm64 tested and supported: not in v0.1 because it cannot be tested on the x86 (CPX) test VMs;
+  the builds are shipped as not tested. The run on real hardware (ADR 0008): an arm64 target in SSH installed mode (arm64 `.deb` via the role) and in
   temporary mode with `/tmp` noexec, steps 2–4 of `tools/testvm/hetzner/ACCEPTANCE.md`; the
   arm64 server package installed, initialised and started, with login and one scan
+- Scan schedule and daily rematch follow the wall clock after a pause of the machine (standby, a paused VM): `sleepUntil` in `internal/server/scan` and the day timer in `internal/server/match` wait with monotonic timers, which do not count the pause, so due scans run that much later instead of right after the pause. Wait in short steps (as the feed scheduler's minute ticker does) and compare with the wall clock; test with a fake clock that jumps *Found 2026-12-11: the demo on WSL showed "last scan 2 h ago" after the laptop slept; the server had run throughout*
+  *Later (decided 2026-12-21): the host list and the host page show each host's last scan
+  and "inventory stale", the overview when the actions were updated*
+- `aptsources` dominates the collector runtime (M1 open point, 2026-12-03: 1.4–1.9 s with 50 containers, 2.6 s with 120) because it reads every apt list in full on each run. Candidate fix: cache the parsed result per list, keyed by file size and mtime (lists change only on `apt-get update`). The container chain (`containers.docker` → `containerpkgs`, about 2.3 s with 120 containers) scales linearly with running containers; measure both again with a fix
+- "Fix package sources" instead of "Refresh package lists" when refreshing cannot help (seen on the M3a snapshot host, 2026-12-13; kept as an item of its own on 2026-12-13): package lists fetched today whose `Release` date is 195 days old (a frozen mirror or snapshot) still say "Refresh package lists". Name the cause with the reason (the age of the `Release` date), at level 2 the affected suites, never URIs
+  *Later (decided 2026-12-21): only the advice is wrong; such lists count as outdated, so it leads
+  neither to "up to date" nor to "not affected"*
 - Full level 3 evidence view (panels with advisories, exact versions, finding state history): not
   in v0.1 because the CLI shows the evidence and v0.1 only needs the CVE IDs on the Ubuntu Pro
   image action

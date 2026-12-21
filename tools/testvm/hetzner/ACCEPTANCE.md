@@ -4,8 +4,8 @@ The acceptance criteria of milestone M2 ([ROADMAP](../../../docs/ROADMAP.md)), s
 VMs from this directory. Nothing from the VMs is committed. Only the numbers go into
 `docs/benchmarks.md`, with the anonymised context they need.
 
-**arm64 is a v0.1 release criterion (M4, ADR 0008).** Hetzner had no ARM capacity during the M2
-run (no cax type in any location, December 2026), so all VMs were x86 (cpx). The arm64 run needs
+**arm64 is not tested; v0.1 does not need this run (ADR 0008 amendment).** Hetzner had no ARM capacity during the M2
+run (no cax type in any location, December 2026), so all VMs were x86 (cpx). An arm64 run needs
 real hardware: a cax11 target (set `server_type = "cax11"` for one target in `terraform.tfvars`,
 no code change) or another arm64 VM. It covers steps 2, 3 and 4 below on that target, and the arm64
 `provenum` package installed, initialised and started there, with login and one scan.
@@ -142,7 +142,7 @@ provenum hosts list
 ```
 
 - [ ] All three targets are `ok`. The OS column shows Debian 12, Debian 13 and Ubuntu 24.04.
-- [ ] **For v0.1 (ADR 0008), not M2:** one of them is arm64 (cax11), and is `ok` in installed
+- [ ] **Only to call arm64 tested (ADR 0008), not M2 or v0.1:** one of them is arm64 (cax11), and is `ok` in installed
       mode (arm64 `.deb` via the role) and in temporary mode (step 4).
 - [ ] The imported hosts are scanned (Ansible import acceptance).
 - [ ] `provenum hosts workloads provenum-debian12` lists containers. Start some first, for example

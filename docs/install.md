@@ -8,6 +8,8 @@ Provenum has two packages:
 | `provenum-collect` | every inventoried host | `/usr/bin/provenum-collect` only: no service, no user, no network access of its own |
 
 Both are built for amd64 and arm64 with `make debs` (into `bin/packages/`, with `SHA256SUMS`).
+**arm64 is not tested:** only linux/amd64 is supported and tested
+([ADR 0008](adr/0008-arm64-acceptance-in-v0.1.md)).
 Supported: Debian 12 and 13, Ubuntu 22.04 and 24.04.
 
 ## Server
