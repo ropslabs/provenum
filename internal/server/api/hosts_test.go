@@ -320,3 +320,21 @@ func TestImportHosts(t *testing.T) {
 		t.Error("a rejected import stored hosts")
 	}
 }
+
+// An image action with several containers on one host counts once there.
+func TestHostActionCounts(t *testing.T) {
+	got := hostActionCounts([]store.Action{
+		{Key: "image-refresh:app:1.0", Priority: 0, Targets: []store.ActionTarget{
+			{HostID: "id-a", Container: "app-1"}, {HostID: "id-a", Container: "app-2"}, {HostID: "id-b", Container: "app-3"}}},
+		{Key: "package-upgrade:Debian:bookworm:zlib", Priority: 2, Targets: []store.ActionTarget{{HostID: "id-a"}}},
+	})
+	want := map[string]HostActions{"id-a": {Alerts: 1, Planned: 1, Top: 0}, "id-b": {Alerts: 1, Top: 0}}
+	if len(got) != len(want) {
+		t.Fatalf("got %d hosts, want %d", len(got), len(want))
+	}
+	for id, w := range want {
+		if got[id] == nil || *got[id] != w {
+			t.Errorf("%s: %+v, want %+v", id, got[id], w)
+		}
+	}
+}

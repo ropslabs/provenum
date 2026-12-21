@@ -251,8 +251,27 @@ func TestSummarySentence(t *testing.T) {
 func TestSummaryImageActions(t *testing.T) {
 	f := setup(t)
 	fl := f.seed(t)
+	var before HostInfo
+	if code := f.get(t, "/api/v1/hosts/web-02", &before); code != http.StatusOK || before.Actions == nil {
+		t.Fatalf("host: %d %+v", code, before.Actions)
+	}
 	if err := actiontest.SeedContainers(t.Context(), f.st, time.Unix(f.now.Load(), 0).UTC(), fl); err != nil {
 		t.Fatal(err)
+	}
+	// The Docker host's page counts the image action with its alerts, and
+	// its action list (actions with the host among their hosts) has it.
+	var host HostInfo
+	if code := f.get(t, "/api/v1/hosts/web-02", &host); code != http.StatusOK ||
+		*host.Actions != (HostActions{Alerts: before.Actions.Alerts + 1, Planned: before.Actions.Planned, Top: 0}) {
+		t.Errorf("host web-02: before %+v, after %+v", before.Actions, host.Actions)
+	}
+	var all ActionsResponse
+	if code := f.get(t, "/api/v1/actions?priority=all", &all); code != http.StatusOK {
+		t.Fatalf("actions: %d", code)
+	}
+	if i := slices.IndexFunc(all.Actions, func(a ActionInfo) bool { return a.Kind == "image-refresh" }); i < 0 ||
+		!slices.Equal(all.Actions[i].Hosts, []string{"web-02"}) {
+		t.Errorf("no image action for web-02 in %+v", all.Actions)
 	}
 	var s SummaryResponse
 	if code := f.get(t, "/api/v1/summary", &s); code != http.StatusOK {

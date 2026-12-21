@@ -2,6 +2,7 @@ package actions
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/ropslabs/provenum/internal/server/store"
@@ -82,7 +83,9 @@ func TestContainerAlerts(t *testing.T) {
 
 // TestUbuntuContainerAlerts: an Ubuntu container's alert names Ubuntu; a
 // fix only Ubuntu Pro has is in no public image, so pulling or rebuilding
-// is never what the alert says for it.
+// is never what the alert says for it, and it makes no image action (PR
+// 7b adds the Pro alternatives): the finding stays affected, fix only via
+// Ubuntu Pro.
 func TestUbuntuContainerAlerts(t *testing.T) {
 	hosts := map[string]store.Host{"id-a": {ID: "id-a", Name: "a"}}
 	in := Input{Now: now, Hosts: hosts, Containers: map[int64]ContainerInfo{
@@ -111,6 +114,25 @@ func TestUbuntuContainerAlerts(t *testing.T) {
 	in.Findings = []store.Finding{at("openssl", "CVE-2099-0666", store.FindingFixPublished)}
 	if o := Summarise(in, Causes{Fix: testCause, Unconfirmed: testCause}); len(o.Containers) != 0 {
 		t.Errorf("fixed in Ubuntu: an image action, no alert: %+v", o.Containers)
+	}
+	imageActs := func(fs ...store.Finding) []store.Action {
+		in.Findings = fs
+		var out []store.Action
+		for _, a := range Build(in) {
+			if a.Kind == store.ActionImageRefresh || a.Kind == store.ActionImageRebuild {
+				out = append(out, a)
+			}
+		}
+		return out
+	}
+	proPlain := at("bash", "CVE-2099-0669", store.FindingAffected) // neither KEV nor watched
+	proPlain.Reasons = pro.Reasons
+	if acts := imageActs(pro, proPlain); len(acts) != 0 {
+		t.Errorf("Pro only: no image action until PR 7b: %+v", acts)
+	}
+	if acts := imageActs(at("openssl", "CVE-2099-0666", store.FindingFixPublished), pro, proPlain); len(acts) != 1 || acts[0].Closes != 1 ||
+		!slices.Equal(acts[0].NotClosed, []string{"2 advisories: fix only in Ubuntu Pro (in no public image)"}) {
+		t.Errorf("a public fix next to Pro only: %+v", acts)
 	}
 	a := why(pro)
 	if a.Title != "Mitigate in image ubuntu:24.04 · a: fix only in Ubuntu Pro" || a.Pro != 1 ||

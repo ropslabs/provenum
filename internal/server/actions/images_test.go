@@ -87,6 +87,10 @@ func TestImageActions(t *testing.T) {
 		7: {HostID: "id-a", Name: "shop-web-1", Image: "shop-web", ImageID: "sha256:0123456789abcdef0123", Running: true},
 		8: {HostID: "id-gone", Name: "gone", Image: "nginx:1.27", RepoDigests: pulled("nginx"), Running: true},
 		9: {HostID: "id-a", Name: "nofix", Image: "nginx:1.25", RepoDigests: pulled("nginx"), Running: true},
+		// nginx:1.27 already updated (no fix pending), not assessed, on a stopped host
+		10: {HostID: "id-b", Name: "edge", Image: "nginx:1.27", RepoDigests: pulled("nginx"), Running: true},
+		11: {HostID: "id-a", Name: "blind", Image: "nginx:1.27", RepoDigests: pulled("nginx"), Running: true, NotAssessed: "not collected"},
+		12: {HostID: "id-gone", Name: "gone-2", Image: "nginx:1.27", RepoDigests: pulled("nginx"), Running: true},
 	}}
 	in.Data = testData()
 	at := func(scope int64, host, src, adv, state string) store.Finding {
@@ -108,6 +112,7 @@ func TestImageActions(t *testing.T) {
 		at(6, "id-b", "openssl", "CVE-2099-0033", store.FindingFixPublished),
 		at(7, "id-a", "openssl", "CVE-2099-0033", store.FindingFixPublished),
 		at(9, "id-a", "openssl", "CVE-2099-0001", store.FindingAffected),                 // no fix: no action
+		at(10, "id-b", "openssl", "CVE-2099-0001", store.FindingAffected),                // updated: only what has no fix
 		finding(1, "id-a", "openssl", "CVE-2099-0666", store.FindingFixAvailable, inUse), // the host's own
 	}
 	got := map[string]store.Action{}
@@ -130,7 +135,7 @@ func TestImageActions(t *testing.T) {
 
 	nginx := got["image-refresh:nginx:1.27"]
 	if nginx.Priority != P0 || nginx.Title != "Pull and recreate nginx:1.27 · 2 containers on 2 hosts" ||
-		nginx.Effect != "closes 1 CVE, 1 known exploited" || nginx.Closes != 1 ||
+		nginx.Effect != "closes 1 CVE, 1 known exploited · 1 of 3 containers updated" || nginx.Closes != 1 ||
 		!slices.Equal(nginx.NotClosed, []string{"up to 1 advisory per container: no fix in Debian yet"}) {
 		t.Errorf("nginx: %+v", nginx)
 	}
@@ -138,6 +143,8 @@ func TestImageActions(t *testing.T) {
 		"in CISA KEV since 2026-03-01, known ransomware use (2 of 2 containers)",
 		"fixed in Debian: pull the image again and recreate the containers (container packages are not upgraded in place); whether the registry has a newer image is not checked yet",
 		"upstream image (not in images.own)",
+		"1 of 3 running containers of nginx:1.27 updated: their packages, read from the running container, have none of these fixes pending; the action closes when every container is",
+		"1 running container of nginx:1.27 not assessed (packages not read or not matched): whether it needs it is unknown",
 		"its containers run 2 digests of nginx:1.27 (local image data)",
 	}
 	if !slices.Equal(nginx.Reasons, wantReasons) {
@@ -153,7 +160,7 @@ func TestImageActions(t *testing.T) {
 		t.Errorf("nginx targets:\n got %+v\nwant %+v", nginx.Targets, wantTargets)
 	}
 
-	if r := got["image-refresh:redis:7"]; r.Priority != P2 || r.Title != "Pull and recreate redis:7 · cache on a" ||
+	if r := got["image-refresh:redis:7"]; r.Priority != P2 || r.Title != "Pull and recreate redis:7 · cache on a" || r.Effect != "closes 1 CVE" ||
 		r.Reasons[0] != "EPSS 0.62 (2026-12-07), no alert in a container (use not recorded); Debian urgency: medium" {
 		t.Errorf("redis: %+v", r)
 	}
@@ -171,6 +178,26 @@ func TestImageActions(t *testing.T) {
 	if a, ok := byKey(Build(in))["package-upgrade:Debian:bookworm:openssl"]; !ok || len(a.Targets) != 1 || a.Targets[0].Container != "" {
 		t.Errorf("host package-upgrade: %+v", a)
 	}
+
+	// Progress: once web runs an image with the fix (its packages, read
+	// from the running container, no longer have it), proxy is the only
+	// target; once proxy does too, no target is left and the action closes.
+	fixedIn := func(scopes ...int64) []store.Finding {
+		return slices.DeleteFunc(slices.Clone(in.Findings), func(f store.Finding) bool {
+			return slices.Contains(scopes, f.Scope) && f.Advisory == "CVE-2099-0666"
+		})
+	}
+	all := in.Findings
+	in.Findings = fixedIn(1)
+	if a := byKey(Build(in))["image-refresh:nginx:1.27"]; a.Title != "Pull and recreate nginx:1.27 · proxy on b" ||
+		a.Effect != "closes 1 CVE, 1 known exploited · 2 of 3 containers updated" {
+		t.Errorf("one of two updated: %+v", a)
+	}
+	in.Findings = fixedIn(1, 2)
+	if a, ok := byKey(Build(in))["image-refresh:nginx:1.27"]; ok {
+		t.Errorf("every container updated: still open %+v", a)
+	}
+	in.Findings = all
 }
 
 // The evidence of a container finding is rated with the container rules,

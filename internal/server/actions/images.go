@@ -60,13 +60,19 @@ type image struct {
 	pinned                  bool // the reference names a digest: pulling brings the same image
 }
 
-// imageOf tells which image action a container's image belongs to.
-func (r ImageRules) imageOf(c ContainerInfo) image {
+// imageRef is the normalised reference of a container's image, split
+// into repository and tag; the short image ID when it has none.
+func imageRef(c ContainerInfo) (repo, tag string) {
 	ref := imageref.Normalise(c.Image)
 	if ref == "" {
 		ref = imageref.ShortDigest(c.ImageID)
 	}
-	repo, tag := imageref.Split(ref)
+	return imageref.Split(ref)
+}
+
+// imageOf tells which image action a container's image belongs to.
+func (r ImageRules) imageOf(c ContainerInfo) image {
+	repo, tag := imageRef(c)
 	own := ""
 	for _, o := range r.own {
 		if o.p.Match(c.Image, c.ImageID, c.RepoDigests) {
@@ -186,6 +192,10 @@ type imageAction struct {
 	hosts   []string
 	digests []string
 	distros []string
+	// updated: its other running containers whose packages were read and
+	// have none of its fixes pending; unassessed: those whose packages
+	// were not read or not matched (unknown, principle 8).
+	updated, unassessed int
 }
 
 // advCount is an advisory an image action closes, with its rating and in
@@ -245,6 +255,7 @@ func imageActions(in Input, parts map[store.Group]*part) []store.Action {
 			targets[scope] = t
 		}
 	}
+	progress(in, targets, byKey)
 	for _, g := range groups {
 		p := parts[g]
 		d := match.DistroOfEcosystem(g.Ecosystem)
@@ -331,6 +342,38 @@ func imageActions(in Input, parts map[store.Group]*part) []store.Action {
 	return out
 }
 
+// progress counts the other running containers of each image action's
+// image: a container counts as updated once its packages, read from the
+// running container (not the tag it was started from), have none of the
+// fixes pending; it then is no target. The action closes when no target
+// is left.
+func progress(in Input, targets map[int64]*imageTarget, byKey map[string]*imageAction) {
+	repos := map[string]bool{}
+	for scope := range targets {
+		repo, _ := imageRef(in.Containers[scope])
+		repos[repo] = true
+	}
+	for scope, info := range in.Containers {
+		if targets[scope] != nil || !info.Running {
+			continue
+		}
+		if repo, _ := imageRef(info); !repos[repo] {
+			continue
+		}
+		if _, ok := in.Hosts[info.HostID]; !ok {
+			continue
+		}
+		x := byKey[in.Images.imageOf(info).key]
+		switch {
+		case x == nil:
+		case info.NotAssessed != "":
+			x.unassessed++
+		default:
+			x.updated++
+		}
+	}
+}
+
 // notClosedCounts says what an image action leaves open in its
 // containers, counted per container (the container's page lists them):
 // "12 advisories: no fix in Debian yet", "up to 12 advisories per
@@ -385,6 +428,17 @@ func (x *imageAction) action(in Input) store.Action {
 		a.Reasons = append(a.Reasons, "fixed in "+distro+": rebuild the image on a freshly pulled base image with the packages upgraded, then redeploy; the next scan shows the result")
 	}
 	a.Reasons = append(a.Reasons, x.img.origin)
+	if x.updated > 0 {
+		a.Reasons = append(a.Reasons, fmt.Sprintf("%d of %d running containers of %s updated: their packages, read from the running container, have none of these fixes pending; the action closes when every container is",
+			x.updated, x.updated+len(a.Targets), x.img.name))
+	}
+	switch {
+	case x.unassessed == 1:
+		a.Reasons = append(a.Reasons, "1 running container of "+x.img.name+" not assessed (packages not read or not matched): whether it needs it is unknown")
+	case x.unassessed > 1:
+		a.Reasons = append(a.Reasons, fmt.Sprintf("%d running containers of %s not assessed (packages not read or not matched): whether they need it is unknown",
+			x.unassessed, x.img.name))
+	}
 	if len(x.digests) > 1 {
 		a.Reasons = append(a.Reasons, fmt.Sprintf("its containers run %d digests of %s (local image data)", len(x.digests), x.img.name))
 	}
@@ -401,6 +455,9 @@ func (x *imageAction) action(in Input) store.Action {
 	a.Effect = closesLabel(a.Closes, a.Advisories, ids)
 	if kev > 0 {
 		a.Effect += fmt.Sprintf(", %d known exploited", kev)
+	}
+	if x.updated > 0 {
+		a.Effect += fmt.Sprintf(" · %d of %d containers updated", x.updated, x.updated+len(a.Targets))
 	}
 	return a
 }

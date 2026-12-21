@@ -426,6 +426,14 @@ P0  Pull and recreate nginx:1.27 · 4 containers on 3 hosts
   ("openssl (Debian bookworm): 2 CVEs fixed", the three with the most, then "and 4 more source
   packages with fixes"). When the containers run more than one digest, a reason says so ("its
   containers run 2 digests of nginx:1.27 (local image data)").
+- **Progress and closing**: a container counts as updated by what it runs, not by its tag: its
+  packages are read from the running container, so pulling an image without recreating the
+  container leaves the fix pending. A container with no fix pending is no target any more; the
+  action closes when no target is left. Until then the effect shows the progress ("closes 2 CVEs ·
+  2 of 5 containers updated": the image's running, assessed containers with no fix pending, of all
+  of them), with a reason saying so; the image's running containers whose packages were not read
+  or not matched are named apart ("1 running container of nginx:1.27 not assessed …: whether it
+  needs it is unknown"), never counted as updated. A stopped container is no target.
 - **Effect and not closed**: "closes N CVEs" counts the distinct advisories fixed in its containers.
   What stays open in them is counted per container, not by advisory (the container's page lists
   them): "12 advisories: no fix in Debian yet", "up to 12 advisories per container: …" when the

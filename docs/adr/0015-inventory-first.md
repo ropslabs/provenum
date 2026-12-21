@@ -399,7 +399,13 @@ by the KEV and backport cases above.
   every container's advisories without a fix in memory measured 170 MiB at the internal target of
   5,000 containers, counting them 51 MiB ([benchmarks.md](../benchmarks.md#image-actions-development-machine-not-a-reference)).
   The container's page lists them. Whether the registry has a newer image is not checked before
-  ROADMAP M5; the action names the digests the hosts report.
+  ROADMAP M5; the action names the digests the hosts report. A container counts as updated by
+  what runs, not by its tag: its packages are read from the running container, so a pulled image
+  whose container was not recreated still has the fix pending. An image action closes when none of
+  its containers has a fix pending; until then its effect shows the progress ("2 of 5 containers
+  updated", the image's running containers with no fix pending among all its assessed ones), and
+  the image's running containers whose packages were not read or not matched are named as not
+  assessed, never as updated (principle 8). A stopped container is no target.
 - Refined when implementing versions from image metadata (step 2.6, 2026-12-16), within section
   2a: the allowlist checked against the official Dockerfiles is `PHP_VERSION`, `NODE_VERSION`,
   `JAVA_VERSION`, `PYTHON_VERSION`, `TOMCAT_VERSION`, `NGINX_VERSION`, `PG_VERSION`,
