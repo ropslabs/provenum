@@ -354,7 +354,11 @@ func newFeedsImportCmd() *cobra.Command {
 				case feeds.OutcomeUpdated:
 					fmt.Fprintf(out, "updated    %s: %d records\n", r.Name, r.Records)
 				case feeds.OutcomeUnchanged:
-					fmt.Fprintf(out, "unchanged  %s\n", r.Name)
+					if r.Reason != "" {
+						fmt.Fprintf(out, "unchanged  %s: %s\n", r.Name, printable(r.Reason))
+					} else {
+						fmt.Fprintf(out, "unchanged  %s\n", r.Name)
+					}
 				default:
 					failed++
 					fmt.Fprintf(out, "failed     %s: %s\n", r.Name, printable(r.Error))
@@ -369,6 +373,6 @@ func newFeedsImportCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "accept a feed that fails only a plausibility rule (audited)")
+	cmd.Flags().BoolVar(&force, "force", false, "accept a feed that fails only a plausibility rule, or older than the current data (audited)")
 	return cmd
 }

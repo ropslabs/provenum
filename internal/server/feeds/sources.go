@@ -169,7 +169,7 @@ func importKEV(ctx context.Context, in ImportInput) (Imported, error) {
 	if err != nil {
 		return Imported{}, err
 	}
-	return Imported{Records: res.Records, Dropped: res.Dropped}, nil
+	return Imported{Records: res.Records, Dropped: res.Dropped, DataVersion: res.Version, DataDate: res.Released}, nil
 }
 
 // importDebian imports the releases from the configuration or, when none are

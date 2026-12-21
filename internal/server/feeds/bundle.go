@@ -95,11 +95,14 @@ type BundleFeedResult struct {
 	Outcome string `json:"outcome"`
 	Records int64  `json:"records,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// Reason says why a feed is unchanged although the bundle's data
+	// differs: "current data newer: …". It is not an error.
+	Reason string `json:"reason,omitempty"`
 }
 
 // ImportBundle verifies a bundle completely, then imports each feed in it
 // like a download, with one addition: data older than the current data is
-// rejected unless forced. A feed that fails keeps its last good data; the
+// left out unless forced (unchanged, with the reason; not a feed error). A feed that fails keeps its last good data; the
 // others are still imported. The error is for the bundle as a whole
 // (ErrBundle: malformed, or not matching its manifest; nothing imported).
 func (s *Service) ImportBundle(ctx context.Context, r io.Reader, force bool, actor string) (BundleResult, error) {
@@ -118,7 +121,10 @@ func (s *Service) ImportBundle(ctx context.Context, r io.Reader, force bool, act
 		src, _ := s.source(f.Feed.Name)
 		out := BundleFeedResult{Name: f.Feed.Name}
 		changed, err := s.importBundled(ctx, src, f, force, actor)
+		var older *OlderError
 		switch {
+		case errors.As(err, &older):
+			out.Outcome, out.Reason = OutcomeUnchanged, limitText(older.Error()+" (to import it anyway: provenum feeds import --force)", 500)
 		case err != nil:
 			out.Outcome, out.Error = OutcomeFailed, limitText(err.Error(), 500)
 		case changed:
@@ -166,6 +172,11 @@ func (s *Service) importBundled(ctx context.Context, src Source, f bundle.File, 
 	}
 	dl := download{path: f.Path, sha256: f.Feed.SHA256, size: f.Feed.Size, encoding: f.Feed.Encoding, etag: f.Feed.ETag, modified: f.Feed.SourceModified}
 	changed, err := s.apply(ctx, src, dl, applyOptions{start: start, checked: f.Feed.Checked, force: force, actor: actor, noRollback: true})
+	if older := (*OlderError)(nil); errors.As(err, &older) {
+		// Nothing failed: the feed's status, a real error included, stays.
+		s.log.Info("feed from bundle not imported; the current data is newer", "feed", f.Feed.Name, "reason", older.Error())
+		return false, err
+	}
 	if err != nil {
 		msg := limitText("offline bundle: "+err.Error(), 500)
 		if rerr := s.st.RecordFeedAttempt(context.WithoutCancel(ctx), f.Feed.Name, start, msg); rerr != nil {

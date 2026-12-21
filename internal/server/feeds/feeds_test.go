@@ -51,7 +51,10 @@ type feedServer struct {
 	status   int
 	noETag   bool
 	modified string // Last-Modified; default Fri, 04 Dec 2026 18:49:17 GMT
-	requests []*http.Request
+	// noModified sends no Last-Modified, as endoflife.date,
+	// debian-security-support and raw.githubusercontent.com do.
+	noModified bool
+	requests   []*http.Request
 }
 
 func (f *feedServer) set(body []byte) {
@@ -80,7 +83,9 @@ func (f *feedServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if modified == "" {
 		modified = "Fri, 04 Dec 2026 18:49:17 GMT"
 	}
-	w.Header().Set("Last-Modified", modified)
+	if !f.noModified {
+		w.Header().Set("Last-Modified", modified)
+	}
 	body := f.body
 	if f.gzip {
 		var b bytes.Buffer
@@ -140,11 +145,16 @@ func newFixture(t *testing.T, mod func(*Source, *Options)) *fixture {
 
 func (f *fixture) state(t *testing.T) store.FeedState {
 	t.Helper()
+	return f.feed(t, "kev")
+}
+
+func (f *fixture) feed(t *testing.T, name string) store.FeedState {
+	t.Helper()
 	states, err := f.st.FeedStates(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return states["kev"]
+	return states[name]
 }
 
 func (f *fixture) kev(t *testing.T, cves ...string) map[string]store.KEVEntry {
