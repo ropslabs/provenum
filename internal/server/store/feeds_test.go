@@ -294,6 +294,11 @@ func TestUbuntuAdvisoriesGenerations(t *testing.T) {
 	if err := s.CommitFeedImport(ctx, st, nil); err != nil {
 		t.Fatal(err)
 	}
+	// The rows of several advisories, every release and archive, sorted.
+	of, err := s.UbuntuAdvisoriesOf(ctx, []string{"CVE-2011-10007", "CVE-2026-88049", "CVE-2099-0000"})
+	if err != nil || !reflect.DeepEqual(of, []UbuntuAdvisory{rows[0], rows[1], rows[2]}) {
+		t.Errorf("rows of advisories: %+v %v", of, err)
+	}
 	gen2, _ := s.BeginFeedImport(ctx, "ubuntu-osv")
 	if err := s.InsertUbuntuAdvisories(ctx, gen2, rows[1:2]); err != nil {
 		t.Fatal(err)

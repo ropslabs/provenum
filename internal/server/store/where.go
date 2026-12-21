@@ -1,8 +1,10 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -432,6 +434,52 @@ func (s *SQLite) UbuntuAdvisoryRows(ctx context.Context, advisory string) ([]Ubu
 		return nil, fmt.Errorf("read Ubuntu advisories: %w", err)
 	}
 	return scanUbuntuAdvisories(rows)
+}
+
+// UbuntuAdvisoriesOf implements Store. One read transaction keeps the
+// generation the same across the batches.
+func (s *SQLite) UbuntuAdvisoriesOf(ctx context.Context, advisories []string) ([]UbuntuAdvisory, error) {
+	tx, err := s.r.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("read Ubuntu advisories: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var out []UbuntuAdvisory
+	for rest := advisories; len(rest) > 0; {
+		batch := rest[:min(len(rest), 500)]
+		rest = rest[len(batch):]
+		list, err := json.Marshal(batch)
+		if err != nil {
+			return nil, fmt.Errorf("read Ubuntu advisories: %w", err)
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT release, source, advisory, pro, fixed_version, priority FROM feed_ubuntu
+			WHERE advisory IN (SELECT value FROM json_each(?)) AND gen = (SELECT gen FROM feed_state WHERE name = 'ubuntu-osv')`,
+			string(list))
+		if err != nil {
+			return nil, fmt.Errorf("read Ubuntu advisories: %w", err)
+		}
+		rs, err := scanUbuntuAdvisories(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rs...)
+	}
+	slices.SortFunc(out, func(a, b UbuntuAdvisory) int {
+		return cmp.Or(strings.Compare(a.Release, b.Release), strings.Compare(a.Source, b.Source),
+			strings.Compare(a.Advisory, b.Advisory), boolCmp(a.Pro, b.Pro))
+	})
+	return out, nil
+}
+
+// boolCmp orders false before true.
+func boolCmp(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
 }
 
 // UbuntuKernelAdvisoryRows implements Store.

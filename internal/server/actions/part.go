@@ -42,7 +42,10 @@ type part struct {
 	// urgency: the distribution's severity of the fixed container
 	// advisories (the same in every container of the group's release).
 	containerOpen map[int64]openCount
-	urgency       map[string]string
+	// containerPro: per container, the advisories only Ubuntu Pro fixes
+	// (in containerPart.fixed) and their findings; nil when none.
+	containerPro map[int64]*containerPart
+	urgency      map[string]string
 }
 
 // Where a watched finding stands (WatchedItem).

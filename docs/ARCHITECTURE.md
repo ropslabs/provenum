@@ -124,7 +124,7 @@ Asset (host)
   | `apt-sources` | host | web-01 has no security repository — 3 published fixes not installable (variants `refresh`, `add-security`, `enable-esm`) |
   | `image-refresh` | container (upstream image) | `nginx:1.27` fixed in Debian — pull and recreate 4 containers (a new digest is checked with M5) |
   | `image-version-bump` | container (upstream image) | `postgres:13` track reaches EOL — move to a newer major (breaking) |
-  | `image-rebuild` | container (own image) | Base image of `registry.example/app` has fixes — rebuild via your CI/CD |
+  | `image-rebuild` | container (own image) | Base image of `registry.example/app` has fixes — rebuild via your CI/CD; variant `ubuntu-pro` (any image): fixes only Ubuntu Pro has — rebuild with Ubuntu Pro attached, or on a newer base release (M3b PR 7b) |
 
   Image origin (upstream vs. own) is decided by `images.own` (references or patterns such as
   `registry.example/*`) and by the image having no repository digest (built locally).
@@ -343,6 +343,8 @@ keeps its ID when hosts join or leave it (decided 2026-12-07).
   `fix_published` findings (ADR 0010, decided 2026-12-08)
 - `os-migration:<os>:<release>`
 - `image-refresh:<repo>:<tag>` / `image-version-bump:<repo>:<from-track>` / `image-rebuild:<repo>`
+- `image-rebuild:ubuntu-pro:<repo>[:<tag>]` → the fixes only Ubuntu Pro has in an image's
+  containers, keyed like the image's other action (upstream with the tag, own without)
 
 Priority (simple, explainable, deterministic; tune later via ADR). An action has the highest
 priority of the findings it resolves:

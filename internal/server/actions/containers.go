@@ -16,10 +16,11 @@ import (
 // ROADMAP M3b PR 7, decided 2026-12-21, only for what no image fixes): a
 // running container with an open finding in CISA KEV (P0) or on the
 // watchlist (P1: its CVE, its package, or the container's image) that no
-// image action fixes, because its distribution has no fix yet or only
-// Ubuntu Pro has one, is an alert of its own on the summary, one per
-// container: "Mitigate in image nginx:1.27 · web-01: no fix in Debian
-// yet". It is the containers' counterpart of the hosts' known exploited
+// image action fixes, because its distribution has no fix yet, is an alert
+// of its own on the summary, one per container: "Mitigate in image
+// nginx:1.27 · web-01: no fix in Debian yet". A fix only Ubuntu Pro has
+// is an image action too (image-rebuild, variant ubuntu-pro; decided
+// 2026-12-21, M3b PR 7b), so it makes no container alert. It is the containers' counterpart of the hosts' known exploited
 // vulnerabilities without a fix. It is not an action: it has no plan, no
 // approval and no state of its own; the summary counts it with the
 // alerts. Unconfirmed findings and KEV advisories the distribution rates
@@ -41,12 +42,10 @@ type ContainerAlert struct {
 	// KEV (openssl)", "on the watchlist: package openssl", "fixed in Debian:
 	// pull or rebuild the image".
 	Why []string
-	// Advisories make the alert (in CISA KEV or watched, no fix in a
-	// public image), sorted; KEV of them in CISA KEV, Pro with a fix only
-	// Ubuntu Pro has (in no public image: no fix for the container).
+	// Advisories make the alert (in CISA KEV or watched, no fix in the
+	// distribution), sorted; KEV of them in CISA KEV.
 	Advisories []string
 	KEV        int
-	Pro        int
 	Sources    []string // "openssl (Debian bookworm)", sorted
 	// Search is what the search shows the alert's evidence for: the
 	// source package of its first advisory in CISA KEV, else of its first
@@ -95,7 +94,9 @@ func ContainerInfos(ws []store.HostWorkload, notAssessed func(store.Workload) st
 
 // containerPart is what a group's findings in one container contribute
 // when one is fixed or can make an alert: the fixed advisories as a plain
-// list and the few that can make a container alert in full. A fleet has
+// list and the few that can make a container alert in full. Those only
+// Ubuntu Pro fixes are kept the same way in a map of their own
+// (part.containerPro), so that the other containers pay nothing for them. A fleet has
 // thousands of containers with hundreds of advisories each, mostly without
 // a fix, and the parts stay in memory between recomputes: those without a
 // fix are only counted (part.containerOpen).
@@ -158,6 +159,21 @@ func (p *part) addContainer(in Input, f store.Finding) {
 	}
 	_, inKEV := in.Data.KEV[f.Advisory]
 	inKEV = inKEV && !unimportant(f.Urgency)
+	if pro {
+		if p.containerPro == nil {
+			p.containerPro = map[int64]*containerPart{}
+		}
+		c := p.containerPro[f.Scope]
+		if c == nil {
+			c = &containerPart{hostID: in.Data.intern.s(f.HostID)}
+			p.containerPro[f.Scope] = c
+		}
+		c.fixed = append(c.fixed, adv)
+		c.ids = append(c.ids, f.ID)
+	}
+	if (fixed || pro) && f.Urgency != "" {
+		p.urgency[adv] = in.Data.intern.s(f.Urgency)
+	}
 	if !fixed && !inKEV && len(watched) == 0 {
 		return
 	}
@@ -169,9 +185,6 @@ func (p *part) addContainer(in Input, f store.Finding) {
 	if fixed {
 		c.fixed = append(c.fixed, adv)
 		c.ids = append(c.ids, f.ID)
-		if f.Urgency != "" {
-			p.urgency[adv] = in.Data.intern.s(f.Urgency)
-		}
 	}
 	if !inKEV && len(watched) == 0 {
 		return
@@ -216,7 +229,8 @@ func sortedGroups(parts map[store.Group]*part) []store.Group {
 
 // containerAlerts makes one alert per running container of an active host
 // with advisories in CISA KEV or on the watchlist that no image action
-// fixes, most urgent first.
+// fixes (no fix in the distribution, not even in Ubuntu Pro), most urgent
+// first.
 func containerAlerts(in Input, parts map[store.Group]*part) []ContainerAlert {
 	byScope := map[int64]map[string]*containerAdv{}
 	distro := map[int64]match.Distro{}
@@ -252,7 +266,7 @@ func containerAlerts(in Input, parts map[store.Group]*part) []ContainerAlert {
 	for scope, all := range byScope {
 		advs := map[string]*containerAdv{}
 		for id, a := range all {
-			if !a.fixed {
+			if !a.fixed && !a.pro {
 				advs[id] = a
 			}
 		}
@@ -269,7 +283,7 @@ func containerAlerts(in Input, parts map[store.Group]*part) []ContainerAlert {
 }
 
 // containerAlert is the alert of one container whose findings are in the
-// data of distribution d; advs have no fix in a public image.
+// data of distribution d; advs have no fix in the distribution.
 func containerAlert(in Input, info ContainerInfo, d match.Distro, advs map[string]*containerAdv) ContainerAlert {
 	a := ContainerAlert{Priority: 1, HostID: info.HostID, Host: hostLabel(in, info.HostID), Container: info.Name,
 		Image: info.Image, Advisories: slices.Sorted(maps.Keys(advs))}
@@ -291,9 +305,6 @@ func containerAlert(in Input, info ContainerInfo, d match.Distro, advs map[strin
 				kevSources = appendUnique(kevSources, sourceName(s))
 			}
 		}
-		if x.pro {
-			a.Pro++
-		}
 		for _, w := range x.watched {
 			watched = appendUnique(watched, w)
 		}
@@ -311,19 +322,9 @@ func containerAlert(in Input, info ContainerInfo, d match.Distro, advs map[strin
 	if len(watched) > 0 {
 		a.Why = append(a.Why, "on the watchlist: "+strings.Join(watched, ", "))
 	}
-	n, name := len(a.Advisories), d.Name()
-	switch {
-	case a.Pro == n:
-		a.Title = "Mitigate in image " + image + " · " + a.Host + ": fix only in Ubuntu Pro"
-		a.Why = append(a.Why, "fix only in Ubuntu Pro (ESM): in no public image, so pulling or rebuilding does not help; an image built with Ubuntu Pro attached has it")
-	case a.Pro > 0:
-		a.Title = "Mitigate in image " + image + " · " + a.Host + ": no fix in a public image"
-		a.Why = append(a.Why, fmt.Sprintf("no fix in %s yet for %d, fix only in Ubuntu Pro (in no public image) for %d: pulling or rebuilding the image does not help",
-			name, n-a.Pro, a.Pro))
-	default:
-		a.Title = "Mitigate in image " + image + " · " + a.Host + ": no fix in " + name + " yet"
-		a.Why = append(a.Why, "no fix in "+name+" yet: pulling or rebuilding the image does not help")
-	}
+	name := d.Name()
+	a.Title = "Mitigate in image " + image + " · " + a.Host + ": no fix in " + name + " yet"
+	a.Why = append(a.Why, "no fix in "+name+" yet: pulling or rebuilding the image does not help")
 	a.Search = watchedSource
 	if a.Search == "" && len(a.Sources) > 0 {
 		a.Search = sourceName(a.Sources[0])

@@ -37,11 +37,11 @@ func TestContainers(t *testing.T) {
 		app.Distribution != "Debian" || app.NotAssessed != "" || app.Advisories != 1 || app.Fixed != 1 || app.Unconfirmed != 0 || len(app.Origins) != 0 {
 		t.Errorf("app: %+v", app)
 	}
-	if app.Alert != nil || app.Action == nil || app.Action.Priority != 0 || app.Action.Title != "Pull and recreate app:1.0 · app on web-02" ||
-		app.Action.Effect != "closes 1 CVE, 1 known exploited" {
-		t.Errorf("app: action %+v, alert %+v", app.Action, app.Alert)
+	if app.Alert != nil || len(app.Actions) != 1 || app.Actions[0].Priority != 0 || app.Actions[0].Title != "Pull and recreate app:1.0 · app on web-02" ||
+		app.Actions[0].Effect != "closes 1 CVE, 1 known exploited" {
+		t.Errorf("app: actions %+v, alert %+v", app.Actions, app.Alert)
 	}
-	if old.Name != "old" || old.Running || old.State != "exited" || old.Alert != nil || old.Action != nil || old.Advisories != 1 {
+	if old.Name != "old" || old.Running || old.State != "exited" || old.Alert != nil || old.Actions != nil || old.Advisories != 1 {
 		t.Errorf("old (stopped, no alert): %+v", old)
 	}
 	if code := f.get(t, "/api/v1/containers?host=web-01", &list); code != http.StatusOK || len(list.Containers) != 0 {

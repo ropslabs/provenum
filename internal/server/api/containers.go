@@ -67,9 +67,10 @@ type ContainerItem struct {
 	Advisories  int `json:"advisories"`
 	Fixed       int `json:"fixed"`
 	Unconfirmed int `json:"unconfirmed"`
-	// Action is the open image action whose targets include the
-	// container (image-refresh, image-rebuild), if any.
-	Action *ContainerActionBrief `json:"action,omitempty"`
+	// Actions are the open image actions whose targets include the
+	// container (image-refresh, image-rebuild; for fixes only Ubuntu Pro
+	// has, image-rebuild of variant ubuntu-pro), most urgent first.
+	Actions []ContainerActionBrief `json:"actions,omitempty"`
 	// Alert is the container alert of a running container, if any: what
 	// no image action fixes.
 	Alert *ContainerAlertBrief `json:"alert,omitempty"`
@@ -79,6 +80,7 @@ type ContainerItem struct {
 type ContainerActionBrief struct {
 	ID       string `json:"id"`
 	Kind     string `json:"kind"`
+	Variant  string `json:"variant,omitempty"` // image-rebuild: ubuntu-pro
 	Title    string `json:"title"`
 	Effect   string `json:"effect,omitempty"`
 	Priority int    `json:"priority"`
@@ -119,7 +121,7 @@ type containerFacts struct {
 	hosts    map[string]string // ID -> name
 	counts   map[int64]store.ContainerCounts
 	alerts   map[string]actions.ContainerAlert // host ID + "/" + name
-	actions  map[string]store.Action           // host ID + "/" + name -> its image action
+	actions  map[string][]store.Action         // host ID + "/" + name -> its image actions
 	eolMap   feeds.EOLMap
 	eolState store.FeedState
 	eolRows  map[string][]store.EOLRelease // product -> releases
@@ -131,7 +133,7 @@ type containerFacts struct {
 var loadEOLMap = sync.OnceValues(feeds.LoadEOLMap)
 
 func (s *Server) containerFacts(ctx context.Context) (*containerFacts, error) {
-	f := &containerFacts{hosts: map[string]string{}, alerts: map[string]actions.ContainerAlert{}, actions: map[string]store.Action{},
+	f := &containerFacts{hosts: map[string]string{}, alerts: map[string]actions.ContainerAlert{}, actions: map[string][]store.Action{},
 		eolRows: map[string][]store.EOLRelease{}, now: s.now().UTC()}
 	hosts, err := s.store.ListHosts(ctx)
 	if err != nil {
@@ -159,7 +161,8 @@ func (s *Server) containerFacts(ctx context.Context) (*containerFacts, error) {
 		}
 		for _, a := range acts {
 			for _, t := range a.Targets {
-				f.actions[t.HostID+"/"+t.Container] = a
+				k := t.HostID + "/" + t.Container
+				f.actions[k] = append(f.actions[k], a)
 			}
 		}
 	}
@@ -220,8 +223,14 @@ func (f *containerFacts) item(w store.HostWorkload) ContainerItem {
 	if c.NotAssessed == "" {
 		c.Advisories, c.Fixed, c.Unconfirmed = n.Advisories, n.Fixed, n.Unconfirmed
 	}
-	if a, ok := f.actions[w.HostID+"/"+w.Name]; ok && c.Running {
-		c.Action = &ContainerActionBrief{ID: a.ID, Kind: a.Kind, Title: a.Title, Effect: a.Effect, Priority: a.Priority}
+	if c.Running {
+		for _, a := range f.actions[w.HostID+"/"+w.Name] {
+			c.Actions = append(c.Actions, ContainerActionBrief{ID: a.ID, Kind: a.Kind, Variant: a.Variant, Title: a.Title, Effect: a.Effect,
+				Priority: a.Priority})
+		}
+		slices.SortFunc(c.Actions, func(a, b ContainerActionBrief) int {
+			return cmp.Or(cmp.Compare(a.Priority, b.Priority), strings.Compare(a.Kind, b.Kind), strings.Compare(a.ID, b.ID))
+		})
 	}
 	if a, ok := f.alerts[w.HostID+"/"+w.Name]; ok && c.Running {
 		c.Alert = &ContainerAlertBrief{Priority: a.Priority, Title: a.Title, Why: a.Why}

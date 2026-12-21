@@ -29,9 +29,16 @@ import (
 //     otherwise P2 (rateContainer).
 //   - Whether the registry has a newer image is not known before ROADMAP
 //     M5: the digests are the ones the hosts report (local image data).
-//   - Advisories without a fix in a public image are not closed; those in
-//     CISA KEV or on the watchlist stay a container alert ("Mitigate in
+//   - Advisories whose fix only Ubuntu Pro has make one more action per
+//     image, image-rebuild of variant ubuntu-pro (M3b PR 7b, ubuntupro.go):
+//     rebuild with Ubuntu Pro attached, or move to a newer base release.
+//   - Advisories without a fix in the distribution are not closed; those
+//     in CISA KEV or on the watchlist stay a container alert ("Mitigate in
 //     image …", containers.go).
+//   - Pulling may bring no fix (the registry's image has none yet): once a
+//     target of an image-refresh runs another image than when the action
+//     last listed it and still has fixes pending, the action says so and
+//     to rebuild or wait instead (M3b PR 7b, asked 2026-12-21).
 
 // ImageRules tell own images from upstream ones (images.own).
 type ImageRules struct {
@@ -58,7 +65,30 @@ func NewImageRules(own []string) ImageRules {
 type image struct {
 	kind, key, name, origin string
 	pinned                  bool // the reference names a digest: pulling brings the same image
+	pro                     bool // the action for the fixes only Ubuntu Pro has (variant ubuntu-pro)
 }
+
+// proImage is the image action of variant ubuntu-pro of an image: one per
+// image as its own action is keyed (upstream by repository and tag, own
+// by repository).
+func proImage(img image) image {
+	img.key = store.ActionImageRebuild + ":" + store.ImageUbuntuPro + ":" + img.name
+	img.kind, img.pinned, img.pro = store.ActionImageRebuild, false, true
+	return img
+}
+
+// imageKey is the key of a container's image action, of variant ubuntu-pro
+// with pro.
+func (r ImageRules) imageKey(c ContainerInfo, pro bool) image {
+	img := r.imageOf(c)
+	if pro {
+		img = proImage(img)
+	}
+	return img
+}
+
+// ownOrigin starts the origin of an own image.
+const ownOrigin = "own image"
 
 // imageRef is the normalised reference of a container's image, split
 // into repository and tag; the short image ID when it has none.
@@ -76,12 +106,12 @@ func (r ImageRules) imageOf(c ContainerInfo) image {
 	own := ""
 	for _, o := range r.own {
 		if o.p.Match(c.Image, c.ImageID, c.RepoDigests) {
-			own = "own image: matches images.own " + o.pattern
+			own = ownOrigin + ": matches images.own " + o.pattern
 			break
 		}
 	}
 	if own == "" && len(c.RepoDigests) == 0 {
-		own = "own image: built locally (no repository digest)"
+		own = ownOrigin + ": built locally (no repository digest)"
 	}
 	if own != "" {
 		return image{kind: store.ActionImageRebuild, key: store.ActionImageRebuild + ":" + repo, name: repo, origin: own}
@@ -192,6 +222,13 @@ type imageAction struct {
 	hosts   []string
 	digests []string
 	distros []string
+	// Of variant ubuntu-pro: the source packages of each advisory, and
+	// the base releases of its containers (VERSION_ID).
+	proSources map[string][]string
+	bases      []string
+	// recreated: its targets running another image than when the action
+	// last listed them, with fixes still pending.
+	recreated int
 	// updated: its other running containers whose packages were read and
 	// have none of its fixes pending; unassessed: those whose packages
 	// were not read or not matched (unknown, principle 8).
@@ -212,6 +249,7 @@ type imageTarget struct {
 	sources []fixedCount // per source package with fixes
 	open    int          // advisories without a fix in a public image
 	pro     int          // of open: fixed only in Ubuntu Pro
+	public  int          // fixed in a public image
 }
 
 // fixedCount counts a container's fixed advisories of one source package.
@@ -225,14 +263,30 @@ type fixedCount struct {
 const maxSourceDetail = 3
 
 // imageActions makes the image actions of the running containers from the
-// groups' parts: first which containers have a fix (they are the targets),
-// then what each closes and leaves open.
+// groups' parts: those for what a public image fixes, then those of
+// variant ubuntu-pro for what only Ubuntu Pro fixes.
 func imageActions(in Input, parts map[store.Group]*part) []store.Action {
+	return append(imageActionsOf(in, parts, false), imageActionsOf(in, parts, true)...)
+}
+
+// closable is what the image actions of a kind (pro: variant ubuntu-pro)
+// close in a group's containers: containerPart.fixed by container.
+func (p *part) closable(pro bool) map[int64]*containerPart {
+	if pro {
+		return p.containerPro
+	}
+	return p.containers
+}
+
+// imageActionsOf makes the image actions of one kind (pro: variant
+// ubuntu-pro): first which containers have such a fix (they are the
+// targets), then what each closes and leaves open.
+func imageActionsOf(in Input, parts map[store.Group]*part, pro bool) []store.Action {
 	groups := sortedGroups(parts)
 	targets := map[int64]*imageTarget{}
 	byKey := map[string]*imageAction{}
 	for _, g := range groups {
-		for scope, c := range parts[g].containers {
+		for scope, c := range parts[g].closable(pro) {
 			if len(c.fixed) == 0 || targets[scope] != nil {
 				continue
 			}
@@ -240,10 +294,13 @@ func imageActions(in Input, parts map[store.Group]*part) []store.Action {
 			if !ok {
 				continue
 			}
-			img := in.Images.imageOf(info)
+			img := in.Images.imageKey(info, pro)
 			x := byKey[img.key]
 			if x == nil {
 				x = &imageAction{img: img, a: store.Action{Key: img.key, Kind: img.kind, Priority: P3}, advs: map[string]*advCount{}}
+				if pro {
+					x.a.Variant, x.proSources = store.ImageUbuntuPro, map[string][]string{}
+				}
 				byKey[img.key] = x
 			}
 			x.hosts = appendUnique(x.hosts, info.HostID)
@@ -252,10 +309,13 @@ func imageActions(in Input, parts map[store.Group]*part) []store.Action {
 				t.t.Detail = append(t.t.Detail, dg)
 				x.digests = appendUnique(x.digests, dg)
 			}
+			if img.kind == store.ActionImageRefresh {
+				t.recreated(in)
+			}
 			targets[scope] = t
 		}
 	}
-	progress(in, targets, byKey)
+	progress(in, targets, byKey, pro)
 	for _, g := range groups {
 		p := parts[g]
 		d := match.DistroOfEcosystem(g.Ecosystem)
@@ -266,18 +326,32 @@ func imageActions(in Input, parts map[store.Group]*part) []store.Action {
 				t.pro += int(n.pro)
 			}
 		}
+		if pro {
+			for scope, c := range p.containers {
+				if t := targets[scope]; t != nil {
+					t.public += len(c.fixed)
+				}
+			}
+		}
 		rates := map[string]*rated{} // an unwatched advisory's rating: the same in every container of the group
-		for scope, c := range p.containers {
+		for scope, c := range p.closable(pro) {
 			t := targets[scope]
 			if t == nil || len(c.fixed) == 0 {
 				continue
 			}
 			x := t.x
 			x.distros = appendUnique(x.distros, d.Name())
+			if pro {
+				x.bases = appendUnique(x.bases, strings.TrimPrefix(g.Ecosystem, "Ubuntu:"))
+			}
 			fc := fixedCount{source: source}
+			alerts := c.alert
+			if pro && p.containers[scope] != nil {
+				alerts = p.containers[scope].alert
+			}
 			for _, adv := range c.fixed {
 				var r *rated
-				if a := c.alert[adv]; a != nil && a.watch != "" {
+				if a := alerts[adv]; a != nil && a.watch != "" {
 					rr := rateContainer(adv, g.Ecosystem, p.urgency[adv], a.watch, in.Data)
 					r = &rr
 				} else if r = rates[adv]; r == nil {
@@ -295,6 +369,9 @@ func imageActions(in Input, parts map[store.Group]*part) []store.Action {
 				default:
 					ac.n++
 				}
+				if pro {
+					x.proSources[adv] = appendUnique(x.proSources[adv], g.Source)
+				}
 				t.t.Priority = min(t.t.Priority, r.p)
 				fc.n++
 				fc.nonCVE = fc.nonCVE || !strings.HasPrefix(adv, "CVE-")
@@ -302,6 +379,10 @@ func imageActions(in Input, parts map[store.Group]*part) []store.Action {
 			t.sources = append(t.sources, fc)
 			t.t.Findings = append(t.t.Findings, c.ids...)
 		}
+	}
+	fixed := "fixed"
+	if pro {
+		fixed = "fixed only in Ubuntu Pro"
 	}
 	for _, scope := range slices.Sorted(maps.Keys(targets)) {
 		t := targets[scope]
@@ -321,7 +402,7 @@ func imageActions(in Input, parts map[store.Group]*part) []store.Action {
 			case fc.n == 1:
 				noun = "CVE"
 			}
-			t.t.Detail = append(t.t.Detail, fmt.Sprintf("%s: %d %s fixed", fc.source, fc.n, noun))
+			t.t.Detail = append(t.t.Detail, fmt.Sprintf("%s: %d %s %s", fc.source, fc.n, noun, fixed))
 		}
 		t.x.a.Priority = min(t.x.a.Priority, t.t.Priority)
 		t.x.a.Targets = append(t.x.a.Targets, t.t)
@@ -329,17 +410,86 @@ func imageActions(in Input, parts map[store.Group]*part) []store.Action {
 	out := make([]store.Action, 0, len(byKey))
 	for _, key := range slices.Sorted(maps.Keys(byKey)) {
 		x := byKey[key]
-		var open, pro []int
+		var open, other []int
 		for _, scope := range slices.Sorted(maps.Keys(targets)) {
 			if t := targets[scope]; t.x == x {
-				open, pro = append(open, t.open-t.pro), append(pro, t.pro)
+				open = append(open, t.open-t.pro)
+				if pro {
+					other = append(other, t.public)
+				} else {
+					other = append(other, t.pro)
+				}
 			}
 		}
 		a := x.action(in)
-		a.NotClosed = notClosedCounts(open, pro, strings.Join(x.distros, " and "))
+		distro := strings.Join(x.distros, " and ")
+		if pro {
+			a.NotClosed = notClosedCounts(countsWhy{open, "no fix in " + distro + " yet"},
+				countsWhy{other, "fixed in a public image (pull or rebuild it)"})
+		} else {
+			a.NotClosed = notClosedCounts(countsWhy{open, "no fix in " + distro + " yet"},
+				countsWhy{other, "fix only in Ubuntu Pro (in no public image: rebuild with Ubuntu Pro)"})
+		}
 		out = append(out, a)
 	}
 	return out
+}
+
+// PreviousTarget is a target of an open image-refresh action as stored:
+// what the hint "pulling brought no fix" compares with.
+type PreviousTarget struct {
+	Key       string // the action's key
+	Digest    string // the target's digest line ("digest sha256:…", "image ID sha256:…")
+	Recreated string // its line saying it was recreated without a fix, if any
+}
+
+// recreatedPrefix starts the target detail of a container recreated from
+// another image that still has fixes pending.
+const recreatedPrefix = "recreated from another image, fixes still pending: "
+
+// PreviousTargets indexes the targets of the open image-refresh actions by
+// host ID and container name.
+func PreviousTargets(acts []store.Action) map[string]PreviousTarget {
+	out := map[string]PreviousTarget{}
+	for _, a := range acts {
+		if a.Kind != store.ActionImageRefresh {
+			continue
+		}
+		for _, t := range a.Targets {
+			p := PreviousTarget{Key: a.Key}
+			for _, d := range t.Detail {
+				switch {
+				case strings.HasPrefix(d, "digest "), strings.HasPrefix(d, "image ID "):
+					p.Digest = d
+				case strings.HasPrefix(d, recreatedPrefix):
+					p.Recreated = d
+				}
+			}
+			out[t.HostID+"/"+t.Container] = p
+		}
+	}
+	return out
+}
+
+// recreated adds the line saying that the target of an image-refresh was
+// recreated from another image and still has fixes pending: its digest
+// differs from the one the open action listed (Input.Previous), or it was
+// said before and the digest is the same since.
+func (t *imageTarget) recreated(in Input) {
+	prev, ok := in.Previous[t.t.HostID+"/"+t.t.Container]
+	if !ok || prev.Key != t.x.a.Key || len(t.t.Detail) == 0 {
+		return
+	}
+	dg := t.t.Detail[0]
+	switch {
+	case prev.Digest != "" && prev.Digest != dg:
+		t.t.Detail = append(t.t.Detail, recreatedPrefix+dg+" (was "+prev.Digest+")")
+	case prev.Recreated != "" && prev.Digest == dg:
+		t.t.Detail = append(t.t.Detail, prev.Recreated)
+	default:
+		return
+	}
+	t.x.recreated++
 }
 
 // progress counts the other running containers of each image action's
@@ -347,7 +497,7 @@ func imageActions(in Input, parts map[store.Group]*part) []store.Action {
 // running container (not the tag it was started from), have none of the
 // fixes pending; it then is no target. The action closes when no target
 // is left.
-func progress(in Input, targets map[int64]*imageTarget, byKey map[string]*imageAction) {
+func progress(in Input, targets map[int64]*imageTarget, byKey map[string]*imageAction, pro bool) {
 	repos := map[string]bool{}
 	for scope := range targets {
 		repo, _ := imageRef(in.Containers[scope])
@@ -363,7 +513,7 @@ func progress(in Input, targets map[int64]*imageTarget, byKey map[string]*imageA
 		if _, ok := in.Hosts[info.HostID]; !ok {
 			continue
 		}
-		x := byKey[in.Images.imageOf(info).key]
+		x := byKey[in.Images.imageKey(info, pro).key]
 		switch {
 		case x == nil:
 		case info.NotAssessed != "":
@@ -374,16 +524,20 @@ func progress(in Input, targets map[int64]*imageTarget, byKey map[string]*imageA
 	}
 }
 
+// countsWhy is what an image action leaves open per container, for one
+// cause.
+type countsWhy struct {
+	ns  []int
+	why string
+}
+
 // notClosedCounts says what an image action leaves open in its
 // containers, counted per container (the container's page lists them):
 // "12 advisories: no fix in Debian yet", "up to 12 advisories per
 // container: …" when the containers differ.
-func notClosedCounts(open, pro []int, distro string) []string {
+func notClosedCounts(cs ...countsWhy) []string {
 	var out []string
-	for _, c := range []struct {
-		ns  []int
-		why string
-	}{{open, "no fix in " + distro + " yet"}, {pro, "fix only in Ubuntu Pro (in no public image)"}} {
+	for _, c := range cs {
 		hi, lo := slices.Max(c.ns), slices.Min(c.ns)
 		noun := "advisories"
 		if hi == 1 {
@@ -419,13 +573,23 @@ func (x *imageAction) action(in Input) store.Action {
 	a.Closes, a.Advisories = len(x.advs), len(x.advs)
 	a.Reasons = acc.reasons(a.Priority, len(a.Targets))
 	distro := strings.Join(x.distros, " and ")
+	verb := "Pull and recreate " + x.img.name
 	switch {
+	case x.img.pro:
+		verb = x.proReasons(in, &a)
+	case x.recreated == len(a.Targets):
+		verb = "Rebuild " + x.img.name + " or wait for upstream"
+		a.Reasons = append(a.Reasons, noFixPulled(x.recreated, len(a.Targets), distro))
 	case x.img.pinned:
 		a.Reasons = append(a.Reasons, "fixed in "+distro+"; the containers are pinned to a digest: pulling brings the same image, pin a newer one")
 	case x.img.kind == store.ActionImageRefresh:
 		a.Reasons = append(a.Reasons, "fixed in "+distro+": pull the image again and recreate the containers (container packages are not upgraded in place); whether the registry has a newer image is not checked yet")
 	default:
+		verb = "Rebuild " + x.img.name
 		a.Reasons = append(a.Reasons, "fixed in "+distro+": rebuild the image on a freshly pulled base image with the packages upgraded, then redeploy; the next scan shows the result")
+	}
+	if x.recreated > 0 && x.recreated < len(a.Targets) {
+		a.Reasons = append(a.Reasons, noFixPulled(x.recreated, len(a.Targets), distro))
 	}
 	a.Reasons = append(a.Reasons, x.img.origin)
 	if x.updated > 0 {
@@ -443,11 +607,7 @@ func (x *imageAction) action(in Input) store.Action {
 		a.Reasons = append(a.Reasons, fmt.Sprintf("its containers run %d digests of %s (local image data)", len(x.digests), x.img.name))
 	}
 	a.Reasons = append(a.Reasons, in.Notes...)
-	verb := "Pull and recreate "
-	if x.img.kind == store.ActionImageRebuild {
-		verb = "Rebuild "
-	}
-	a.Title = verb + x.img.name + " · " + containersLabel(in, a.Targets, x.hosts)
+	a.Title = verb + " · " + containersLabel(in, a.Targets, x.hosts)
 	ids := make(map[string]bool, len(x.advs))
 	for adv := range x.advs {
 		ids[adv] = true
@@ -460,6 +620,40 @@ func (x *imageAction) action(in Input) store.Action {
 		a.Effect += fmt.Sprintf(" · %d of %d containers updated", x.updated, x.updated+len(a.Targets))
 	}
 	return a
+}
+
+// proReasons adds the reasons of an image action of variant ubuntu-pro:
+// rebuild with Ubuntu Pro attached, or move to a newer base release; it
+// returns the title's verb.
+func (x *imageAction) proReasons(in Input, a *store.Action) string {
+	if strings.HasPrefix(x.img.origin, ownOrigin) {
+		a.Reasons = append(a.Reasons, "fix only in Ubuntu Pro (ESM), in no public image: rebuild the image with Ubuntu Pro attached while it builds "+
+			"(keep the token out of the image), then redeploy; the next scan shows the result")
+	} else {
+		a.Reasons = append(a.Reasons, "fix only in Ubuntu Pro (ESM), in no public image, so pulling does not help: build your own image from it "+
+			"with Ubuntu Pro attached while it builds (keep the token out of the image)")
+	}
+	base := slices.Max(x.bases)
+	lines, helps := in.Ubuntu.newerReleases(base, x.proSources)
+	a.Reasons = append(a.Reasons, lines...)
+	if helps {
+		return "Rebuild " + x.img.name + " with Ubuntu Pro or on a newer base release"
+	}
+	return "Rebuild " + x.img.name + " with Ubuntu Pro"
+}
+
+// noFixPulled says that pulling brought n of m targets of an image-refresh
+// no fix: what to do instead.
+func noFixPulled(n, m int, distro string) string {
+	which := fmt.Sprintf("%d of %d containers were recreated from another image and still have", n, m)
+	switch {
+	case m == 1:
+		which = "its container was recreated from another image and still has"
+	case n == m:
+		which = "its containers were recreated from another image and still have"
+	}
+	return "fixed in " + distro + ", but pulling brought no fix: " + which + " fixes pending, so the registry's image has no fix yet: " +
+		"rebuild it on a freshly pulled base image, or wait for the upstream image"
 }
 
 // containersLabel says where an image action's containers run: "web on

@@ -400,8 +400,11 @@ export interface ContainerItem {
   advisories: number; // open
   fixed: number; // of them fixed in the distribution: pull or rebuild the image
   unconfirmed: number;
-  // The open image action whose targets include the container.
-  action?: { id: string; kind: string; title: string; effect?: string; priority: number };
+  // The open image actions whose targets include the container, most urgent
+  // first: image-refresh or image-rebuild, and image-rebuild of variant
+  // ubuntu-pro for fixes only Ubuntu Pro has.
+  actions?: { id: string; kind: string; variant?: string; title: string; effect?: string; priority: number }[];
+  // What no image action fixes: no fix in the distribution.
   alert?: { priority: number; title: string; why: string[] };
 }
 

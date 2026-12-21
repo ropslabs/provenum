@@ -303,13 +303,15 @@ for its host, and an action never mixes them. What differs:
   it. Whether a newer image exists is not known before ROADMAP M5. A running container's fixed
   findings make an image action (`image-refresh` for an upstream image, `image-rebuild` for an own
   one, [actions.md](actions.md#images-image-refresh-image-rebuild)); one with a finding in CISA KEV
-  (P0) or on the watchlist (P1) that no image fixes is a container alert on the summary
+  (P0) or on the watchlist (P1) that has no fix in its distribution is a container alert on the summary
   ([actions.md](actions.md#container-alerts)).
 - A fix only Ubuntu Pro has (ESM) is in no public image, so pulling or rebuilding does not bring
   it: for the container there is no fix ("affected, no fix yet", with the reason "fix only via
   Ubuntu Pro (ESM): not in the public images; only an image built with Ubuntu Pro attached has
   it"). An image built with Ubuntu Pro attached has the ESM version installed, which is then
-  simply fixed.
+  simply fixed. A running container's such findings make an `image-rebuild` of variant
+  `ubuntu-pro` ("rebuild with Ubuntu Pro, or on a newer base release",
+  [actions.md](actions.md#images-image-refresh-image-rebuild)), not a container alert.
 - The origin of a package is told by its version only (the lists are usually deleted in images):
   nginx.org's `nginx` in the `nginx` image and PGDG's `postgresql-*` in the `postgres` image are
   "not from Debian"; in an Ubuntu container the same markers make "not from Ubuntu".

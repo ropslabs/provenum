@@ -307,10 +307,10 @@ func TestSummaryImageActions(t *testing.T) {
 	}
 	for _, c := range cs.Containers {
 		switch {
-		case c.Name == "app" && (c.Action == nil || c.Action.ID != id || c.Action.Kind != "image-refresh" || c.Alert != nil):
-			t.Errorf("app: action %+v, alert %+v", c.Action, c.Alert)
-		case c.Name == "old" && c.Action != nil:
-			t.Errorf("a stopped container is no target: %+v", c.Action)
+		case c.Name == "app" && (len(c.Actions) != 1 || c.Actions[0].ID != id || c.Actions[0].Kind != "image-refresh" || c.Alert != nil):
+			t.Errorf("app: actions %+v, alert %+v", c.Actions, c.Alert)
+		case c.Name == "old" && c.Actions != nil:
+			t.Errorf("a stopped container is no target: %+v", c.Actions)
 		}
 	}
 }

@@ -89,7 +89,7 @@ func TestContainerAlerts(t *testing.T) {
 func TestUbuntuContainerAlerts(t *testing.T) {
 	hosts := map[string]store.Host{"id-a": {ID: "id-a", Name: "a"}}
 	in := Input{Now: now, Hosts: hosts, Containers: map[int64]ContainerInfo{
-		1: {HostID: "id-a", Name: "api", Image: "ubuntu:24.04", Running: true},
+		1: {HostID: "id-a", Name: "api", Image: "ubuntu:24.04", RepoDigests: pulled("ubuntu"), Running: true},
 	}}
 	in.Data = testData()
 	in.Data.KEV["CVE-2099-0667"] = store.KEVEntry{CVE: "CVE-2099-0667"}
@@ -127,22 +127,28 @@ func TestUbuntuContainerAlerts(t *testing.T) {
 	}
 	proPlain := at("bash", "CVE-2099-0669", store.FindingAffected) // neither KEV nor watched
 	proPlain.Reasons = pro.Reasons
-	if acts := imageActs(pro, proPlain); len(acts) != 0 {
-		t.Errorf("Pro only: no image action until PR 7b: %+v", acts)
+	// A fix only Ubuntu Pro has is an image action of variant ubuntu-pro
+	// (M3b PR 7b), not a container alert.
+	if acts := imageActs(pro, proPlain); len(acts) != 1 || acts[0].Variant != store.ImageUbuntuPro || acts[0].Closes != 2 ||
+		acts[0].Priority != P0 {
+		t.Errorf("Pro only: one ubuntu-pro action: %+v", acts)
 	}
-	if acts := imageActs(at("openssl", "CVE-2099-0666", store.FindingFixPublished), pro, proPlain); len(acts) != 1 || acts[0].Closes != 1 ||
-		!slices.Equal(acts[0].NotClosed, []string{"2 advisories: fix only in Ubuntu Pro (in no public image)"}) {
+	in.Findings = []store.Finding{pro}
+	if o := Summarise(in, Causes{Fix: testCause, Unconfirmed: testCause}); len(o.Containers) != 0 {
+		t.Errorf("Pro only in CISA KEV: an image action, no alert: %+v", o.Containers)
+	}
+	acts := byKey(imageActs(at("openssl", "CVE-2099-0666", store.FindingFixPublished), pro, proPlain))
+	refresh, proAct := acts["image-refresh:ubuntu:24.04"], acts["image-rebuild:ubuntu-pro:ubuntu:24.04"]
+	if len(acts) != 2 || refresh.Closes != 1 ||
+		!slices.Equal(refresh.NotClosed, []string{"2 advisories: fix only in Ubuntu Pro (in no public image: rebuild with Ubuntu Pro)"}) ||
+		proAct.Variant != store.ImageUbuntuPro || proAct.Closes != 2 ||
+		!slices.Equal(proAct.NotClosed, []string{"1 advisory: fixed in a public image (pull or rebuild it)"}) {
 		t.Errorf("a public fix next to Pro only: %+v", acts)
 	}
-	a := why(pro)
-	if a.Title != "Mitigate in image ubuntu:24.04 · a: fix only in Ubuntu Pro" || a.Pro != 1 ||
-		a.Why[1] != "fix only in Ubuntu Pro (ESM): in no public image, so pulling or rebuilding does not help; an image built with Ubuntu Pro attached has it" {
-		t.Errorf("Pro only: %+v", a)
-	}
-	a = why(at("openssl", "CVE-2099-0666", store.FindingFixPublished), pro, at("zlib", "CVE-2099-0668", store.FindingAffected))
-	if a.Title != "Mitigate in image ubuntu:24.04 · a: no fix in a public image" || len(a.Advisories) != 2 ||
-		a.Why[1] != "no fix in Ubuntu yet for 1, fix only in Ubuntu Pro (in no public image) for 1: pulling or rebuilding the image does not help" {
-		t.Errorf("mixed: %+v", a)
+	a := why(at("openssl", "CVE-2099-0666", store.FindingFixPublished), pro, at("zlib", "CVE-2099-0668", store.FindingAffected))
+	if a.Title != "Mitigate in image ubuntu:24.04 · a: no fix in Ubuntu yet" || !slices.Equal(a.Advisories, []string{"CVE-2099-0668"}) ||
+		a.Why[1] != "no fix in Ubuntu yet: pulling or rebuilding the image does not help" {
+		t.Errorf("mixed: only the advisory without a fix: %+v", a)
 	}
 }
 

@@ -36,6 +36,11 @@ const (
 	AptEnableESM   = "enable-esm"   // fix only via Ubuntu Pro (M3b)
 )
 
+// ImageUbuntuPro is the variant of image-rebuild for fixes only Ubuntu Pro
+// has in Ubuntu containers: rebuild with Ubuntu Pro attached, or move to a
+// newer base release (M3b PR 7b, decided 2026-12-21).
+const ImageUbuntuPro = "ubuntu-pro"
+
 // Action states.
 const (
 	ActionOpen   = "open"

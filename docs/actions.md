@@ -176,11 +176,12 @@ fix are not counted on the summary (ADR 0015): `provenum actions --no-fix` lists
 ### Container alerts
 
 What an image fixes is an [image action](#images-image-refresh-image-rebuild) (since ROADMAP M3b
-PR 7). A **running** container with an open finding in CISA KEV (P0) or on the watchlist (P1: a
-CVE, source or binary package entry, or an image entry for the container's image, which watches
-every open finding in it) that **no image fixes**, because its distribution has no fix yet or only
-Ubuntu Pro has one, is a container alert, one per container: the containers' counterpart of the
-hosts' known exploited vulnerabilities without a fix. The summary, the queue (`provenum actions`,
+PR 7), and so is a fix only Ubuntu Pro has (`image-rebuild` of variant `ubuntu-pro`, since PR 7b).
+A **running** container with an open finding in CISA KEV (P0) or on the watchlist (P1: a CVE,
+source or binary package entry, or an image entry for the container's image, which watches every
+open finding in it) that **no image fixes**, because its distribution has no fix yet, is a
+container alert, one per container: the containers' counterpart of the hosts' known exploited
+vulnerabilities without a fix. The summary, the queue (`provenum actions`,
 `GET /api/v1/summary` field `container_alerts`) and the overview show them among the alerts of
 their priority; on the overview the title opens the container
 ([assets.md](assets.md#one-container-assetshostshostcontainersname): its open findings per source
@@ -193,12 +194,8 @@ P0  Mitigate in image nginx:1.27 · web-01: no fix in Debian yet
 ```
 
 - The title says why nothing can be pulled: "… : no fix in Debian yet" (Ubuntu likewise). A fix
-  only Ubuntu Pro has is in no public image and counts as none: "… : fix only in Ubuntu Pro" ("fix
-  only in Ubuntu Pro (ESM): in no public image, so pulling or rebuilding does not help; an image
-  built with Ubuntu Pro attached has it"), or "… : no fix in a public image" with advisories Ubuntu
-  has not fixed at all, counted in the reason ("no fix in Ubuntu yet for 1, fix only in Ubuntu Pro
-  (in no public image) for 1"). Actions for the fixes only Ubuntu Pro has follow (ROADMAP M3b PR
-  7b).
+  only Ubuntu Pro has makes no container alert: its `ubuntu-pro` image action carries the priority
+  (decided 2026-12-21, ADR 0015).
 - The reasons name no advisory ID (ADR 0014); the search for the source package (the `where` page,
   `provenum where`) lists the container's package with its open advisories, and the CVE search
   their state per container. The source is the one of the KEV advisory, else of one a CVE or
@@ -418,9 +415,56 @@ P0  Pull and recreate nginx:1.27 · 4 containers on 3 hosts
   registry has a newer image is not checked yet (registries come with ROADMAP M5): the reason says
   so. A container pinned to a digest (`nginx@sha256:…`) gets "pin a newer one" instead: pulling
   brings the same image.
+- **Pulling brought no fix** (since ROADMAP M3b PR 7b): when a target runs another image than when
+  the open `image-refresh` last listed it (another repository digest, else image ID: the container
+  was recreated from a newer pull, or a newer digest was pinned) and still has fixes pending, the
+  registry's image has none yet. The target gets the line "recreated from another image, fixes
+  still pending: digest sha256:2222… (was digest sha256:1111…)", kept while it runs that image,
+  and the action says "fixed in Debian, but pulling brought no fix: its container was recreated
+  from another image and still has fixes pending, so the registry's image has no fix yet: rebuild
+  it on a freshly pulled base image, or wait for the upstream image" ("2 of 5 containers were …"
+  when not all are). When every target is so, the title says it: "Rebuild nginx:1.27 or wait for
+  upstream · …". A container recreated from the same image, or before the action listed it, says
+  nothing: whether pulling would bring a fix is not known before ROADMAP M5.
 - **`image-rebuild`** (own): "Rebuild registry.example/shop/api · …", one per repository, every tag
   together: the fix happens in the operator's pipeline (rebuild on a freshly pulled base image with
   the packages upgraded, then redeploy); Provenum sees the result in the next scan.
+- **`image-rebuild` of variant `ubuntu-pro`** (since ROADMAP M3b PR 7b, decided 2026-12-21): a fix
+  only Ubuntu Pro has (ESM) is in no public image, so pulling does not help. One action per image
+  (keyed like its other action: upstream by repository and tag, own by repository) for the fixes
+  only Ubuntu Pro has in its running containers, upstream images included, next to the image's
+  `image-refresh` or `image-rebuild` for the public fixes:
+
+  ```
+  P0  Rebuild ubuntu:20.04 with Ubuntu Pro or on a newer base release · 2 containers on a
+      closes 3 CVEs, 1 known exploited
+      fix only in Ubuntu Pro (ESM), in no public image, so pulling does not help: build your own
+        image from it with Ubuntu Pro attached while it builds (keep the token out of the image)
+      or move to the base release Ubuntu 22.04 (standard security maintenance until 2027-06-01 per
+        endoflife.date): 1 of 3 fixed in its standard archive, 1 without a fix there (none yet, or
+        only in Ubuntu Pro), 1 unknown (Canonical's data does not list it for 22.04 under the same
+        source package)
+      or move to the base release Ubuntu 24.04 (…): 2 of 3 fixed in its standard archive, 1 without
+        a fix there (none yet, or only in Ubuntu Pro)
+  ```
+
+  - An own image is told to be rebuilt with Ubuntu Pro attached while it builds; an upstream one to
+    be built into an own image from it so.
+  - **Newer base releases**: every LTS release of Canonical's data newer than the newest base
+    release of the image's containers with standard security maintenance per fresh endoflife.date
+    data, each with how many of the action's advisories its standard archive fixes ("N of M"),
+    how many it lists without a fix there (none yet, or only in Ubuntu Pro, as `esm-apps` for
+    universe), and how many Canonical's data does not list for it under the same source package:
+    those are unknown, never "not affected" (Canonical leaves out both, decided 2026-12-20). A
+    package renamed in the newer release (`python3.8` → `python3.12`) is unknown so. When a
+    release fixes at least one, the title adds "or on a newer base release". Without fresh
+    endoflife.date data the releases are not named ("newer base releases not named: …"); without a
+    newer release the action says so.
+  - Targets list "curl (Ubuntu 20.04): 3 CVEs fixed only in Ubuntu Pro"; priority, progress and
+    closing as below (a container built with Ubuntu Pro attached has the ESM version installed and
+    counts as updated). What it leaves open: "… : no fix in Ubuntu yet" and "… : fixed in a public
+    image (pull or rebuild it)"; the image's other action counts the fixes only Ubuntu Pro has as
+    "… : fix only in Ubuntu Pro (in no public image: rebuild with Ubuntu Pro)".
 - **Targets**: each container with its priority there and what the hosts report of its image (the
   repository digest, else the image ID: local image data), and the source packages with fixes
   ("openssl (Debian bookworm): 2 CVEs fixed", the three with the most, then "and 4 more source
@@ -437,7 +481,8 @@ P0  Pull and recreate nginx:1.27 · 4 containers on 3 hosts
 - **Effect and not closed**: "closes N CVEs" counts the distinct advisories fixed in its containers.
   What stays open in them is counted per container, not by advisory (the container's page lists
   them): "12 advisories: no fix in Debian yet", "up to 12 advisories per container: …" when the
-  containers differ, and "… : fix only in Ubuntu Pro (in no public image)".
+  containers differ, and "… : fix only in Ubuntu Pro (in no public image: rebuild with Ubuntu
+  Pro)".
 - **Priority** per container: CISA KEV P0 (P1 when the distribution rates it `unimportant` or
   `negligible`, as on hosts), on the watchlist at least P1, rated `unimportant` P3, otherwise P2.
   Which packages a container uses is not recorded, so nothing is lowered by use and an EPSS score
@@ -445,7 +490,8 @@ P0  Pull and recreate nginx:1.27 · 4 containers on 3 hosts
   by CISA KEV and the watchlist (decided 2026-12-15). P2 and P3 image actions are routine: `provenum
   actions --kind image-refresh,image-rebuild --priority all` lists them.
 - Not for a stopped container (its findings stay in the search), an unconfirmed finding, or an
-  archived host. The container list and page name a running container's image action.
+  archived host. The container list and page name a running container's image actions (API
+  `containers[].actions`, most urgent first; two when it also has fixes only Ubuntu Pro has).
 
 ## Priority
 

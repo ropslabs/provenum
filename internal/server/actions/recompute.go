@@ -137,6 +137,9 @@ func (s *Service) recompute(ctx context.Context, sc scope) (store.ActionChanges,
 	}
 	want = append(want, hostActs...)
 	want = append(want, migrations(in, activeHosts(in))...)
+	if err := s.imageInput(ctx, &in); err != nil {
+		return store.ActionChanges{}, err
+	}
 	want = append(want, imageActions(in, s.parts)...)
 	sortActions(want)
 
