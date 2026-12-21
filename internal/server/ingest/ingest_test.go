@@ -520,6 +520,33 @@ func TestSnapshotOrderByReceipt(t *testing.T) {
 	}
 }
 
+// TestIngestAfterRestart: the sequence that orders a host's ingests lives
+// in memory only. After a restart (a new Ingester on the same database)
+// the next snapshot is written, although the new sequence starts below the
+// last number the old Ingester used, and also when the server's clock
+// stepped back across the restart.
+func TestIngestAfterRestart(t *testing.T) {
+	e := newEnv(t)
+	t0 := e.now
+	for i := range 3 {
+		s := e.snapshot(t0.Add(time.Duration(i) * time.Minute))
+		s.Packages = s.Packages[i:]
+		if _, err := e.ingestAt("web-01", s, t0.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.in = New(e.st, quiet, Options{Now: func() time.Time { return e.now }})
+	t1 := t0.Add(-time.Hour)
+	s := e.snapshot(t1)
+	s.Packages = s.Packages[3:]
+	if sum, err := e.ingestAt("web-01", s, t1); err != nil || sum.Journal != 1 {
+		t.Fatalf("first ingest after the restart: %+v %v", sum, err)
+	}
+	if a, _ := e.st.AssetByHost(context.Background(), "id-web-01"); !a.LastSeen.Equal(t1) {
+		t.Errorf("last_seen %s, want %s", a.LastSeen, t1)
+	}
+}
+
 // TestIngestRaceKeepsNewer: two snapshots of a host reach Ingest, and the
 // later one is written first. The earlier one is refused, whatever the
 // receipt times say, so the inventory is not rolled back.
