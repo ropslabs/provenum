@@ -673,3 +673,35 @@ func TestFailingInSameSecond(t *testing.T) {
 		t.Fatalf("success after the failure still failing: %+v", st[0])
 	}
 }
+
+// TestFailingAfterClockStepsBack: the wall clock can step back between a
+// success and the next attempt (NTP, a resumed VM). The failure then has
+// an earlier time than the success before it and must still show
+// (TestFeedsListAndSync was flaky on this).
+func TestFailingAfterClockStepsBack(t *testing.T) {
+	for _, step := range []time.Duration{3 * time.Second, 24 * time.Hour} {
+		t.Run(step.String(), func(t *testing.T) {
+			f := newFixture(t, nil)
+			ctx := context.Background()
+			if err := f.svc.Sync(ctx, nil, false, "test"); err != nil {
+				t.Fatal(err)
+			}
+			f.now = f.now.Add(-step)
+			f.srv.status = http.StatusBadGateway
+			if err := f.svc.Sync(ctx, nil, false, "test"); err == nil {
+				t.Fatal("sync against HTTP 502 succeeded")
+			}
+			st, err := f.svc.Status(ctx)
+			if err != nil || !st[0].Failing() || !strings.Contains(st[0].LastError, "HTTP 502") {
+				t.Fatalf("failure after the clock stepped back not shown: %+v %v", st, err)
+			}
+			f.srv.status = 0
+			if err := f.svc.Sync(ctx, nil, false, "test"); err != nil {
+				t.Fatal(err)
+			}
+			if st, _ = f.svc.Status(ctx); st[0].Failing() || st[0].LastError != "" {
+				t.Fatalf("success after the failure still failing: %+v", st[0])
+			}
+		})
+	}
+}

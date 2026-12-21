@@ -818,13 +818,13 @@ type Status struct {
 	store.FeedState
 }
 
-// Failing reports whether the last attempt failed. Every successful
+// Failing reports whether the latest attempt failed: every successful
 // attempt clears the error (store: RecordFeedAttempt, the generation
-// commit). Times are stored in whole seconds, so a failure in the second
-// of the last success has the same time as it and still counts; only an
-// error older than the last success does not.
+// commit). The times of the error and of the last success are never
+// compared, as the wall clock can step back between them (NTP, a resumed
+// VM).
 func (st Status) Failing() bool {
-	return st.LastError != "" && !st.LastErrorAt.Before(st.LastSuccess)
+	return st.LastError != ""
 }
 
 // Status returns every configured feed's status in configuration order.
