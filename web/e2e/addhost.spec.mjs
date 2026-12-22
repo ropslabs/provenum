@@ -98,10 +98,14 @@ test("add a host, run the command on a real container, confirm the key, first sc
   await expect(page.getByRole("heading", { name: "2 · Run the setup command on the host" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "3 · Confirm the host key" })).toBeVisible();
   // The package step before the release: build, check, copy; no download.
-  const lines = await blockText(page, "Package lines");
-  expect(lines).toContain("make debs");
-  expect(lines).toContain("scp bin/packages/provenum-collect_");
-  expect(lines).not.toMatch(/curl|wget/);
+  // Two blocks, each with its own copy button; the target's port (not 22
+  // here) is in the scp line.
+  const workstation = await blockText(page, "On your workstation");
+  expect(workstation).toContain("make debs");
+  expect(workstation).toContain(`scp -P ${port} bin/packages/provenum-collect_*_amd64.deb admin@${address}:`);
+  expect(workstation).not.toMatch(/curl|wget|apt install/);
+  expect(await blockText(page, "On the host")).toBe("sudo apt install ./provenum-collect_*_amd64.deb");
+  await expect(page.getByRole("button", { name: "Copy" })).toHaveCount(3);
 
   // The command is exactly what the server sends.
   const command = await blockText(page, "Setup command");
@@ -113,7 +117,7 @@ test("add a host, run the command on a real container, confirm the key, first sc
 
   // The copy button works without the Clipboard API (plain HTTP, old browsers).
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }));
-  await page.getByRole("button", { name: "Copy" }).nth(1).click();
+  await page.getByRole("button", { name: "Copy" }).nth(2).click();
   await expect(page.getByText("Copied.")).toBeVisible();
 
   const printed = runSetup(command);
@@ -124,6 +128,19 @@ test("add a host, run the command on a real container, confirm the key, first sc
   const result = page.getByRole("region", { name: "web-01 is set up" });
   await expect(result).toBeVisible();
   await expect(result).toContainText("Debian");
+  // What was asked, and only that: the container has neither systemd nor a
+  // container runtime, so no "0 services" or "0 containers".
+  const fact = (name) => result.getByText(name, { exact: true }).locator("..");
+  await expect(fact("Services")).toContainText("no systemd");
+  await expect(fact("Containers")).toContainText("Docker and Podman not installed");
+  await expect(result).not.toContainText(/\b0 (containers|services)\b/);
+  await expect(fact("Installed packages")).toContainText(/\d+ packages/);
+  // openssl is on the target (libssl3, from the source openssl): the search for it.
+  await fact("Installed packages").getByRole("link", { name: "Where does openssl run?" }).click();
+  await expect(page).toHaveURL(/\/where\?q=openssl$/);
+  await expect(page.getByText("web-01").first()).toBeVisible();
+  await page.goBack();
+  await expect(result).toBeVisible();
   // No vulnerability data here (the server is offline, with no bundle): what
   // the host needs is unknown, and the page says why. Never "up to date".
   await expect(result.getByText("Pending updates").locator("..")).toContainText("unknown");
@@ -149,7 +166,7 @@ test("a reload resumes with the package lines and the command, and a failed firs
   await page.reload();
   await expect(page.getByRole("heading", { name: "3 · Confirm the host key" })).toBeVisible();
   // Not only the paste step: the package lines and the command are there again.
-  expect(await blockText(page, "Package lines")).toContain("make debs");
+  expect(await blockText(page, "On your workstation")).toContain("make debs");
   expect(await blockText(page, "Setup command")).toBe(command);
   await shot(page, "06-resumed-after-reload");
 

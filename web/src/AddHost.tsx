@@ -11,7 +11,12 @@ import {
   explainScanError,
   type HostFormErrors,
   otherUserNext,
-  packageLines,
+  containersOf,
+  type Known,
+  packageSteps,
+  packagesOf,
+  searchExample,
+  servicesOf,
   phaseOf,
   setupUser,
   supportedDistribution,
@@ -21,7 +26,7 @@ import { ApiError, api } from "./api";
 import { Card, Problem } from "./App";
 import { ago, plural } from "./format";
 import { Link, navigate, path } from "./router";
-import type { Feeds, HostInfo, HostSetup, ScanJob, WhoAmI } from "./types";
+import type { Feeds, HostInfo, HostSetup, PackageInfo, ScanJob, WhoAmI } from "./types";
 
 // "Add host" (ROADMAP v0.1, ADR 0019): a form, then the package and the setup
 // command to run on the host, then the pasted fingerprints, then the first
@@ -246,6 +251,7 @@ function Explanation({ e }: { e: Explained }) {
 
 // SetupSteps: the package and the command, exactly as the server sends it.
 function SetupSteps({ h }: { h: HostInfo }) {
+  const steps = packageSteps(h);
   const setup = useQuery({ queryKey: ["host-setup"], queryFn: () => api<HostSetup>("/api/v1/host-setup"), refetchInterval: false });
   return (
     <>
@@ -253,9 +259,12 @@ function SetupSteps({ h }: { h: HostInfo }) {
         <div className="space-y-3 px-5 pb-5 text-sm">
           <p>
             The host needs the <code className="font-mono">provenum-collect</code> package of this server’s version. The setup command does not install it, and it downloads
-            nothing. Until the first release has download links, build the package and copy it to the host:
+            nothing. Until the first release has download links, build the package and copy it to the host.
           </p>
-          <CodeBlock text={packageLines} label="Package lines" />
+          <h3 className="font-medium">On your workstation</h3>
+          <CodeBlock text={steps.workstation} label="On your workstation" />
+          <h3 className="font-medium">On the host</h3>
+          <CodeBlock text={steps.host} label="On the host" />
           <p className="text-xs text-muted">
             Hosts without internet need nothing more: the package is a single file. The host must run Debian or Ubuntu, with <code className="font-mono">sudo</code> and{" "}
             <code className="font-mono">openssh-server</code>.
@@ -328,7 +337,7 @@ function Install({ h, setJob }: { h: HostInfo; setJob: (id?: string) => void }) 
         </p>
       )}
       <SetupSteps h={h} />
-      <Card title="3 · Confirm the host key" aside="no trust on first use">
+      <Card title="3 · Confirm the host key" aside="so Provenum knows it is the right machine">
         <form
           className="space-y-3 px-5 pb-5 text-sm"
           onSubmit={(ev) => {
@@ -517,20 +526,44 @@ function Result({ h }: { h: HostInfo }) {
   const sentence = dataSentence(data);
   const supported = supportedDistribution(h);
   const a = h.asset;
+  const pkgs = useQuery({
+    queryKey: ["packages", h.name],
+    queryFn: () => api<{ packages: PackageInfo[] }>(`/api/v1/hosts/${encodeURIComponent(h.name)}/packages`),
+  });
+  const list = pkgs.data?.packages;
+  const containers = containersOf(h, list?.map((p) => p.name));
+  const services = servicesOf(h);
+  const packages = packagesOf(h, list?.length);
+  const example = searchExample(list);
   return (
     <>
       <Card title={`${h.name} is set up`} aside={h.last_scan?.finished_at ? `scanned ${ago(h.last_scan.finished_at)}` : undefined}>
-        <dl className="grid gap-x-8 gap-y-3 px-5 pb-5 text-sm sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="grid gap-x-8 gap-y-3 px-5 pb-5 text-sm sm:grid-cols-3 lg:grid-cols-6">
           <div>
             <dt className="text-xs text-muted">System</dt>
             <dd>{a?.os ?? "—"}{a?.arch ? ` · ${a.arch}` : ""}</dd>
           </div>
           <div>
-            <dt className="text-xs text-muted">What runs</dt>
+            <dt className="text-xs text-muted">Installed packages</dt>
             <dd>
-              {h.counts
-                ? `${plural(h.counts.containers, "container")}, ${plural(h.counts.services, "service")}`
-                : "—"}
+              <Fact k={packages} />
+              {example && (
+                <Link to={path({ page: "where", q: example })} className="mt-0.5 block text-xs text-brand hover:underline">
+                  Where does {example} run?
+                </Link>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted">Containers</dt>
+            <dd>
+              <Fact k={containers} />
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted">Services</dt>
+            <dd>
+              <Fact k={services} />
             </dd>
           </div>
           <div>
@@ -575,6 +608,17 @@ function Result({ h }: { h: HostInfo }) {
         </Link>
       </div>
     </>
+  );
+}
+
+// Fact shows a Known: unknown always with its reason.
+function Fact({ k }: { k: Known }) {
+  if (k.state !== "unknown") return <span className={k.state === "absent" ? "text-muted" : undefined}>{k.text}</span>;
+  return (
+    <span>
+      {k.text}
+      {k.reason !== "loading" && <span className="block text-xs text-muted">{k.reason}</span>}
+    </span>
   );
 }
 

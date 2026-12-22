@@ -9,7 +9,11 @@ import {
   explainConfirmError,
   explainCreateError,
   explainScanError,
-  packageLines,
+  containersOf,
+  packagesOf,
+  packageSteps,
+  searchExample,
+  servicesOf,
   phaseOf,
   setupUnfinished,
   supportedDistribution,
@@ -193,10 +197,70 @@ test("only Debian and Ubuntu are supported", () => {
   assert.equal(supportedDistribution(host({ asset: { os_id: "alpine" } })), false);
 });
 
-test("the package lines hold nothing typed into the form and download nothing", () => {
-  assert.doesNotMatch(packageLines, /curl|wget|\| *sh/);
-  assert.match(packageLines, /make debs/);
-  assert.match(packageLines, /sha256sum -c/);
-  assert.match(packageLines, /scp /);
-  assert.match(packageLines, /apt install \.\/provenum-collect_/);
+test("step 1: a block for the workstation and one for the host; the port in scp only when it is not 22", () => {
+  const std = packageSteps({ address: "192.0.2.10", port: 22 });
+  assert.match(std.workstation, /make debs/);
+  assert.match(std.workstation, /sha256sum -c/);
+  assert.match(std.workstation, /^scp bin\/packages\/provenum-collect_\*_amd64\.deb admin@192\.0\.2\.10:$/m);
+  assert.doesNotMatch(std.workstation, /apt install/);
+  assert.equal(std.host, "sudo apt install ./provenum-collect_*_amd64.deb");
+  assert.match(packageSteps({ address: "web-01.example.org", port: 2222 }).workstation, /^scp -P 2222 bin\/packages\/\S+ admin@web-01\.example\.org:$/m);
+  // scp wants brackets around an IPv6 address.
+  assert.match(packageSteps({ address: "2001:db8::10", port: 22 }).workstation, /admin@\[2001:db8::10\]:$/m);
+  for (const b of Object.values(packageSteps({ address: "192.0.2.10", port: 2222 }))) {
+    assert.doesNotMatch(b, /curl|wget|\| *sh/);
+  }
+});
+
+const cov = (collector, status, error) => ({ collector, status, error, last_run: "2026-12-22T10:00:00Z" });
+const scanned = (coverage, counts) => host({ key_status: "confirmed", last_scan: scan("ok"), coverage, counts });
+const noSocket = (rt) => cov(`containers.${rt}`, "skipped", `${rt} is not installed (no socket at /run/${rt}.sock)`);
+
+test("containers: zero only where the runtimes were asked", () => {
+  const ok = [cov("dpkg", "ok"), cov("containers.docker", "ok"), cov("containers.podman", "ok")];
+  assert.deepEqual(containersOf(scanned(ok, { containers: 0, running: 0, services: 0 }), []), { state: "known", text: "0 containers" });
+  assert.deepEqual(containersOf(scanned(ok, { containers: 3, running: 2, services: 0 }), []), { state: "known", text: "3 containers" });
+  // Asked, and no workload rows at all: still a real zero.
+  assert.equal(containersOf(scanned(ok, undefined), []).text, "0 containers");
+  // No socket and no package: certainly not installed.
+  const none = [cov("dpkg", "ok"), noSocket("docker"), noSocket("podman")];
+  assert.deepEqual(containersOf(scanned(none), ["bash", "openssh-server"]), { state: "absent", text: "Docker and Podman not installed" });
+  // No socket, but the package is there: not "not installed", unknown with the reason.
+  const docker = containersOf(scanned(none), ["docker.io"]);
+  assert.equal(docker.state, "unknown");
+  assert.match(docker.reason, /Docker: docker is not installed \(no socket/);
+  // The package list not read: unknown, never "not installed".
+  assert.equal(containersOf(scanned([cov("dpkg", "failed", "x"), noSocket("docker"), noSocket("podman")]), []).state, "unknown");
+  assert.equal(containersOf(scanned(none), undefined).state, "unknown");
+  // A runtime that failed or was not collected: unknown, with what is known.
+  const failed = containersOf(scanned([cov("dpkg", "ok"), cov("containers.docker", "ok"), cov("containers.podman", "failed", "permission denied")], { containers: 2, running: 2, services: 0 }), []);
+  assert.deepEqual(failed, { state: "unknown", text: "2 containers or more", reason: "2 containers in Docker; Podman: permission denied" });
+  const missing = containersOf(scanned([cov("dpkg", "ok")]), []);
+  assert.equal(missing.state, "unknown");
+  assert.match(missing.reason, /Docker: not collected; Podman: not collected/);
+});
+
+test("services: zero only where systemd was asked", () => {
+  assert.deepEqual(servicesOf(scanned([cov("systemd", "ok")], { containers: 0, running: 0, services: 0 })), { state: "known", text: "0 services" });
+  assert.deepEqual(servicesOf(scanned([cov("systemd", "ok")], { containers: 0, running: 0, services: 12 })), { state: "known", text: "12 services" });
+  assert.deepEqual(servicesOf(scanned([cov("systemd", "unsupported", "systemd is not the running init system")])), { state: "absent", text: "no systemd" });
+  assert.deepEqual(servicesOf(scanned([cov("systemd", "failed", "dbus: connection refused")])), { state: "unknown", text: "unknown", reason: "systemd: dbus: connection refused" });
+  assert.equal(servicesOf(scanned([])).reason, "systemd: not collected");
+});
+
+test("installed packages: counted only where dpkg was read", () => {
+  assert.deepEqual(packagesOf(scanned([cov("dpkg", "ok")]), 412), { state: "known", text: "412 packages" });
+  assert.deepEqual(packagesOf(scanned([cov("dpkg", "failed", "no status file")]), 0), { state: "unknown", text: "unknown", reason: "dpkg: no status file" });
+  assert.equal(packagesOf(scanned([]), 3).state, "unknown");
+});
+
+test("the search example: openssl if the host has it, else another installed package", () => {
+  const p = (name, source_name = name) => ({ name, source_name });
+  assert.equal(searchExample([p("bash"), p("openssl")]), "openssl");
+  // libssl3 comes from the source openssl: the search finds it by that name.
+  assert.equal(searchExample([p("bash"), p("libssl3", "openssl")]), "openssl");
+  assert.equal(searchExample([p("bash"), p("openssh-server", "openssh")]), "openssh");
+  assert.equal(searchExample([p("zlib1g", "zlib"), p("adduser")]), "adduser");
+  assert.equal(searchExample([]), undefined);
+  assert.equal(searchExample(undefined), undefined);
 });

@@ -306,7 +306,10 @@ the small UI items (a) and (c), the CVE IDs of the Ubuntu Pro image action and t
       Screenshots: kept outside the repository, named in the PR. Before the merge (requested
       2026-12-22): every hint names the user stored for the host, never a fixed one (`runError` in
       `providers/ssh`, the page's advice and removal steps; hosts set up before keep `provenum`), and
-      a host scanned before whose latest scan failed is no longer "Setup not finished"*
+      a host scanned before whose latest scan failed is no longer "Setup not finished". After the
+      screenshots: step 1 in two blocks (workstation, host; `scp -P` for a port other than 22), the
+      result counts only what was asked (unknown with the reason, never 0) and the installed
+      packages with "Where does openssl run?"*
 - [ ] **After "Add host", its own PR:** the CLI inside the Docker container (moved into v0.1 on
       2026-12-22: with a key mismatch the web UI points to `provenum hosts confirm-key`, which must
       work with Docker too). `docker compose exec provenum provenum where openssl`, found

@@ -206,8 +206,9 @@ start page) takes an admin's session through the same steps, one card each:
 1. **Form:** name, address, port. Mistakes are named before anything is sent; the server checks
    again. The host is stored at once in `pending_host_key`, also when it cannot be reached (its
    `key_error` says why), so that a reload can resume it.
-2. **Install the package** (until the release has download links: build with `make debs`, check the
-   sum, copy with `scp`), and **run the setup command** exactly as the server sends it
+2. **Install the package** (until the release has download links, two blocks with a copy button
+   each: on the workstation build with `make debs`, check the sum, copy with `scp`, with `-P` when
+   the host's SSH port is not 22; on the host `apt install`), and **run the setup command** exactly as the server sends it
    ([above](#setup-command)). Both are shown again whenever the page is reopened for a host whose
    key is not confirmed: `/hosts/new?host=NAME`, also from "Setup not finished · continue" in the
    host list and on the start page.
@@ -220,7 +221,12 @@ start page) takes an admin's session through the same steps, one card each:
    missing, timeout) and "Scan again", without starting over; the package and the command can be
    shown again from there. Without data from the feeds the result reads **unknown**, never "up to
    date", and says why: still loading (only while a feed without data is syncing), failing
-   (with the error), the server is set to offline, or the state could not be read.
+   (with the error), the server is set to offline, or the state could not be read. The result
+   counts only what was asked: installed packages where dpkg was read (with "Where does openssl
+   run?", or another installed package without openssl); containers where the Docker and Podman
+   collectors ran ("not installed" only with no socket *and* no package of the runtime); services
+   where systemd was asked ("no systemd" when it is not the init system). Otherwise "unknown"
+   with the collector's reason, never 0.
 
 "Remove this host" on the host page gives the removal steps ([below](#removing-a-host)). A session
 without `host-setup` sees none of this. Browser tests against a real server and a container:

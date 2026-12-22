@@ -297,16 +297,111 @@ export function assessed(h: HostInfo): boolean {
   return h.actions !== undefined;
 }
 
-// The lines for step 1, before there is a download. They hold nothing typed
-// into the form.
-export const packageLines = `# On a workstation with the Provenum source (once per version):
+// The lines for step 1, before there is a download: one block for the
+// workstation, one for the host, each copied on its own. They hold the host's
+// address and port as the server stored them (an IP address or a DNS name,
+// checked by the server; never free text), and download nothing.
+export function packageSteps(h: { address?: string; port?: number }): { workstation: string; host: string } {
+  const addr = h.address ?? "HOST";
+  // scp needs brackets around an IPv6 address.
+  const target = addr.includes(":") ? `[${addr}]` : addr;
+  const port = h.port && h.port !== 22 ? `-P ${h.port} ` : "";
+  return {
+    workstation: `# With the Provenum source (once per version): build, check, copy.
 make debs
-# Check the sum, then copy the package to the host (replace admin@HOST):
 (cd bin/packages && sha256sum -c --ignore-missing SHA256SUMS)
-scp bin/packages/provenum-collect_*_amd64.deb admin@HOST:
+# Replace admin with your user on the host:
+scp ${port}bin/packages/provenum-collect_*_amd64.deb admin@${target}:`,
+    host: "sudo apt install ./provenum-collect_*_amd64.deb",
+  };
+}
 
-# On the host:
-sudo apt install ./provenum-collect_*_amd64.deb`;
+// What is known about a part of the host after a scan: a number, a part that
+// is not there (only where that is certain), or unknown with the reason.
+// Never 0 for something that was not looked at (principle 8).
+export type Known = { state: "known"; text: string } | { state: "absent"; text: string } | { state: "unknown"; text: string; reason: string };
+
+type Coverage = NonNullable<HostInfo["coverage"]>[number];
+
+function coverageOf(h: HostInfo, collector: string): Coverage | undefined {
+  return h.coverage?.find((c) => c.collector === collector);
+}
+
+// The packages that install each container runtime (Debian, Ubuntu and the
+// vendors' repositories).
+const runtimePackages: Record<string, string[]> = {
+  docker: ["docker.io", "docker-ce", "docker-engine", "moby-engine"],
+  podman: ["podman"],
+};
+const runtimeTitle: Record<string, string> = { docker: "Docker", podman: "Podman" };
+
+// containersOf: the containers collectors run once per runtime. A runtime
+// counts as not installed only when its collector found no socket *and*
+// the package list (collected) has none of its packages; a socket missing
+// while the package is there is unknown (installed, not running?).
+// packages: the host's binary package names, undefined while not loaded.
+export function containersOf(h: HostInfo, packages: string[] | undefined): Known {
+  const dpkgOK = coverageOf(h, "dpkg")?.status === "ok";
+  const installed = new Set(packages ?? []);
+  const ok: string[] = [];
+  const absent: string[] = [];
+  const unknown: string[] = [];
+  for (const rt of Object.keys(runtimePackages)) {
+    const title = runtimeTitle[rt] ?? rt;
+    const c = coverageOf(h, `containers.${rt}`);
+    if (!c) {
+      unknown.push(`${title}: not collected`);
+    } else if (c.status === "ok") {
+      ok.push(title);
+    } else if (c.status === "skipped" && dpkgOK && packages && !(runtimePackages[rt] ?? []).some((p) => installed.has(p))) {
+      absent.push(title);
+    } else {
+      unknown.push(`${title}: ${c.error || c.status}`);
+    }
+  }
+  if (unknown.length > 0) {
+    const known = ok.length > 0 ? `${plural(h.counts?.containers ?? 0, "container")} in ${ok.join(" and ")}; ` : "";
+    return { state: "unknown", text: ok.length > 0 ? `${plural(h.counts?.containers ?? 0, "container")} or more` : "unknown", reason: known + unknown.join("; ") };
+  }
+  if (ok.length === 0) return { state: "absent", text: `${absent.join(" and ")} not installed` };
+  return { state: "known", text: plural(h.counts?.containers ?? 0, "container") };
+}
+
+// servicesOf: active service units, only where systemd was asked.
+export function servicesOf(h: HostInfo): Known {
+  const c = coverageOf(h, "systemd");
+  if (!c) return { state: "unknown", text: "unknown", reason: "systemd: not collected" };
+  if (c.status === "ok") return { state: "known", text: plural(h.counts?.services ?? 0, "service") };
+  if (c.status === "unsupported") return { state: "absent", text: "no systemd" };
+  return { state: "unknown", text: "unknown", reason: `systemd: ${c.error || c.status}` };
+}
+
+// packagesOf: the number of installed packages, only where dpkg was read.
+export function packagesOf(h: HostInfo, count: number | undefined): Known {
+  const c = coverageOf(h, "dpkg");
+  if (!c || c.status !== "ok") return { state: "unknown", text: "unknown", reason: `dpkg: ${c ? c.error || c.status : "not collected"}` };
+  if (count === undefined) return { state: "unknown", text: "…", reason: "loading" };
+  return { state: "known", text: plural(count, "package") };
+}
+
+// plural as format.ts has it; repeated here, because this module is loaded
+// by Node's test runner, which resolves no import without an extension.
+function plural(n: number, word: string): string {
+  return `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
+}
+
+// A package to try "Where does … run?" with: openssl when the host has it
+// (by binary or source name, as the search matches), otherwise another
+// installed source package, the more familiar the better.
+const examples = ["openssl", "openssh", "curl", "systemd", "bash", "coreutils"];
+
+export function searchExample(packages: { name: string; source_name: string }[] | undefined): string | undefined {
+  if (!packages || packages.length === 0) return undefined;
+  const names = new Set(packages.flatMap((p) => [p.name, p.source_name]));
+  for (const e of examples) if (names.has(e)) return e;
+  return [...new Set(packages.map((p) => p.source_name || p.name))].sort()[0];
+}
+
 
 // Only Debian and Ubuntu hosts can be added here (ADR 0019).
 export function supportedDistribution(h: HostInfo): boolean | undefined {
