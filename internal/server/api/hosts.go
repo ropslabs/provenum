@@ -200,7 +200,7 @@ type HostRequest struct {
 	Name    string   `json:"name"`
 	Address string   `json:"address,omitempty"` // default: name
 	Port    int      `json:"port,omitempty"`    // default 22
-	User    string   `json:"user,omitempty"`    // default provenum
+	User    string   `json:"user,omitempty"`    // default provenum-collect (hostsetup.User)
 	Mode    string   `json:"mode,omitempty"`    // default ssh-installed
 	Labels  []string `json:"labels,omitempty"`
 	// Fingerprint (SHA256:…) confirms the host key at creation: the host is
@@ -236,7 +236,7 @@ func (r *HostRequest) normalise() error {
 		return fmt.Errorf("host %s: port %d out of range", r.Name, r.Port)
 	}
 	if r.User == "" {
-		r.User = "provenum"
+		r.User = hostsetup.User
 	}
 	if !userRe.MatchString(r.User) {
 		return fmt.Errorf("host %s: user %q is not a valid login name", r.Name, r.User)
@@ -718,8 +718,13 @@ func (s *Server) importHosts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("an import needs 1 to %d hosts", maxImport))
 		return
 	}
+	// A host that exists keeps its stored user unless the request names one:
+	// the default user changed (provenum to provenum-collect, 2026-12-22), and
+	// an import must not move hosts set up with the old one.
+	userGiven := make([]bool, len(req.Hosts))
 	seen := map[string]bool{}
 	for i := range req.Hosts {
+		userGiven[i] = req.Hosts[i].User != ""
 		if err := req.Hosts[i].normalise(); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -753,8 +758,11 @@ func (s *Server) importHosts(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.now().UTC().Truncate(time.Second)
 	out := make([]ImportResult, 0, len(req.Hosts))
-	for _, hr := range req.Hosts {
+	for i, hr := range req.Hosts {
 		h, err := s.store.HostByName(r.Context(), hr.Name)
+		if err == nil && !userGiven[i] {
+			hr.User = h.User
+		}
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			h = store.Host{

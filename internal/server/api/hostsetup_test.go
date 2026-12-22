@@ -91,19 +91,21 @@ func TestHostSetupWithSession(t *testing.T) {
 	k, _ := f.st.SSHKeyByName(t.Context(), "default")
 	want, _ := hostsetup.Command(k.PublicKey)
 	if resp.StatusCode != http.StatusOK || str(body, "command") != want || str(body, "removal_command") != hostsetup.Removal ||
-		str(body, "user") != "provenum" || str(body, "home") != "/var/lib/provenum-collect" ||
+		str(body, "user") != "provenum-collect" || str(body, "home") != "/var/lib/provenum-collect" ||
 		str(body, "authorized_keys_line") != `restrict,command="sudo /usr/bin/provenum-collect" `+k.PublicKey {
 		t.Fatalf("host-setup: %d %v", resp.StatusCode, body)
 	}
 
 	ed, ec := newKey(t), newECDSAKey(t)
 	f.keys.set("192.0.2.10", ed, ec)
-	// Only SSH installed mode with the user provenum: never temporary mode
-	// (the server key would be root) nor another account.
+	// Only SSH installed mode with the user provenum-collect: never temporary
+	// mode (the server key would be root) nor another account, not even
+	// provenum (the Provenum server's own user).
 	for _, req := range []HostRequest{
 		{Name: "web-01", Address: "192.0.2.10", Mode: "ssh-temporary"},
 		{Name: "web-01", Address: "192.0.2.10", Mode: "upload"},
 		{Name: "web-01", Address: "192.0.2.10", User: "root"},
+		{Name: "web-01", Address: "192.0.2.10", User: "provenum"},
 	} {
 		if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, req); resp.StatusCode != http.StatusForbidden {
 			t.Errorf("create %+v: %d %v", req, resp.StatusCode, body)

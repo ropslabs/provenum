@@ -95,7 +95,7 @@ Delete the `tokens/` directory afterwards: the tokens are now on the hosts.
 ### By hand (SSH installed mode)
 
 Install the package, then run the setup command ([hosts.md](hosts.md#setup-command)): it creates
-the user `provenum`, allows the server's key to run only `provenum-collect`, adds the sudoers rule
+the user `provenum-collect`, allows the server's key to run only `provenum-collect`, adds the sudoers rule
 for `provenum-collect` without arguments, and prints the host key fingerprints to confirm.
 
 ```sh

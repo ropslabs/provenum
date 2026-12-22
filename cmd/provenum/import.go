@@ -14,6 +14,7 @@ import (
 	"github.com/ropslabs/provenum/internal/client"
 	"github.com/ropslabs/provenum/internal/inventory"
 	"github.com/ropslabs/provenum/internal/server/api"
+	"github.com/ropslabs/provenum/internal/server/hostsetup"
 )
 
 // labelRe mirrors the server's label rule, to skip unusable group names with
@@ -33,9 +34,10 @@ func newHostsImportCmd() *cobra.Command {
 			"ansible_host and ansible_port, and groups, which become labels. Existing hosts are\n" +
 			"updated; confirmed host keys are kept. Dynamic inventories, templates and vault\n" +
 			"values are not supported (export with `ansible-inventory --list -y`).\n\n" +
-			"The SSH user is --user (default provenum, the user the provenum_target role\n" +
-			"creates), not ansible_user, which is usually an admin account; --ansible-user\n" +
-			"takes ansible_user where it is set.\n\n" +
+			"The SSH user is --user (default provenum-collect, the user the provenum_target\n" +
+			"role and the setup command create), not ansible_user, which is usually an admin\n" +
+			"account; --ansible-user takes ansible_user where it is set. An existing host keeps\n" +
+			"its user unless --user or --ansible-user is given.\n\n" +
 			"Afterwards the server fetches the host keys of every host without a confirmed\n" +
 			"key; with --known-hosts, keys listed there are confirmed. Hosts without a\n" +
 			"confirmed key stay pending_host_key and are not scanned.",
@@ -65,7 +67,10 @@ func newHostsImportCmd() *cobra.Command {
 			reqs := make([]api.HostRequest, 0, len(hosts))
 			fromInventory := map[string]int{}
 			for _, h := range hosts {
-				r := api.HostRequest{Name: h.Name, Address: h.Address, Port: h.Port, User: user, Mode: mode}
+				r := api.HostRequest{Name: h.Name, Address: h.Address, Port: h.Port, Mode: mode}
+				if cmd.Flags().Changed("user") {
+					r.User = user // otherwise new hosts get the default and existing ones keep theirs
+				}
 				if useAnsibleUser && h.User != "" {
 					r.User = h.User
 					fromInventory[h.User]++
@@ -121,7 +126,7 @@ func newHostsImportCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&file, "ansible", "", "Ansible inventory file (INI, or YAML with .yml/.yaml)")
-	f.StringVar(&user, "user", "provenum", "SSH user for all imported hosts")
+	f.StringVar(&user, "user", hostsetup.User, "SSH user for all imported hosts")
 	f.BoolVar(&useAnsibleUser, "ansible-user", false, "use ansible_user where the inventory sets it")
 	f.StringVar(&mode, "mode", "ssh-installed", "collection mode: ssh-installed, ssh-temporary or upload")
 	f.StringArrayVar(&knownHosts, "known-hosts", nil, "confirm host keys listed in this known_hosts file (repeatable)")

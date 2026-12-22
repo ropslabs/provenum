@@ -71,8 +71,9 @@ func runAs(ctx context.Context, id, user, shell, command string) (string, error)
 }
 
 // hostState is what the setup command may change on a host.
-const hostState = `getent passwd provenum || echo 'no user provenum'
-getent group provenum || echo 'no group provenum'
+const hostState = `getent passwd provenum-collect || echo 'no user provenum-collect'
+getent group provenum-collect || echo 'no group provenum-collect'
+getent passwd provenum || echo 'no user provenum'
 ls -lan --time-style=+ /var/lib/provenum-collect /var/lib/provenum-collect/.ssh 2>&1
 sha256sum /var/lib/provenum-collect/.ssh/authorized_keys /etc/sudoers.d/provenum-collect 2>&1
 stat -c '%n %U:%G %a' /var/lib/provenum-collect/.ssh /var/lib/provenum-collect/.ssh/authorized_keys /etc/sudoers.d/provenum-collect 2>&1
@@ -98,7 +99,7 @@ func TestHostSetupCommand(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 			defer cancel()
 			id, host, port := startImage(ctx, t, image, setupTarget)
-			keys := waitForKeys(ctx, t, id, "provenum", host, port)
+			keys := waitForKeys(ctx, t, id, hostsetup.User, host, port)
 
 			first, err := runAs(ctx, id, "admin", "bash", command)
 			if err != nil || !strings.Contains(first, "provenum: done.") {
@@ -113,12 +114,12 @@ func TestHostSetupCommand(t *testing.T) {
 				}
 			}
 			state, _ := runAs(ctx, id, "", "sh", hostState)
-			if !strings.Contains(state, ":/var/lib/provenum-collect:/bin/sh") || !strings.Contains(state, "/var/lib/provenum-collect/.ssh provenum:provenum 700") ||
-				!strings.Contains(state, "/var/lib/provenum-collect/.ssh/authorized_keys provenum:provenum 600") ||
+			if !strings.Contains(state, ":/var/lib/provenum-collect:/bin/sh") || !strings.Contains(state, "/var/lib/provenum-collect/.ssh provenum-collect:provenum-collect 700") ||
+				!strings.Contains(state, "/var/lib/provenum-collect/.ssh/authorized_keys provenum-collect:provenum-collect 600") ||
 				!strings.Contains(state, "/etc/sudoers.d/provenum-collect root:root 440") {
 				t.Errorf("after the setup command:\n%s", state)
 			}
-			if shadow, _ := runAs(ctx, id, "", "sh", "getent shadow provenum | cut -d: -f2"); strings.TrimSpace(shadow) != "*" {
+			if shadow, _ := runAs(ctx, id, "", "sh", "getent shadow provenum-collect | cut -d: -f2"); strings.TrimSpace(shadow) != "*" {
 				t.Errorf("password field %q, want * (key login only)", shadow)
 			}
 			if left, _ := runAs(ctx, id, "", "sh", "ls -A /tmp"); strings.TrimSpace(left) != "" {
@@ -134,7 +135,7 @@ func TestHostSetupCommand(t *testing.T) {
 				t.Errorf("the second run changed the host:\n%s\nbefore:\n%s", again, state)
 			}
 
-			target := sshprov.Target{Name: "setup-target", Address: host, Port: port, User: "provenum", HostKey: keys[0]}
+			target := sshprov.Target{Name: "setup-target", Address: host, Port: port, User: hostsetup.User, HostKey: keys[0]}
 			res, err := sshprov.Collector{Signer: signer}.Installed(ctx, target)
 			if err != nil {
 				t.Fatalf("collect: %v\nstderr: %s", err, res.Stderr)
@@ -144,13 +145,13 @@ func TestHostSetupCommand(t *testing.T) {
 				s.Host.OS.ID != strings.Split(image, ":")[0] || len(s.Packages) == 0 {
 				t.Fatalf("snapshot: %v root=%v host=%+v", err, s.Agent.Root, s.Host)
 			}
-			assertOnlyCollect(ctx, t, id, "provenum", signer, host, port, keys[0])
+			assertOnlyCollect(ctx, t, id, hostsetup.User, signer, host, port, keys[0])
 
 			out, err := runAs(ctx, id, "admin", "bash", hostsetup.Removal)
-			if err != nil || !strings.Contains(out, "removed the user provenum") {
+			if err != nil || !strings.Contains(out, "removed the user provenum-collect") {
 				t.Fatalf("removal: %v\n%s", err, out)
 			}
-			if after, _ := runAs(ctx, id, "", "sh", hostState); !strings.Contains(after, "no user provenum") || !strings.Contains(after, "no group provenum") ||
+			if after, _ := runAs(ctx, id, "", "sh", hostState); !strings.Contains(after, "no user provenum-collect") || !strings.Contains(after, "no group provenum-collect") ||
 				!strings.Contains(after, "ls: cannot access '/var/lib/provenum-collect'") || !strings.Contains(after, "sha256sum: /etc/sudoers.d/provenum-collect: No such file") {
 				t.Errorf("after the removal:\n%s", after)
 			}
@@ -163,9 +164,10 @@ func TestHostSetupCommand(t *testing.T) {
 
 // TestHostSetupCommandRefuses checks that the setup command stops with a
 // clear message and changes nothing when sudo is missing (as root and as a
-// user), the package is missing, the user provenum is the Provenum server's,
+// user), the package is missing, a user provenum-collect has another home,
+// its home belongs to another user (an earlier setup with the user provenum),
 // the host has no SSH host keys or runs another distribution; and that the
-// removal keeps the server's user and data.
+// removal keeps such a user provenum.
 func TestHostSetupCommandRefuses(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker not available")
@@ -206,24 +208,25 @@ func TestHostSetupCommandRefuses(t *testing.T) {
 	root("DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends sudo >/dev/null")
 	refuses("no package", "", "provenum: install the provenum-collect package first.")
 
-	// The Provenum server's package creates the user provenum with home
-	// /var/lib/provenum, where its data lives.
-	root("DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /pkg/provenum_*_" + runtime.GOARCH + ".deb /pkg/provenum-collect_*_" + runtime.GOARCH + ".deb >/dev/null 2>&1" +
-		" && install -d -m 700 -o provenum -g provenum /var/lib/provenum && echo data > /var/lib/provenum/provenum.db")
-	if out := root("getent passwd provenum"); !strings.Contains(out, ":/var/lib/provenum:/usr/sbin/nologin") {
-		t.Fatalf("the server package's user: %s", out)
-	}
-	refuses("the server's user provenum", "", "provenum: a user provenum with home /var/lib/provenum exists")
+	// A user provenum-collect with another home, and the home of an earlier
+	// setup with the user provenum (before 2026-12-22): Provenum may still
+	// collect from that host as provenum, so the command must not take the
+	// home over.
+	root("DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /pkg/provenum-collect_*_" + runtime.GOARCH + ".deb >/dev/null 2>&1" +
+		" && useradd --system --user-group --home-dir /srv/other --create-home provenum-collect")
+	refuses("a user provenum-collect with another home", "", "provenum: a user provenum-collect with home /srv/other exists.")
+	root("userdel provenum-collect && rm -rf /srv/other && useradd --system --user-group --home-dir /var/lib/provenum-collect --create-home provenum")
+	refuses("the home of an earlier setup with the user provenum", "", "provenum: /var/lib/provenum-collect belongs to the user provenum")
 
 	out, err := runAs(ctx, id, "", "bash", hostsetup.Removal)
-	if err != nil || !strings.Contains(out, "No collection user provenum here") {
-		t.Errorf("removal on the server: %v\n%s", err, out)
+	if err != nil || !strings.Contains(out, "No user provenum-collect here") {
+		t.Errorf("removal on a host set up with the user provenum: %v\n%s", err, out)
 	}
-	if got := root("getent passwd provenum; cat /var/lib/provenum/provenum.db"); !strings.Contains(got, ":/var/lib/provenum:/usr/sbin/nologin") || !strings.Contains(got, "data") {
-		t.Errorf("the removal touched the server's user or data:\n%s", got)
+	if got := root("getent passwd provenum; ls -d /var/lib/provenum-collect"); !strings.Contains(got, ":/var/lib/provenum-collect:") {
+		t.Errorf("the removal touched the user provenum or its home:\n%s", got)
 	}
 
-	root("userdel provenum && mkdir /root/keys && mv /etc/ssh/ssh_host_* /root/keys/")
+	root("userdel provenum && rm -rf /var/lib/provenum-collect && mkdir /root/keys && mv /etc/ssh/ssh_host_* /root/keys/")
 	refuses("no host keys", "", "provenum: no SSH host keys in /etc/ssh")
 	root("mv /root/keys/* /etc/ssh/ && rm /etc/os-release && printf 'ID=rocky\\nID_LIKE=\"rhel centos fedora\"\\n' > /etc/os-release")
 	refuses("another distribution", "", "provenum: only Debian and Ubuntu are supported.")

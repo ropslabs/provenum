@@ -127,7 +127,7 @@ Check:
 
 - [ ] A second run reports `changed=0` on every target.
 - [ ] On each target: `systemctl list-units --type=service | grep -i provenum` shows nothing (no
-      service installed). `sudo -u provenum sudo -n /usr/bin/provenum-collect -version` is refused.
+      service installed). `sudo -u provenum-collect sudo -n /usr/bin/provenum-collect -version` is refused.
 
 ## 3. Import, host keys, scans (server VM)
 
@@ -159,7 +159,7 @@ the same address (`provenum hosts add provenum-debian13-temp --address 10.42.1.2
 - [ ] `sudo find / /tmp /run /dev/shm -xdev -name 'provenum-collect*'` and `sudo ls -A ~eval` show
       nothing of Provenum. On a target that also has the role from step 2, the package's files are
       expected: filter them out with `grep -v -x -F -f <(dpkg -L provenum-collect)`; the rest
-      (sudoers, `/var/cache/provenum-collect`, the `provenum` user's home) must be older than the scan.
+      (sudoers, `/var/cache/provenum-collect`, the `provenum-collect` user's home) must be older than the scan.
       On Ubuntu, `~eval/.cache/motd.legal-displayed` appears with the first SSH login of any user
       (`pam_motd`), not from Provenum. Ubuntu 24.04 has no separate `/tmp` mount: mount a tmpfs
       (`sudo mount -t tmpfs -o noexec,nosuid,nodev,mode=1777 tmpfs /tmp`).

@@ -2,17 +2,21 @@ if command -v sudo >/dev/null 2>&1; then sudo sh -eu <<'EOF'
 grep -Eqs '^ID="?(debian|ubuntu)"?$' /etc/os-release || { echo 'provenum: only Debian and Ubuntu are supported. Nothing changed.' >&2; exit 1; }
 test -x /usr/bin/provenum-collect || { echo 'provenum: install the provenum-collect package first. Nothing changed.' >&2; exit 1; }
 ls /etc/ssh/ssh_host_*_key.pub >/dev/null 2>&1 || { echo 'provenum: no SSH host keys in /etc/ssh (is openssh-server installed?). Nothing changed.' >&2; exit 1; }
-home=$(getent passwd provenum | cut -d: -f6)
+home=$(getent passwd provenum-collect | cut -d: -f6)
 if [ -n "$home" ] && [ "$home" != /var/lib/provenum-collect ]; then
-  echo "provenum: a user provenum with home $home exists (a Provenum server?). Nothing changed." >&2; exit 1
+  echo "provenum: a user provenum-collect with home $home exists. Nothing changed." >&2; exit 1
+fi
+owner=$(stat -c %U /var/lib/provenum-collect 2>/dev/null || true)
+if [ -n "$owner" ] && [ "$owner" != provenum-collect ]; then
+  echo "provenum: /var/lib/provenum-collect belongs to the user $owner (an earlier setup with another user?). Nothing changed." >&2; exit 1
 fi
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 printf '%s\n' 'restrict,command="sudo /usr/bin/provenum-collect" <public key of the server>' > "$t/authorized_keys"
-printf '%s\n' 'provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""' > "$t/sudoers"
+printf '%s\n' 'provenum-collect ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""' > "$t/sudoers"
 visudo -cqf "$t/sudoers"
-[ -n "$home" ] || useradd --system --user-group --home-dir /var/lib/provenum-collect --create-home --shell /bin/sh --password '*' provenum
-install -d -m 700 -o provenum -g provenum /var/lib/provenum-collect/.ssh
-install -m 600 -o provenum -g provenum "$t/authorized_keys" /var/lib/provenum-collect/.ssh/authorized_keys
+[ -n "$home" ] || useradd --system --user-group --home-dir /var/lib/provenum-collect --create-home --shell /bin/sh --password '*' provenum-collect
+install -d -m 700 -o provenum-collect -g provenum-collect /var/lib/provenum-collect/.ssh
+install -m 600 -o provenum-collect -g provenum-collect "$t/authorized_keys" /var/lib/provenum-collect/.ssh/authorized_keys
 install -m 440 -o root -g root "$t/sudoers" /etc/sudoers.d/provenum-collect
 echo 'provenum: done. Paste these lines into Provenum to confirm the host key:'
 for k in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$k"; done

@@ -205,6 +205,7 @@ tests linux/amd64 only**; arm64 builds are shipped but not tested.
 - the three flaky tests, as the first code PR
 - small UI items (b) and (d): what the start page counts
 - "Add host" in the web UI, as the next PR after the Docker image (decided 2026-12-22)
+- the CLI inside the Docker container, as the PR after "Add host" (decided 2026-12-22)
 - the Docker image from GitHub Container Registry with a fixed version in `compose.yaml` and the
   README, as part of the release (decided 2026-12-22)
 
@@ -255,12 +256,48 @@ the small UI items (a) and (c), the CVE IDs of the Ubuntu Pro image action and t
       change shows a red warning and no confirm button (the server refuses anyway); the removal
       steps; without hosts the start page leads to "Add host"; a host without feed data reads
       "unknown", never "up to date". Vitest tests for each*
-- [ ] To decide (found 2026-12-22 with "Add host"): the `provenum_target` role applied to the
-      Provenum server's own machine changes the server's user `provenum` (home
-      `/var/lib/provenum`): `ansible.builtin.user` sets its home to `/var/lib/provenum-collect`,
-      its shell to `/bin/sh`, and the server key can then log in as the server's user. The setup
-      command refuses that case; the role could check it the same way (assert that an existing
-      user `provenum` has home `/var/lib/provenum-collect`) and test it
+      *PR 1b (2026-12-22, before PR 2): the user on targets is `provenum-collect`, no longer
+      `provenum` (the Provenum server's own user, which the role took over when a server inventoried
+      its own machine): setup and removal commands, role default, `hosts add`/`hosts import`/API
+      default, demo, test VMs. The command and the role stop and change nothing if the user exists
+      with another home or the home belongs to another user. Hosts added before keep their stored
+      user; `hosts import` keeps it unless `--user` or `--ansible-user` is given
+      ([hosts.md](hosts.md#hosts-set-up-with-the-user-provenum)). Tested with the server package and
+      the collector on one host, by command and by role (`TestServerAndCollectorOnOneHost`)*
+      **PR 2 plan, approved 2026-12-22** (replaces "Vitest" above): page `web/src/AddHost.tsx`
+      (route `/hosts/new`), logic in a plain TS module; state always from the server, so a host in
+      `pending_host_key` resumes after a reload, **with the package lines and the command again**, not
+      only the paste step; without hosts the start page leads to "Add host", with hosts a button in
+      the host list; shown only to sessions with `host-setup`. Command exactly as the server sends it,
+      selectable text plus a copy button that works without the Clipboard API, one sentence on what
+      it changes. Before the release no download link: the package step shows how to build the
+      `.deb` and copy it with `scp`. Key mismatch: red warning, no confirm button, the CLI way
+      (`provenum hosts confirm-key`, also with Docker: next item). Every error names cause and next
+      step; "login refused" also mentions `AllowUsers` in `sshd_config`. Removal steps on the host
+      page. The maintainer's points:
+      1. Tests: logic with `node --test`, plus Playwright against the real server; no vitest.
+         Playwright pinned, Chromium only, few runs: add host to scan, resume after reload, key
+         mismatch, non-admin. In the existing Integration job, so the ruleset stays the same. Also a
+         run against a real container as the target.
+      2. A host not reachable when added: check what happens today; no host may be left that the UI
+         cannot resume.
+      3. A mistyped address: the UI may discard a host, but only if its key was never confirmed and
+         it was never scanned; the server enforces it. Amend ADR 0019; tests for allowed and refused.
+         If this grows bigger than expected: report first.
+      4. Resuming shows package and command too, not only the paste step.
+      5. A failed first scan (e.g. package missing): show the cause and offer "Scan again" without
+         starting over.
+      6. "Feeds are still loading" only while they really load; on an error or without network the
+         page says so. Never "up to date" without data.
+      7. Screenshots not in the repository: stored locally, path in the report, no public IPs on
+         them. The report names the test for each point.
+- [ ] **After "Add host", its own PR:** the CLI inside the Docker container (moved into v0.1 on
+      2026-12-22: with a key mismatch the web UI points to `provenum hosts confirm-key`, which must
+      work with Docker too). `docker compose exec provenum provenum where openssl`, found
+      2026-12-22 with the Docker image: the CLI keeps its token in `~/.config/provenum/cli.yaml`,
+      which the read-only root file system does not allow, and a token must not be passed in an
+      environment variable. Possible: a token file in a volume read by a new option, or a local
+      admin path that reads the database like `provenum ssh-key`
 - [x] Branch protection on `main` with the CI jobs as required checks, as soon as the repository is public (not available for this private repository on the current GitHub plan) *Public since 2026-12-09; ruleset active since 2026-12-09 with the six required checks, secret scanning with push protection on; settings in [repository.md](repository.md)*
 - [x] The web UI opens in every common browser: the server certificate must be one Chrome, Firefox and Safari accept, and TLS 1.2 only with the cipher suites they offer (requested 2026-12-16 after the M4 step 2 acceptance: the Ed25519 certificate of ACCEPTANCE step 1 worked with the CLI and `curl`, and Chrome refused it with `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`) *Done 2026-12-16 ([server.md](server.md#tls)): the server checks the key at start against the signature schemes of Chrome, Firefox and Safari and refuses Ed25519, ECDSA P-521 and RSA under 2,048 bits, naming the browsers; TLS 1.2 with the ECDHE AEAD suites only; handshake test with browser settings; ACCEPTANCE creates an ECDSA P-256 certificate, and opening the web UI in a real browser is a required step. `--ca-file`, the Ansible role (`curl --cacert`) and loadgen take the certificate as their CA whatever its key and are unaffected*
 - [ ] Licence notices: (a) third-party notices shipped with the binaries and packages (Go modules,
@@ -528,11 +565,6 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
 - OS release upgrade assistant (e.g. Debian 11 → 12 readiness report)
 - Helm chart and Kubernetes inventory (requested 2026-12-22; needs its own ADR first)
 - Language-package scanning; plugin interface
-- The CLI inside the Docker container (`docker compose exec provenum provenum where openssl`, found
-  2026-12-22 with the Docker image): the CLI keeps its token in `~/.config/provenum/cli.yaml`, which
-  the read-only root file system does not allow, and a token must not be passed in an environment
-  variable. Not needed for v0.1 (the web UI). Possible: a token file in a volume read by a new
-  option, or a local admin path that reads the database like `provenum ssh-key`
 - Docker image for arm64 (with arm64 testing above); the image is linux/amd64 only (2026-12-22)
 - Notifications (Matrix/Slack, webhooks) for new P0 actions
 - Signed offline bundles: the exporting server signs a bundle with its own key, and an offline server accepts only bundles signed by keys it was given (decided 2026-12-07). Today's SHA-256 sums detect damage, not a rewritten manifest

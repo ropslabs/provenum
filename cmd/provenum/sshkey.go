@@ -55,7 +55,7 @@ func newSSHKeyCmd() *cobra.Command {
 				_, err = fmt.Fprintln(out, secrets.AuthorizedKeysLine(k))
 			} else {
 				_, err = fmt.Fprintf(out, "Public key of the server:\n\n  %s\n\n"+
-					"SSH installed mode: add this line to ~provenum/.ssh/authorized_keys on each host\n"+
+					"SSH installed mode: add this line to ~provenum-collect/.ssh/authorized_keys on each host\n"+
 					"(the Ansible role provenum_target does this):\n\n  %s\n",
 					k.PublicKey, secrets.AuthorizedKeysLine(k))
 			}

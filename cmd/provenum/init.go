@@ -233,7 +233,7 @@ func printInit(w io.Writer, dataDir string, r setup.Result, showSecrets bool) er
 		fmt.Fprintf(&b, "  Admin token:     %s\n", r.Token)
 	}
 	fmt.Fprintf(&b, "                   token scopes: %s; use it as PROVENUM_TOKEN\n", strings.Join(r.TokenScopes, ", "))
-	fmt.Fprintf(&b, "\nSSH installed mode: add this line to ~provenum/.ssh/authorized_keys on each host\n")
+	fmt.Fprintf(&b, "\nSSH installed mode: add this line to ~provenum-collect/.ssh/authorized_keys on each host\n")
 	fmt.Fprintf(&b, "(the Ansible role provenum_target does this):\n\n  %s\n", r.AuthorizedKeys)
 	fmt.Fprintf(&b, "\nShown again at any time by `provenum ssh-key`.\n")
 	_, err := io.WriteString(w, b.String())
