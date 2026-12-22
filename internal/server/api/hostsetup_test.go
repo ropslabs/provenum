@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -450,6 +451,44 @@ func TestParsePasted(t *testing.T) {
 	} {
 		if got := parsePasted(tc.text); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// An address can carry no shell: the web UI writes it into the scp line of
+// "Add host", so the server refuses anything but an IP address or a DNS name
+// on every way a host comes in (web UI session, API with a token, import),
+// and stores nothing.
+func TestHostAddressCarriesNoShell(t *testing.T) {
+	f := setup(t)
+	b := adminSession(t, f)
+	for _, addr := range []string{
+		"host; reboot", "$(id)", "`id`", "host && id", "host|sh", "host\nreboot", "a b", "-oProxyCommand=id",
+		"host'", `host"`, "host>x", "~root", "admin@host", "host:22", "[::1];id",
+	} {
+		req := HostRequest{Name: "evil-01", Address: addr}
+		if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, req); resp.StatusCode != http.StatusBadRequest || !strings.Contains(str(body, "error"), "neither an IP address nor a DNS name") {
+			t.Errorf("session, %q: %d %v", addr, resp.StatusCode, body)
+		}
+		if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, req); code != http.StatusBadRequest {
+			t.Errorf("token, %q: %d %v", addr, code, body)
+		}
+		if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts/import", f.admin, map[string]any{"hosts": []HostRequest{req}}); code != http.StatusBadRequest {
+			t.Errorf("import, %q: %d %v", addr, code, body)
+		}
+		// Without an address the name is used: the same rule holds for it.
+		if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: addr}); code != http.StatusBadRequest {
+			t.Errorf("name as address, %q: %d %v", addr, code, body)
+		}
+	}
+	if hosts, err := f.st.ListHosts(t.Context()); err != nil || len(hosts) != 0 {
+		t.Errorf("stored: %v %v", hosts, err)
+	}
+	// What is allowed: IPv4, IPv6, DNS names.
+	f.keys.set("192.0.2.70", newKey(t))
+	for i, addr := range []string{"192.0.2.70", "2001:db8::70", "web-01.example.org", "web-01.example.org."} {
+		if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, HostRequest{Name: fmt.Sprintf("ok-%d", i), Address: addr}); resp.StatusCode != http.StatusCreated {
+			t.Errorf("%q: %d %v", addr, resp.StatusCode, body)
 		}
 	}
 }

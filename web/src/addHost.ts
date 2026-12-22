@@ -302,10 +302,13 @@ export function assessed(h: HostInfo): boolean {
 // address and port as the server stored them (an IP address or a DNS name,
 // checked by the server; never free text), and download nothing.
 export function packageSteps(h: { address?: string; port?: number }): { workstation: string; host: string } {
-  const addr = h.address ?? "HOST";
+  // The server refuses any other address (TestHostAddressCarriesNoShell);
+  // this keeps the line safe for a host stored some other way: only letters,
+  // digits, dots, colons and hyphens, not starting with a hyphen, else HOST.
+  const addr = h.address && /^[A-Za-z0-9.:][A-Za-z0-9.:-]*$/.test(h.address) ? h.address : "HOST";
   // scp needs brackets around an IPv6 address.
   const target = addr.includes(":") ? `[${addr}]` : addr;
-  const port = h.port && h.port !== 22 ? `-P ${h.port} ` : "";
+  const port = h.port && Number.isInteger(h.port) && h.port > 0 && h.port <= 65535 && h.port !== 22 ? `-P ${h.port} ` : "";
   return {
     workstation: `# With the Provenum source (once per version): build, check, copy.
 make debs

@@ -197,7 +197,7 @@ test("only Debian and Ubuntu are supported", () => {
   assert.equal(supportedDistribution(host({ asset: { os_id: "alpine" } })), false);
 });
 
-test("step 1: a block for the workstation and one for the host; the port in scp only when it is not 22", () => {
+test("step 1: a block for the workstation and one for the host; the port in scp only when it is not 22; no shell from the address", () => {
   const std = packageSteps({ address: "192.0.2.10", port: 22 });
   assert.match(std.workstation, /make debs/);
   assert.match(std.workstation, /sha256sum -c/);
@@ -207,6 +207,14 @@ test("step 1: a block for the workstation and one for the host; the port in scp 
   assert.match(packageSteps({ address: "web-01.example.org", port: 2222 }).workstation, /^scp -P 2222 bin\/packages\/\S+ admin@web-01\.example\.org:$/m);
   // scp wants brackets around an IPv6 address.
   assert.match(packageSteps({ address: "2001:db8::10", port: 22 }).workstation, /admin@\[2001:db8::10\]:$/m);
+  // An address that is not a plain IP address or DNS name never reaches the
+  // line (the server refuses them anyway): the placeholder HOST instead.
+  for (const evil of ["host; reboot", "$(id)", "`id`", "host && id", "host|sh", "host\nreboot", "-oProxyCommand=id", "a b", "host'", ""]) {
+    const w = packageSteps({ address: evil, port: 22 }).workstation;
+    assert.match(w, /^scp bin\/packages\/provenum-collect_\*_amd64\.deb admin@HOST:$/m, JSON.stringify(evil));
+    assert.ok(evil === "" || !w.includes(evil), JSON.stringify(evil));
+  }
+  assert.doesNotMatch(packageSteps({ address: "192.0.2.10", port: "22; id" }).workstation, /id/);
   for (const b of Object.values(packageSteps({ address: "192.0.2.10", port: 2222 }))) {
     assert.doesNotMatch(b, /curl|wget|\| *sh/);
   }
