@@ -2,8 +2,9 @@
 # docker-test.sh: tests the Docker image with compose.yaml, as an operator
 # runs it (docs/docker.md): start without init, init, a second init, start,
 # health check, web login, the public key, a restart and a replaced
-# container with the same volumes, and both half installations (a database
-# without its master key, a master key without its database).
+# container with the same volumes, both half installations (a database
+# without its master key, a master key without its database), mount points
+# created with mode 0755 and a volume owned by root.
 #
 # Needs docker with compose and `script` (util-linux) for the terminal init
 # requires. Builds nothing: run `make docker` (or `docker compose build`)
@@ -37,7 +38,7 @@ compose() { docker compose "$@"; }
 
 cleanup() {
 	compose down -v --remove-orphans >/dev/null 2>&1 || true
-	for v in "${PROJECT}_spare_data" "${PROJECT}_spare_key"; do
+	for v in "${PROJECT}_spare_data" "${PROJECT}_spare_key" "${PROJECT}_open_data" "${PROJECT}_open_key" "${PROJECT}_root_data" "${PROJECT}_root_key"; do
 		docker volume rm "$v" >/dev/null 2>&1 || true
 	done
 	if [ -n "$WORK" ] && [ -d "$WORK" ]; then
@@ -216,6 +217,37 @@ fi
 grep -qF 'already exists' <<<"$out" || fail "unexpected: $out"
 [ "$(hash_volume "$key")" = "$before" ] || fail "the master key volume changed"
 [ "$(list_volume "${PROJECT}_spare_data" | wc -l)" = 1 ] || fail "a database was created next to a key without one"
+
+# The next two steps mount with nocopy: without it Docker gives an empty
+# volume the owner and mode of the image's mount point at every mount, and
+# Provenum's own handling would not be tested. nocopy behaves as a bind
+# mount or another runtime does.
+opts=(--rm --read-only --cap-drop ALL --security-opt no-new-privileges:true -e PROVENUM_FEEDS_OFFLINE=true)
+
+step "mount points with mode 0755 (bind mounts, other runtimes): init closes them to 0700"
+for v in open_data open_key; do
+	docker volume create "${PROJECT}_$v" >/dev/null
+	docker run --rm -v "${PROJECT}_$v:/v:nocopy" "$BUSYBOX" sh -c 'chown 65532:65532 /v && chmod 755 /v'
+done
+list_volume "${PROJECT}_open_data" | grep -qx '65532:65532 755 /v' || fail "setup: data volume not 0755"
+script -qec "docker run -it ${opts[*]} -v ${PROJECT}_open_data:/var/lib/provenum:nocopy -v ${PROJECT}_open_key:/etc/provenum/key:nocopy $IMAGE init" "$WORK/init3.out" >/dev/null ||
+	fail "init on 0755 mount points: $(tr -d '\r' <"$WORK/init3.out" | grep -v 'Admin' | tail -n 5)"
+rm -f -- "$WORK/init3.out"
+list_volume "${PROJECT}_open_data" | grep -qx '65532:65532 700 /v' || fail "data volume not closed to 0700"
+list_volume "${PROJECT}_open_key" | grep -qx '65532:65532 700 /v' || fail "key volume not closed to 0700"
+docker run "${opts[@]}" -v "${PROJECT}_open_data:/var/lib/provenum:nocopy" -v "${PROJECT}_open_key:/etc/provenum/key:nocopy" "$IMAGE" ssh-key --authorized-keys |
+	grep -q '^restrict,command=' || fail "ssh-key after init on 0755 mount points"
+
+step "a volume owned by root: init refuses with the reason"
+docker volume create "${PROJECT}_root_data" >/dev/null
+docker volume create "${PROJECT}_root_key" >/dev/null
+docker run --rm -v "${PROJECT}_root_key:/v:nocopy" "$BUSYBOX" sh -c 'chown 65532:65532 /v && chmod 700 /v'
+if out="$(docker run "${opts[@]}" -v "${PROJECT}_root_data:/var/lib/provenum:nocopy" -v "${PROJECT}_root_key:/etc/provenum/key:nocopy" "$IMAGE" \
+	init --terminal-only=false --credentials-file /etc/provenum/key/c.txt 2>&1)"; then
+	fail "init ran on a volume owned by root"
+fi
+grep -qF 'must belong to user 65532' <<<"$out" || fail "unexpected: $out"
+[ "$(list_volume "${PROJECT}_root_key" | wc -l)" = 1 ] || fail "init wrote into the key volume although the data volume is not writable"
 
 step "the original volumes still start"
 compose up -d >/dev/null

@@ -392,12 +392,45 @@ func prepareDataDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create data directory: %w", err)
 	}
-	fi, err := os.Stat(dir)
+	if err := tightenEmptyDir(dir, "data directory"); err != nil {
+		return err
+	}
+	// A directory init cannot write to (a volume or bind mount owned by
+	// another user) fails here with the reason, not later in SQLite.
+	f, err := os.CreateTemp(dir, ".init-*")
 	if err != nil {
+		return fmt.Errorf("data directory %s is not writable by this user (with Docker: the volume must belong to user 65532, docs/docker.md): %w", dir, err)
+	}
+	_ = f.Close()
+	if err := os.Remove(f.Name()); err != nil {
 		return fmt.Errorf("data directory: %w", err)
 	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("data directory %s has mode %04o; it must not be accessible by group or others (chmod 700)", dir, fi.Mode().Perm())
+	return nil
+}
+
+// tightenEmptyDir makes sure dir is not accessible by group or others. An
+// empty directory that is (Docker and other tools create mount points with
+// mode 0755) is changed to 0700: it holds nothing anyone could have read or
+// placed. A directory that already holds something is refused as before,
+// since its contents may have been open to others.
+func tightenEmptyDir(dir, what string) error {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	perm := fi.Mode().Perm()
+	if perm&0o077 == 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if len(entries) > 0 {
+		return fmt.Errorf("%s %s has mode %04o and is not empty; it must not be accessible by group or others (chmod 700)", what, dir, perm)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory, which needs x to be used; 0700 is the owner only
+		return fmt.Errorf("%s %s has mode %04o and cannot be changed to 0700 (owned by another user? with Docker: the volume must belong to user 65532, docs/docker.md): %w", what, dir, perm, err)
 	}
 	return nil
 }
@@ -416,6 +449,13 @@ func (o Options) storeMasterKey(ctx context.Context, mode MasterKeyMode, key []b
 		}
 		if err := os.MkdirAll(filepath.Dir(p), dirPerm); err != nil {
 			return "", "", fmt.Errorf("create %s: %w (choose another place with --master-key-file)", filepath.Dir(p), err)
+		}
+		// The current user's key directory (a Docker volume's mount
+		// point, for example) is closed like the data directory.
+		if uid < 0 {
+			if err := tightenEmptyDir(filepath.Dir(p), "master key directory"); err != nil {
+				return "", "", err
+			}
 		}
 		if err := secrets.WriteKeyFile(p, key, perm); err != nil {
 			if errors.Is(err, fs.ErrExist) {

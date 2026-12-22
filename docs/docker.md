@@ -57,6 +57,11 @@ They are kept apart on purpose ([server.md](server.md#master-key)): neither open
 key alone. Large temporary files go into the data volume (`TMPDIR=/var/lib/provenum`), not into
 memory. A feed download is stored in `feeds/` there while it is imported.
 
+Both mount points belong to user 65532 with mode 0700 in the image, and Docker gives a new volume
+that owner and mode. Where a mount point arrives with mode 0755 instead (a bind mount, another
+runtime), `init` closes it to 0700 if it is empty and refuses it if it holds something. A volume or
+bind mount the user 65532 cannot write to fails at `init` with that reason.
+
 The server never creates a missing half. If the master key is missing next to an initialised
 database, or the key exists without a database (one volume restored without the other), the
 server and `init` stop with an explanation and change nothing; restore the missing volume from its
@@ -174,4 +179,5 @@ tested. The database grows with the second Ubuntu import (two generations during
 `make docker` builds `provenum:local`; `make docker-test` runs `scripts/docker-test.sh` against it
 (also in CI, job "Docker image"): start without `init`, `init` without and with a terminal, a
 second `init`, start, health check, web login, `ssh-key`, a restart, a replaced container with the
-same volumes, and both half installations. It fetches no feeds.
+same volumes, both half installations, mount points with mode 0755 and a volume owned by root. It
+fetches no feeds.

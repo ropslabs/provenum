@@ -24,8 +24,11 @@ make run-server          # init on first run (database in ./dev-data/data, key i
 
 `provenum init`:
 
-1. creates the data directory with mode `0700` (it refuses an existing one that group or others
-   can access) and the SQLite database (`provenum.db`, `0600`);
+1. creates the data directory with mode `0700` and the SQLite database (`provenum.db`, `0600`).
+   An existing empty directory that group or others can access (a mount point created with
+   `0755`) is changed to `0700`; one that already holds something is refused. A directory it
+   cannot write to is refused with that reason. The same holds for the master key's directory
+   when `init` does not run as root;
 2. creates the **master key** (32 random bytes, see below);
 3. creates the admin user with an argon2id password hash: typed in without echo
    (`--ask-password`), read from `--admin-password-file` (at least 12 characters each), or
