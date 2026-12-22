@@ -105,7 +105,8 @@ type Options struct {
 	KeyFile string
 	// CredentialsFile receives the admin password (if generated) and the
 	// bootstrap token, mode 0600. It must not exist yet and must not be
-	// inside DataDir, which is handed to the service user.
+	// inside DataDir, which is handed to the service user. Empty: no file;
+	// the caller shows the secrets on a terminal (init --terminal-only).
 	CredentialsFile string
 	// TokenFile, if set, receives the bootstrap token alone (one line, mode
 	// 0600), so that `provenum login < FILE` needs no filtering of the
@@ -168,17 +169,35 @@ func Init(ctx context.Context, o Options) (Result, error) {
 			return Result{}, err
 		}
 	}
-	if !filepath.IsAbs(o.CredentialsFile) || secrets.WithinDir(o.CredentialsFile, o.DataDir) {
+	if o.CredentialsFile != "" && (!filepath.IsAbs(o.CredentialsFile) || secrets.WithinDir(o.CredentialsFile, o.DataDir)) {
 		return Result{}, fmt.Errorf("credentials file %q: want an absolute path outside the data directory", o.CredentialsFile)
 	}
 	if o.TokenFile != "" && (!filepath.IsAbs(o.TokenFile) || secrets.WithinDir(o.TokenFile, o.DataDir) || o.TokenFile == o.CredentialsFile) {
 		return Result{}, fmt.Errorf("token file %q: want an absolute path outside the data directory, other than the credentials file", o.TokenFile)
 	}
+	// A key without an initialised database: refused before anything is
+	// written (not even an empty database), and never overwritten
+	// (storeMasterKey refuses too).
+	dbPath := filepath.Join(o.DataDir, DatabaseName)
+	if mode == KeyFile {
+		present, _, err := masterKeyPresent(o.KeyFile, "")
+		if err != nil {
+			return Result{}, err
+		}
+		initialised, err := databaseInitialised(ctx, dbPath)
+		if err != nil {
+			return Result{}, err
+		}
+		if present && !initialised {
+			return Result{}, fmt.Errorf("the master key %s already exists, but the database in %s is not initialised; nothing was changed. "+
+				"If the key belongs to a data directory you still have, restore that instead. "+
+				"Only if it is left over from a failed init, remove it yourself and run init again", o.KeyFile, o.DataDir)
+		}
+	}
 	if err := prepareDataDir(o.DataDir); err != nil {
 		return Result{}, err
 	}
 
-	dbPath := filepath.Join(o.DataDir, "provenum.db")
 	st, err := store.OpenSQLite(ctx, dbPath)
 	if err != nil {
 		return Result{}, err
@@ -187,6 +206,13 @@ func Init(ctx context.Context, o Options) (Result, error) {
 	if ok, err := st.Initialised(ctx); err != nil {
 		return Result{}, err
 	} else if ok {
+		if mode == KeyFile {
+			if present, _, err := masterKeyPresent(o.KeyFile, ""); err == nil && !present {
+				return Result{}, fmt.Errorf("%w (%s); nothing was changed. Its master key %s is missing: "+
+					"restore it from its backup (docs/server.md, Backup); a new key could not open the stored secrets",
+					ErrAlreadyInitialised, o.DataDir, o.KeyFile)
+			}
+		}
 		return Result{}, fmt.Errorf("%w (%s); nothing was changed", ErrAlreadyInitialised, o.DataDir)
 	}
 
@@ -212,16 +238,19 @@ func Init(ctx context.Context, o Options) (Result, error) {
 	}
 	// The credentials file is written first, so that the secrets cannot be
 	// lost once the database holds their hashes; it is removed again if
-	// init fails later.
-	if err := writeCredentials(o.CredentialsFile, res, now); err != nil {
-		return Result{}, err
-	}
+	// init fails later. Without one (CredentialsFile empty) the caller
+	// shows the secrets on a terminal.
 	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(o.CredentialsFile)
+	if o.CredentialsFile != "" {
+		if err := writeCredentials(o.CredentialsFile, res, now); err != nil {
+			return Result{}, err
 		}
-	}()
+		defer func() {
+			if !ok {
+				_ = os.Remove(o.CredentialsFile)
+			}
+		}()
+	}
 	if o.TokenFile != "" {
 		if err := writeSecretFile(o.TokenFile, "token file", "--token-file", secret+"\n"); err != nil {
 			return Result{}, err

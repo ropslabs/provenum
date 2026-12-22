@@ -165,16 +165,21 @@ func TestInitKeepsGivenPasswordOutOfFile(t *testing.T) {
 }
 
 func TestInitRemovesCredentialsOnFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
 	o := opts(t, System{Root: t.TempDir()})
 	if err := os.MkdirAll(filepath.Dir(o.KeyFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := secrets.WriteKeyFile(o.KeyFile, secrets.GenerateKey(), 0o600); err != nil {
+	// A key directory init cannot write to makes it fail after both files
+	// were written.
+	if err := os.Chmod(filepath.Dir(o.KeyFile), 0o500); err != nil {
 		t.Fatal(err)
 	}
-	// The leftover key makes init fail after both files were written.
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(o.KeyFile), 0o700) })
 	if _, err := Init(context.Background(), o); err == nil {
-		t.Fatal("init succeeded over a leftover key")
+		t.Fatal("init succeeded without writing its key")
 	}
 	for _, f := range []string{o.CredentialsFile, o.TokenFile} {
 		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
@@ -232,8 +237,64 @@ func TestInitReportsLeftoverKey(t *testing.T) {
 	if err := secrets.WriteKeyFile(o.KeyFile, secrets.GenerateKey(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Init(context.Background(), o); err == nil || !strings.Contains(err.Error(), "failed init") {
+	before, _ := os.ReadFile(o.KeyFile)
+	if _, err := Init(context.Background(), o); err == nil || !strings.Contains(err.Error(), "failed init") ||
+		!strings.Contains(err.Error(), "nothing was changed") {
 		t.Fatalf("leftover key: %v", err)
+	}
+	// Refused before anything was written; the key is kept as it was.
+	if after, _ := os.ReadFile(o.KeyFile); string(after) != string(before) {
+		t.Error("init replaced an existing master key")
+	}
+	for _, p := range []string{o.CredentialsFile, o.TokenFile, filepath.Join(o.DataDir, DatabaseName)} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s written although init refused", p)
+		}
+	}
+}
+
+// A database whose master key is gone: init changes nothing and says the
+// key is missing (docs/docker.md: one volume restored without the other).
+func TestInitDatabaseWithoutKey(t *testing.T) {
+	o := opts(t, System{Root: t.TempDir()})
+	if _, err := Init(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(o.KeyFile); err != nil {
+		t.Fatal(err)
+	}
+	o.CredentialsFile, o.TokenFile = "", ""
+	_, err := Init(context.Background(), o)
+	if !errors.Is(err, ErrAlreadyInitialised) || !strings.Contains(err.Error(), "master key "+o.KeyFile+" is missing") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := os.Stat(o.KeyFile); !errors.Is(err, os.ErrNotExist) {
+		t.Error("init created a new master key for an initialised database")
+	}
+}
+
+// Without a credentials file, init writes no secret anywhere: the caller
+// shows them on a terminal.
+func TestInitWithoutFiles(t *testing.T) {
+	o := opts(t, System{Root: t.TempDir()})
+	o.CredentialsFile, o.TokenFile = "", ""
+	res, err := Init(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.GeneratedPassword == "" || res.Token == "" || res.CredentialsFile != "" || res.TokenFile != "" {
+		t.Fatalf("%+v", res)
+	}
+	entries, err := os.ReadDir(filepath.Dir(o.DataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if strings.Join(names, ",") != "data,etc" {
+		t.Errorf("init wrote %v; want only the data directory and the key's directory", names)
 	}
 }
 
