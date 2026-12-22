@@ -203,7 +203,8 @@ tests linux/amd64 only**; arm64 builds are shipped but not tested.
 - the apt list age of a frozen security mirror
 - README quickstart and the release
 - the three flaky tests, as the first code PR
-- small UI items (b) and (d): what the start page counts
+- small UI items (b) and (d): what the start page counts; (e) the menu without pages that do not
+  exist yet (requested 2026-12-22)
 - "Add host" in the web UI, as the next PR after the Docker image (decided 2026-12-22)
 - the CLI inside the Docker container, as the PR after "Add host" (decided 2026-12-22)
 - the Docker image from GitHub Container Registry with a fixed version in `compose.yaml` and the
@@ -310,13 +311,33 @@ the small UI items (a) and (c), the CVE IDs of the Ubuntu Pro image action and t
       screenshots: step 1 in two blocks (workstation, host; `scp -P` for a port other than 22), the
       result counts only what was asked (unknown with the reason, never 0) and the installed
       packages with "Where does openssl run?"*
-- [ ] **After "Add host", its own PR:** the CLI inside the Docker container (moved into v0.1 on
+- [x] **After "Add host", its own PR:** the CLI inside the Docker container (moved into v0.1 on
       2026-12-22: with a key mismatch the web UI points to `provenum hosts confirm-key`, which must
       work with Docker too). `docker compose exec provenum provenum where openssl`, found
       2026-12-22 with the Docker image: the CLI keeps its token in `~/.config/provenum/cli.yaml`,
       which the read-only root file system does not allow, and a token must not be passed in an
       environment variable. Possible: a token file in a volume read by a new option, or a local
       admin path that reads the database like `provenum ssh-key`
+      *Done 2026-12-22 ([docker.md](docker.md#the-cli)), plan approved that day with a third volume:
+      `cli` at `/var/lib/provenum-cli` (nonroot, 0700 in the image), `XDG_CONFIG_HOME` points there,
+      so `docker compose exec provenum provenum login` (once, the init token pasted or on stdin)
+      stores `provenum/cli.yaml` (0600) there; the CLI calls the server inside the container
+      (`127.0.0.1:8080`) with the token's scopes, no local path around the API. Readable by the
+      server process (same user, already holds database and master key), root and the `docker`
+      group on the host; not in the image, environment, arguments, logs or the data/key backups. New
+      setting `cli_command` (`PROVENUM_CLI_COMMAND`, default `provenum`, the image sets
+      `docker compose exec provenum provenum`; plain words only): in the server's hints (skipped
+      scans, key mismatch, archived hosts), in `GET /api/v1/host-setup` for the web UI (key change:
+      the command to copy, the other CLI lines on the page) and in `init`. `init` says what password
+      (web UI) and token (CLI, with the login command) are for, and to write both down now; no more
+      "use it as PROVENUM_TOKEN". `provenum tokens list` / `revoke ID` (admin scope, thin API
+      wrappers, no secret or hint shown). Host names with shell characters refused on every way
+      (`TestHostNameCarriesNoShell`); the web UI writes a name into a command only if the server
+      would accept it, else `NAME` (`cliCommand`). `scripts/docker-test.sh`: login from stdin,
+      whoami, where, `hosts add` and `confirm-key` after a real key change of an sshd container,
+      again after the container was replaced, token not in configuration, image or log, revoke and
+      removal. Open: a new admin token when only the admin password is left (no way today; the init
+      token never expires)*
 - [x] Branch protection on `main` with the CI jobs as required checks, as soon as the repository is public (not available for this private repository on the current GitHub plan) *Public since 2026-12-09; ruleset active since 2026-12-09 with the six required checks, secret scanning with push protection on; settings in [repository.md](repository.md)*
 - [x] The web UI opens in every common browser: the server certificate must be one Chrome, Firefox and Safari accept, and TLS 1.2 only with the cipher suites they offer (requested 2026-12-16 after the M4 step 2 acceptance: the Ed25519 certificate of ACCEPTANCE step 1 worked with the CLI and `curl`, and Chrome refused it with `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`) *Done 2026-12-16 ([server.md](server.md#tls)): the server checks the key at start against the signature schemes of Chrome, Firefox and Safari and refuses Ed25519, ECDSA P-521 and RSA under 2,048 bits, naming the browsers; TLS 1.2 with the ECDHE AEAD suites only; handshake test with browser settings; ACCEPTANCE creates an ECDSA P-256 certificate, and opening the web UI in a real browser is a required step. `--ca-file`, the Ansible role (`curl --cacert`) and loadgen take the certificate as their CA whatever its key and are unaffected*
 - [ ] Licence notices: (a) third-party notices shipped with the binaries and packages (Go modules,
@@ -358,7 +379,9 @@ the small UI items (a) and (c), the CVE IDs of the Ubuntu Pro image action and t
 - [ ] Small UI items (seen in the demo on 2026-12-20), (b) and (d) in v0.1 (the start page), (a) and
       (c) moved to "Later" on 2026-12-22: (b) overview: the headline says what it counts
       ("6 P0 alerts on 3 hosts"); (d) the overview counts the hosts whose inventory is stale (the
-      host list and the host page already say "inventory stale" per host)
+      host list and the host page already say "inventory stale" per host); (e) take Actions, Journal and
+      Feeds out of the web UI's menu until their pages exist (today they are listed but not
+      clickable, `web/src/App.tsx`; requested 2026-12-22)
 
 - [x] An upload must never be lost after its retries (from ADR 0013 step 2b, in v0.1 on 2026-12-21:
       data loss). Seen in the M4 step 2 acceptance (2026-12-16, reference VM, all 1,000 uploads at
