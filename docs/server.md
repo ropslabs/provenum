@@ -292,6 +292,27 @@ provenum tokens list              # ID, name, kind, scopes, dates, status; * mar
 provenum tokens revoke ID         # stops working at once; written to the audit log
 ```
 
+**A new admin token with the admin password.** When no token with the `admin` scope is left (the
+init token lost or revoked), run on the server, as the user the server runs as (also while it runs):
+
+```sh
+sudo -u provenum provenum tokens recover          # Docker: docker compose exec provenum provenum tokens recover
+```
+
+It reads the admin password from the terminal without echo (never from an argument, a file or the
+environment), checks it against the stored argon2 hash and creates a token with the scopes of the
+init token (`read`, `plan`, `admin`; `--name`, default `recovered`; `--user`, default `admin`). The
+token is shown once, on the terminal only: without a terminal on standard input and output the
+command stops before it asks or creates anything. The new token is written to the audit log as
+`token.recover`, a wrong password as `token.recover.denied` (actor `local`, never the password or
+the token). Older tokens stay valid: check them with `provenum tokens list` and revoke lost ones
+with `provenum tokens revoke ID`.
+
+Like `ssh-key`, it reads and writes the database directly, never through the API: over the network
+the password gives only a web UI session, which never carries `admin` (ADR 0019, amendment of
+2026-12-22). Whoever can run it can already read the database; the password check makes the step
+deliberate and leaves a trace in the audit log.
+
 Creating a token is done through the API for now:
 
 ```sh

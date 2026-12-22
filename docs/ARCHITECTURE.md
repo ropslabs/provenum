@@ -50,6 +50,7 @@ no YAML, no server code (enforced by a test).
 | `provenum agent executor` | (later milestone) Optional, separate unit; verifies and executes approved jobs (see §11) |
 | `provenum init` | Interactive first-run setup (data dir, admin user, SSH key generation) |
 | `provenum ssh-key` | Shows the server's public SSH key and the `authorized_keys` line |
+| `provenum tokens recover` | On the server, with the admin password typed on a terminal: a new admin token when none is left (reads the database directly, like `ssh-key`; ADR 0019) |
 | `provenum healthcheck` | Checks the local server's `/healthz` (the Docker image's health check) |
 | `provenum hosts add/import/list` | Manage hosts; `import --ansible inventory.yml` reads an Ansible inventory |
 | `provenum scan [host…]` | Trigger an immediate SSH collection |

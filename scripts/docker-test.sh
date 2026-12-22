@@ -9,7 +9,9 @@
 # input, never an argument or variable), `where`, `hosts confirm-key` after a
 # real key change of an sshd container, all again after the container was
 # replaced; the token never in the environment, the logs or the image, and
-# finally revoked and removed.
+# finally revoked and removed; then, with no admin token left, `tokens
+# recover` with the admin password (refused without a terminal and with a
+# wrong password) and a login with the new token.
 #
 # Needs docker with compose and `script` (util-linux) for the terminal init
 # requires, and network access for the sshd target (debian:12, apt). Builds nothing: run `make docker` (or `docker compose build`)
@@ -201,6 +203,8 @@ grep -qF 'stored nowhere in clear' "$WORK/init.txt" || fail "init did not say th
 list_volume "${PROJECT}_cli" | grep -qx '65532:65532 700 /v' || fail "cli volume not nonroot 0700"
 [ "$(list_volume "${PROJECT}_cli" | wc -l)" = 1 ] || fail "init wrote into the cli volume"
 printf '{"name":"admin","password":"%s"}' "$password" >"$WORK/login.json"
+# The password alone in a 0600 file, typed into `tokens recover` below.
+(umask 077 && printf '%s\n' "$password" >"$WORK/password")
 unset password
 # The token alone in a 0600 file, for `provenum login < FILE`.
 (umask 077 && sed -n 's/^  Admin token:     //p' "$WORK/init.txt" >"$WORK/token")
@@ -300,6 +304,40 @@ if pcli whoami >/dev/null 2>&1; then fail "the revoked token still works"; fi
 docker run --rm -v "${PROJECT}_cli:/v" "$BUSYBOX" rm -f /v/provenum/cli.yaml
 if out="$(pcli whoami 2>&1)"; then fail "the CLI works without cli.yaml"; fi
 grep -qF 'no API token' <<<"$out" || fail "unexpected: $out"
+
+step "no admin token left: tokens recover with the admin password, while the server runs (docs/docker.md)"
+if out="$(pcli tokens recover 2>&1)"; then fail "tokens recover ran without a terminal"; fi
+grep -qF 'is not one' <<<"$out" || fail "recover without a terminal: $out"
+# On a terminal (script): the password is typed after the prompt, from a 0600
+# file, and never echoed. The output holds the token: it stays in $WORK.
+recover() {
+	{
+		sleep 3
+		cat "$1"
+		sleep 3
+	} | script -qe --echo never -c "docker compose exec provenum provenum tokens recover" "$WORK/recover.out" >/dev/null
+}
+printf 'not the admin password\n' >"$WORK/wrong"
+if recover "$WORK/wrong"; then fail "tokens recover accepted a wrong password"; fi
+grep -qF 'wrong password: no token created' "$WORK/recover.out" || fail "wrong password: $(tr -d '\r' <"$WORK/recover.out")"
+recover "$WORK/password" || fail "tokens recover: $(tr -d '\r' <"$WORK/recover.out" | grep -v 'Admin token')"
+tr -d '\r' <"$WORK/recover.out" >"$WORK/recover.txt"
+rm -f -- "$WORK/recover.out"
+if grep -qF -f "$WORK/password" "$WORK/recover.txt"; then fail "the password was echoed"; fi
+grep -qF "\`$DOCKER_CLI login\` and paste it" "$WORK/recover.txt" || fail "recover does not say how to log in"
+grep -qF "\`$DOCKER_CLI tokens revoke ID\`" "$WORK/recover.txt" || fail "recover does not point to tokens revoke"
+(umask 077 && sed -n 's/^  Admin token:     //p' "$WORK/recover.txt" >"$WORK/token")
+rm -f -- "$WORK/recover.txt"
+grep -q '^pvn_usr_' "$WORK/token" || fail "tokens recover showed no token"
+out="$(pcli login <"$WORK/token")" || fail "login with the recovered token: $out"
+grep -qF "as admin (token recovered), user token, scopes admin, plan, read" <<<"$out" || fail "login: $out"
+# Exactly the revoked init token and the recovered one: the wrong password
+# created none.
+out="$(pcli tokens list)"
+[ "$(grep -c ' active$\| revoked ' <<<"$out")" = 2 ] || fail "tokens list: $out"
+grep -qE '^\* .* recovered .* active$' <<<"$out" || fail "recovered token not active or not the CLI's: $out"
+grep -qE ' bootstrap .* revoked ' <<<"$out" || fail "init token not revoked: $out"
+if compose logs provenum 2>&1 | grep -qF -f "$WORK/token"; then fail "recovered token in the server log"; fi
 compose stop >/dev/null
 
 step "database without its master key: refused, no key made"

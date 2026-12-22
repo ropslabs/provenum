@@ -107,3 +107,25 @@ the admin scope (archive, then purge) is not for a web session. So `host-setup` 
 The discard is audited (`host.discard`). It leaves no archived record of the host, because nothing
 of it existed: no key was trusted and no data was collected. The rule is deliberately narrower
 than purge, which needs an archive first and takes any data with it.
+
+## Amendment (2026-12-22): a new admin token from the password, on the server only
+
+With the init token lost or revoked, only the admin password was left, and nothing could create a
+token with the `admin` scope: a session never carries it (decision 5). `provenum tokens recover`
+closes that gap without weakening decision 5:
+
+- It runs only where the server runs and reads the database directly, like `provenum ssh-key`;
+  there is no API route for it. Over the network the password still gives only a session with
+  `read`, `plan` and `host-setup`.
+- It asks for the admin password on a terminal without echo (never an argument, file or
+  environment variable) and checks it against the stored argon2 hash. It creates a token with the
+  init token's scopes (`read`, `plan`, `admin`), shown once on the terminal; without a terminal it
+  stops before it asks or creates anything.
+- The new token (`token.recover`) and every wrong password (`token.recover.denied`) are written to
+  the audit log with the actor `local`. Older tokens stay valid; revoking them stays a separate,
+  deliberate step (`provenum tokens revoke`).
+
+Whoever can run commands on the server as its user can already read the database and the master
+key, so the password check adds no protection against them; it makes the step deliberate and
+leaves a trace. A lost password is not covered: it cannot be recovered from its hash, and there is
+no command to set a new one yet.

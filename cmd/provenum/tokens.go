@@ -15,9 +15,9 @@ import (
 func newTokensCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tokens",
-		Short: "List and revoke API tokens (admin scope)",
+		Short: "List and revoke API tokens (admin scope); recover an admin token on the server",
 	}
-	cmd.AddCommand(newTokensListCmd(), newTokensRevokeCmd())
+	cmd.AddCommand(newTokensListCmd(), newTokensRevokeCmd(), newTokensRecoverCmd(osTerm{}))
 	return cmd
 }
 
