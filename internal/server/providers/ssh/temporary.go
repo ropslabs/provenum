@@ -285,7 +285,7 @@ func (c Collector) Temporary(ctx context.Context, t Target) (Result, error) {
 			return Result{}, err
 		}
 		defer func() { _ = f.Close() }()
-		return c.exec(ctx, cl, temporaryScript(base, bin), f)
+		return c.exec(ctx, cl, t.User, false, temporaryScript(base, bin), f)
 	})
 	if err != nil {
 		var exit *gossh.ExitError

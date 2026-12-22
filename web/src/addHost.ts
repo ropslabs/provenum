@@ -92,16 +92,29 @@ export function phaseOf(h: HostInfo): Phase {
 
 // A host left behind by an unfinished setup: the host list says so and
 // leads back to it.
+// A host that was scanned before (it has an inventory) and whose latest scan
+// failed is not an unfinished setup: its last scan says what went wrong.
 export function setupUnfinished(h: HostInfo): boolean {
   const p = phaseOf(h);
-  return p === "install" || p === "scan" || p === "scan-failed";
+  return p === "install" || p === "scan" || (p === "scan-failed" && !h.asset);
+}
+
+// The user the setup command creates on targets (internal/server/hostsetup,
+// GET /api/v1/host-setup). Hosts set up before 2026-12-22 keep the user
+// provenum (ADR 0019 amendment): for them the command does not apply.
+export const setupUser = "provenum-collect";
+
+// What to do on a host whose stored user is not the setup command's: the
+// command would set up another user, and stops anyway (docs/hosts.md).
+export function otherUserNext(user: string): string {
+  return `This host uses the user ${user} (set up before 2026-12-22), not ${setupUser}, so the setup command does not apply: run the provenum_target role with provenum_target_user: ${user}, or move the host to ${setupUser} as docs/hosts.md describes.`;
 }
 
 // Whether the page offers "Discard this host". The server decides (a key
 // never confirmed, never scanned, nothing inventoried; store.DiscardHost):
 // this only keeps the button away where it can only be refused.
 export function canOfferDiscard(h: HostInfo): boolean {
-  return phaseOf(h) === "install" && !h.last_scan && !h.asset && h.mode === "ssh-installed";
+  return phaseOf(h) === "install" && !h.last_scan && !h.asset && h.mode === "ssh-installed" && (h.user ?? setupUser) === setupUser;
 }
 
 // What a scan error means, in plain words: the cause and the next step. The
@@ -115,7 +128,8 @@ export interface Explained {
   detail: string;
 }
 
-export function explainScanError(raw: string, user = "provenum-collect"): Explained {
+// user is the SSH user stored for the host: advice names it, never a fixed one.
+export function explainScanError(raw: string, user: string = setupUser): Explained {
   const e = raw.toLowerCase();
   const detail = raw.trim();
   if (e.includes("host key mismatch")) {
@@ -128,14 +142,19 @@ export function explainScanError(raw: string, user = "provenum-collect"): Explai
   if (e.includes("was refused for user") || e.includes("unable to authenticate")) {
     return {
       cause: `The host refused the server’s SSH key for the user ${user}.`,
-      next: `Run the setup command on the host again. If it was run, check that sshd lets ${user} in: an AllowUsers (or AllowGroups) line in /etc/ssh/sshd_config must name ${user}; reload sshd after changing it.`,
+      next:
+        (user === setupUser ? "Run the setup command on the host again." : otherUserNext(user)) +
+        ` If it was set up, check that sshd lets ${user} in: an AllowUsers (or AllowGroups) line in /etc/ssh/sshd_config must name ${user}; reload sshd after changing it.`,
       detail,
     };
   }
   if (e.includes("password is required") || e.includes("a terminal is required") || e.includes("sudo asks for a password")) {
     return {
-      cause: "sudo on the host asks for a password: the rule that lets the collector run without one is missing.",
-      next: "Run the setup command on the host again, as root or as a user with sudo. It writes the rule to /etc/sudoers.d/provenum-collect.",
+      cause: `sudo on the host asks ${user} for a password: the rule that lets the collector run without one is missing.`,
+      next:
+        user === setupUser
+          ? `Run the setup command on the host again, as root or as a user with sudo. It writes the rule to /etc/sudoers.d/${setupUser}.`
+          : otherUserNext(user),
       detail,
     };
   }

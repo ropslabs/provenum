@@ -66,6 +66,8 @@ test("an unfinished setup is named in the host list", () => {
   assert.equal(setupUnfinished(host({ key_status: "confirmed", last_scan: scan("failed", "x") })), true);
   assert.equal(setupUnfinished(host({ key_status: "confirmed", last_scan: scan("ok") })), false);
   assert.equal(setupUnfinished(host({ key_status: "host_key_mismatch" })), false);
+  // A host scanned before whose latest scan failed: not a setup, its last scan says why.
+  assert.equal(setupUnfinished(host({ key_status: "confirmed", asset: { os: "Debian 12" }, last_scan: scan("failed", "x") })), false);
 });
 
 test("discard is offered only where the server can allow it", () => {
@@ -78,6 +80,7 @@ test("discard is offered only where the server can allow it", () => {
     host({ asset: { os: "Debian 12" } }),
     host({ mode: "ssh-temporary" }),
     host({ archived_at: "2026-12-22T10:00:00Z" }),
+    host({ user: "provenum" }), // a session may discard only hosts with provenum-collect
   ]) {
     assert.equal(canOfferDiscard(h), false, JSON.stringify(h));
   }
@@ -92,8 +95,12 @@ test("scan errors: cause and next step, from the texts the server sends", () => 
       /refused the server’s SSH key for the user provenum-collect/,
       /AllowUsers.*sshd_config/,
     ],
-    ["provenum-collect exited with status 1: sudo asks for a password; add the sudoers rule", /asks for a password/, /setup command on the host again/],
-    ["provenum-collect exited with status 1; stderr: sudo: a password is required", /asks for a password/, /setup command on the host again/],
+    [
+      'provenum-collect exited with status 1: sudo asks for a password; the sudoers rule for provenum-collect is missing (provenum-collect ALL=(root) NOPASSWD: /usr/bin/provenum-collect "", in /etc/sudoers.d; the setup command or the provenum_target role writes it); stderr: sudo: a password is required',
+      /asks provenum-collect for a password/,
+      /setup command on the host again.*\/etc\/sudoers.d\/provenum-collect/,
+    ],
+    ["provenum-collect exited with status 1; stderr: sudo: a password is required", /asks provenum-collect for a password/, /setup command on the host again/],
     ["provenum-collect exited with status 127: /usr/bin/provenum-collect is not installed (package provenum-collect); stderr:", /package is not installed/, /Install the package/],
     ["provenum-collect did not finish within 2m0s", /too long/, /Scan again/],
     ["host key mismatch: the host presented SHA256:abc, the confirmed key is SHA256:def", /another SSH host key/, /confirm-key/],
@@ -106,8 +113,20 @@ test("scan errors: cause and next step, from the texts the server sends", () => 
     assert.match(e.next, next, raw);
     assert.equal(e.detail, raw);
   }
-  // The user named in the advice is the one the host has.
-  assert.match(explainScanError("was refused for user provenum", "provenum").cause, /user provenum\./);
+  // The user named in the advice is the one stored for the host. A host set
+  // up before 2026-12-22 keeps the user provenum: the setup command (which
+  // sets up provenum-collect) is not its way, the role with its user is.
+  const old = explainScanError("the server's SSH key was refused for user provenum: add the line", "provenum");
+  assert.match(old.cause, /user provenum\./);
+  assert.match(old.next, /provenum_target_user: provenum/);
+  assert.doesNotMatch(old.next, /Run the setup command/);
+  assert.match(old.next, /AllowUsers.*must name provenum;/);
+  const oldSudo = explainScanError("sudo asks for a password; the sudoers rule for provenum is missing", "provenum");
+  assert.match(oldSudo.cause, /asks provenum for a password/);
+  assert.match(oldSudo.next, /provenum_target_user: provenum/);
+  assert.doesNotMatch(oldSudo.next, /sudoers.d\/provenum-collect/);
+  const sudoNew = explainScanError("sudo asks for a password", "provenum-collect");
+  assert.match(sudoNew.next, /Run the setup command on the host again/);
 });
 
 test("confirming the key: each refusal says what to do", () => {

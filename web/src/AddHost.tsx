@@ -10,8 +10,10 @@ import {
   explainCreateError,
   explainScanError,
   type HostFormErrors,
+  otherUserNext,
   packageLines,
   phaseOf,
+  setupUser,
   supportedDistribution,
   validateForm,
 } from "./addHost";
@@ -157,7 +159,7 @@ function Steps({ h, job, setJob }: { h: HostInfo; job?: string; setJob: (id?: st
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted">
-        <span className="font-medium text-ink">{h.name}</span> · {h.address}:{h.port ?? 22} · user {h.user ?? "provenum-collect"}
+        <span className="font-medium text-ink">{h.name}</span> · {h.address}:{h.port ?? 22} · user {h.user ?? setupUser}
       </p>
       {phase === "install" && <Install h={h} setJob={setJob} />}
       {phase === "mismatch" && <Mismatch h={h} />}
@@ -263,7 +265,7 @@ function SetupSteps({ h }: { h: HostInfo }) {
       <Card title="2 · Run the setup command on the host" aside="as root, or as a user with sudo">
         <div className="space-y-3 px-5 pb-5 text-sm">
           <p>
-            It creates the user <code className="font-mono">{setup.data?.user ?? "provenum-collect"}</code> on {h.name}, lets this server’s SSH key log in as that user, and allows
+            It creates the user <code className="font-mono">{setup.data?.user ?? setupUser}</code> on {h.name}, lets this server’s SSH key log in as that user, and allows
             that user to run <code className="font-mono">/usr/bin/provenum-collect</code> with sudo, nothing else. It checks everything first and stops with “Nothing changed” if
             something is off; a second run changes nothing. To undo it, see “Remove this host” on the host page.
           </p>
@@ -319,6 +321,11 @@ function Install({ h, setJob }: { h: HostInfo; setJob: (id?: string) => void }) 
             {h.key_error}
           </p>
         </div>
+      )}
+      {h.user && h.user !== setupUser && (
+        <p role="alert" className="rounded-lg border border-p1/40 bg-p1-soft px-4 py-3 text-sm text-warn">
+          {otherUserNext(h.user)}
+        </p>
       )}
       <SetupSteps h={h} />
       <Card title="3 · Confirm the host key" aside="no trust on first use">
@@ -585,7 +592,7 @@ export function RemoveHost({ h }: { h: HostInfo }) {
           <code className="font-mono">provenum hosts purge {h.name}</code> to delete them too.
         </li>
         <li>
-          On the host, as root or with sudo, to remove the user {setup.data?.user ?? "provenum-collect"} with its key and the sudoers rule (the package stays; remove it with{" "}
+          On the host, as root or with sudo, to remove the user {setup.data?.user ?? setupUser} with its key and the sudoers rule (the package stays; remove it with{" "}
           <code className="font-mono">sudo apt purge provenum-collect</code>):
           {setup.isPending && <p className="mt-2 text-muted">Loading the command…</p>}
           {setup.isError && <Problem message={`The removal command could not be loaded: ${setup.error.message}`} />}
@@ -595,6 +602,14 @@ export function RemoveHost({ h }: { h: HostInfo }) {
             </div>
           )}
         </li>
+        {setup.data && h.user && h.user !== setup.data.user && (
+          <li>
+            This host uses the user <code className="font-mono">{h.user}</code> (set up before 2026-12-22), which the command above does not remove: it removes the sudoers rule
+            only. Then remove that user with <code className="font-mono">sudo userdel -r {h.user}</code>, but only if{" "}
+            <code className="font-mono">getent passwd {h.user}</code> shows the home <code className="font-mono">{setup.data.home}</code>. Never on a Provenum server, where the
+            user provenum is the server’s own, with its data.
+          </li>
+        )}
       </ol>
     </Card>
   );
