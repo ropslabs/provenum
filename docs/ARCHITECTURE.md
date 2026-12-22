@@ -49,6 +49,8 @@ no YAML, no server code (enforced by a test).
 | `provenum agent` | (later milestone) Runs on each host; collects inventory (read-only), uploads it, receives jobs. It builds on the collector side, not on the server binary; its packaging is decided in its milestone |
 | `provenum agent executor` | (later milestone) Optional, separate unit; verifies and executes approved jobs (see §11) |
 | `provenum init` | Interactive first-run setup (data dir, admin user, SSH key generation) |
+| `provenum ssh-key` | Shows the server's public SSH key and the `authorized_keys` line |
+| `provenum healthcheck` | Checks the local server's `/healthz` (the Docker image's health check) |
 | `provenum hosts add/import/list` | Manage hosts; `import --ansible inventory.yml` reads an Ansible inventory |
 | `provenum scan [host…]` | Trigger an immediate SSH collection |
 | `provenum mcp` | MCP server (stdio) for AI agents; talks to the server API with an `ai` token |

@@ -1,0 +1,15 @@
+# The build context of the Docker image (Dockerfile): an allowlist, so that
+# nothing else of the working tree (dev-data, demo-data, Terraform state,
+# tfvars, local binaries) ever reaches the build.
+*
+!go.mod
+!go.sum
+!Makefile
+!cmd/
+!internal/
+!web/
+web/node_modules/
+web/dist/
+web/test-build/
+**/*_test.go
+**/testdata/

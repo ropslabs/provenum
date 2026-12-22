@@ -19,6 +19,7 @@ import (
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/scan"
 	"github.com/ropslabs/provenum/internal/server/secrets"
+	"github.com/ropslabs/provenum/internal/server/setup"
 	"github.com/ropslabs/provenum/internal/server/store"
 	"github.com/ropslabs/provenum/internal/version"
 	"github.com/ropslabs/provenum/web"
@@ -52,22 +53,20 @@ func newServerCmd() *cobra.Command {
 					return err
 				}
 			}
-			if _, err := os.Stat(cfg.DatabasePath()); err != nil {
-				return fmt.Errorf("no database at %s: run `provenum init` first", cfg.DatabasePath())
+			// The database and the master key belong together: neither is
+			// ever created here, and a missing half is named.
+			credsDir := os.Getenv("CREDENTIALS_DIRECTORY")
+			if err := setup.Check(ctx, cfg.DataDir, cfg.MasterKeyFile, credsDir); err != nil {
+				return err
 			}
 			st, err := store.OpenSQLite(ctx, cfg.DatabasePath())
 			if err != nil {
 				return err
 			}
 			defer func() { _ = st.Close() }()
-			if ok, err := st.Initialised(ctx); err != nil {
-				return err
-			} else if !ok {
-				return fmt.Errorf("%s is not initialised: run `provenum init` first", cfg.DataDir)
-			}
 			// The master key opens the server's SSH key; both are needed
 			// for scans, so a problem shows at start, not at the first scan.
-			masterKey, keySource, err := secrets.LoadMasterKey(cfg.MasterKeyFile, os.Getenv("CREDENTIALS_DIRECTORY"))
+			masterKey, keySource, err := secrets.LoadMasterKey(cfg.MasterKeyFile, credsDir)
 			if err != nil {
 				return err
 			}
@@ -77,7 +76,7 @@ func newServerCmd() *cobra.Command {
 			}
 			signer, err := secrets.SSHSigner(masterKey, sshKey)
 			if err != nil {
-				return fmt.Errorf("server SSH key: %w", err)
+				return fmt.Errorf("server SSH key: %w (the master key from %s does not open it: does it belong to the data in %s?)", err, keySource, cfg.DataDir)
 			}
 			// Verified again before every temporary-mode scan: replacing
 			// the collectors needs no restart.

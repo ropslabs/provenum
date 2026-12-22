@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,7 +21,7 @@ import (
 func newInitCmd() *cobra.Command {
 	cfgPath := config.DefaultPath
 	var dataDir, keyFile, credsFile, tokenFile, admin, passwordFile, keyMode, serviceUser string
-	var askPassword bool
+	var askPassword, terminalOnly bool
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Set up a new Provenum server: data directory, master key, admin, token, SSH key",
@@ -41,7 +42,11 @@ func newInitCmd() *cobra.Command {
 			"                     0600 otherwise; --master-key-file), never in the data directory\n\n" +
 			"Run it as root with --service-user provenum on a server, or as yourself with\n" +
 			"--data-dir and --master-key-file for a development setup. It refuses to run\n" +
-			"twice on the same data.",
+			"twice on the same data, and never replaces an existing master key.\n\n" +
+			"--terminal-only (default from PROVENUM_INIT_TERMINAL_ONLY, set in the Docker\n" +
+			"image) writes no credentials or token file: the password and the token are\n" +
+			"shown once on the terminal and stored nowhere in clear. It refuses to run\n" +
+			"when standard output is not a terminal.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig(cmd, cfgPath)
@@ -65,7 +70,17 @@ func newInitCmd() *cobra.Command {
 			if err := cfg.Validate(); err != nil {
 				return fmt.Errorf("configuration: %w", err)
 			}
-			if credsFile == "" {
+			if terminalOnly {
+				if credsFile != "" || tokenFile != "" {
+					return errors.New("--terminal-only writes no files: leave out --credentials-file and --token-file")
+				}
+				// Checked before anything is created: the secrets go
+				// nowhere else.
+				if !isTerminal(cmd.OutOrStdout()) {
+					return errors.New("--terminal-only shows the admin password and token on the terminal only, and standard output is not one: " +
+						"run init with a terminal (docker compose run --rm provenum init, without -T)")
+				}
+			} else if credsFile == "" {
 				home, err := os.UserHomeDir()
 				if err != nil {
 					return fmt.Errorf("no home directory for the credentials file; name one with --credentials-file: %w", err)
@@ -74,10 +89,14 @@ func newInitCmd() *cobra.Command {
 			} else if credsFile, err = filepath.Abs(credsFile); err != nil {
 				return fmt.Errorf("--credentials-file: %w", err)
 			}
-			if tokenFile == "" {
+			switch {
+			case terminalOnly: // no files
+			case tokenFile == "":
 				tokenFile = filepath.Join(filepath.Dir(credsFile), "provenum-init-token.txt")
-			} else if tokenFile, err = filepath.Abs(tokenFile); err != nil {
-				return fmt.Errorf("--token-file: %w", err)
+			default:
+				if tokenFile, err = filepath.Abs(tokenFile); err != nil {
+					return fmt.Errorf("--token-file: %w", err)
+				}
 			}
 			var password string
 			switch {
@@ -125,6 +144,20 @@ func newInitCmd() *cobra.Command {
 	f.BoolVar(&askPassword, "ask-password", false, "read the admin password from the terminal without echo instead of generating one")
 	f.StringVar(&keyMode, "master-key", string(setup.KeyAuto), "where to store the master key: auto, systemd-encrypted, systemd, file")
 	f.StringVar(&serviceUser, "service-user", "", "when run as root: the user the server runs as, which gets the data directory")
+	f.BoolVar(&terminalOnly, "terminal-only", false, "show the password and token on the terminal only, write no credentials or token file (default from PROVENUM_INIT_TERMINAL_ONLY)")
+	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
+		if cmd.Flags().Changed("terminal-only") {
+			return nil
+		}
+		if v := os.Getenv("PROVENUM_INIT_TERMINAL_ONLY"); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return fmt.Errorf("PROVENUM_INIT_TERMINAL_ONLY: %w", err)
+			}
+			terminalOnly = b
+		}
+		return nil
+	}
 	return cmd
 }
 
@@ -176,13 +209,18 @@ func printInit(w io.Writer, dataDir string, r setup.Result, showSecrets bool) er
 	fmt.Fprintf(&b, "                   back it up separately from the data directory: without it the\n")
 	fmt.Fprintf(&b, "                   stored secrets (SSH key) cannot be opened (docs/server.md, Backup)\n")
 	fmt.Fprintf(&b, "\n  Admin user:      %s\n", r.AdminName)
-	fmt.Fprintf(&b, "  Credentials:     %s (0600)\n", r.CredentialsFile)
 	what := "admin token"
 	if r.GeneratedPassword != "" {
 		what = "generated admin password and admin token"
 	}
-	fmt.Fprintf(&b, "                   holds the %s; copy into a password\n", what)
-	fmt.Fprintf(&b, "                   manager, then delete the file\n")
+	if r.CredentialsFile != "" {
+		fmt.Fprintf(&b, "  Credentials:     %s (0600)\n", r.CredentialsFile)
+		fmt.Fprintf(&b, "                   holds the %s; copy into a password\n", what)
+		fmt.Fprintf(&b, "                   manager, then delete the file\n")
+	} else {
+		fmt.Fprintf(&b, "  Credentials:     the %s below are shown only now\n", what)
+		fmt.Fprintf(&b, "                   and stored nowhere in clear: copy them into a password manager\n")
+	}
 	if r.TokenFile != "" {
 		fmt.Fprintf(&b, "  Token file:      %s (0600)\n", r.TokenFile)
 		fmt.Fprintf(&b, "                   only the token: provenum login --server URL < FILE, then delete it\n")
@@ -197,6 +235,7 @@ func printInit(w io.Writer, dataDir string, r setup.Result, showSecrets bool) er
 	fmt.Fprintf(&b, "                   token scopes: %s; use it as PROVENUM_TOKEN\n", strings.Join(r.TokenScopes, ", "))
 	fmt.Fprintf(&b, "\nSSH installed mode: add this line to ~provenum/.ssh/authorized_keys on each host\n")
 	fmt.Fprintf(&b, "(the Ansible role provenum_target does this):\n\n  %s\n", r.AuthorizedKeys)
+	fmt.Fprintf(&b, "\nShown again at any time by `provenum ssh-key`.\n")
 	_, err := io.WriteString(w, b.String())
 	if err != nil {
 		return fmt.Errorf("write: %w", err)

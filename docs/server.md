@@ -14,6 +14,8 @@ sudo systemctl daemon-reload                  # if init wrote a unit drop-in
 sudo systemctl start provenum
 ```
 
+With Docker Compose, see [docker.md](docker.md).
+
 For a development setup without root:
 
 ```sh
@@ -22,8 +24,11 @@ make run-server          # init on first run (database in ./dev-data/data, key i
 
 `provenum init`:
 
-1. creates the data directory with mode `0700` (it refuses an existing one that group or others
-   can access) and the SQLite database (`provenum.db`, `0600`);
+1. creates the data directory with mode `0700` and the SQLite database (`provenum.db`, `0600`).
+   An existing empty directory that group or others can access (a mount point created with
+   `0755`) is changed to `0700`; one that already holds something is refused. A directory it
+   cannot write to is refused with that reason. The same holds for the master key's directory
+   when `init` does not run as root;
 2. creates the **master key** (32 random bytes, see below);
 3. creates the admin user with an argon2id password hash: typed in without echo
    (`--ask-password`), read from `--admin-password-file` (at least 12 characters each), or
@@ -39,7 +44,14 @@ make run-server          # init on first run (database in ./dev-data/data, key i
    or a CI transcript. Move them into a password manager and delete the file. The database
    stores only hashes and sealed values.
 
-It also prints the `authorized_keys` line for SSH installed mode (a public key, not a secret).
+It also prints the `authorized_keys` line for SSH installed mode (a public key, not a secret);
+`provenum ssh-key` shows it again at any time (`--authorized-keys`: only the line). It reads the
+database directly, so it runs on the server, also while the server runs.
+
+`--terminal-only` (default from `PROVENUM_INIT_TERMINAL_ONLY`, which the Docker image sets) writes
+no credentials or token file: the generated password and the token are shown once on the terminal
+and stored nowhere in clear. `init` then refuses to run when standard output is not a terminal,
+before it creates anything.
 
 All database changes happen in one transaction. `init` refuses to run on an initialised data
 directory and changes nothing then; it also refuses an existing credentials file. When run as
@@ -65,8 +77,21 @@ change it. **The key file must not be inside the data directory**: configuration
 refuse that, so a backup or copy of the data directory never carries the key that opens its
 secrets.
 
-If `init` fails after storing the key but before writing the database, the next `init` names the
-leftover key file; remove it and run `init` again.
+The database and the master key belong together, and Provenum never replaces either:
+
+- A master key file without an initialised database (a failed `init`, or a data directory lost or
+  not restored): `init` refuses before it writes anything, and the server does not start. Restore
+  the data directory that belongs to the key; only if the key is left over from a failed `init`,
+  remove it yourself and run `init` again.
+- An initialised database without its master key: the server does not start, and `init` refuses
+  ("already initialised"). Restore the key from its backup; a new key could not open the stored
+  secrets.
+- A master key that does not open the database's SSH key (from another installation): the server
+  does not start and says so.
+
+`provenum healthcheck` asks the server on this machine for `GET /healthz` (at its `listen`
+address; `0.0.0.0` and `::` become loopback) and exits 0 if it answers ok. The Docker image uses
+it as its health check.
 
 ## Backup
 

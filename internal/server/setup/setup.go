@@ -105,7 +105,8 @@ type Options struct {
 	KeyFile string
 	// CredentialsFile receives the admin password (if generated) and the
 	// bootstrap token, mode 0600. It must not exist yet and must not be
-	// inside DataDir, which is handed to the service user.
+	// inside DataDir, which is handed to the service user. Empty: no file;
+	// the caller shows the secrets on a terminal (init --terminal-only).
 	CredentialsFile string
 	// TokenFile, if set, receives the bootstrap token alone (one line, mode
 	// 0600), so that `provenum login < FILE` needs no filtering of the
@@ -168,17 +169,35 @@ func Init(ctx context.Context, o Options) (Result, error) {
 			return Result{}, err
 		}
 	}
-	if !filepath.IsAbs(o.CredentialsFile) || secrets.WithinDir(o.CredentialsFile, o.DataDir) {
+	if o.CredentialsFile != "" && (!filepath.IsAbs(o.CredentialsFile) || secrets.WithinDir(o.CredentialsFile, o.DataDir)) {
 		return Result{}, fmt.Errorf("credentials file %q: want an absolute path outside the data directory", o.CredentialsFile)
 	}
 	if o.TokenFile != "" && (!filepath.IsAbs(o.TokenFile) || secrets.WithinDir(o.TokenFile, o.DataDir) || o.TokenFile == o.CredentialsFile) {
 		return Result{}, fmt.Errorf("token file %q: want an absolute path outside the data directory, other than the credentials file", o.TokenFile)
 	}
+	// A key without an initialised database: refused before anything is
+	// written (not even an empty database), and never overwritten
+	// (storeMasterKey refuses too).
+	dbPath := filepath.Join(o.DataDir, DatabaseName)
+	if mode == KeyFile {
+		present, _, err := masterKeyPresent(o.KeyFile, "")
+		if err != nil {
+			return Result{}, err
+		}
+		initialised, err := databaseInitialised(ctx, dbPath)
+		if err != nil {
+			return Result{}, err
+		}
+		if present && !initialised {
+			return Result{}, fmt.Errorf("the master key %s already exists, but the database in %s is not initialised; nothing was changed. "+
+				"If the key belongs to a data directory you still have, restore that instead. "+
+				"Only if it is left over from a failed init, remove it yourself and run init again", o.KeyFile, o.DataDir)
+		}
+	}
 	if err := prepareDataDir(o.DataDir); err != nil {
 		return Result{}, err
 	}
 
-	dbPath := filepath.Join(o.DataDir, "provenum.db")
 	st, err := store.OpenSQLite(ctx, dbPath)
 	if err != nil {
 		return Result{}, err
@@ -187,6 +206,13 @@ func Init(ctx context.Context, o Options) (Result, error) {
 	if ok, err := st.Initialised(ctx); err != nil {
 		return Result{}, err
 	} else if ok {
+		if mode == KeyFile {
+			if present, _, err := masterKeyPresent(o.KeyFile, ""); err == nil && !present {
+				return Result{}, fmt.Errorf("%w (%s); nothing was changed. Its master key %s is missing: "+
+					"restore it from its backup (docs/server.md, Backup); a new key could not open the stored secrets",
+					ErrAlreadyInitialised, o.DataDir, o.KeyFile)
+			}
+		}
 		return Result{}, fmt.Errorf("%w (%s); nothing was changed", ErrAlreadyInitialised, o.DataDir)
 	}
 
@@ -212,16 +238,19 @@ func Init(ctx context.Context, o Options) (Result, error) {
 	}
 	// The credentials file is written first, so that the secrets cannot be
 	// lost once the database holds their hashes; it is removed again if
-	// init fails later.
-	if err := writeCredentials(o.CredentialsFile, res, now); err != nil {
-		return Result{}, err
-	}
+	// init fails later. Without one (CredentialsFile empty) the caller
+	// shows the secrets on a terminal.
 	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(o.CredentialsFile)
+	if o.CredentialsFile != "" {
+		if err := writeCredentials(o.CredentialsFile, res, now); err != nil {
+			return Result{}, err
 		}
-	}()
+		defer func() {
+			if !ok {
+				_ = os.Remove(o.CredentialsFile)
+			}
+		}()
+	}
 	if o.TokenFile != "" {
 		if err := writeSecretFile(o.TokenFile, "token file", "--token-file", secret+"\n"); err != nil {
 			return Result{}, err
@@ -363,12 +392,45 @@ func prepareDataDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create data directory: %w", err)
 	}
-	fi, err := os.Stat(dir)
+	if err := tightenEmptyDir(dir, "data directory"); err != nil {
+		return err
+	}
+	// A directory init cannot write to (a volume or bind mount owned by
+	// another user) fails here with the reason, not later in SQLite.
+	f, err := os.CreateTemp(dir, ".init-*")
 	if err != nil {
+		return fmt.Errorf("data directory %s is not writable by this user (with Docker: the volume must belong to user 65532, docs/docker.md): %w", dir, err)
+	}
+	_ = f.Close()
+	if err := os.Remove(f.Name()); err != nil {
 		return fmt.Errorf("data directory: %w", err)
 	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("data directory %s has mode %04o; it must not be accessible by group or others (chmod 700)", dir, fi.Mode().Perm())
+	return nil
+}
+
+// tightenEmptyDir makes sure dir is not accessible by group or others. An
+// empty directory that is (Docker and other tools create mount points with
+// mode 0755) is changed to 0700: it holds nothing anyone could have read or
+// placed. A directory that already holds something is refused as before,
+// since its contents may have been open to others.
+func tightenEmptyDir(dir, what string) error {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	perm := fi.Mode().Perm()
+	if perm&0o077 == 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	if len(entries) > 0 {
+		return fmt.Errorf("%s %s has mode %04o and is not empty; it must not be accessible by group or others (chmod 700)", what, dir, perm)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory, which needs x to be used; 0700 is the owner only
+		return fmt.Errorf("%s %s has mode %04o and cannot be changed to 0700 (owned by another user? with Docker: the volume must belong to user 65532, docs/docker.md): %w", what, dir, perm, err)
 	}
 	return nil
 }
@@ -387,6 +449,13 @@ func (o Options) storeMasterKey(ctx context.Context, mode MasterKeyMode, key []b
 		}
 		if err := os.MkdirAll(filepath.Dir(p), dirPerm); err != nil {
 			return "", "", fmt.Errorf("create %s: %w (choose another place with --master-key-file)", filepath.Dir(p), err)
+		}
+		// The current user's key directory (a Docker volume's mount
+		// point, for example) is closed like the data directory.
+		if uid < 0 {
+			if err := tightenEmptyDir(filepath.Dir(p), "master key directory"); err != nil {
+				return "", "", err
+			}
 		}
 		if err := secrets.WriteKeyFile(p, key, perm); err != nil {
 			if errors.Is(err, fs.ErrExist) {

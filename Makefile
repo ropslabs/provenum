@@ -180,6 +180,14 @@ run-server: build collectors ## Run a local dev server on 127.0.0.1:8080 with ./
 	fi
 	$(DEV_ENV) PROVENUM_LOG_LEVEL=debug $(BINARY) server --config /dev/null
 
+.PHONY: docker docker-test
+docker: ## Build the Docker image provenum:local for linux/amd64 (docs/docker.md)
+	docker build --platform linux/amd64 --build-arg VERSION='$(VERSION)' --build-arg COMMIT='$(COMMIT)' \
+		--build-arg DATE='$(DATE)' -t provenum:local .
+
+docker-test: ## Test the image provenum:local with compose.yaml: init, restart, replaced container, half installations
+	bash scripts/docker-test.sh
+
 .PHONY: demo demo-down demo-clean
 demo: build collectors ## Local demo: server on 127.0.0.1:8090 and three SSH targets in Docker (docs/demo.md)
 	sh tools/demo/demo.sh up

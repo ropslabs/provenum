@@ -24,7 +24,7 @@ the maintainer's approval in the chat). This skill has the steps.
 - Push, then `gh pr create --base main`. The PR description holds the details (what, why, how
   tested, follow-ups); the report in the chat stays short.
 - Follow-ups go into `docs/ROADMAP.md` in the same PR, so they survive the session.
-- Required checks: Changes, Build and test, Integration, Lint, govulncheck, Terraform. Docs-only
+- Required checks: Changes, Build and test, Integration, Lint, govulncheck, Terraform, Docker image. Docs-only
   PRs skip some; the merge state must still be `CLEAN`.
 - Merge state `BEHIND`: `gh pr update-branch N`, then wait for CI again.
 - A hanging check (seen with Terraform): rerun the job (`gh run rerun RUN --job JOB`), or as a last
