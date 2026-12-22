@@ -461,6 +461,11 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
   a container not assessed (its release not imported, Canonical's data not loaded, not Debian or
   Ubuntu) is named only when it holds a package of the CVE's sources; otherwise it is not in the
   answer at all. Name it as unknown with the reason, as a host not matched is
+- A kernel CVE only Canonical lists is unknown in a Debian container ("Debian's tracker does not list
+  CVE-…"), since #141 (found 2026-12-22; before #141 it said nothing). A container runs the host's
+  kernel, which the host's own answer covers, so it should say nothing, as an Ubuntu container
+  already does. `TestSearchContainerCVENotListed` asserts the unknown today: turn that assertion
+  round with the fix
 - Postgres backend; OIDC login; RBAC by label
 - Compliance evidence export (journal + actions over time)
 - OS release upgrade assistant (e.g. Debian 11 → 12 readiness report)
