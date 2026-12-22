@@ -121,7 +121,8 @@ jobs:
         run: make integration
 
   docker:
-    name: Docker image (build, init, restart, replaced container)
+    # A required check: its name is in the ruleset (docs/repository.md).
+    name: Docker image
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04

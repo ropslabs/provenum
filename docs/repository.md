@@ -55,6 +55,7 @@ Required status checks (source: GitHub Actions), named as the CI jobs are:
 - `Lint`
 - `govulncheck`
 - `Terraform (tools/testvm/hetzner)`
+- `Docker image` (since 2026-12-22)
 
 Not required, on purpose:
 - `Fuzz (parsers of untrusted input, ADR 0011)`, which does not run on pull requests.
