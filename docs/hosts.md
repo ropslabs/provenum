@@ -124,7 +124,8 @@ the check and the copy is not sent either, and the next scan uses the new one.
 
 The server writes the command that prepares a host for SSH installed mode
 ([ADR 0019](adr/0019-add-host-in-the-web-ui.md)): `GET /api/v1/host-setup` returns it with the
-server's public key as `command`, and the command that undoes it as `removal_command`. It does on
+server's public key as `command`, the command that undoes it as `removal_command`, and how the CLI
+is started on the server as `cli_command` ([server.md](server.md#configuration)). The command does on
 the host what the `provenum_target` role does, except installing the package: install
 `provenum-collect` first ([install.md](install.md)). Run it on the host in bash, zsh or sh, as root
 or as a user with sudo. Here it is with a placeholder for the key (`provenum ssh-key` prints it):
@@ -215,7 +216,12 @@ start page) takes an admin's session through the same steps, one card each:
 3. **Paste the printed lines** to confirm the host key. Each failure says its cause and the next
    step: not reachable (`502`), none of the fingerprints matches (`409`), another machine at the
    address (`409`), nothing that looks like a fingerprint (`400`). A host whose key changed shows a
-   red warning and no confirm button; only `provenum hosts confirm-key` takes a new key.
+   red warning and no confirm button; only `provenum hosts confirm-key NAME` takes a new key. The
+   page shows that command to copy as this server starts the CLI (`cli_command`; with Docker
+   `docker compose exec provenum provenum hosts confirm-key NAME`, [docker.md](docker.md#the-cli)).
+   Host names and addresses that would carry shell characters into such a line are refused when a
+   host is added, on every way (web UI, API, import): a name is letters, digits, `.`, `_` and `-`,
+   starting with a letter or digit, at most 253 characters.
 4. **First scan,** started by the confirmation. A failed scan shows its cause (not reachable, the
    key refused for the user, with a hint about `AllowUsers` in `sshd_config`, sudo rule or package
    missing, timeout) and "Scan again", without starting over; the package and the command can be

@@ -9,6 +9,7 @@ import {
   explainConfirmError,
   explainCreateError,
   explainScanError,
+  cliCommand,
   type HostFormErrors,
   otherUserNext,
   containersOf,
@@ -34,6 +35,13 @@ import type { Feeds, HostInfo, HostSetup, PackageInfo, ScanJob, WhoAmI } from ".
 // host the server holds (addHost.ts, phaseOf), so a reload resumes at the
 // same step with the same package lines and command. Provenum never asks
 // for or stores a root credential of the host.
+
+// useCli: how the CLI is started where the server runs (cli_command), for the
+// commands the page shows; "provenum" until it is loaded.
+function useCli(enabled = true): string | undefined {
+  const setup = useQuery({ queryKey: ["host-setup"], queryFn: () => api<HostSetup>("/api/v1/host-setup"), refetchInterval: false, enabled });
+  return setup.data?.cli_command;
+}
 
 // useCanSetupHosts: only a session with host-setup (an admin's) is offered
 // "Add host"; the server refuses everyone else anyway.
@@ -161,6 +169,7 @@ function HostFlow({ name }: { name: string }) {
 
 function Steps({ h, job, setJob }: { h: HostInfo; job?: string; setJob: (id?: string) => void }) {
   const phase = phaseOf(h);
+  const cli = useCli();
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted">
@@ -170,7 +179,7 @@ function Steps({ h, job, setJob }: { h: HostInfo; job?: string; setJob: (id?: st
       {phase === "mismatch" && <Mismatch h={h} />}
       {(phase === "scan" || phase === "scan-failed") && <Scan h={h} job={job} setJob={setJob} failed={phase === "scan-failed"} />}
       {phase === "result" && <Result h={h} />}
-      {phase === "archived" && <Problem message={`${h.name} is archived: Provenum does not contact it. Restore it with the CLI: provenum hosts restore ${h.name}.`} />}
+      {phase === "archived" && <Problem message={`${h.name} is archived: Provenum does not contact it. Restore it with the CLI: ${cliCommand(cli, "hosts restore", h.name)}.`} />}
       {phase === "other" && <Problem message={`${h.name} is not an SSH host (an upload host sends its own snapshots), so there is nothing to set up here.`} />}
     </div>
   );
@@ -314,7 +323,8 @@ function Install({ h, setJob }: { h: HostInfo; setJob: (id?: string) => void }) 
       }
     },
   });
-  const unreachable = h.key_error ? explainScanError(h.key_error, h.user) : undefined;
+  const cli = useCli();
+  const unreachable = h.key_error ? explainScanError(h.key_error, h.user, cli, h.name) : undefined;
   return (
     <>
       {h.key_error && (
@@ -363,7 +373,7 @@ function Install({ h, setJob }: { h: HostInfo; setJob: (id?: string) => void }) 
               className="mt-1 block w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-xs focus:outline-2 focus:outline-brand"
             />
           </div>
-          {confirm.isError && <Explanation e={explainConfirmError(confirm.error instanceof ApiError ? confirm.error.status : 0, confirm.error.message)} />}
+          {confirm.isError && <Explanation e={explainConfirmError(confirm.error instanceof ApiError ? confirm.error.status : 0, confirm.error.message, cli, h.name)} />}
           <button
             type="submit"
             disabled={confirm.isPending || text.trim() === ""}
@@ -433,6 +443,7 @@ function Discard({ h }: { h: HostInfo }) {
 // so the page offers none; only the CLI confirms a new key.
 function Mismatch({ h }: { h: HostInfo }) {
   const presented = h.offered_keys?.[0];
+  const cli = useCli();
   return (
     <section aria-label="Host key changed" className="space-y-3 rounded-xl border-2 border-p0 bg-p0-soft px-5 py-4 text-sm text-p0-ink">
       <h2 className="text-base font-bold">The SSH host key of {h.name} changed</h2>
@@ -448,8 +459,9 @@ function Mismatch({ h }: { h: HostInfo }) {
       </dl>
       <p>
         Find out why on the host itself (<code className="font-mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>). Only if the change is expected, confirm the new key
-        on the server with <code className="font-mono">provenum hosts confirm-key {h.name}</code>.
+        on the server{cli && cli !== "provenum" ? ", in the folder with compose.yaml" : ""}:
       </p>
+      <CodeBlock text={cliCommand(cli, "hosts confirm-key", h.name)} label="Command to confirm the new key" />
     </section>
   );
 }
@@ -480,6 +492,7 @@ function Scan({ h, job, setJob, failed }: { h: HostInfo; job?: string; setJob: (
   // A scan that did not run (skipped) has no last scan to show: its reason.
   const skipped = done && mine?.status === "skipped" ? mine.error : undefined;
   const error = skipped ?? (failed && !running ? h.last_scan?.error : undefined);
+  const cli = useCli();
   return (
     <>
       <Card title="4 · First scan">
@@ -491,7 +504,7 @@ function Scan({ h, job, setJob, failed }: { h: HostInfo; job?: string; setJob: (
               {failed || skipped ? "The scan did not go through." : "The key is confirmed. Scan the host to see what it runs."}
             </p>
           )}
-          {error && <Explanation e={explainScanError(error, h.user)} />}
+          {error && <Explanation e={explainScanError(error, h.user, cli, h.name)} />}
           {start.isError && <Problem message={`The scan could not be started: ${start.error.message}`} />}
           {!running && (
             <button
@@ -632,8 +645,8 @@ export function RemoveHost({ h }: { h: HostInfo }) {
     <Card title="Remove this host" aside="in this order">
       <ol className="list-decimal space-y-3 px-5 pb-5 pl-9 text-sm">
         <li>
-          In Provenum, on the server: <code className="font-mono">provenum hosts remove {h.name}</code>. Provenum stops connecting and keeps the inventory and journal. Add{" "}
-          <code className="font-mono">provenum hosts purge {h.name}</code> to delete them too.
+          In Provenum, on the server: <code className="font-mono">{cliCommand(setup.data?.cli_command, "hosts remove", h.name)}</code>. Provenum stops connecting and keeps
+          the inventory and journal. Add <code className="font-mono">{cliCommand(setup.data?.cli_command, "hosts purge", h.name)}</code> to delete them too.
         </li>
         <li>
           On the host, as root or with sudo, to remove the user {setup.data?.user ?? setupUser} with its key and the sudoers rule (the package stays; remove it with{" "}

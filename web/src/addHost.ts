@@ -12,6 +12,20 @@ const hostNameRe = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
 const hostAddrRe = /^[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*\.?$/;
 const ipv4Re = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
+// cliCommand is a CLI command for the operator to copy, started the way the
+// CLI runs where the server runs: cli_command from GET /api/v1/host-setup
+// ("docker compose exec provenum provenum" with Docker, else "provenum"; the
+// server checks it at start). The host name goes in only if it is one the
+// server accepts (TestHostNameCarriesNoShell), else the placeholder NAME: no
+// shell from a host stored some other way. Words in args are fixed text of
+// the page, never input.
+const cliRe = /^[A-Za-z0-9._/][A-Za-z0-9._/-]*( [A-Za-z0-9._/-]+)*$/;
+export function cliCommand(cli: string | undefined, args: string, name?: string): string {
+  const prog = cli && cli.length <= 200 && cliRe.test(cli) ? cli : "provenum";
+  const host = name === undefined ? "" : ` ${hostNameRe.test(name) ? name : "NAME"}`;
+  return `${prog} ${args}${host}`;
+}
+
 export interface HostForm {
   name: string;
   address: string;
@@ -129,13 +143,14 @@ export interface Explained {
 }
 
 // user is the SSH user stored for the host: advice names it, never a fixed one.
-export function explainScanError(raw: string, user: string = setupUser): Explained {
+// cli and name give the CLI command it names (cliCommand).
+export function explainScanError(raw: string, user: string = setupUser, cli?: string, name?: string): Explained {
   const e = raw.toLowerCase();
   const detail = raw.trim();
   if (e.includes("host key mismatch")) {
     return {
       cause: "The host presented another SSH host key than the one you confirmed.",
-      next: "Find out why on the host itself. If it was reinstalled, confirm the new key with `provenum hosts confirm-key` on the server.",
+      next: `Find out why on the host itself. If it was reinstalled, confirm the new key on the server with \`${cliCommand(cli, "hosts confirm-key", name)}\`.`,
       detail,
     };
   }
@@ -194,7 +209,7 @@ export function explainScanError(raw: string, user: string = setupUser): Explain
 
 // The answer of confirming the key, in plain words. status is the HTTP
 // status of POST /api/v1/hosts/{name}/host-key.
-export function explainConfirmError(status: number, message: string): Explained {
+export function explainConfirmError(status: number, message: string, cli?: string, name?: string): Explained {
   const detail = message.trim();
   switch (status) {
     case 400:
@@ -224,7 +239,7 @@ export function explainConfirmError(status: number, message: string): Explained 
     case 403:
       return {
         cause: "This host’s key cannot be confirmed from the web UI.",
-        next: "If its key changed, find out why on the host, then confirm the new key with `provenum hosts confirm-key` on the server.",
+        next: `If its key changed, find out why on the host, then confirm the new key on the server with \`${cliCommand(cli, "hosts confirm-key", name)}\`.`,
         detail,
       };
     default:

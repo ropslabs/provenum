@@ -255,6 +255,9 @@ test("a changed host key shows a red warning and no confirm button, and the serv
   await expect(warning).toBeVisible();
   await expect(warning).toContainText("The SSH host key of web-01 changed");
   await expect(warning).toContainText("provenum hosts confirm-key web-01");
+  // The command to copy, as the server starts the CLI (cli_command; the
+  // default here, "docker compose exec provenum provenum" in the Docker image).
+  await expect(page.getByLabel("Command to confirm the new key")).toHaveText("provenum hosts confirm-key web-01");
   await expect(page.getByRole("button", { name: /confirm/i })).toHaveCount(0);
   await expect(page.getByLabel("Lines printed by the command")).toHaveCount(0);
   await shot(page, "09-key-changed");

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   assessed,
   canOfferDiscard,
+  cliCommand,
   dataSentence,
   dataState,
   explainConfirmError,
@@ -271,4 +272,27 @@ test("the search example: openssl if the host has it, else another installed pac
   assert.equal(searchExample([p("zlib1g", "zlib"), p("adduser")]), "adduser");
   assert.equal(searchExample([]), undefined);
   assert.equal(searchExample(undefined), undefined);
+});
+
+test("CLI commands: as the server starts the CLI (cli_command), the host name only if the server would accept it", () => {
+  const docker = "docker compose exec provenum provenum";
+  assert.equal(cliCommand(docker, "hosts confirm-key", "web-01"), "docker compose exec provenum provenum hosts confirm-key web-01");
+  assert.equal(cliCommand("provenum", "hosts confirm-key", "web_01.example.org"), "provenum hosts confirm-key web_01.example.org");
+  // Not loaded yet, or not a plain command: the plain CLI.
+  for (const cli of [undefined, "", "provenum; id", "$(id)", "a  b", "-x", "a\nb", "a|b", "x".repeat(201)]) {
+    assert.equal(cliCommand(cli, "hosts confirm-key", "web-01"), "provenum hosts confirm-key web-01", JSON.stringify(cli));
+  }
+  // A name with shell characters, a leading hyphen or dot, or too long never
+  // reaches the line (the server refuses them anyway): NAME instead.
+  for (const evil of ["web; reboot", "$(id)", "`id`", "web&&id", "web|sh", "web\nreboot", "a b", "-oProxyCommand=id", "--fingerprint", ".x", "web'", "", "a".repeat(254)]) {
+    const line = cliCommand(docker, "hosts confirm-key", evil);
+    assert.equal(line, docker + " hosts confirm-key NAME", JSON.stringify(evil));
+  }
+  assert.equal(cliCommand(docker, "hosts list"), docker + " hosts list");
+  // The explanations name the same command.
+  const mismatch = explainScanError("host key mismatch: the host presented SHA256:abc", "provenum-collect", docker, "web-01");
+  assert.match(mismatch.next, /`docker compose exec provenum provenum hosts confirm-key web-01`/);
+  assert.match(explainConfirmError(403, "the host key changed", docker, "web-01").next, /`docker compose exec provenum provenum hosts confirm-key web-01`/);
+  assert.match(explainConfirmError(403, "the host key changed", docker, "$(id)").next, /hosts confirm-key NAME`/);
+  assert.match(explainScanError("host key mismatch").next, /`provenum hosts confirm-key`/);
 });
