@@ -102,7 +102,7 @@ func newServerCmd() *cobra.Command {
 			}
 			scans := scan.New(ctx, st, coll, log, scan.Options{
 				Workers: cfg.ScanWorkers, Interval: cfg.ScanInterval, History: cfg.ScanHistory, Ingest: ingester,
-				Changed: matcher.HostChanged,
+				Changed: matcher.HostChanged, CLI: cfg.CLICommand,
 			})
 
 			info := version.Get()
@@ -160,6 +160,7 @@ func newServerCmd() *cobra.Command {
 				StaleAfterRuns: cfg.StaleAfterRuns, AssetStaleAfter: cfg.AssetStaleAfter,
 				ClockSkewTolerance: cfg.ClockSkewTolerance, Ingest: ingester, ScanHistory: cfg.ScanHistory,
 				Feeds: feedSvc, HostChanged: matcher.HostChanged, HostsChanged: actionSvc.Changed, WatchlistChanged: matcher.AlertsChanged, UI: ui, Alerts: policy,
+				CLI: cfg.CLICommand,
 			}).Handler(), api.ServeOptions{
 				Listener: ln, TLS: cert, ShutdownTimeout: 15 * time.Second,
 			})

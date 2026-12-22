@@ -22,6 +22,10 @@ import (
 	"github.com/ropslabs/provenum/internal/server/secrets"
 )
 
+// cliCommandRe is what cli_command may hold: plain words, nothing a shell
+// would read as more than a command and its arguments.
+var cliCommandRe = regexp.MustCompile(`^[A-Za-z0-9._/][A-Za-z0-9._/-]*( [A-Za-z0-9._/-]+)*$`)
+
 // DefaultPath is where the packaged server looks for its configuration.
 const DefaultPath = "/etc/provenum/server.yaml"
 
@@ -60,6 +64,11 @@ type Config struct {
 	// SSHTempDir is where SSH temporary mode creates its private run
 	// directory on a host; "" is the SSH user's home (/tmp is often noexec).
 	SSHTempDir string `yaml:"ssh_temp_dir"`
+	// CLICommand is how the CLI is started where the server runs, written
+	// in front of the commands the server and the web UI show (with Docker
+	// Compose: "docker compose exec provenum provenum"). Words of letters,
+	// digits and . _ / - only: it ends up in lines operators copy.
+	CLICommand string `yaml:"cli_command"`
 	Feeds      Feeds  `yaml:"feeds"`
 	Alerts     Alerts `yaml:"alerts"`
 	Images     Images `yaml:"images"`
@@ -126,6 +135,7 @@ func Default() Config {
 		ClockSkewTolerance: 5 * time.Minute,
 		AptListsMaxAge:     48 * time.Hour,
 		CollectorsDir:      "/usr/lib/provenum/collectors",
+		CLICommand:         "provenum",
 		Alerts:             Alerts{EPSSMin: 0.5},
 		Log:                Log{Level: "info", Format: "text"},
 	}
@@ -164,6 +174,7 @@ func (c *Config) applyEnv(env func(string) string) error {
 		"PROVENUM_MASTER_KEY_FILE": &c.MasterKeyFile,
 		"PROVENUM_COLLECTORS_DIR":  &c.CollectorsDir,
 		"PROVENUM_SSH_TEMP_DIR":    &c.SSHTempDir,
+		"PROVENUM_CLI_COMMAND":     &c.CLICommand,
 		"PROVENUM_FEEDS_CONTACT":   &c.Feeds.Contact,
 		"PROVENUM_TLS_CERT":        &c.TLSCert,
 		"PROVENUM_TLS_KEY":         &c.TLSKey,
@@ -261,6 +272,9 @@ func (c Config) Validate() error {
 	}
 	if c.SSHTempDir != "" && (!filepath.IsAbs(c.SSHTempDir) || strings.ContainsAny(c.SSHTempDir, "'\n")) {
 		return fmt.Errorf("ssh_temp_dir %q must be an absolute path without quotes", c.SSHTempDir)
+	}
+	if len(c.CLICommand) > 200 || !cliCommandRe.MatchString(c.CLICommand) {
+		return fmt.Errorf("cli_command %q: words of letters, digits and . _ / - separated by single spaces (at most 200 characters), such as \"docker compose exec provenum provenum\"", c.CLICommand)
 	}
 	if c.ScanHistory < time.Hour {
 		return fmt.Errorf("scan_history %s: at least 1h (the latest run of each host is always kept)", c.ScanHistory)

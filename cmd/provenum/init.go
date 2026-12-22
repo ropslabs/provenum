@@ -130,7 +130,7 @@ func newInitCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("init: %w", err)
 			}
-			return printInit(cmd.OutOrStdout(), cfg.DataDir, res, isTerminal(cmd.OutOrStdout()))
+			return printInit(cmd.OutOrStdout(), cfg.DataDir, cfg.CLICommand, res, isTerminal(cmd.OutOrStdout()))
 		},
 	}
 	f := cmd.Flags()
@@ -197,7 +197,9 @@ func isTerminal(w io.Writer) bool {
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 
-func printInit(w io.Writer, dataDir string, r setup.Result, showSecrets bool) error {
+// printInit reports what init made. cli starts the CLI where the server
+// runs (cli_command), for the login and ssh-key commands it names.
+func printInit(w io.Writer, dataDir, cli string, r setup.Result, showSecrets bool) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Provenum is initialised.\n\n")
 	fmt.Fprintf(&b, "  Data directory:  %s\n", dataDir)
@@ -215,16 +217,24 @@ func printInit(w io.Writer, dataDir string, r setup.Result, showSecrets bool) er
 	}
 	if r.CredentialsFile != "" {
 		fmt.Fprintf(&b, "  Credentials:     %s (0600)\n", r.CredentialsFile)
-		fmt.Fprintf(&b, "                   holds the %s; copy into a password\n", what)
-		fmt.Fprintf(&b, "                   manager, then delete the file\n")
+		fmt.Fprintf(&b, "                   holds the %s: write them down now, in a\n", what)
+		fmt.Fprintf(&b, "                   password manager, then delete the file\n")
 	} else {
 		fmt.Fprintf(&b, "  Credentials:     the %s below are shown only now\n", what)
-		fmt.Fprintf(&b, "                   and stored nowhere in clear: copy them into a password manager\n")
+		fmt.Fprintf(&b, "                   and stored nowhere in clear: write both down now, in a password manager\n")
+	}
+	if r.GeneratedPassword != "" {
+		fmt.Fprintf(&b, "  Password:        for the web UI: log in as %s\n", r.AdminName)
+	} else {
+		fmt.Fprintf(&b, "  Password:        the one you chose, for the web UI: log in as %s\n", r.AdminName)
 	}
 	if r.TokenFile != "" {
-		fmt.Fprintf(&b, "  Token file:      %s (0600)\n", r.TokenFile)
-		fmt.Fprintf(&b, "                   only the token: provenum login --server URL < FILE, then delete it\n")
+		fmt.Fprintf(&b, "  Token:           for the CLI, also in %s (0600):\n", r.TokenFile)
+		fmt.Fprintf(&b, "                   run `%s login --server URL < FILE`, then delete the file\n", cli)
+	} else {
+		fmt.Fprintf(&b, "  Token:           for the CLI: run `%s login` and paste it\n", cli)
 	}
+	fmt.Fprintf(&b, "                   (token scopes: %s)\n", strings.Join(r.TokenScopes, ", "))
 	if showSecrets {
 		fmt.Fprintf(&b, "\nShown because this is a terminal:\n\n")
 		if r.GeneratedPassword != "" {
@@ -232,10 +242,9 @@ func printInit(w io.Writer, dataDir string, r setup.Result, showSecrets bool) er
 		}
 		fmt.Fprintf(&b, "  Admin token:     %s\n", r.Token)
 	}
-	fmt.Fprintf(&b, "                   token scopes: %s; use it as PROVENUM_TOKEN\n", strings.Join(r.TokenScopes, ", "))
 	fmt.Fprintf(&b, "\nSSH installed mode: add this line to ~provenum-collect/.ssh/authorized_keys on each host\n")
 	fmt.Fprintf(&b, "(the Ansible role provenum_target does this):\n\n  %s\n", r.AuthorizedKeys)
-	fmt.Fprintf(&b, "\nShown again at any time by `provenum ssh-key`.\n")
+	fmt.Fprintf(&b, "\nShown again at any time by `%s ssh-key`.\n", cli)
 	_, err := io.WriteString(w, b.String())
 	if err != nil {
 		return fmt.Errorf("write: %w", err)

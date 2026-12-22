@@ -141,17 +141,62 @@ func TestInitTerminalOnlyNeedsTerminal(t *testing.T) {
 func TestPrintInitTerminalOnly(t *testing.T) {
 	var b bytes.Buffer
 	r := initResultForPrint()
-	if err := printInit(&b, "/var/lib/provenum", r, true); err != nil {
+	const cli = "docker compose exec provenum provenum"
+	if err := printInit(&b, "/var/lib/provenum", cli, r, true); err != nil {
 		t.Fatal(err)
 	}
 	out := b.String()
-	for _, want := range []string{"Admin password:  pw-secret", "Admin token:     pvn_usr_secret", "shown only now", r.AuthorizedKeys, "provenum ssh-key"} {
+	for _, want := range []string{"Admin password:  pw-secret", "Admin token:     pvn_usr_secret", "shown only now", r.AuthorizedKeys, cli + " ssh-key"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, "Token file") || strings.Contains(out, "(0600)") {
 		t.Errorf("output names a file although none was written:\n%s", out)
+	}
+}
+
+// init says what the password and the token are for (web UI, CLI, with the
+// login command of where the server runs) and that both are to be written
+// down now; it never suggests PROVENUM_TOKEN, a token in the environment.
+func TestPrintInitSaysWhatTheSecretsAreFor(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cli     string
+		mod     func(*setup.Result)
+		secrets bool
+		want    []string
+	}{
+		"docker, generated password": {"docker compose exec provenum provenum", func(*setup.Result) {}, true, []string{
+			"Password:        for the web UI: log in as admin\n",
+			"Token:           for the CLI: run `docker compose exec provenum provenum login` and paste it\n",
+			"write both down now, in a password manager",
+		}},
+		"package, chosen password, files": {"provenum", func(r *setup.Result) {
+			r.GeneratedPassword, r.CredentialsFile, r.TokenFile = "", "/root/c.txt", "/root/t.txt"
+		}, false, []string{
+			"Password:        the one you chose, for the web UI: log in as admin\n",
+			"Token:           for the CLI, also in /root/t.txt (0600):\n",
+			"run `provenum login --server URL < FILE`, then delete the file\n",
+			"write them down now, in a",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := initResultForPrint()
+			tc.mod(&r)
+			var b bytes.Buffer
+			if err := printInit(&b, "/var/lib/provenum", tc.cli, r, tc.secrets); err != nil {
+				t.Fatal(err)
+			}
+			out := b.String()
+			for _, want := range tc.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("output lacks %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "PROVENUM_TOKEN") || (!tc.secrets && (strings.Contains(out, "pw-secret") || strings.Contains(out, r.Token))) {
+				t.Errorf("output:\n%s", out)
+			}
+		})
 	}
 }
 

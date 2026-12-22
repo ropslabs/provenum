@@ -70,6 +70,10 @@ type Options struct {
 	// Alerts: the alert threshold and feed staleness limits the priorities
 	// in the evidence are computed with, as by the action service.
 	Alerts actions.Policy
+	// CLI starts the CLI where the server runs (cli_command), written in
+	// front of the commands errors and GET /api/v1/host-setup name;
+	// default "provenum".
+	CLI string
 	// UI holds the web UI's built files (index.html at its root); nil: the
 	// server has no web UI and says so on its pages.
 	UI fs.FS
@@ -100,13 +104,17 @@ type Server struct {
 	logins          logins
 	ui              http.Handler
 	alerts          actions.Policy
+	cli             string
 }
 
 // New returns the API server.
 func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s := &Server{store: st, log: log, now: o.Now, keys: o.Keys, scans: o.Scans, mux: http.NewServeMux(),
 		staleAfterRuns: o.StaleAfterRuns, assetStaleAfter: o.AssetStaleAfter, clockSkew: o.ClockSkewTolerance, ingest: o.Ingest, scanHistory: o.ScanHistory, feeds: o.Feeds,
-		hostChanged: o.HostChanged, hostsChanged: o.HostsChanged, watchChanged: o.WatchlistChanged, alerts: o.Alerts}
+		hostChanged: o.HostChanged, hostsChanged: o.HostsChanged, watchChanged: o.WatchlistChanged, alerts: o.Alerts, cli: o.CLI}
+	if s.cli == "" {
+		s.cli = "provenum"
+	}
 	if s.now == nil {
 		s.now = time.Now
 	}

@@ -207,3 +207,27 @@ func TestCheckListener(t *testing.T) {
 		t.Errorf("insecure_http: %v", err)
 	}
 }
+
+// cli_command is written in front of commands operators copy: plain words
+// only, never anything a shell reads as more than a command line.
+func TestCLICommand(t *testing.T) {
+	c, err := Load(write(t, ""), true, env(map[string]string{"PROVENUM_CLI_COMMAND": "docker compose exec provenum provenum"}))
+	if err != nil || c.CLICommand != "docker compose exec provenum provenum" {
+		t.Fatalf("%q %v", c.CLICommand, err)
+	}
+	for _, ok := range []string{"provenum", "/usr/bin/provenum", "sudo -u provenum provenum", "podman-compose exec provenum provenum"} {
+		if _, err := Load(write(t, "cli_command: \""+ok+"\"\n"), true, env(nil)); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", " provenum", "provenum ", "a  b", "-x provenum", "provenum; id", "$(id)", "`id`", "a|b", "a&&b", "a\nb", "a'b", `a"b`, "a>b", "~/provenum", "a\tb", strings.Repeat("a", 201)} {
+		if _, err := Load(write(t, ""), true, env(map[string]string{"PROVENUM_CLI_COMMAND": bad})); bad != "" && (err == nil || !strings.Contains(err.Error(), "cli_command")) {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+		c := Default()
+		c.CLICommand = bad
+		if err := c.Validate(); err == nil {
+			t.Errorf("%q valid", bad)
+		}
+	}
+}

@@ -92,7 +92,7 @@ func TestHostSetupWithSession(t *testing.T) {
 	k, _ := f.st.SSHKeyByName(t.Context(), "default")
 	want, _ := hostsetup.Command(k.PublicKey)
 	if resp.StatusCode != http.StatusOK || str(body, "command") != want || str(body, "removal_command") != hostsetup.Removal ||
-		str(body, "user") != "provenum-collect" || str(body, "home") != "/var/lib/provenum-collect" ||
+		str(body, "user") != "provenum-collect" || str(body, "home") != "/var/lib/provenum-collect" || str(body, "cli_command") != "provenum" ||
 		str(body, "authorized_keys_line") != `restrict,command="sudo /usr/bin/provenum-collect" `+k.PublicKey {
 		t.Fatalf("host-setup: %d %v", resp.StatusCode, body)
 	}
@@ -489,6 +489,72 @@ func TestHostAddressCarriesNoShell(t *testing.T) {
 	for i, addr := range []string{"192.0.2.70", "2001:db8::70", "web-01.example.org", "web-01.example.org."} {
 		if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, HostRequest{Name: fmt.Sprintf("ok-%d", i), Address: addr}); resp.StatusCode != http.StatusCreated {
 			t.Errorf("%q: %d %v", addr, resp.StatusCode, body)
+		}
+	}
+}
+
+// With Docker Compose the CLI runs through `docker compose exec`: the
+// server names that command (cli_command) in the host-setup answer, for
+// the web UI, and in its own errors about a changed key.
+func TestCLICommandInHints(t *testing.T) {
+	const cli = "docker compose exec provenum provenum"
+	f := setup(t, func(o *Options) { o.CLI = cli })
+	b := adminSession(t, f)
+	if resp, body := b.do(t, http.MethodGet, "/api/v1/host-setup", false, nil); resp.StatusCode != http.StatusOK || str(body, "cli_command") != cli {
+		t.Fatalf("host-setup: %d %v", resp.StatusCode, body)
+	}
+	old, changed := newKey(t), newKey(t)
+	f.keys.set("192.0.2.21", old)
+	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "db-02", Address: "192.0.2.21", Fingerprint: sshprov.Fingerprint(old)}); code != http.StatusCreated {
+		t.Fatalf("create: %d %v", code, body)
+	}
+	h, _ := f.st.HostByName(t.Context(), "db-02")
+	h.KeyStatus, h.OfferedKeys = store.KeyMismatch, []string{sshprov.FormatKey(changed)}
+	if err := f.st.UpdateHost(t.Context(), h, nil); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := b.do(t, http.MethodPost, "/api/v1/hosts/db-02/host-key", true, map[string]string{"fingerprint": sshprov.Fingerprint(changed)})
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(str(body, "error"), "`"+cli+" hosts confirm-key db-02`") {
+		t.Errorf("mismatch: %d %v", resp.StatusCode, body)
+	}
+}
+
+// A host name can carry no shell either: the web UI and the server write it
+// into commands operators copy (`provenum hosts confirm-key NAME`, remove,
+// purge, restore). Names with shell characters, spaces, newlines or a
+// leading hyphen or dot (an option to the CLI) are refused on every way a
+// host comes in, also when an upload host is added, and nothing is stored.
+func TestHostNameCarriesNoShell(t *testing.T) {
+	f := setup(t)
+	b := adminSession(t, f)
+	for _, name := range []string{
+		"web; reboot", "$(id)", "`id`", "web&&id", "web|sh", "web\nreboot", "a b", "-oProxyCommand=id", "--fingerprint",
+		".hidden", "web'", `web"`, "web>x", "~root", "admin@web", "web:22", "web/../x", "web$HOME", "web*", "web\\x", "web\t", "",
+		strings.Repeat("a", 254),
+	} {
+		const msg = "use letters, digits"
+		req := HostRequest{Name: name, Address: "192.0.2.80"}
+		if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, req); resp.StatusCode != http.StatusBadRequest || !strings.Contains(str(body, "error"), msg) {
+			t.Errorf("session, %q: %d %v", name, resp.StatusCode, body)
+		}
+		if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, req); code != http.StatusBadRequest || !strings.Contains(str(body, "error"), msg) {
+			t.Errorf("token, %q: %d %v", name, code, body)
+		}
+		if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: name, Mode: "upload"}); code != http.StatusBadRequest {
+			t.Errorf("upload host, %q: %d %v", name, code, body)
+		}
+		if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts/import", f.admin, map[string]any{"hosts": []HostRequest{req}}); code != http.StatusBadRequest {
+			t.Errorf("import, %q: %d %v", name, code, body)
+		}
+	}
+	if hosts, err := f.st.ListHosts(t.Context()); err != nil || len(hosts) != 0 {
+		t.Errorf("stored: %v %v", hosts, err)
+	}
+	// What is allowed: letters, digits, '.', '_' and '-', not first.
+	f.keys.set("192.0.2.80", newKey(t))
+	for _, name := range []string{"web-01", "web_01.example.org", "DB1", "a", strings.Repeat("a", 253)} {
+		if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, HostRequest{Name: name, Address: "192.0.2.80"}); resp.StatusCode != http.StatusCreated {
+			t.Errorf("%q: %d %v", name, resp.StatusCode, body)
 		}
 	}
 }

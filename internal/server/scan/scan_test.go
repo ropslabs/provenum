@@ -372,3 +372,26 @@ func TestScanSkipsArchivedHosts(t *testing.T) {
 		t.Error("an archived host was contacted")
 	}
 }
+
+// The hints of skipped hosts start the CLI the way it runs where the server
+// runs (cli_command), e.g. through docker compose exec.
+func TestSkipReasonNamesTheCLI(t *testing.T) {
+	const cli = "docker compose exec provenum provenum"
+	for status, want := range map[store.KeyStatus]string{
+		store.KeyPending:  "`" + cli + " hosts confirm-key web-01`",
+		store.KeyMismatch: "`" + cli + " hosts confirm-key web-01`",
+	} {
+		if got := skipReason(store.Host{Name: "web-01", KeyStatus: status}, cli); !strings.Contains(got, want) {
+			t.Errorf("%s: %q", status, got)
+		}
+	}
+	st, coll, _ := setup(t, map[string]store.KeyStatus{"new-01": store.KeyPending})
+	s := New(context.Background(), st, coll, quiet, Options{CLI: cli})
+	job, err := s.Start(context.Background(), nil, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := byName(wait(t, s, job.ID)); !strings.Contains(r["new-01"].Error, cli+" hosts confirm-key new-01") {
+		t.Errorf("%+v", r)
+	}
+}

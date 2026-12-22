@@ -37,7 +37,7 @@ func (s *Server) createIngestToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.Archived() {
-		writeError(w, http.StatusConflict, h.Name+" is archived; restore it first with `provenum hosts restore "+h.Name+"`")
+		writeError(w, http.StatusConflict, h.Name+" is archived; restore it first with `"+s.cli+" hosts restore "+h.Name+"`")
 		return
 	}
 	now := s.now()
