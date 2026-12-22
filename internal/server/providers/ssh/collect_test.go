@@ -103,6 +103,33 @@ func TestInstalledErrors(t *testing.T) {
 	}
 }
 
+// The hint of a missing sudo rule names the SSH user stored for the host:
+// provenum-collect for hosts set up since 2026-12-22, provenum for hosts set
+// up before, which keep their user (ADR 0019 amendment).
+func TestInstalledSudoHintNamesTheHostsUser(t *testing.T) {
+	host, client := signer(t, "ed25519"), signer(t, "ed25519")
+	for _, user := range []string{"provenum-collect", "provenum"} {
+		t.Run(user, func(t *testing.T) {
+			d := startSSHD(t, []gossh.Signer{host}, client.PublicKey())
+			d.exec = func(_ string, _ io.Reader, _, e io.Writer) uint32 {
+				_, _ = io.WriteString(e, "sudo: a password is required\n")
+				return 1
+			}
+			tg := target(d, host.PublicKey())
+			tg.User = user
+			_, err := Collector{Signer: client}.Installed(context.Background(), tg)
+			want := "the sudoers rule for " + user + " is missing (" + user + ` ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""`
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("got %v, want %q", err, want)
+			}
+			other := map[string]string{"provenum": "provenum-collect ALL=", "provenum-collect": "rule for provenum "}[user]
+			if strings.Contains(err.Error(), other) {
+				t.Errorf("names another user: %v", err)
+			}
+		})
+	}
+}
+
 func TestInstalledKeyRefused(t *testing.T) {
 	host, client := signer(t, "ed25519"), signer(t, "ed25519")
 	d := startSSHD(t, []gossh.Signer{host}, signer(t, "ed25519").PublicKey())

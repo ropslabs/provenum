@@ -9,3 +9,4 @@
 *.test
 *.out
 coverage.*
+/web/test-results/

@@ -1,6 +1,6 @@
 # ADR 0019: "Add host" in the web UI
 
-- Status: accepted (2026-12-22), amended 2026-12-22 (user `provenum-collect` on targets)
+- Status: accepted (2026-12-22), amended 2026-12-22 (user `provenum-collect` on targets; discarding a host)
 - Date: 2026-12-22
 - Amends: the web UI session's scopes (docs/server.md, ARCHITECTURE §7); ADR 0004 (how a host is
   prepared for SSH installed mode)
@@ -86,3 +86,24 @@ in as it).
   move a host is in docs/hosts.md.
 - The command and the role write `authorized_keys` with this server's key alone: a second
   Provenum server set up on the same host replaces the first.
+
+## Amendment (2026-12-22): a session may discard a host nothing was done with
+
+A mistyped address in "Add host" leaves a host that never answers. The UI could not resume it, and
+the admin scope (archive, then purge) is not for a web session. So `host-setup` gains one route,
+`POST /api/v1/hosts/{name}/discard`, under a rule the server enforces in one transaction
+(`store.DiscardHost`), whatever the UI shows:
+
+- the host is active and in SSH installed mode, and a session discards only hosts with the user
+  `provenum-collect`, the ones it can add;
+- its host key was **never confirmed**: `pending_host_key` with no stored key. A host in
+  `host_key_mismatch` had one, so it stays;
+- it was **never scanned**: no scan run, no snapshot or inventory, no ingest token. A scan of a
+  host with an unconfirmed key is skipped and records no run, so a host whose address was wrong is
+  not blocked by the schedule;
+- otherwise nothing is removed, the answer is `409` with the reason, and the host is archived and
+  purged with the admin scope as before.
+
+The discard is audited (`host.discard`). It leaves no archived record of the host, because nothing
+of it existed: no key was trusted and no data was collected. The rule is deliberately narrower
+than purge, which needs an archive first and takes any data with it.

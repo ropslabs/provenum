@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -240,7 +241,7 @@ func TestHostSetupPastedText(t *testing.T) {
 	}
 }
 
-// The host-setup scope opens four routes and nothing else of admin: no
+// The host-setup scope opens five routes and nothing else of admin: no
 // tokens (there is no user management API), no settings or feeds, no
 // archiving, restoring, purging or key scans, no import, no ingest tokens.
 func TestHostSetupScopeIsNarrow(t *testing.T) {
@@ -282,6 +283,142 @@ func TestHostSetupScopeIsNarrow(t *testing.T) {
 	}
 }
 
+// A host added while it cannot be reached is stored (pending, with the
+// reason), so the UI can resume it: the paste step scans again, and the host
+// is confirmed once it answers. Nothing is trusted before.
+func TestHostSetupUnreachableHostResumes(t *testing.T) {
+	f := setup(t)
+	b := adminSession(t, f)
+	resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, HostRequest{Name: "late-01", Address: "192.0.2.50"})
+	if h := asHost(t, body); resp.StatusCode != http.StatusCreated || h.KeyStatus != "pending_host_key" || !strings.Contains(h.KeyError, "connection refused") || len(h.OfferedKeys) != 0 {
+		t.Fatalf("create while unreachable: %d %v", resp.StatusCode, body)
+	}
+	// After a reload the UI reads the host: pending, with the reason.
+	resp, body = b.do(t, http.MethodGet, "/api/v1/hosts/late-01", false, nil)
+	if h := asHost(t, body); resp.StatusCode != http.StatusOK || h.KeyStatus != "pending_host_key" || h.KeyError == "" {
+		t.Fatalf("read it again: %d %v", resp.StatusCode, body)
+	}
+	k := newKey(t)
+	paste := map[string]string{"text": keygenLine(k, "ED25519")}
+	resp, body = b.do(t, http.MethodPost, "/api/v1/hosts/late-01/host-key", true, paste)
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(str(body, "error"), "cannot be reached now") {
+		t.Fatalf("confirm while unreachable: %d %v", resp.StatusCode, body)
+	}
+	f.keys.set("192.0.2.50", k)
+	resp, body = b.do(t, http.MethodPost, "/api/v1/hosts/late-01/host-key", true, paste)
+	if h := asHost(t, body); resp.StatusCode != http.StatusOK || h.KeyStatus != "confirmed" || h.KeyError != "" {
+		t.Fatalf("confirm once it answers: %d %v", resp.StatusCode, body)
+	}
+}
+
+// A session may discard a host added with a mistyped address, and only if
+// its key was never confirmed and it was never scanned (ADR 0019,
+// amendment): the server refuses everything else, whatever the UI shows.
+func TestHostSetupDiscard(t *testing.T) {
+	f := setup(t)
+	b := adminSession(t, f)
+	ed := newKey(t)
+	f.keys.set("192.0.2.60", ed)
+	create := func(req HostRequest) {
+		t.Helper()
+		if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, req); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create %s: %d %v", req.Name, resp.StatusCode, body)
+		}
+	}
+	discard := func(name string) (int, string) {
+		t.Helper()
+		resp, body := b.do(t, http.MethodPost, "/api/v1/hosts/"+name+"/discard", true, nil)
+		return resp.StatusCode, str(body, "error")
+	}
+	exists := func(name string) bool {
+		_, err := f.st.HostByName(t.Context(), name)
+		return err == nil
+	}
+
+	// Allowed: never reached (a mistyped address), and reached but never confirmed.
+	create(HostRequest{Name: "typo-01", Address: "192.0.2.61"})
+	create(HostRequest{Name: "seen-01", Address: "192.0.2.60"})
+	for _, name := range []string{"typo-01", "seen-01"} {
+		if code, msg := discard(name); code != http.StatusOK {
+			t.Errorf("discard %s: %d %s", name, code, msg)
+		}
+		if exists(name) {
+			t.Errorf("%s was not removed", name)
+		}
+	}
+	audit, _ := f.st.ListAudit(t.Context(), 1)
+	if len(audit) != 1 || audit[0].Action != "host.discard" || audit[0].Target != "host:seen-01" || !strings.HasPrefix(audit[0].Actor, "session:") {
+		t.Errorf("audit: %+v", audit)
+	}
+	if code, _ := discard("typo-01"); code != http.StatusNotFound {
+		t.Errorf("discard of a missing host: %d", code)
+	}
+
+	// Refused: the key was confirmed, then changed.
+	create(HostRequest{Name: "confirmed-01", Address: "192.0.2.60"})
+	if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts/confirmed-01/host-key", true, map[string]string{"text": keygenLine(ed, "ED25519")}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("confirm: %d %v", resp.StatusCode, body)
+	}
+	create(HostRequest{Name: "changed-01", Address: "192.0.2.60"})
+	h, _ := f.st.HostByName(t.Context(), "changed-01")
+	h.HostKey, h.KeyStatus, h.OfferedKeys = sshprov.FormatKey(ed), store.KeyMismatch, []string{sshprov.FormatKey(newKey(t))}
+	if err := f.st.UpdateHost(t.Context(), h, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Refused: scanned (a failed scan counts), and a host of another user or mode,
+	// which this session could not have added.
+	create(HostRequest{Name: "scanned-01", Address: "192.0.2.62"})
+	scanned, _ := f.st.HostByName(t.Context(), "scanned-01")
+	now := f.api.now()
+	if err := f.st.RecordScan(t.Context(), store.ScanRun{HostID: scanned.ID, Trigger: "manual", StartedAt: now, FinishedAt: now, Status: "failed", Error: "x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "other-user", Address: "192.0.2.63", User: "deploy"}); code != http.StatusCreated {
+		t.Fatalf("create other-user: %d %v", code, body)
+	}
+	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "temp-01", Address: "192.0.2.64", Mode: "ssh-temporary"}); code != http.StatusCreated {
+		t.Fatalf("create temp-01: %d %v", code, body)
+	}
+	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "up-01", Mode: "upload"}); code != http.StatusCreated {
+		t.Fatalf("create up-01: %d %v", code, body)
+	}
+	create(HostRequest{Name: "archived-01", Address: "192.0.2.65"})
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/archived-01/archive", f.admin, nil); code != http.StatusOK {
+		t.Fatal("archive")
+	}
+	for name, want := range map[string]struct {
+		code int
+		msg  string
+	}{
+		"confirmed-01": {http.StatusConflict, "host key was confirmed"},
+		"changed-01":   {http.StatusConflict, "host key was confirmed"},
+		"scanned-01":   {http.StatusConflict, "it was scanned"},
+		"temp-01":      {http.StatusConflict, "not in SSH installed mode"},
+		"up-01":        {http.StatusConflict, "not in SSH installed mode"},
+		"archived-01":  {http.StatusConflict, "archived"},
+		"other-user":   {http.StatusForbidden, "only hosts with the user provenum-collect"},
+	} {
+		if code, msg := discard(name); code != want.code || !strings.Contains(msg, want.msg) {
+			t.Errorf("discard %s: %d %q, want %d %q", name, code, msg, want.code, want.msg)
+		}
+		if !exists(name) {
+			t.Errorf("%s was removed although refused", name)
+		}
+	}
+	// Without the CSRF header nothing changes.
+	create(HostRequest{Name: "csrf-01", Address: "192.0.2.66"})
+	if resp, _ := b.do(t, http.MethodPost, "/api/v1/hosts/csrf-01/discard", false, nil); resp.StatusCode != http.StatusForbidden || !exists("csrf-01") {
+		t.Errorf("discard without the CSRF header: %d", resp.StatusCode)
+	}
+	// A token with the admin scope may discard under the same rule.
+	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts/csrf-01/discard", f.admin, nil); code != http.StatusOK || exists("csrf-01") {
+		t.Errorf("discard with the admin token: %d %v", code, body)
+	}
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/confirmed-01/discard", f.admin, nil); code != http.StatusConflict {
+		t.Errorf("admin token, confirmed host: %d", code)
+	}
+}
+
 // Only sessions carry host-setup: no token can be created with it.
 func TestTokensCannotCarryHostSetup(t *testing.T) {
 	if _, err := auth.ParseScopes([]string{"host-setup"}); err == nil {
@@ -314,6 +451,44 @@ func TestParsePasted(t *testing.T) {
 	} {
 		if got := parsePasted(tc.text); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// An address can carry no shell: the web UI writes it into the scp line of
+// "Add host", so the server refuses anything but an IP address or a DNS name
+// on every way a host comes in (web UI session, API with a token, import),
+// and stores nothing.
+func TestHostAddressCarriesNoShell(t *testing.T) {
+	f := setup(t)
+	b := adminSession(t, f)
+	for _, addr := range []string{
+		"host; reboot", "$(id)", "`id`", "host && id", "host|sh", "host\nreboot", "a b", "-oProxyCommand=id",
+		"host'", `host"`, "host>x", "~root", "admin@host", "host:22", "[::1];id",
+	} {
+		req := HostRequest{Name: "evil-01", Address: addr}
+		if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, req); resp.StatusCode != http.StatusBadRequest || !strings.Contains(str(body, "error"), "neither an IP address nor a DNS name") {
+			t.Errorf("session, %q: %d %v", addr, resp.StatusCode, body)
+		}
+		if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, req); code != http.StatusBadRequest {
+			t.Errorf("token, %q: %d %v", addr, code, body)
+		}
+		if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts/import", f.admin, map[string]any{"hosts": []HostRequest{req}}); code != http.StatusBadRequest {
+			t.Errorf("import, %q: %d %v", addr, code, body)
+		}
+		// Without an address the name is used: the same rule holds for it.
+		if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: addr}); code != http.StatusBadRequest {
+			t.Errorf("name as address, %q: %d %v", addr, code, body)
+		}
+	}
+	if hosts, err := f.st.ListHosts(t.Context()); err != nil || len(hosts) != 0 {
+		t.Errorf("stored: %v %v", hosts, err)
+	}
+	// What is allowed: IPv4, IPv6, DNS names.
+	f.keys.set("192.0.2.70", newKey(t))
+	for i, addr := range []string{"192.0.2.70", "2001:db8::70", "web-01.example.org", "web-01.example.org."} {
+		if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, HostRequest{Name: fmt.Sprintf("ok-%d", i), Address: addr}); resp.StatusCode != http.StatusCreated {
+			t.Errorf("%q: %d %v", addr, resp.StatusCode, body)
 		}
 	}
 }

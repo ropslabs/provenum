@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -206,5 +207,96 @@ func TestPruneScanRunsKeepsTheLatest(t *testing.T) {
 	}
 	if n, err := s.PruneScanRuns(ctx, "h2", t0.Add(24*time.Hour)); err != nil || n != 0 || count("h2") != 1 {
 		t.Errorf("h2: pruned %d (%v), %d left; the only run must stay", n, err, count("h2"))
+	}
+}
+
+// DiscardHost removes a host only if nothing was ever done with it; each
+// reason to refuse is a case of its own, and a refused host stays as it was.
+func TestDiscardHost(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	audit := AuditEntry{At: t0, Actor: "test", Action: "host.discard", Target: "host:x"}
+	add := func(name string, mod func(*Host)) Host {
+		t.Helper()
+		h := Host{ID: "id-" + name, Name: name, Address: "192.0.2.10", Port: 22, User: "provenum-collect", Mode: ModeSSHInstalled,
+			KeyStatus: KeyPending, KeyError: "connection refused", CreatedAt: t0, UpdatedAt: t0}
+		if mod != nil {
+			mod(&h)
+		}
+		if err := s.CreateHost(ctx, h, AuditEntry{At: t0, Actor: "test", Action: "host.create"}); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+
+	add("typo", nil) // unreachable, the key never seen
+	if err := s.DiscardHost(ctx, "typo", audit); err != nil {
+		t.Fatalf("discard: %v", err)
+	}
+	if _, err := s.HostByName(ctx, "typo"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("after the discard: %v", err)
+	}
+	if err := s.DiscardHost(ctx, "typo", audit); !errors.Is(err, ErrNotFound) {
+		t.Errorf("discard of a missing host: %v", err)
+	}
+	if got, _ := s.ListAudit(ctx, 1); len(got) != 1 || got[0].Action != "host.discard" {
+		t.Errorf("audit: %+v", got)
+	}
+
+	// A pending host that was offered keys is still discardable: nothing was trusted.
+	add("offered", func(h *Host) { h.OfferedKeys, h.KeyError = []string{"ssh-ed25519 AAAA"}, "" })
+	if err := s.DiscardHost(ctx, "offered", audit); err != nil {
+		t.Errorf("a host with offered keys: %v", err)
+	}
+
+	for name, tc := range map[string]struct {
+		mod  func(*Host)
+		then func(h Host)
+		want string
+	}{
+		"confirmed": {func(h *Host) { h.HostKey, h.KeyStatus = "ssh-ed25519 AAAA", KeyConfirmed }, nil, "host key was confirmed"},
+		"changed":   {func(h *Host) { h.HostKey, h.KeyStatus = "ssh-ed25519 AAAA", KeyMismatch }, nil, "host key was confirmed"},
+		"upload":    {func(h *Host) { h.Mode, h.KeyStatus = ModeUpload, KeyNone }, nil, "not in SSH installed mode"},
+		"temporary": {func(h *Host) { h.Mode = ModeSSHTemporary }, nil, "not in SSH installed mode"},
+		"scan run": {nil, func(h Host) {
+			if err := s.RecordScan(ctx, ScanRun{HostID: h.ID, Trigger: "manual", StartedAt: t0, FinishedAt: t0, Status: "failed", Error: "x"}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}, "it was scanned"},
+		"snapshot": {nil, func(h Host) {
+			if err := s.RecordScan(ctx, ScanRun{HostID: h.ID, Trigger: "manual", StartedAt: t0, FinishedAt: t0, Status: "ok"},
+				&Snapshot{HostID: h.ID, CollectedAt: t0, ReceivedAt: t0, JSON: []byte("{}")}); err != nil {
+				t.Fatal(err)
+			}
+		}, "it was scanned"},
+		"token": {nil, func(h Host) {
+			tok := Token{ID: "t-" + h.ID, Kind: TokenIngest, Name: "x", Scopes: []string{"ingest"}, SecretHash: []byte("h-" + h.ID), HostID: h.ID, CreatedAt: t0}
+			if _, err := s.ReplaceIngestToken(ctx, tok, audit); err != nil {
+				t.Fatal(err)
+			}
+		}, "it has a token"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := add(name, tc.mod)
+			if tc.then != nil {
+				tc.then(h)
+			}
+			err := s.DiscardHost(ctx, name, audit)
+			if !errors.Is(err, ErrNotDiscardable) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("discard: %v, want %q", err, tc.want)
+			}
+			if _, err := s.HostByName(ctx, name); err != nil {
+				t.Errorf("the refused host is gone: %v", err)
+			}
+		})
+	}
+
+	archived := add("archived", nil)
+	if _, err := s.ArchiveHost(ctx, archived.Name, audit); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DiscardHost(ctx, "archived", audit); !errors.Is(err, ErrNotDiscardable) || !strings.Contains(err.Error(), "archived") {
+		t.Errorf("an archived host: %v", err)
 	}
 }

@@ -117,6 +117,10 @@ func TestTemporaryFailures(t *testing.T) {
 		"not executable": {machine: "x86_64", script: "echo 'sudo: unable to execute /x: Permission denied' >&2\nexit 1\n",
 			want: "(mounted noexec?): set ssh_temp_dir in server.yaml to a directory on the host where files may be executed (sudo: unable to execute /x: Permission denied)"},
 		"bad temp dir": {machine: "x86_64", tempDir: "/proc/provenum-cannot-exist", want: "private directory"},
+		// Temporary mode has no sudoers rule of its own: the hint names the
+		// host's user (target: provenum) and says what this mode needs.
+		"sudo password": {machine: "x86_64", script: "echo 'sudo: a password is required' >&2\nexit 1\n",
+			want: "SSH temporary mode needs the user provenum to run sudo without a password"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := startSSHD(t, []gossh.Signer{host}, client.PublicKey())

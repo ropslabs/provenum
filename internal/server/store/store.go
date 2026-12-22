@@ -18,6 +18,10 @@ var ErrExists = errors.New("already exists")
 // ErrArchived means the host is archived.
 var ErrArchived = errors.New("host is archived")
 
+// ErrNotDiscardable means a host has been confirmed, scanned or used, so it
+// cannot be discarded (DiscardHost); the error text says why.
+var ErrNotDiscardable = errors.New("host cannot be discarded")
+
 // ErrNotArchived means the host is active; only an archived host can be
 // restored or purged.
 var ErrNotArchived = errors.New("host is not archived")
@@ -214,6 +218,12 @@ type Store interface {
 	// included, and writes the audit entry audit returns for what was
 	// removed. It fails with ErrNotArchived for an active host.
 	PurgeHost(ctx context.Context, name string, audit func(Purged) AuditEntry) (Purged, error)
+	// DiscardHost removes a host that never took part in anything: active,
+	// SSH installed mode, its host key never confirmed (not even once), no scan
+	// run, no snapshot or inventory, no token. Otherwise it removes nothing and
+	// fails with ErrNotDiscardable, naming the reason. It is for a mistyped
+	// address; it needs no archiving first, and it is audited (ADR 0019).
+	DiscardHost(ctx context.Context, name string, audit AuditEntry) error
 
 	// RecordScan stores a scan run and, if snap is not nil, replaces the
 	// host's latest snapshot, in one transaction.

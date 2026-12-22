@@ -68,7 +68,7 @@ func (c Collector) Installed(ctx context.Context, t Target) (Result, error) {
 
 func (c Collector) run(ctx context.Context, t Target, command string) (Result, error) {
 	return c.session(ctx, t, func(cl *gossh.Client) (Result, error) {
-		return c.exec(ctx, cl, command, nil)
+		return c.exec(ctx, cl, t.User, true, command, nil)
 	})
 }
 
@@ -106,8 +106,10 @@ func (c Collector) session(ctx context.Context, t Target, fn func(*gossh.Client)
 	return r, err
 }
 
-// exec runs command (with stdin, if not nil) and returns its snapshot.
-func (c Collector) exec(ctx context.Context, cl *gossh.Client, command string, stdin io.Reader) (Result, error) {
+// exec runs command (with stdin, if not nil) as user and returns its
+// snapshot; installed says whether the host is in SSH installed mode, for the
+// hint of an error.
+func (c Collector) exec(ctx context.Context, cl *gossh.Client, user string, installed bool, command string, stdin io.Reader) (Result, error) {
 	var res Result
 	_, _, limit := c.limits()
 	sess, err := cl.NewSession()
@@ -126,7 +128,7 @@ func (c Collector) exec(ctx context.Context, cl *gossh.Client, command string, s
 	case ctx.Err() != nil:
 		return res, fmt.Errorf("run provenum-collect: %w", ctx.Err())
 	case err != nil:
-		return res, runError(err, res.Stderr)
+		return res, runError(err, res.Stderr, user, installed)
 	}
 	res.Snapshot = stdout.Bytes()
 	if err := checkSnapshot(res.Snapshot); err != nil {
@@ -177,18 +179,23 @@ func (c Collector) connect(ctx context.Context, t Target, timeout time.Duration,
 }
 
 // runError explains common setup problems from provenum-collect's exit.
-// Like every error of this package it does not name the host: the caller
-// reports it per host already.
-func runError(err error, stderr string) error {
+// The hint names the host's own SSH user (hosts set up before 2026-12-22
+// keep the user provenum, ADR 0019 amendment), never a fixed one. Like every
+// error of this package it does not name the host: the caller reports it per
+// host already.
+func runError(err error, stderr, user string, installed bool) error {
 	var exit *gossh.ExitError
 	if !errors.As(err, &exit) {
 		return fmt.Errorf("run provenum-collect: %w", err)
 	}
 	hint := ""
 	switch {
+	case (strings.Contains(stderr, "a password is required") || strings.Contains(stderr, "a terminal is required")) && installed:
+		hint = `: sudo asks for a password; the sudoers rule for ` + user + ` is missing (` + user +
+			` ALL=(root) NOPASSWD: /usr/bin/provenum-collect "", in /etc/sudoers.d; the setup command or the provenum_target role writes it)`
 	case strings.Contains(stderr, "a password is required") || strings.Contains(stderr, "a terminal is required"):
-		hint = `: sudo asks for a password; add the sudoers rule provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""`
-	case exit.ExitStatus() == 127 || strings.Contains(stderr, "command not found") || strings.Contains(stderr, "No such file"):
+		hint = ": sudo asks for a password; SSH temporary mode needs the user " + user + " to run sudo without a password"
+	case installed && (exit.ExitStatus() == 127 || strings.Contains(stderr, "command not found") || strings.Contains(stderr, "No such file")):
 		hint = ": /usr/bin/provenum-collect is not installed (package provenum-collect)"
 	}
 	if len(stderr) > 500 {

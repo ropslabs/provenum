@@ -164,7 +164,7 @@ The mode is chosen **per host**; one installation can mix modes.
 | Mode | How | Needs on target | Can | Use for |
 |---|---|---|---|---|
 | **SSH temporary** | Server copies `provenum-collect` for the host's arch (amd64/arm64, shipped in the server package under `/usr/lib/provenum/collectors/` with `SHA256SUMS`, same version as the server) to a private temp dir, verifies the checksum, runs `sudo <bin>`, reads JSON from stdout, deletes the binary | SSH user with sudo for that binary | read | Trying Provenum in minutes, no installation |
-| **SSH installed** (recommended agentless) | Package `provenum-collect` installed (one binary, no service, no user). The server's key is pinned to one command in `authorized_keys`: `restrict,command="sudo /usr/bin/provenum-collect"` + a sudoers rule for exactly that binary **without arguments**: `provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""` | package + key line + sudoers line (Ansible role `provenum_target` sets up all three) | read | Production agentless — a stolen server key yields inventory only, no shell, no flags |
+| **SSH installed** (recommended agentless) | Package `provenum-collect` installed (one binary, no service, no user). The server's key is pinned to one command in `authorized_keys`: `restrict,command="sudo /usr/bin/provenum-collect"` + a sudoers rule for exactly that binary **without arguments**: `provenum-collect ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""` (user `provenum-collect`; hosts set up before 2026-12-22 keep `provenum`, ADR 0019) | package + key line + sudoers line (Ansible role `provenum_target` sets up all three) | read | Production agentless — a stolen server key yields inventory only, no shell, no flags |
 | **Upload** | Any tool runs `provenum-collect` and POSTs the JSON to `/api/v1/snapshots` with an `ingest` token bound to that host | binary + a way to run it (Ansible, cron, CI) | read | Teams with existing automation; hosts the server cannot reach |
 | **Agent** (later milestone) | Permanent service, outbound mTLS, event-driven triggers | package + service | read + remediation | Remediation, unreachable networks, near-real-time changes |
 
@@ -423,7 +423,7 @@ keyboard navigation. Additional views: Assets (host → units/containers → com
 - `/api/v1/events` Server-Sent Events stream (operations, approvals, new P0/P1 actions, feed status).
 - Token scopes: `read`, `plan` (create/submit plans), `approve` (human only), `admin`. Web UI
   sessions of admin users also carry `host-setup`, which no token can carry (add a host and
-  confirm its first key; ADR 0019).
+  confirm its first key, discard one never confirmed nor scanned; ADR 0019).
   **`ai` tokens are created with `read`+`plan` only and the server rejects any attempt to
   grant `approve` to them.** Approval endpoints additionally require an interactive human
   session (UI session or `watch` login with password/OIDC), not just a scope.

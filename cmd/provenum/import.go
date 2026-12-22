@@ -184,7 +184,7 @@ func scanAndConfirm(cmd *cobra.Command, c *client.Client, hosts []api.HostInfo, 
 }
 
 // ansibleUserWarning says what --ansible-user hands the server's SSH key:
-// ansible_user is usually an admin account, not the restricted provenum user.
+// ansible_user is usually an admin account, not the restricted provenum-collect user.
 func ansibleUserWarning(users map[string]int, mode string) string {
 	names := slices.Sorted(maps.Keys(users))
 	parts := make([]string, len(names))
