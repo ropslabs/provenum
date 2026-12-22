@@ -193,10 +193,49 @@ in between). Lines of types the server does not use (DSA) are ignored.
 **Web UI sessions.** The session of an admin user carries the scope `host-setup`
 ([server.md](server.md#authentication)), which allows exactly: `GET /api/v1/host-setup`;
 `POST /api/v1/hosts` in SSH installed mode with the user `provenum-collect`;
-`POST /api/v1/hosts/{name}/host-key` for a host in `pending_host_key`; and `POST /api/v1/scans`
-for named hosts. After a key change (`host_key_mismatch`) the server refuses the session's
+`POST /api/v1/hosts/{name}/host-key` for a host in `pending_host_key`; `POST /api/v1/scans`
+for named hosts; and `POST /api/v1/hosts/{name}/discard` ([below](#discarding-a-host-added-by-mistake)). After a key change (`host_key_mismatch`) the server refuses the session's
 confirmation with `403`: check the host itself, then confirm a new key with `provenum hosts
 confirm-key` (scope `admin`). Everything else needs `admin`.
+
+### "Add host" in the web UI
+
+The page `/hosts/new` (the "Add host" button of the Assets view; on a server without hosts, the
+start page) takes an admin's session through the same steps, one card each:
+
+1. **Form:** name, address, port. Mistakes are named before anything is sent; the server checks
+   again. The host is stored at once in `pending_host_key`, also when it cannot be reached (its
+   `key_error` says why), so that a reload can resume it.
+2. **Install the package** (until the release has download links: build with `make debs`, check the
+   sum, copy with `scp`), and **run the setup command** exactly as the server sends it
+   ([above](#setup-command)). Both are shown again whenever the page is reopened for a host whose
+   key is not confirmed: `/hosts/new?host=NAME`, also from "Setup not finished · continue" in the
+   host list and on the start page.
+3. **Paste the printed lines** to confirm the host key. Each failure says its cause and the next
+   step: not reachable (`502`), none of the fingerprints matches (`409`), another machine at the
+   address (`409`), nothing that looks like a fingerprint (`400`). A host whose key changed shows a
+   red warning and no confirm button; only `provenum hosts confirm-key` takes a new key.
+4. **First scan,** started by the confirmation. A failed scan shows its cause (not reachable, the
+   key refused for the user, with a hint about `AllowUsers` in `sshd_config`, sudo rule or package
+   missing, timeout) and "Scan again", without starting over; the package and the command can be
+   shown again from there. Without data from the feeds the result reads **unknown**, never "up to
+   date", and says why: still loading (only while a feed without data is syncing), failing
+   (with the error), the server is set to offline, or the state could not be read.
+
+"Remove this host" on the host page gives the removal steps ([below](#removing-a-host)). A session
+without `host-setup` sees none of this. Browser tests against a real server and a container:
+`web/e2e` (`make integration`).
+
+### Discarding a host added by mistake
+
+A mistyped address leaves a host that never answers. `POST /api/v1/hosts/{name}/discard` (the web
+UI's "Discard this host") deletes it, with the scopes `host-setup` or `admin`, and only if nothing
+was ever done with it: the host is active, in SSH installed mode, its host key was **never
+confirmed** (not even once: a host in `host_key_mismatch` had one), it has **no scan run**, no
+snapshot or inventory and no token. The server checks this in the same transaction as the delete
+and answers `409` with the reason otherwise; the UI's button is only a convenience. A session also
+discards only hosts with the user `provenum-collect`, the ones it can add. The discard is audited
+(`host.discard`). Every other host is archived and purged ([below](#removing-a-host)).
 
 ### Removing a host
 

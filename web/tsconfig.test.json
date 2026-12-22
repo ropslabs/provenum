@@ -6,5 +6,5 @@
     "outDir": "test-build",
     "types": []
   },
-  "include": ["src/safePath.ts", "src/routes.ts", "src/urgency.ts"]
+  "include": ["src/safePath.ts", "src/routes.ts", "src/urgency.ts", "src/addHost.ts"]
 }

@@ -242,7 +242,8 @@ hold no data.
 - **Scopes:** a session carries `read` and `plan`. `plan` is for the watchlist the UI changes (M4
   step 2.2, [actions.md](actions.md#watchlist)). The session of an admin user also carries
   `host-setup`: adding a host in SSH installed mode and confirming its first host key, scanning
-  named hosts and reading the setup command, nothing else ([hosts.md](hosts.md#setup-command),
+  named hosts, reading the setup command and discarding a host that was never confirmed nor scanned,
+  nothing else ([hosts.md](hosts.md#setup-command),
   [ADR 0019](adr/0019-add-host-in-the-web-ui.md)). The server reads the user's admin flag on every
   request. A session never carries `admin`, no token can carry `host-setup`, and approving an
   operation needs the approval flow of M6, not a scope alone.

@@ -195,6 +195,49 @@ func (s *SQLite) PurgeHost(ctx context.Context, name string, audit func(Purged) 
 	return p, err
 }
 
+// DiscardHost implements Store. The checks and the delete are one
+// transaction, so a scan or an upload cannot slip in between.
+func (s *SQLite) DiscardHost(ctx context.Context, name string, audit AuditEntry) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		h, err := scanHost(tx.QueryRowContext(ctx, "SELECT "+hostCols+" FROM hosts WHERE name = ?", name))
+		if err != nil {
+			return err
+		}
+		refuse := func(why string) error {
+			return fmt.Errorf("host %s: %w: %s", name, ErrNotDiscardable, why)
+		}
+		switch {
+		case h.Archived():
+			return refuse("it is archived")
+		case h.Mode != ModeSSHInstalled:
+			return refuse("it is not in SSH installed mode")
+		case h.KeyStatus != KeyPending || h.HostKey != "":
+			return refuse("its host key was confirmed")
+		}
+		// What would be lost with the host. The key was never confirmed, so
+		// none of this should exist; each is still checked, as the record is
+		// the only protection against deleting something that matters.
+		for _, c := range []struct{ why, query string }{
+			{"it was scanned", "SELECT count(*) FROM scan_runs WHERE host_id = ?"},
+			{"it has a snapshot", "SELECT count(*) FROM snapshots WHERE host_id = ?"},
+			{"it has an inventory", "SELECT count(*) FROM assets WHERE host_id = ?"},
+			{"it has a token", "SELECT count(*) FROM api_tokens WHERE host_id = ?"},
+		} {
+			var n int64
+			if err := tx.QueryRowContext(ctx, c.query, h.ID).Scan(&n); err != nil {
+				return fmt.Errorf("discard host: %w", err)
+			}
+			if n > 0 {
+				return refuse(c.why)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM hosts WHERE id = ?", h.ID); err != nil {
+			return fmt.Errorf("discard host: %w", err)
+		}
+		return insertAudit(ctx, tx, audit)
+	})
+}
+
 // HostByID implements Store.
 func (s *SQLite) HostByID(ctx context.Context, id string) (Host, error) {
 	return scanHost(s.r.QueryRowContext(ctx, "SELECT "+hostCols+" FROM hosts WHERE id = ?", id))

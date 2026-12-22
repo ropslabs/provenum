@@ -133,10 +133,24 @@ export interface ActionDetail extends Action {
   targets: ActionTarget[];
 }
 
+export interface HostKeyInfo {
+  type: string;
+  fingerprint: string;
+  key: string;
+}
+
 export interface HostInfo {
   name: string;
   address?: string;
+  port?: number;
+  user?: string;
   mode?: string;
+  // confirmed, pending_host_key, host_key_mismatch or none (an upload host).
+  key_status?: string;
+  host_key?: HostKeyInfo;
+  offered_keys?: HostKeyInfo[];
+  // Why the last key scan failed (the host was not reachable, say).
+  key_error?: string;
   labels?: string[];
   last_scan?: { status: string; trigger?: string; finished_at?: string; error?: string };
   asset?: {
@@ -411,4 +425,21 @@ export interface ContainerItem {
 // GET /api/v1/hosts/{name}/containers/{container}
 export interface ContainerDetail extends ContainerItem {
   sources: { source: string; ecosystem: string; advisories: number; fixed: number; unconfirmed: number }[];
+}
+
+// GET /api/v1/host-setup (ADR 0019): the commands are shown as the server
+// sends them.
+export interface HostSetup {
+  user: string;
+  home: string;
+  authorized_keys_line: string;
+  command: string;
+  removal_command: string;
+}
+
+// One scan, as POST /api/v1/scans and GET /api/v1/scans/{id} answer.
+export interface ScanJob {
+  id: string;
+  done: boolean;
+  hosts: { name: string; status: string; error?: string; duration_ms?: number; warnings?: string[] }[];
 }

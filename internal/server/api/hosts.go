@@ -613,6 +613,35 @@ func wantList(want []pastedFingerprint) string {
 	return strings.Join(fps, ", ")
 }
 
+// discardHost removes a host that was added by mistake (a mistyped
+// address): active, SSH installed mode, its key never confirmed, never
+// scanned, no inventory (store.DiscardHost enforces it, whatever the UI
+// shows). A web UI session discards only hosts with the user it may add.
+// Everything else is archived and purged with the admin scope.
+func (s *Server) discardHost(w http.ResponseWriter, r *http.Request) {
+	h, ok := s.hostByName(w, r)
+	if !ok {
+		return
+	}
+	if hostSetupOnly(r) && h.User != hostsetup.User {
+		writeError(w, http.StatusForbidden, "the web UI discards only hosts with the user "+hostsetup.User+"; use the CLI (admin scope)")
+		return
+	}
+	err := s.store.DiscardHost(r.Context(), h.Name, s.audit(r, "host.discard", "host:"+h.Name,
+		map[string]any{"address": h.Address, "port": h.Port, "user": h.User, "key_error": h.KeyError}))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "no host named "+h.Name)
+	case errors.Is(err, store.ErrNotDiscardable):
+		writeError(w, http.StatusConflict, err.Error()+"; nothing was removed. Archive and purge it with the CLI (`provenum hosts remove`, then `provenum hosts purge`)")
+	case err != nil:
+		s.internalError(w, "discard host failed", err)
+	default:
+		s.log.Info("host discarded", "host", h.Name, "by", callerFrom(r.Context()).principal.Actor())
+		writeJSON(w, http.StatusOK, map[string]string{"discarded": h.Name})
+	}
+}
+
 // activeHost writes 409 and returns false for an archived host: the server
 // never contacts one.
 func (s *Server) activeHost(w http.ResponseWriter, h store.Host) bool {

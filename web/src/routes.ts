@@ -8,6 +8,7 @@ export type Route =
   | { page: "action"; id: string }
   | { page: "assets" }
   | { page: "host"; name: string; show?: Show }
+  | { page: "add-host"; host?: string }
   | { page: "containers" }
   | { page: "container"; host: string; name: string }
   | { page: "not-found"; path: string };
@@ -28,6 +29,10 @@ export function parse(pathname: string, search: string): Route {
   if (first === "actions" && second !== undefined && rest.length === 0) {
     const id = decode(second);
     if (id !== undefined) return { page: "action", id };
+  }
+  if (first === "hosts" && second === "new" && rest.length === 0) {
+    const host = (q.get("host") ?? "").trim();
+    return host ? { page: "add-host", host } : { page: "add-host" };
   }
   if (first === "assets" && second === undefined) return { page: "assets" };
   if (first === "assets" && second === "containers" && rest.length === 0) return { page: "containers" };
@@ -65,6 +70,8 @@ export function path(r: Route): string {
       return "/assets";
     case "host":
       return `/assets/hosts/${encodeURIComponent(r.name)}${r.show ? `?show=${r.show}` : ""}`;
+    case "add-host":
+      return r.host ? `/hosts/new?${new URLSearchParams({ host: r.host })}` : "/hosts/new";
     case "containers":
       return "/assets/containers";
     case "container":

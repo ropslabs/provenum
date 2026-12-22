@@ -149,6 +149,7 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("GET /api/v1/hosts/{name}", s.require(auth.ScopeRead, s.getHost))
 	s.mux.Handle("GET /api/v1/host-setup", s.requireAny(s.hostSetup, auth.ScopeAdmin, auth.ScopeHostSetup))
 	s.mux.Handle("POST /api/v1/hosts/{name}/archive", s.require(auth.ScopeAdmin, s.archiveHost))
+	s.mux.Handle("POST /api/v1/hosts/{name}/discard", s.requireAny(s.discardHost, auth.ScopeAdmin, auth.ScopeHostSetup))
 	s.mux.Handle("POST /api/v1/hosts/{name}/restore", s.require(auth.ScopeAdmin, s.restoreHost))
 	s.mux.Handle("DELETE /api/v1/hosts/{name}", s.require(auth.ScopeAdmin, s.purgeHost))
 	s.mux.Handle("POST /api/v1/hosts/{name}/keyscan", s.require(auth.ScopeAdmin, s.keyscan))

@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Pill } from "./ActionQueue";
+import { RemoveHost, useCanSetupHosts } from "./AddHost";
+import { setupUnfinished } from "./addHost";
 import { api } from "./api";
 import { Card, Problem } from "./App";
 import { ago, names, plural } from "./format";
@@ -18,6 +20,7 @@ const hostsQuery = { queryKey: ["hosts"], queryFn: () => api<{ hosts: HostInfo[]
 
 export function AssetsPage() {
   const hosts = useQuery(hostsQuery);
+  const canAdd = useCanSetupHosts();
   const [filter, setFilter] = useState("");
   if (hosts.isPending) return <p className="text-sm text-muted">Loading the hosts…</p>;
   if (hosts.isError) return <Problem message={`The hosts could not be loaded: ${hosts.error.message}`} />;
@@ -36,6 +39,11 @@ export function AssetsPage() {
             · packages across hosts: use the search above
           </p>
         </div>
+        {canAdd && (
+          <Link to={path({ page: "add-host" })} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-strong">
+            Add host
+          </Link>
+        )}
         <label className="text-sm">
           <span className="sr-only">Filter hosts</span>
           <input
@@ -70,6 +78,18 @@ export function AssetsPage() {
   );
 }
 
+// SetupLink leads back to a setup that was not finished (a host added, but
+// its key not confirmed or its first scan not through).
+export function SetupLink({ h }: { h: HostInfo }) {
+  const can = useCanSetupHosts();
+  if (!can) return <p className="text-xs text-warn">Setup not finished</p>;
+  return (
+    <Link to={path({ page: "add-host", host: h.name })} className="text-xs font-medium text-warn hover:underline">
+      Setup not finished · continue
+    </Link>
+  );
+}
+
 function HostRow({ h }: { h: HostInfo }) {
   return (
     <tr className="align-top">
@@ -78,6 +98,7 @@ function HostRow({ h }: { h: HostInfo }) {
           {h.name}
         </Link>
         <p className="text-xs text-muted">{h.asset?.os ?? "never scanned"}</p>
+        {setupUnfinished(h) && <SetupLink h={h} />}
       </td>
       <td className="px-4 py-3">
         <Support s={h.support} />
@@ -258,6 +279,11 @@ function Host({ h, show }: { h: HostInfo; show?: Show }) {
           {h.archived_at && " · archived"}
         </p>
       </div>
+      {setupUnfinished(h) && (
+        <p className="rounded-lg border border-p1/40 bg-p1-soft px-4 py-3 text-sm text-warn">
+          The setup of this host is not finished, so nothing about it is known yet. <SetupLink h={h} />
+        </p>
+      )}
       <dl className="grid gap-x-8 gap-y-3 rounded-xl border border-line bg-white p-5 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <Fact label="OS support">
           <Support s={h.support} />
@@ -333,6 +359,7 @@ function Host({ h, show }: { h: HostInfo; show?: Show }) {
           </Table>
         </Card>
       )}
+      <RemoveHost h={h} />
     </>
   );
 }

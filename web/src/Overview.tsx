@@ -3,6 +3,9 @@ import { useRef, useState } from "react";
 import { ActionDetailPanel } from "./ActionDetail";
 import { ActionQueue, isUrgent } from "./ActionQueue";
 import { api } from "./api";
+import { useCanSetupHosts } from "./AddHost";
+import { setupUnfinished } from "./addHost";
+import { Link, path } from "./router";
 import { Problem } from "./App";
 import { Sidebar } from "./Sidebar";
 import { ago, names, plural, today } from "./format";
@@ -28,6 +31,8 @@ export function Overview() {
   if (summary.isPending) return <p className="text-sm text-muted">Loading the summary…</p>;
   if (summary.isError) return <Problem message={`The summary could not be loaded: ${summary.error.message}`} />;
   const s = summary.data;
+  // Without hosts "No alerts" would read like "all is well".
+  if (s.hosts === 0) return <NoHosts />;
   const list = actions.data?.actions;
   // The first action is shown until another is picked, and again when the
   // picked one is closed: the first urgent one, as the planned ones start
@@ -44,6 +49,7 @@ export function Overview() {
   return (
     <div className="space-y-8">
       <Headline s={s} actions={list} hosts={hosts.data?.hosts} />
+      <Unfinished hosts={hosts.data?.hosts} />
       <KEVWithoutFix s={s} />
       <Counts s={s} />
       <RoutineLine r={s.routine} />
@@ -60,6 +66,56 @@ export function Overview() {
         )}
       </div>
     </div>
+  );
+}
+
+// NoHosts is the start page of a server that inventories nothing yet: it
+// leads to "Add host", and says nothing about alerts, which nothing could
+// have found.
+function NoHosts() {
+  const can = useCanSetupHosts();
+  return (
+    <section aria-label="No hosts yet" className="max-w-3xl space-y-3 rounded-xl border border-line bg-white px-6 py-6">
+      <h1 className="text-3xl font-bold tracking-tight">No hosts yet</h1>
+      <p className="text-[15px] leading-relaxed text-ink/80">
+        Provenum shows what to do today once it knows what runs where. Add your first host: you run one command on it, and the first actions appear within minutes.
+      </p>
+      {can ? (
+        <Link to={path({ page: "add-host" })} className="inline-block rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-strong">
+          Add host
+        </Link>
+      ) : (
+        <p className="text-sm text-muted">Adding a host needs an admin account. Ask an admin, or use the CLI: provenum hosts add.</p>
+      )}
+    </section>
+  );
+}
+
+// Unfinished lists the hosts whose setup stopped, so that a host that was
+// added but never scanned is not mistaken for one without alerts.
+function Unfinished({ hosts }: { hosts?: HostInfo[] }) {
+  const can = useCanSetupHosts();
+  const list = (hosts ?? []).filter(setupUnfinished);
+  if (list.length === 0) return null;
+  return (
+    <section aria-label="Setup not finished" className="rounded-xl border border-l-4 border-line border-l-p1 bg-white px-5 py-3 text-sm">
+      <p className="font-semibold">
+        {plural(list.length, "host")} not set up yet: nothing is known about {list.length === 1 ? "it" : "them"}.
+      </p>
+      <ul className="mt-1 text-muted">
+        {list.map((h) => (
+          <li key={h.name}>
+            {can ? (
+              <Link to={path({ page: "add-host", host: h.name })} className="font-medium text-brand hover:underline">
+                {h.name}
+              </Link>
+            ) : (
+              h.name
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

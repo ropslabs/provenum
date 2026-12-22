@@ -235,7 +235,7 @@ the small UI items (a) and (c), the CVE IDs of the Ubuntu Pro image action and t
       container, both half installations, mount points with mode 0755 (an empty one is closed to
       0700 by `init`, one with contents refused as before) and a volume owned by root. Required
       check `Docker image` (decided 2026-12-22; ruleset changed by the maintainer)*
-- [ ] **Next PR:** "Add host" in the web UI (moved into v0.1 on 2026-12-22): the UI shows the
+- [x] "Add host" in the web UI (moved into v0.1 on 2026-12-22; done 2026-12-22, PR 2 below): the UI shows the
       command to run on the target (user, sudoers rule and `authorized_keys` line for SSH installed
       mode), then the operator confirms the host key (fingerprint checked on the host itself, as
       `provenum hosts add` does; no trust on first use). Provenum never asks for or stores root
@@ -291,6 +291,19 @@ the small UI items (a) and (c), the CVE IDs of the Ubuntu Pro image action and t
          page says so. Never "up to date" without data.
       7. Screenshots not in the repository: stored locally, path in the report, no public IPs on
          them. The report names the test for each point.
+      *PR 2 done 2026-12-22 ([hosts.md](hosts.md#add-host-in-the-web-ui)): `web/src/AddHost.tsx`
+      (route `/hosts/new`, `?host=NAME` resumes), logic in `web/src/addHost.ts` with `node --test`
+      (`web/test/addhost.test.mjs`), Playwright 1.66.1 (Chromium only) in `web/e2e`, started by
+      `TestWebUIAddHost` (`test/integration/webui_test.go`: the built server and a Debian 12
+      container as the target, the command read from the page and run in the container) inside the
+      Integration job. Server: `POST /api/v1/hosts/{name}/discard` for `host-setup` and `admin`
+      (`store.DiscardHost`; ADR 0019 amendment): active, SSH installed mode, key never confirmed, no
+      scan run, no snapshot or inventory, no token; a session only for the user `provenum-collect`.
+      Not built, deliberately: a "check again" for an unreachable host (a key scan needs `admin`, the
+      scope stays as it is; confirming the key scans again), "Scan now" after a reload while a scan
+      still runs (the server answers "already running"), a non-admin user in the browser tests (no
+      way to create one yet: the UI side is tested with an intercepted `whoami`, the server side in Go).
+      Screenshots: kept outside the repository, named in the PR*
 - [ ] **After "Add host", its own PR:** the CLI inside the Docker container (moved into v0.1 on
       2026-12-22: with a key mismatch the web UI points to `provenum hosts confirm-key`, which must
       work with Docker too). `docker compose exec provenum provenum where openssl`, found
@@ -545,6 +558,10 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
 - Small UI items (a) and (c) (seen in the demo on 2026-12-20, moved from v0.1 on 2026-12-22): (a)
   host page: drop the "Open actions" fact, the split into alerts and planned below says it; (c)
   "CVEs" instead of "advisories" in the pending updates table, as elsewhere
+- A command that changes the stored user of a single host (`provenum hosts set-user HOST USER`,
+  journaled and audited): today only `hosts import --ansible FILE --user …` with an inventory that
+  lists the host does it ([hosts.md](hosts.md#hosts-set-up-with-the-user-provenum)) (requested
+  2026-12-22)
 - Setup command: install `provenum-collect` too (a download with a pinned SHA256 needs internet on
   the target and a release; the server installing it needs a new mechanism), and a command for the
   CLI that prints it (`provenum ssh-key` prints only the key) (ADR 0019, 2026-12-22)

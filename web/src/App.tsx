@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionDetailPanel } from "./ActionDetail";
+import { AddHostPage } from "./AddHost";
 import { AssetsPage, HostPage } from "./Assets";
 import { ContainerPage, ContainersPage } from "./Containers";
 import { api, isUnauthenticated } from "./api";
@@ -47,6 +48,9 @@ export function App() {
     case "host":
       page = <HostPage name={route.name} show={route.show} back={back} />;
       break;
+    case "add-host":
+      page = <AddHostPage host={route.host} back={back} />;
+      break;
     case "containers":
       page = <ContainersPage back={back} />;
       break;
@@ -86,6 +90,8 @@ function BackLink({ from }: { from?: string }) {
           ? "Assets"
           : r.page === "containers"
             ? "Containers and images"
+            : r.page === "add-host"
+              ? "Add host"
             : r.page === "host"
               ? r.name
               : r.page === "container"
@@ -115,7 +121,7 @@ function ActionPage({ id, back }: { id: string; back: React.ReactNode }) {
 const pages: { name: string; to?: string; current?: Route["page"][] }[] = [
   { name: "Overview", to: "/", current: ["overview"] },
   { name: "Actions" },
-  { name: "Assets", to: "/assets", current: ["assets", "host", "containers", "container"] },
+  { name: "Assets", to: "/assets", current: ["assets", "host", "containers", "container", "add-host"] },
   { name: "Journal" },
   { name: "Feeds" },
 ];
