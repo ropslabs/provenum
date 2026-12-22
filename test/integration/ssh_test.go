@@ -22,23 +22,24 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/hostsetup"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/secrets"
 )
 
 // targetSetup prepares a Debian container the way the provenum_target role
-// prepares a host: user provenum, the pinned key line, and a sudoers rule
+// prepares a host: user provenum-collect, the pinned key line, and a sudoers rule
 // for exactly /usr/bin/provenum-collect without arguments.
 const targetSetup = `set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends openssh-server sudo >/dev/null
-useradd --create-home --shell /bin/bash provenum
-install -d -m 700 -o provenum -g provenum /home/provenum/.ssh
-printf '%s\n' "$KEYLINE" > /home/provenum/.ssh/authorized_keys
-chown provenum:provenum /home/provenum/.ssh/authorized_keys
-chmod 600 /home/provenum/.ssh/authorized_keys
-printf '%s\n' 'provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""' > /etc/sudoers.d/provenum
+useradd --create-home --shell /bin/bash provenum-collect
+install -d -m 700 -o provenum-collect -g provenum-collect /home/provenum-collect/.ssh
+printf '%s\n' "$KEYLINE" > /home/provenum-collect/.ssh/authorized_keys
+chown provenum-collect:provenum-collect /home/provenum-collect/.ssh/authorized_keys
+chmod 600 /home/provenum-collect/.ssh/authorized_keys
+printf '%s\n' 'provenum-collect ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""' > /etc/sudoers.d/provenum
 chmod 440 /etc/sudoers.d/provenum
 visudo -cf /etc/sudoers.d/provenum
 mkdir -p /run/sshd
@@ -64,11 +65,11 @@ func TestSSHInstalledMode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	id, host, port := startTarget(ctx, t, targetSetup, keyLine, "-v", bin+":/usr/bin/provenum-collect:ro")
-	keys := waitForKeys(ctx, t, id, "provenum", host, port)
+	keys := waitForKeys(ctx, t, id, hostsetup.User, host, port)
 	if keys[0].Type() != gossh.KeyAlgoED25519 || len(keys) < 2 {
 		t.Fatalf("offered keys: %d, first %s", len(keys), keys[0].Type())
 	}
-	target := sshprov.Target{Name: "target", Address: host, Port: port, User: "provenum", HostKey: keys[0]}
+	target := sshprov.Target{Name: "target", Address: host, Port: port, User: hostsetup.User, HostKey: keys[0]}
 
 	t.Run("collect", func(t *testing.T) {
 		res, err := sshprov.Collector{Signer: signer}.Installed(ctx, target)
@@ -94,7 +95,7 @@ func TestSSHInstalledMode(t *testing.T) {
 		}
 	})
 
-	assertOnlyCollect(ctx, t, id, "provenum", signer, host, port, keys[0])
+	assertOnlyCollect(ctx, t, id, hostsetup.User, signer, host, port, keys[0])
 }
 
 // assertOnlyCollect checks that the server key yields inventory only: no

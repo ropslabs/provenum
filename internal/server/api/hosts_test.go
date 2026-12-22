@@ -73,7 +73,7 @@ func TestCreateHostPendingUntilConfirmed(t *testing.T) {
 	if code != http.StatusCreated || h.KeyStatus != "pending_host_key" || h.HostKey != nil || len(h.OfferedKeys) != 2 {
 		t.Fatalf("create: %d %+v", code, body)
 	}
-	if h.Port != 22 || h.User != "provenum" || h.Mode != "ssh-installed" || strings.Join(h.Labels, ",") != "prod,web" {
+	if h.Port != 22 || h.User != "provenum-collect" || h.Mode != "ssh-installed" || strings.Join(h.Labels, ",") != "prod,web" {
 		t.Errorf("defaults: %+v", h)
 	}
 	if h.OfferedKeys[0].Fingerprint != sshprov.Fingerprint(k1) || h.OfferedKeys[0].Type != "ssh-ed25519" {
@@ -318,6 +318,39 @@ func TestImportHosts(t *testing.T) {
 	}
 	if _, err := f.st.HostByName(context.Background(), "a"); !errors.Is(err, store.ErrNotFound) {
 		t.Error("a rejected import stored hosts")
+	}
+}
+
+// A host set up with the old default user provenum keeps it when an import
+// names no user; a new host gets provenum-collect, and a named user wins.
+func TestImportKeepsStoredUser(t *testing.T) {
+	f := setup(t)
+	imp := func(hosts ...HostRequest) map[string]string {
+		t.Helper()
+		code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts/import", f.admin, map[string]any{"hosts": hosts})
+		if code != http.StatusOK {
+			t.Fatalf("import: %d %v", code, body)
+		}
+		res := map[string]string{}
+		for _, e := range field[[]any](t, body, "hosts") {
+			res[field[string](t, e, "host", "name")] = field[string](t, e, "result")
+		}
+		return res
+	}
+	imp(HostRequest{Name: "old-01", User: "provenum"})
+	if res := imp(HostRequest{Name: "old-01"}, HostRequest{Name: "new-01"}); res["old-01"] != "unchanged" || res["new-01"] != "created" {
+		t.Errorf("import without a user: %v", res)
+	}
+	for name, want := range map[string]string{"old-01": "provenum", "new-01": "provenum-collect"} {
+		if h, err := f.st.HostByName(context.Background(), name); err != nil || h.User != want {
+			t.Errorf("%s: user %q %v, want %s", name, h.User, err, want)
+		}
+	}
+	if res := imp(HostRequest{Name: "old-01", User: "provenum-collect"}); res["old-01"] != "updated" {
+		t.Errorf("import with a user: %v", res)
+	}
+	if h, _ := f.st.HostByName(context.Background(), "old-01"); h.User != "provenum-collect" {
+		t.Errorf("old-01 after an import naming the user: %q", h.User)
 	}
 }
 

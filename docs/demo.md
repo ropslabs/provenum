@@ -30,7 +30,7 @@ For work on the web UI, `cd web && npm run dev` serves it with hot reload on
 
 | Host | Image | Mode | SSH |
 |---|---|---|---|
-| `demo-debian12` | `debian:bookworm-20260824` | `ssh-installed`: user `provenum`, forced command, sudo only for `provenum-collect` (what the `provenum_target` role sets up) | `127.0.0.1:2201` |
+| `demo-debian12` | `debian:bookworm-20260824` | `ssh-installed`: user `provenum-collect` (a host added before 2026-12-22 keeps `provenum`), forced command, sudo only for `provenum-collect` (what the `provenum_target` role sets up) | `127.0.0.1:2201` |
 | `demo-debian13` | `debian:trixie-20260824` | `ssh-installed` | `127.0.0.1:2202` |
 | `demo-ubuntu2404` | `ubuntu:24.04` | `ssh-temporary`: user `demo` with passwordless sudo; the collector is copied for each scan and removed afterwards | `127.0.0.1:2203` |
 | `demo-docker` | `debian:bookworm-20260824` with Debian's `docker.io` | `ssh-installed`; runs its own Docker daemon (Docker in Docker) with four containers | `127.0.0.1:2204` |

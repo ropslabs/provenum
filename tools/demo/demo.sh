@@ -139,7 +139,13 @@ up() {
 		if [ "$mode" = ssh-installed ]; then
 			mount="--volume=$collector:/usr/bin/provenum-collect:ro"
 		fi
-		say "starting $container ($image, $mode, ssh on 127.0.0.1:$port)"
+		# The user the server logs in as: a host that exists keeps its stored
+		# user (provenum for one added before 2026-12-22).
+		user=provenum-collect
+		[ "$mode" = ssh-temporary ] && user=demo
+		stored=$(cli hosts show "demo-$name" 2>/dev/null | sed -n 's/^ *"user": "\([a-z0-9_-]*\)",*$/\1/p') || true
+		[ -z "$stored" ] || user=$stored
+		say "starting $container ($image, $mode, user $user, ssh on 127.0.0.1:$port)"
 		# SYS_PTRACE: root in the container may read every process's memory
 		# maps, as root on a real host (procmaps, the in-use data); Docker
 		# withholds it by default.
@@ -153,7 +159,7 @@ up() {
 		fi
 		# shellcheck disable=SC2086 # $mount and $dind are options or empty
 		docker run -d --name "$container" --hostname "demo-$name" --label provenum-demo=1 --cap-add SYS_PTRACE \
-			-p "127.0.0.1:$port:22" -e MODE="$mode" -e KEYLINE="$keyline" \
+			-p "127.0.0.1:$port:22" -e MODE="$mode" -e KEYLINE="$keyline" -e TARGET_USER="$user" \
 			--volume "provenum-demo-$name-keys:/keys" $mount $dind "$tag" >/dev/null
 
 		# The fingerprint is read on the host itself (docker exec), as
@@ -174,8 +180,6 @@ up() {
 		if [ "$name" = docker ]; then
 			start_containers "$container"
 		fi
-		user=provenum
-		[ "$mode" = ssh-temporary ] && user=demo
 		if cli hosts show "demo-$name" >/dev/null 2>&1; then
 			say "host demo-$name exists"
 		else

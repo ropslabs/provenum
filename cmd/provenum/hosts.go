@@ -16,6 +16,7 @@ import (
 
 	"github.com/ropslabs/provenum/internal/client"
 	"github.com/ropslabs/provenum/internal/server/api"
+	"github.com/ropslabs/provenum/internal/server/hostsetup"
 )
 
 func newHostsCmd() *cobra.Command {
@@ -82,7 +83,7 @@ func newHostsAddCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&req.Address, "address", "", "DNS name or IP to connect to (default: NAME)")
 	f.IntVar(&req.Port, "port", 22, "SSH port")
-	f.StringVar(&req.User, "user", "provenum", "SSH user")
+	f.StringVar(&req.User, "user", hostsetup.User, "SSH user")
 	f.StringVar(&req.Mode, "mode", "ssh-installed", "collection mode: ssh-installed, ssh-temporary or upload")
 	f.StringArrayVar(&req.Labels, "label", nil, "label (repeatable)")
 	keys.register(cmd)

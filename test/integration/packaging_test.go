@@ -19,6 +19,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/ropslabs/provenum/internal/model"
+	"github.com/ropslabs/provenum/internal/server/hostsetup"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 )
 
@@ -87,18 +88,18 @@ func TestAnsibleRoleSSHInstalled(t *testing.T) {
 	defer cancel()
 	id, host, port := startTarget(ctx, t, roleSetup, pub, "-e", "ARCH="+runtime.GOARCH,
 		"-v", pkgs+":/pkg:ro", "-v", roles+":/ansible:ro")
-	keys := waitForKeys(ctx, t, id, "provenum", host, port)
+	keys := waitForKeys(ctx, t, id, hostsetup.User, host, port)
 
 	if out, _ := dockerExec(ctx, id, "cat /tmp/second.log"); !regexp.MustCompile(`localhost +: ok=\d+ +changed=0 .*failed=0`).MatchString(out) {
 		t.Errorf("the second run of the role changed something or failed:\n%s", out)
 	}
-	if out, err := dockerExec(ctx, id, `stat -c '%U %a' /var/lib/provenum-collect/.ssh/authorized_keys /etc/sudoers.d/provenum-collect; cat /var/lib/provenum-collect/.ssh/authorized_keys; getent passwd provenum`); err != nil ||
-		!strings.Contains(out, "provenum 600\nroot 440\n") || !strings.Contains(out, `restrict,command="sudo /usr/bin/provenum-collect" ssh-ed25519 `) ||
+	if out, err := dockerExec(ctx, id, `stat -c '%U %a' /var/lib/provenum-collect/.ssh/authorized_keys /etc/sudoers.d/provenum-collect; cat /var/lib/provenum-collect/.ssh/authorized_keys; getent passwd provenum-collect`); err != nil ||
+		!strings.Contains(out, "provenum-collect 600\nroot 440\n") || !strings.Contains(out, `restrict,command="sudo /usr/bin/provenum-collect" ssh-ed25519 `) ||
 		!strings.Contains(out, ":/var/lib/provenum-collect:/bin/sh") {
 		t.Errorf("files set up by the role: %v\n%s", err, out)
 	}
 
-	target := sshprov.Target{Name: "role-target", Address: host, Port: port, User: "provenum", HostKey: keys[0]}
+	target := sshprov.Target{Name: "role-target", Address: host, Port: port, User: hostsetup.User, HostKey: keys[0]}
 	res, err := sshprov.Collector{Signer: signer}.Installed(ctx, target)
 	if err != nil {
 		t.Fatalf("%v\nstderr: %s", err, res.Stderr)
@@ -114,7 +115,34 @@ func TestAnsibleRoleSSHInstalled(t *testing.T) {
 	if !installed {
 		t.Error("the snapshot does not list the provenum-collect package")
 	}
-	assertOnlyCollect(ctx, t, id, "provenum", signer, host, port, keys[0])
+	assertOnlyCollect(ctx, t, id, hostsetup.User, signer, host, port, keys[0])
+}
+
+// startSystemd runs a Debian 12 container with systemd as PID 1 and the
+// packages apt installs first (space-separated), and waits until systemd is
+// up. extra are more docker run options (mounts).
+func startSystemd(ctx context.Context, t *testing.T, packages string, extra ...string) string {
+	t.Helper()
+	args := append([]string{"run", "-d", "--rm", "--privileged", "--cgroupns=host",
+		"-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw", "--tmpfs", "/run", "--tmpfs", "/run/lock"}, extra...)
+	args = append(args, "debian:12", "sh", "-c", "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends systemd systemd-sysv "+
+		packages+" >/dev/null && exec /lib/systemd/systemd")
+	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("docker run: %v\n%s", err, out)
+	}
+	id := strings.TrimSpace(string(out))
+	cleanup := context.WithoutCancel(ctx)
+	t.Cleanup(func() { _ = exec.CommandContext(cleanup, "docker", "stop", "-t", "2", id).Run() })
+	for deadline := time.Now().Add(10 * time.Minute); ; time.Sleep(3 * time.Second) {
+		state, _ := dockerExec(ctx, id, "systemctl is-system-running 2>/dev/null")
+		if s := strings.TrimSpace(state); s == "running" || s == "degraded" {
+			return id
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("systemd did not come up: %s", state)
+		}
+	}
 }
 
 // TestServerPackageUnderSystemd installs the provenum package on Debian 12
@@ -126,24 +154,7 @@ func TestServerPackageUnderSystemd(t *testing.T) {
 	pkgs := packageDir(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--privileged", "--cgroupns=host",
-		"-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-v", pkgs+":/pkg:ro",
-		"debian:12", "sh", "-c", "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends systemd systemd-sysv curl >/dev/null && exec /lib/systemd/systemd").CombinedOutput()
-	if err != nil {
-		t.Fatalf("docker run: %v\n%s", err, out)
-	}
-	id := strings.TrimSpace(string(out))
-	cleanup := context.WithoutCancel(ctx)
-	t.Cleanup(func() { _ = exec.CommandContext(cleanup, "docker", "stop", "-t", "2", id).Run() })
-	for deadline := time.Now().Add(10 * time.Minute); ; time.Sleep(3 * time.Second) {
-		state, _ := dockerExec(ctx, id, "systemctl is-system-running 2>/dev/null")
-		if s := strings.TrimSpace(state); s == "running" || s == "degraded" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("systemd did not come up: %s", state)
-		}
-	}
+	id := startSystemd(ctx, t, "curl", "-v", pkgs+":/pkg:ro")
 	run := func(script string) string {
 		t.Helper()
 		out, err := dockerExec(ctx, id, script)

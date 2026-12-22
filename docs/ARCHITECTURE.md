@@ -184,9 +184,10 @@ socket paths. `provenum-collect` itself rejects positional arguments.
 
 Ansible import: `provenum hosts import --ansible inventory.yml` reads hosts, groups and
 `ansible_host`/`ansible_user`/`ansible_port`; groups become labels. A ready-made Ansible role
-`provenum_target` creates the `provenum` user, installs the `provenum-collect` package, and writes
+`provenum_target` creates the `provenum-collect` user, installs the `provenum-collect` package, and writes
 the pinned key line (`restrict,command="sudo /usr/bin/provenum-collect"`) and the sudoers rule
-(`provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""`, validated with `visudo -cf`).
+(`provenum-collect ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""`, validated with `visudo -cf`). The user is
+not `provenum`, the server's own user, so that a server can inventory its own machine (ADR 0019).
 
 **No remediation over SSH.** The safety model (signed jobs, nonce, expiry, local allowlist,
 verifying executor) depends on a local component; over SSH the server would effectively hold

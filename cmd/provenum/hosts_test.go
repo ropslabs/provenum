@@ -262,7 +262,7 @@ func TestHostsImport(t *testing.T) {
 		}
 	}
 	h, err := st.HostByName(context.Background(), "web-canary.example.com")
-	if err != nil || h.Address != "192.0.2.40" || h.Port != 2222 || h.User != "provenum" || strings.Join(h.Labels, ",") != "prod,web" || h.KeyStatus != store.KeyConfirmed {
+	if err != nil || h.Address != "192.0.2.40" || h.Port != 2222 || h.User != "provenum-collect" || strings.Join(h.Labels, ",") != "prod,web" || h.KeyStatus != store.KeyConfirmed {
 		t.Errorf("web-canary: %+v %v", h, err)
 	}
 
@@ -277,6 +277,18 @@ func TestHostsImport(t *testing.T) {
 	h, _ = st.HostByName(context.Background(), "web-canary.example.com")
 	if h.User != "webadmin" || h.KeyStatus != store.KeyConfirmed {
 		t.Errorf("after re-import: %+v", h)
+	}
+
+	// Without --user, existing hosts keep their users (as hosts set up with
+	// the old default provenum do); --user sets it.
+	if out, err = cli(t, "", "hosts", "import", "--ansible", inv); err != nil || !strings.Contains(out, "8 unchanged") {
+		t.Fatalf("import without --user: %v\n%s", err, out)
+	}
+	if out, err = cli(t, "", "hosts", "import", "--ansible", inv, "--user", "provenum-collect"); err != nil || !strings.Contains(out, "updated") {
+		t.Fatalf("import with --user: %v\n%s", err, out)
+	}
+	if h, _ = st.HostByName(context.Background(), "web-canary.example.com"); h.User != "provenum-collect" {
+		t.Errorf("after --user: %+v", h)
 	}
 }
 

@@ -1,12 +1,15 @@
 #!/bin/sh
 # Entry point of a demo target (docs/demo.md). Environment:
-#   MODE     ssh-installed: user provenum, the server's key line with the
-#            forced command and a sudoers rule for provenum-collect only
-#            (as the provenum_target role sets up a host; the collector is
-#            mounted at /usr/bin/provenum-collect);
+#   MODE     ssh-installed: user TARGET_USER (default provenum-collect), the
+#            server's key line with the forced command and a sudoers rule for
+#            provenum-collect only (as the provenum_target role sets up a
+#            host; the collector is mounted at /usr/bin/provenum-collect);
 #            ssh-temporary: user demo with passwordless sudo (evaluation
 #            only: the server key is root here).
 #   KEYLINE  the authorized_keys line from `provenum init`.
+#   TARGET_USER  ssh-installed: the user the server logs in as (demo.sh
+#            passes a host's stored user: provenum for one added before
+#            2026-12-22).
 # The host keys live in the volume /keys, so that a recreated container
 # keeps them and the confirmed fingerprint stays valid.
 set -eu
@@ -20,9 +23,9 @@ install -m 644 /keys/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ed25519_key.pub
 
 case "$MODE" in
 ssh-installed)
-	user=provenum
+	user=${TARGET_USER:-provenum-collect}
 	line=$KEYLINE
-	rule='provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""'
+	rule="$user ALL=(root) NOPASSWD: /usr/bin/provenum-collect \"\""
 	;;
 ssh-temporary)
 	user=demo

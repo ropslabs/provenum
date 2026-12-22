@@ -11,8 +11,11 @@ provenum_target_deb: ""
 
 # ssh-installed: the user the server logs in as, and the server's public key
 # as `provenum init` prints it (the part starting with ssh-ed25519; the role
-# adds the restrictions).
-provenum_target_user: provenum
+# adds the restrictions). Not provenum: that is the Provenum server's own
+# user. Hosts set up before 2026-12-22 have the user provenum, and Provenum
+# keeps collecting from them with it: set provenum_target_user: provenum to
+# run the role on them again.
+provenum_target_user: provenum-collect
 provenum_target_home: /var/lib/provenum-collect
 provenum_target_server_key: ""
 

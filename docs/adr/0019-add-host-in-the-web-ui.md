@@ -1,6 +1,6 @@
 # ADR 0019: "Add host" in the web UI
 
-- Status: accepted (2026-12-22)
+- Status: accepted (2026-12-22), amended 2026-12-22 (user `provenum-collect` on targets)
 - Date: 2026-12-22
 - Amends: the web UI session's scopes (docs/server.md, ARCHITECTURE §7); ADR 0004 (how a host is
   prepared for SSH installed mode)
@@ -22,7 +22,7 @@ A web UI session carried `read` and `plan` only: it could not add a host at all.
 ## Decision
 
 1. **Installed mode, never temporary mode.** The web UI adds hosts in SSH installed mode only,
-   with the user `provenum`. In SSH temporary mode the SSH user must run any command with sudo
+   with the user `provenum-collect` (amendment below). In SSH temporary mode the SSH user must run any command with sudo
    without a password, so the server's key is root on the host (docs/hosts.md): one leaked key,
    master key or database backup with its master key would be root on every such host. That is
    acceptable for an evaluation from the CLI with a warning, not as the path a web form makes
@@ -31,13 +31,13 @@ A web UI session carried `read` and `plan` only: it could not add a host at all.
 2. **A setup command, shown in full.** The server writes the command (`internal/server/hostsetup`,
    `GET /api/v1/host-setup`). It does on the host what the role does, except installing the
    package, which it requires: it checks sudo, the distribution (Debian, Ubuntu), the package,
-   the SSH host keys and an existing user `provenum` with another home (the Provenum server's
-   own user, home `/var/lib/provenum`) before it changes anything, then creates the user, writes
+   the SSH host keys, an existing user `provenum-collect` with another home, and a home that
+   belongs to another user before it changes anything, then creates the user, writes
    the restricted key line and the sudoers rule (checked with `visudo`), and prints the host key
    fingerprints. It downloads nothing, and it holds no host name, address or port: only the
    server's own public key, which must be a plain Ed25519 or ECDSA key without options, quotes
    or line breaks. Nothing typed into the form can reach the shell. A command to undo it is
-   shown as well; it never deletes the user `provenum` of a Provenum server or its data.
+   shown as well; it never touches the user `provenum` of a Provenum server or its data.
 3. **The package first.** The command does not install `provenum-collect`: a download would need
    internet access on the target and a published release, and a server that installs the
    collector itself would be a new mechanism with more attack surface. The UI shows how to
@@ -49,7 +49,7 @@ A web UI session carried `read` and `plan` only: it could not add a host at all.
    first and last characters.
 5. **A narrow scope for an admin's session.** A web UI session of an admin user carries
    `host-setup` besides `read` and `plan`, never `admin`. `host-setup` allows: reading the setup
-   command, adding a host (installed mode, user `provenum`), confirming the key of a host in
+   command, adding a host (installed mode, user `provenum-collect`), confirming the key of a host in
    `pending_host_key`, and scanning named hosts. After a key change (`host_key_mismatch`) the
    server refuses a session's confirmation; only `provenum hosts confirm-key` with the admin
    scope confirms a new key. No users, tokens, settings, feeds, archiving, purging, import, key
@@ -66,3 +66,23 @@ A web UI session carried `read` and `plan` only: it could not add a host at all.
 - The role and the command must create the same files: the integration tests run both and check
   the result. A change to one needs the same change to the other.
 - The command assumes the user's shell is POSIX (bash, zsh, sh), not fish.
+
+## Amendment (2026-12-22): the user on targets is `provenum-collect`
+
+The command, the role and the defaults of `hosts add`, `hosts import` and `POST /api/v1/hosts` used
+the user `provenum` on targets. The server's package creates a user of the same name for itself
+(home `/var/lib/provenum`, its data), so a server could not inventory its own machine: the command
+refused, and the role took the server's user over (new home and shell, the server key able to log
+in as it).
+
+- The user on targets is `provenum-collect` (home `/var/lib/provenum-collect`, as before). The
+  server's user stays `provenum`. A session's `host-setup` scope adds hosts with
+  `provenum-collect` only.
+- The command and the role check the same before they change anything, and stop with "Nothing
+  changed": a user of that name with another home, or the home owned by another user (an earlier
+  setup with `provenum`, which Provenum may still collect from).
+- Hosts added before keep their stored user; nothing is moved automatically. `hosts import` keeps
+  an existing host's user unless the request names one (`--user`, `--ansible-user`). The way to
+  move a host is in docs/hosts.md.
+- The command and the role write `authorized_keys` with this server's key alone: a second
+  Provenum server set up on the same host replaces the first.

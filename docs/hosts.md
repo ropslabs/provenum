@@ -93,7 +93,7 @@ vault-encrypted values, and groups that are used but never defined.
 
 | Mode | On the host | Use |
 |---|---|---|
-| `ssh-installed` (default) | Package `provenum-collect`, user `provenum` with the key line `restrict,command="sudo /usr/bin/provenum-collect"` and the sudoers rule `provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""` (the `provenum_target` role sets this up) | Production: the server key yields inventory only, no shell, no arguments |
+| `ssh-installed` (default) | Package `provenum-collect`, user `provenum-collect` with the key line `restrict,command="sudo /usr/bin/provenum-collect"` and the sudoers rule `provenum-collect ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""` (the `provenum_target` role or the [setup command](#setup-command) sets this up) | Production: the server key yields inventory only, no shell, no arguments |
 | `ssh-temporary` | Only an SSH user that may run **any** command with sudo without a password | Evaluation only: nothing installed, but **the server key is root on the host** |
 | `upload` | Package `provenum-collect`, an ingest token and a timer that uploads ([below](#upload-hosts)) | Hosts the server cannot reach; the server never connects |
 
@@ -134,17 +134,21 @@ if command -v sudo >/dev/null 2>&1; then sudo sh -eu <<'EOF'
 grep -Eqs '^ID="?(debian|ubuntu)"?$' /etc/os-release || { echo 'provenum: only Debian and Ubuntu are supported. Nothing changed.' >&2; exit 1; }
 test -x /usr/bin/provenum-collect || { echo 'provenum: install the provenum-collect package first. Nothing changed.' >&2; exit 1; }
 ls /etc/ssh/ssh_host_*_key.pub >/dev/null 2>&1 || { echo 'provenum: no SSH host keys in /etc/ssh (is openssh-server installed?). Nothing changed.' >&2; exit 1; }
-home=$(getent passwd provenum | cut -d: -f6)
+home=$(getent passwd provenum-collect | cut -d: -f6)
 if [ -n "$home" ] && [ "$home" != /var/lib/provenum-collect ]; then
-  echo "provenum: a user provenum with home $home exists (a Provenum server?). Nothing changed." >&2; exit 1
+  echo "provenum: a user provenum-collect with home $home exists. Nothing changed." >&2; exit 1
+fi
+owner=$(stat -c %U /var/lib/provenum-collect 2>/dev/null || true)
+if [ -n "$owner" ] && [ "$owner" != provenum-collect ]; then
+  echo "provenum: /var/lib/provenum-collect belongs to the user $owner (an earlier setup with another user?). Nothing changed." >&2; exit 1
 fi
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 printf '%s\n' 'restrict,command="sudo /usr/bin/provenum-collect" <public key of the server>' > "$t/authorized_keys"
-printf '%s\n' 'provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""' > "$t/sudoers"
+printf '%s\n' 'provenum-collect ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""' > "$t/sudoers"
 visudo -cqf "$t/sudoers"
-[ -n "$home" ] || useradd --system --user-group --home-dir /var/lib/provenum-collect --create-home --shell /bin/sh --password '*' provenum
-install -d -m 700 -o provenum -g provenum /var/lib/provenum-collect/.ssh
-install -m 600 -o provenum -g provenum "$t/authorized_keys" /var/lib/provenum-collect/.ssh/authorized_keys
+[ -n "$home" ] || useradd --system --user-group --home-dir /var/lib/provenum-collect --create-home --shell /bin/sh --password '*' provenum-collect
+install -d -m 700 -o provenum-collect -g provenum-collect /var/lib/provenum-collect/.ssh
+install -m 600 -o provenum-collect -g provenum-collect "$t/authorized_keys" /var/lib/provenum-collect/.ssh/authorized_keys
 install -m 440 -o root -g root "$t/sudoers" /etc/sudoers.d/provenum-collect
 echo 'provenum: done. Paste these lines into Provenum to confirm the host key:'
 for k in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$k"; done
@@ -157,18 +161,27 @@ The heredoc is quoted (`<<'EOF'`), so the shell you paste into expands nothing i
 1. stops if `sudo` is missing: the forced command runs the collector with sudo, also when you are
    root;
 2. checks, before it changes anything: Debian or Ubuntu (`ID` in `/etc/os-release`),
-   `/usr/bin/provenum-collect`, SSH host keys in `/etc/ssh`, and a user `provenum` with another
-   home than `/var/lib/provenum-collect`. The Provenum server's package creates the user
-   `provenum` with home `/var/lib/provenum` (its data), so on the server itself the command stops
-   and changes nothing;
-3. checks the sudoers rule with `visudo`, creates the system user `provenum` (no password, key
-   login only), and writes `authorized_keys` and `/etc/sudoers.d/provenum-collect` as the role
+   `/usr/bin/provenum-collect`, SSH host keys in `/etc/ssh`, a user `provenum-collect` with another
+   home than `/var/lib/provenum-collect`, and a `/var/lib/provenum-collect` that belongs to another
+   user (a host set up before 2026-12-22 with the user `provenum`, [below](#hosts-set-up-with-the-user-provenum));
+3. checks the sudoers rule with `visudo`, creates the system user `provenum-collect` (no password,
+   key login only), and writes `authorized_keys` and `/etc/sudoers.d/provenum-collect` as the role
    does;
 4. prints the host key fingerprints (`ssh-keygen -lf`).
 
 A second run writes the same files and changes nothing. The command holds no host name, address or
 port, only the server's key, which the server checks first (a plain Ed25519 or ECDSA key: no
 options, quotes or line breaks).
+
+**It replaces `authorized_keys`.** The file of the user `provenum-collect` then holds this server's
+key alone, as the role writes it. A second Provenum server whose command or role runs on the same
+host replaces the first one's key: the first server can no longer log in and reports the host as
+refusing the login. One host is collected by one Provenum server.
+
+**A Provenum server may inventory its own machine.** The server's package creates the user
+`provenum` with home `/var/lib/provenum` (its data); the command and the role use the user
+`provenum-collect` and never change `provenum`. The integration tests set both up on one host, scan
+it, and remove the setup again while the server keeps running.
 
 **Confirming the key with the printed lines.** `POST /api/v1/hosts/{name}/host-key` takes
 `{"text": "<the lines>"}` instead of `{"fingerprint": …}`. The server confirms the first key the
@@ -179,7 +192,7 @@ in between). Lines of types the server does not use (DSA) are ignored.
 
 **Web UI sessions.** The session of an admin user carries the scope `host-setup`
 ([server.md](server.md#authentication)), which allows exactly: `GET /api/v1/host-setup`;
-`POST /api/v1/hosts` in SSH installed mode with the user `provenum`;
+`POST /api/v1/hosts` in SSH installed mode with the user `provenum-collect`;
 `POST /api/v1/hosts/{name}/host-key` for a host in `pending_host_key`; and `POST /api/v1/scans`
 for named hosts. After a key change (`host_key_mismatch`) the server refuses the session's
 confirmation with `403`: check the host itself, then confirm a new key with `provenum hosts
@@ -193,19 +206,36 @@ In Provenum first, so that it stops connecting: `provenum hosts remove NAME` (ar
 ```sh
 sudo sh -eu <<'EOF'
 rm -f /etc/sudoers.d/provenum-collect
-if [ "$(getent passwd provenum | cut -d: -f6)" = /var/lib/provenum-collect ]; then
-  userdel provenum
+if [ "$(getent passwd provenum-collect | cut -d: -f6)" = /var/lib/provenum-collect ]; then
+  userdel provenum-collect
   rm -rf /var/lib/provenum-collect
-  echo 'provenum: removed the user provenum with its key, and the sudoers rule.'
+  echo 'provenum: removed the user provenum-collect with its key, and the sudoers rule.'
 else
-  echo 'provenum: removed the sudoers rule, if any. No collection user provenum here: nothing else changed.'
+  echo 'provenum: removed the sudoers rule, if any. No user provenum-collect here: nothing else changed.'
 fi
 EOF
 ```
 
-It removes the sudoers rule, and the user `provenum` with its home and key only when the home is
-`/var/lib/provenum-collect`. On a Provenum server the user `provenum` is the server's, and the
-command keeps it and its data. The package stays; remove it with `sudo apt purge provenum-collect`.
+It removes the sudoers rule, and the user `provenum-collect` with its home and key only when the
+home is `/var/lib/provenum-collect`. It never touches the user `provenum`: on a Provenum server that
+is the server's, with its data. The package stays; remove it with `sudo apt purge provenum-collect`.
+
+### Hosts set up with the user provenum
+
+Until 2026-12-22 the role, the setup command and the default of `hosts add` and `hosts import` used
+the user `provenum` on targets. That collided with the Provenum server's own user when a server
+inventoried its own machine. Hosts added before keep their stored user, and Provenum keeps
+collecting from them as before: nothing is moved automatically. `hosts import` keeps the stored
+user of an existing host unless `--user` or `--ansible-user` is given.
+
+- To run the role on such a host again, set `provenum_target_user: provenum`. With the default
+  user the role, like the setup command, stops and changes nothing, because
+  `/var/lib/provenum-collect` belongs to `provenum`.
+- To move such a host to `provenum-collect`: run the removal command above (it removes the sudoers
+  rule), then `sudo userdel -r provenum` only if `getent passwd provenum` shows the home
+  `/var/lib/provenum-collect` (never on a Provenum server), then the setup command or the role, and
+  change the stored user with `provenum hosts import --ansible FILE --user provenum-collect` and an
+  inventory that lists the host (there is no other command that changes a host's user).
 
 ## Scans
 

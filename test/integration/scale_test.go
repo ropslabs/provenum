@@ -19,6 +19,7 @@ import (
 
 	gossh "golang.org/x/crypto/ssh"
 
+	"github.com/ropslabs/provenum/internal/server/hostsetup"
 	"github.com/ropslabs/provenum/internal/server/ingest"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/scan"
@@ -30,12 +31,12 @@ import (
 // the key line comes from $KEYLINE at start.
 const targetImage = `FROM debian:12
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-server sudo >/dev/null \
- && useradd --create-home --shell /bin/bash provenum \
- && install -d -m 700 -o provenum -g provenum /home/provenum/.ssh \
- && printf '%s\n' 'provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""' > /etc/sudoers.d/provenum \
+ && useradd --create-home --shell /bin/bash provenum-collect \
+ && install -d -m 700 -o provenum-collect -g provenum-collect /home/provenum-collect/.ssh \
+ && printf '%s\n' 'provenum-collect ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""' > /etc/sudoers.d/provenum \
  && chmod 440 /etc/sudoers.d/provenum && visudo -cf /etc/sudoers.d/provenum && mkdir -p /run/sshd
-CMD printf '%s\n' "$KEYLINE" > /home/provenum/.ssh/authorized_keys \
- && chown provenum:provenum /home/provenum/.ssh/authorized_keys && chmod 600 /home/provenum/.ssh/authorized_keys \
+CMD printf '%s\n' "$KEYLINE" > /home/provenum-collect/.ssh/authorized_keys \
+ && chown provenum-collect:provenum-collect /home/provenum-collect/.ssh/authorized_keys && chmod 600 /home/provenum-collect/.ssh/authorized_keys \
  && ssh-keygen -A && exec /usr/sbin/sshd -D -e
 `
 
@@ -97,9 +98,9 @@ func TestSSHScale(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	for i, tg := range targets {
 		wg.Go(func() {
-			keys := waitForKeys(ctx, t, tg.id, "provenum", tg.host, tg.port)
+			keys := waitForKeys(ctx, t, tg.id, hostsetup.User, tg.host, tg.port)
 			h := store.Host{ID: "id-" + strconv.Itoa(i), Name: "scale-" + strconv.Itoa(i), Address: tg.host, Port: tg.port,
-				User: "provenum", Mode: store.ModeSSHInstalled, KeyStatus: store.KeyConfirmed, HostKey: sshprov.FormatKey(keys[0]),
+				User: hostsetup.User, Mode: store.ModeSSHInstalled, KeyStatus: store.KeyConfirmed, HostKey: sshprov.FormatKey(keys[0]),
 				CreatedAt: now, UpdatedAt: now}
 			if err := st.CreateHost(ctx, h, store.AuditEntry{Actor: "test", Action: "host.create"}); err != nil {
 				t.Error(err)
