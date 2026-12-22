@@ -144,14 +144,15 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("POST /api/v1/tokens", s.require(auth.ScopeAdmin, s.createToken))
 	s.mux.Handle("DELETE /api/v1/tokens/{id}", s.require(auth.ScopeAdmin, s.revokeToken))
 	s.mux.Handle("GET /api/v1/hosts", s.require(auth.ScopeRead, s.listHosts))
-	s.mux.Handle("POST /api/v1/hosts", s.require(auth.ScopeAdmin, s.createHost))
+	s.mux.Handle("POST /api/v1/hosts", s.requireAny(s.createHost, auth.ScopeAdmin, auth.ScopeHostSetup))
 	s.mux.Handle("POST /api/v1/hosts/import", s.require(auth.ScopeAdmin, s.importHosts))
 	s.mux.Handle("GET /api/v1/hosts/{name}", s.require(auth.ScopeRead, s.getHost))
+	s.mux.Handle("GET /api/v1/host-setup", s.requireAny(s.hostSetup, auth.ScopeAdmin, auth.ScopeHostSetup))
 	s.mux.Handle("POST /api/v1/hosts/{name}/archive", s.require(auth.ScopeAdmin, s.archiveHost))
 	s.mux.Handle("POST /api/v1/hosts/{name}/restore", s.require(auth.ScopeAdmin, s.restoreHost))
 	s.mux.Handle("DELETE /api/v1/hosts/{name}", s.require(auth.ScopeAdmin, s.purgeHost))
 	s.mux.Handle("POST /api/v1/hosts/{name}/keyscan", s.require(auth.ScopeAdmin, s.keyscan))
-	s.mux.Handle("POST /api/v1/hosts/{name}/host-key", s.require(auth.ScopeAdmin, s.confirmHostKey))
+	s.mux.Handle("POST /api/v1/hosts/{name}/host-key", s.requireAny(s.confirmHostKey, auth.ScopeAdmin, auth.ScopeHostSetup))
 	s.mux.Handle("GET /api/v1/hosts/{name}/snapshot", s.require(auth.ScopeRead, s.getSnapshot))
 	s.mux.Handle("GET /api/v1/hosts/{name}/workloads", s.require(auth.ScopeRead, s.getWorkloads))
 	s.mux.Handle("GET /api/v1/hosts/{name}/packages", s.require(auth.ScopeRead, s.getPackages))
@@ -162,7 +163,7 @@ func New(st store.Store, log *slog.Logger, o Options) *Server {
 	s.mux.Handle("GET /api/v1/where", s.require(auth.ScopeRead, s.getWhere))
 	s.mux.Handle("POST /api/v1/hosts/{name}/ingest-token", s.require(auth.ScopeAdmin, s.createIngestToken))
 	s.mux.Handle("POST /api/v1/snapshots", s.require(auth.ScopeIngest, s.postSnapshot))
-	s.mux.Handle("POST /api/v1/scans", s.require(auth.ScopeAdmin, s.startScan))
+	s.mux.Handle("POST /api/v1/scans", s.requireAny(s.startScan, auth.ScopeAdmin, auth.ScopeHostSetup))
 	s.mux.Handle("GET /api/v1/scans/{id}", s.require(auth.ScopeRead, s.getScan))
 	s.mux.Handle("GET /api/v1/feeds", s.require(auth.ScopeRead, s.listFeeds))
 	s.mux.Handle("GET /api/v1/actions", s.require(auth.ScopeRead, s.listActions))
@@ -300,6 +301,31 @@ func (s *Server) require(scope auth.Scope, h http.HandlerFunc) http.Handler {
 		}
 		h(w, r)
 	})
+}
+
+// requireAny wraps a handler that needs one of scopes.
+func (s *Server) requireAny(h http.HandlerFunc, scopes ...auth.Scope) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := callerFrom(r.Context()).principal
+		for _, sc := range scopes {
+			if p.Has(sc) {
+				h(w, r)
+				return
+			}
+		}
+		names := make([]string, len(scopes))
+		for i, sc := range scopes {
+			names[i] = string(sc)
+		}
+		writeError(w, http.StatusForbidden, "this token lacks the "+strings.Join(names, " or ")+" scope")
+	})
+}
+
+// hostSetupOnly reports whether the caller may add hosts only through the
+// host-setup scope of a web UI session, not with admin (ADR 0019).
+func hostSetupOnly(r *http.Request) bool {
+	p := callerFrom(r.Context()).principal
+	return !p.Has(auth.ScopeAdmin) && p.Has(auth.ScopeHostSetup)
 }
 
 // unauthenticated answers 401: no valid credentials.

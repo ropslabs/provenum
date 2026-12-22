@@ -111,12 +111,13 @@ func TestSessionLogin(t *testing.T) {
 		t.Fatalf("cookie %+v", ck)
 	}
 
-	// The session reads and may change the watchlist (plan), nothing else.
+	// The session reads and may change the watchlist (plan); an admin's
+	// session may also add hosts (host-setup, ADR 0019). Never admin.
 	resp, who := b.do(t, http.MethodGet, "/api/v1/whoami", false, nil)
 	if resp.StatusCode != http.StatusOK || str(who, "user", "name") != "admin" || who["session"] == nil || who["token"] != nil {
 		t.Fatalf("whoami: %d %v", resp.StatusCode, who)
 	}
-	if sc, _ := who["scopes"].([]any); len(sc) != 2 || sc[0] != "read" || sc[1] != "plan" {
+	if sc := joinAny(who["scopes"]); sc != "read,plan,host-setup" {
 		t.Errorf("scopes %v", sc)
 	}
 	if resp, _ := b.do(t, http.MethodGet, "/api/v1/summary", false, nil); resp.StatusCode != http.StatusOK {

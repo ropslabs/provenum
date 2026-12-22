@@ -17,6 +17,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/ropslabs/provenum/internal/server/auth"
+	"github.com/ropslabs/provenum/internal/server/hostsetup"
 	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
 	"github.com/ropslabs/provenum/internal/server/store"
 )
@@ -439,6 +440,10 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if hostSetupOnly(r) && (req.Mode != string(store.ModeSSHInstalled) || req.User != hostsetup.User) {
+		writeError(w, http.StatusForbidden, "the web UI adds hosts in SSH installed mode with the user "+hostsetup.User+" only; use the CLI (admin scope) for other modes or users")
+		return
+	}
 	if h, err := s.store.HostByName(r.Context(), req.Name); err == nil {
 		msg := "a host named " + req.Name + " already exists"
 		if h.Archived() {
@@ -510,20 +515,43 @@ func (s *Server) keyscan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, hostInfo(h))
 }
 
-// confirmHostKey trusts the offered key with the given fingerprint. It
-// matches against the keys from the last key scan (a fingerprint pins
-// exactly one key, so a stale list cannot make the server trust anything
-// else) and scans again only if none matches.
+// confirmHostKey trusts the offered key with the given fingerprint, or
+// with one of the fingerprints in text, the pasted output of the setup
+// command (`ssh-keygen -lf`). It matches against the keys from the last key
+// scan (a fingerprint pins exactly one key, so a stale list cannot make the
+// server trust anything else) and scans again only if none matches. Nothing
+// is confirmed unless a fingerprint matches an offered key exactly.
+//
+// With the host-setup scope alone (a web UI session, ADR 0019) only the
+// first key of a pending host can be confirmed: after a key change
+// (host_key_mismatch) the server refuses, whatever the UI shows.
 func (s *Server) confirmHostKey(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Fingerprint string `json:"fingerprint"`
+		Text        string `json:"text"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if !fingerprintRe.MatchString(req.Fingerprint) {
+	var want []pastedFingerprint
+	switch {
+	case req.Fingerprint != "" && req.Text != "":
+		writeError(w, http.StatusBadRequest, "give either fingerprint or text, not both")
+		return
+	case req.Text != "":
+		if len(req.Text) > maxPasted {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("text: at most %d bytes", maxPasted))
+			return
+		}
+		if want = parsePasted(req.Text); len(want) == 0 {
+			writeError(w, http.StatusBadRequest, "text: no SHA256 fingerprint found; paste the lines the setup command printed (ssh-keygen -lf)")
+			return
+		}
+	case !fingerprintRe.MatchString(req.Fingerprint):
 		writeError(w, http.StatusBadRequest, "fingerprint: want SHA256:<43 characters>, as `ssh-keygen -lf` prints it")
 		return
+	default:
+		want = []pastedFingerprint{{Fingerprint: req.Fingerprint}}
 	}
 	h, ok := s.hostByName(w, r)
 	if !ok {
@@ -536,18 +564,33 @@ func (s *Server) confirmHostKey(w http.ResponseWriter, r *http.Request) {
 	if !s.activeHost(w, h) {
 		return
 	}
-	key, found := matchFingerprint(h.OfferedKeys, req.Fingerprint)
-	if !found {
-		if err := s.scanKeys(r.Context(), &h); err != nil {
-			writeError(w, http.StatusBadGateway, fmt.Sprintf("%s does not offer %s in its last key scan and cannot be reached now: %v", h.Name, req.Fingerprint, err))
-			return
+	if hostSetupOnly(r) && h.KeyStatus != store.KeyPending {
+		msg := "the host key of " + h.Name + " is already confirmed; nothing was changed"
+		if h.KeyStatus == store.KeyMismatch {
+			msg = "the host key of " + h.Name + " changed: it offered another key than the confirmed one (host_key_mismatch). " +
+				"Nothing was changed. Find out why on the host itself; a new key is confirmed only with `provenum hosts confirm-key " + h.Name + "` (admin scope)"
 		}
-		if key, found = matchFingerprint(h.OfferedKeys, req.Fingerprint); !found {
-			writeError(w, http.StatusConflict, fmt.Sprintf("%s offers %s, not %s; nothing was changed", h.Name, fingerprints(h.OfferedKeys), req.Fingerprint))
-			return
-		}
+		writeError(w, http.StatusForbidden, msg)
+		return
 	}
-	detail := map[string]any{"fingerprint": req.Fingerprint}
+	key, found, err := pickKey(h.OfferedKeys, want)
+	if !found && err == nil {
+		if scanErr := s.scanKeys(r.Context(), &h); scanErr != nil {
+			writeError(w, http.StatusBadGateway, fmt.Sprintf("%s does not offer %s in its last key scan and cannot be reached now: %v", h.Name, wantList(want), scanErr))
+			return
+		}
+		key, found, err = pickKey(h.OfferedKeys, want)
+	}
+	if err != nil {
+		writeError(w, http.StatusConflict, fmt.Sprintf("%s: the key Provenum is offered is not the host's own (another machine at this address, or someone in between): %v. Nothing was confirmed", h.Name, err))
+		return
+	}
+	if !found {
+		writeError(w, http.StatusConflict, fmt.Sprintf("%s offers %s, not %s; nothing was changed", h.Name, fingerprints(h.OfferedKeys), wantList(want)))
+		return
+	}
+	k, _ := keyInfo(key)
+	detail := map[string]any{"fingerprint": k.Fingerprint}
 	if prev, ok := keyInfo(h.HostKey); ok {
 		detail["previous"] = prev.Fingerprint
 	}
@@ -559,6 +602,15 @@ func (s *Server) confirmHostKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, hostInfo(h))
+}
+
+// wantList names the fingerprints asked for.
+func wantList(want []pastedFingerprint) string {
+	fps := make([]string, len(want))
+	for i, p := range want {
+		fps[i] = p.Fingerprint
+	}
+	return strings.Join(fps, ", ")
 }
 
 // activeHost writes 409 and returns false for an archived host: the server
