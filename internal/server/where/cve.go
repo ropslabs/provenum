@@ -98,17 +98,17 @@ func (s *search) cve(ctx context.Context) error {
 	if e, ok := epss[id]; ok {
 		info.EPSS = &EPSSInfo{Score: e.EPSS, Percentile: e.Percentile}
 	}
+	// listed: whether each distribution's data lists the CVE at all. Where
+	// it does not, a matched host and an assessed container of the
+	// distribution are unknown, never "not installed" (notListed).
+	listed := map[match.Distro]bool{match.DistroDebian: len(rows) > 0, match.DistroUbuntu: len(urows) > 0 || len(ukernel) > 0}
 	// Which distributions of the fleet do not list it (both without hosts).
 	fleet := map[match.Distro]bool{}
 	for _, h := range s.hosts {
 		fleet[hostDistro(h)] = true
 	}
 	for _, d := range []match.Distro{match.DistroDebian, match.DistroUbuntu} {
-		listed := len(rows) > 0
-		if d.Ubuntu() {
-			listed = len(urows) > 0 || len(ukernel) > 0
-		}
-		if !listed && (len(s.hosts) == 0 || fleet[d]) {
+		if !listed[d] && (len(s.hosts) == 0 || fleet[d]) {
 			info.NotListed = append(info.NotListed, notListed(d, "it"))
 		}
 	}
@@ -118,12 +118,26 @@ func (s *search) cve(ctx context.Context) error {
 		return err
 	}
 	s.watch = actions.NewWatchlist(entries)
+	containers, err := s.containers(ctx)
+	if err != nil {
+		return err
+	}
+	byID := s.hostByID()
+	ofHost := map[string][]int64{} // hostID -> its containers
+	for _, cid := range slices.Sorted(maps.Keys(containers)) {
+		ofHost[containers[cid].HostID] = append(ofHost[containers[cid].HostID], cid)
+	}
 
 	if len(sources) == 0 && len(ukernel) == 0 {
-		// Neither distribution tracks it: nothing can be said about any host.
+		// Neither distribution tracks it: nothing can be said about any
+		// host or container.
 		for _, h := range s.hosts {
 			s.addUnknown(untracked(h, id), h.Name)
+			for _, cid := range ofHost[h.ID] {
+				s.unlistedInContainer(ctx, h, containers[cid], listed)
+			}
 		}
+		s.containersNotCollected(containers, byID)
 		return nil
 	}
 
@@ -193,17 +207,6 @@ func (s *search) cve(ctx context.Context) error {
 	for _, f := range open {
 		findings[scopeKey(f.HostID, f.Scope, f.Source)] = f
 	}
-	containers, err := s.containers(ctx)
-	if err != nil {
-		return err
-	}
-	byID := s.hostByID()
-	inContainers := map[string][]int64{} // hostID -> containers with the packages
-	for _, cid := range slices.Sorted(maps.Keys(byContainer)) {
-		if w, ok := containers[cid]; ok {
-			inContainers[w.HostID] = append(inContainers[w.HostID], cid)
-		}
-	}
 
 	var kernelSources []string
 	for _, src := range sources {
@@ -232,7 +235,7 @@ func (s *search) cve(ctx context.Context) error {
 		switch {
 		case !h.known:
 			s.addUnknown(h.unknown, h.Name)
-		case matched && len(lists[d]) == 0 && !hostKernel:
+		case matched && !listed[d]:
 			// The host's distribution does not track it: never "not
 			// installed".
 			s.addUnknown(notListed(d, id), h.Name)
@@ -273,8 +276,11 @@ func (s *search) cve(ctx context.Context) error {
 				found = found || said
 			}
 		}
-		for _, cid := range inContainers[h.ID] {
+		for _, cid := range ofHost[h.ID] {
 			w := containers[cid]
+			if s.unlistedInContainer(ctx, h, w, listed) || len(byContainer[cid]) == 0 {
+				continue
+			}
 			cinst := installedSources(byContainer[cid])
 			// The sources the container's distribution names for the CVE,
 			// as on hosts; Debian's for a container not matched.
@@ -292,12 +298,32 @@ func (s *search) cve(ctx context.Context) error {
 			s.res.NotInstalled++
 		}
 	}
+	s.containersNotCollected(containers, byID)
+	return s.declaredForCVE(ctx, sources, lists, containers, byID)
+}
+
+// unlistedInContainer answers an assessed container of a distribution
+// whose data does not list the CVE as a matched host of it is answered:
+// unknown, with the distribution's wording (notListed), whatever it holds.
+// It reports whether it did; a container not assessed is answered by its
+// packages as before.
+func (s *search) unlistedInContainer(ctx context.Context, h *host, w store.HostWorkload, listed map[match.Distro]bool) bool {
+	d, _, why := s.containerRelease(ctx, w.Workload)
+	if why != "" || listed[d] {
+		return false
+	}
+	s.addUnknown(notListed(d, s.q.Term), h.Name+"/"+w.Name)
+	return true
+}
+
+// containersNotCollected lists the containers whose packages were not
+// collected as unknown.
+func (s *search) containersNotCollected(containers map[int64]store.HostWorkload, byID map[string]*host) {
 	for _, c := range containers {
 		if h := byID[c.HostID]; h != nil && c.InventoryStatus != "ok" {
 			s.addUnknown(reasonContainerPkgs, h.Name+"/"+c.Name)
 		}
 	}
-	return s.declaredForCVE(ctx, sources, lists, containers, byID)
 }
 
 // declaredForCVE lists the versions containers' images declare for the

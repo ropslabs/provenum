@@ -417,11 +417,12 @@ func TestSearchCVE(t *testing.T) {
 			}
 		}},
 		{"CVE-2099-9999", nil, func(t *testing.T, r Result) {
-			if len(r.CVE.Debian) != 0 || len(unknown(r)["Debian's tracker does not list CVE-2099-9999"]) != 5 ||
+			// The Debian container too; the Ubuntu host is not matched.
+			if len(r.CVE.Debian) != 0 || len(unknown(r)["Debian's tracker does not list CVE-2099-9999"]) != 6 ||
 				!slices.Equal(unknown(r)["vulnerability data not loaded yet"], []string{"ubuntu-01"}) {
 				t.Errorf("untracked: %+v", r.Unknown)
 			}
-			wantAnswer(t, r, AnswerOpen, "Cannot tell yet: unknown on 6")
+			wantAnswer(t, r, AnswerOpen, "Cannot tell yet: unknown on 6 hosts and 2 containers")
 		}},
 	}
 	for _, tt := range tests {

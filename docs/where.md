@@ -159,7 +159,11 @@ host with Canonical's data (the header lists the rows of both). Hosts where none
 their distribution names for the CVE is installed are counted as "not installed". That count needs
 the data for the host's release: a host without it is named as unknown instead. A CVE its
 distribution's data does not list is unknown on the host ("Canonical's data does not list
-CVE-…"), never "not installed". A kernel CVE Canonical lists is answered on Ubuntu hosts by the
+CVE-…"), never "not installed". A container is answered with its own distribution's data in the
+same way: a Debian or Ubuntu container whose release the data imported is unknown with the same
+wording ("Debian's tracker does not list CVE-…") whatever packages it holds, in the answer line
+and the list of unknowns of the API, `provenum where` and the web UI. A kernel CVE Canonical lists
+is not unknown in an Ubuntu container: a container runs the host's kernel. A kernel CVE Canonical lists is answered on Ubuntu hosts by the
 running kernel's variant ([findings.md](findings.md#ubuntu-hosts)): the host's open finding,
 "fixed" by the running build, or unknown when the CVE does not list the variant in the host's
 release ("Canonical's data lists other kernel variants for this CVE, but not linux in 24.04"),
