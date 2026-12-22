@@ -43,8 +43,30 @@ and Podman, systemd.
 
 ## Quickstart
 
-*Coming with the first release (v0.1).* Today you can try it locally, without touching any real
-host:
+### With Docker
+
+The server runs in a container (linux/amd64 only; no image is published yet, so it is built from
+this repository). Details: [docs/docker.md](docs/docker.md).
+
+```sh
+docker compose build
+docker compose run --rm provenum init    # once: shows admin password, token and public SSH key on the terminal only
+docker compose up -d                     # then open http://127.0.0.1:8080 and log in as admin
+```
+
+- The port is published on `127.0.0.1` only and speaks plain HTTP. **Do not make it public
+  without TLS.** For a server on another machine, use an SSH tunnel:
+  `ssh -N -L 8080:127.0.0.1:8080 user@server`, then open <http://127.0.0.1:8080>.
+- **Back up the two volumes, separately.** `provenum_data` holds the database with the server's
+  private SSH key (sealed), `provenum_key` the master key that opens it: together they give access
+  to every host that trusts the server ([backup](docs/docker.md#backup)).
+- **`docker compose down -v` deletes the data, the master key and the SSH key.** `down` without
+  `-v`, restarts and image updates keep them.
+- The server's public SSH key, at any time: `docker compose exec provenum provenum ssh-key`.
+
+### Trying it locally
+
+Without touching any real host:
 
 ```sh
 make demo             # a server and three SSH targets in Docker containers (docs/demo.md)

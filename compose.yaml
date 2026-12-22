@@ -1,0 +1,34 @@
+# The Provenum server with Docker Compose (docs/docker.md).
+#
+#   docker compose build
+#   docker compose run --rm provenum init    # once: shows password, token, public key
+#   docker compose up -d
+#
+# Two named volumes: the data (database, feeds) and the master key that opens
+# the secrets stored in the data. Back them up separately. `docker compose
+# down -v` deletes both, and with them the server's SSH key.
+name: provenum
+
+services:
+  provenum:
+    build:
+      context: .
+    image: provenum:local
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Plain HTTP: published on the loopback address only. Reach a remote
+    # server through an SSH tunnel (docs/docker.md).
+    ports:
+      - "127.0.0.1:${PROVENUM_PORT:-8080}:8080"
+    volumes:
+      - data:/var/lib/provenum
+      - key:/etc/provenum/key
+    stop_grace_period: 30s
+
+volumes:
+  data:
+  key:

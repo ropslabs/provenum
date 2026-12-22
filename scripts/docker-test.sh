@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# docker-test.sh: tests the Docker image with compose.yaml, as an operator
+# runs it (docs/docker.md): start without init, init, a second init, start,
+# health check, web login, the public key, a restart and a replaced
+# container with the same volumes, and both half installations (a database
+# without its master key, a master key without its database).
+#
+# Needs docker with compose and `script` (util-linux) for the terminal init
+# requires. Builds nothing: run `make docker` (or `docker compose build`)
+# first; IMAGE names another image. Uses its own compose project and port
+# and removes its containers and volumes at the end. Secrets (the admin
+# password, the token) are never printed: they stay in a 0600 file in a
+# temporary directory, which is removed at the end.
+set -euo pipefail
+
+IMAGE="${IMAGE:-provenum:local}"
+PORT="${PROVENUM_PORT:-18080}"
+PROJECT="provenum-test-$$"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$(mktemp -d)"
+chmod 700 "$WORK"
+# A busybox to look into volumes, pinned by digest.
+BUSYBOX="busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+
+export PROVENUM_PORT="$PORT"
+# compose.yaml plus an override: no feed fetches from the test (the server
+# would otherwise download them from their sources at start).
+cat >"$WORK/test.yaml" <<'YAML'
+services:
+  provenum:
+    environment:
+      PROVENUM_FEEDS_OFFLINE: "true"
+YAML
+export COMPOSE_PROJECT_NAME="$PROJECT"
+export COMPOSE_FILE="$ROOT/compose.yaml:$WORK/test.yaml"
+compose() { docker compose "$@"; }
+
+cleanup() {
+	compose down -v --remove-orphans >/dev/null 2>&1 || true
+	for v in "${PROJECT}_spare_data" "${PROJECT}_spare_key"; do
+		docker volume rm "$v" >/dev/null 2>&1 || true
+	done
+	if [ -n "$WORK" ] && [ -d "$WORK" ]; then
+		rm -rf -- "$WORK"
+	fi
+}
+trap cleanup EXIT
+
+step() { printf '\n== %s\n' "$*"; }
+fail() {
+	printf 'FAIL: %s\n' "$*" >&2
+	exit 1
+}
+
+# The image the compose file builds is replaced by IMAGE.
+compose_image="$(compose config --images | head -n1)"
+if [ "$compose_image" != "$IMAGE" ]; then
+	docker tag "$IMAGE" "$compose_image"
+fi
+
+# Runs the image with the same restrictions as compose.yaml and the given
+# volumes; prints its output, returns its exit status.
+run_with() {
+	local data="$1" key="$2"
+	shift 2
+	docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+		-e PROVENUM_FEEDS_OFFLINE=true -v "$data:/var/lib/provenum" -v "$key:/etc/provenum/key" "$IMAGE" "$@" 2>&1
+}
+
+# Lists a volume's files with owner and mode (never their contents).
+list_volume() {
+	docker run --rm -v "$1:/v:ro" "$BUSYBOX" find /v -exec stat -c '%u:%g %a %n' {} + | sort
+}
+
+# Hash of a volume's files, compared, never printed.
+hash_volume() {
+	docker run --rm -v "$1:/v:ro" "$BUSYBOX" sh -c 'find /v -type f | sort | xargs -r sha256sum' | sha256sum
+}
+
+wait_healthy() {
+	local id status
+	id="$(compose ps -q provenum)"
+	[ -n "$id" ] || fail "no container"
+	for _ in $(seq 1 60); do
+		status="$(docker inspect -f '{{.State.Health.Status}}' "$id")"
+		if [ "$status" = healthy ]; then
+			return 0
+		fi
+		sleep 1
+	done
+	docker logs "$id" 2>&1 | tail -n 30
+	fail "container not healthy after 60 s: $status"
+}
+
+# Logs in to the web UI as admin with the password from init; the session
+# cookie goes to $WORK/cookies.
+web_login() {
+	local code
+	code="$(curl -sS -o /dev/null -w '%{http_code}' -c "$WORK/cookies" \
+		-H 'Content-Type: application/json' -H 'X-Provenum-Request: 1' \
+		--data-binary "@$WORK/login.json" "http://127.0.0.1:$PORT/api/v1/session")"
+	[ "$code" = 200 ] || fail "web login: HTTP $code"
+}
+
+# The session from an earlier login still works.
+session_works() {
+	local code
+	code="$(curl -sS -o /dev/null -w '%{http_code}' -b "$WORK/cookies" "http://127.0.0.1:$PORT/api/v1/whoami")"
+	[ "$code" = 200 ] || fail "session after $1: HTTP $code"
+}
+
+step "start without init: refused, with the init command"
+compose create provenum >/dev/null 2>&1 # creates the volumes from the image's mount points
+data="${PROJECT}_data"
+key="${PROJECT}_key"
+if out="$(compose run --rm -T provenum server 2>&1)"; then
+	fail "server started without init"
+fi
+grep -qF 'docker compose run --rm provenum init' <<<"$out" || fail "no init command in: $out"
+list_volume "$data"
+list_volume "$key"
+[ "$(list_volume "$data" | wc -l)" = 1 ] || fail "start without init wrote into the data volume"
+[ "$(list_volume "$key" | wc -l)" = 1 ] || fail "start without init wrote into the key volume"
+list_volume "$data" | grep -qx '65532:65532 700 /v' || fail "data volume not nonroot 0700"
+list_volume "$key" | grep -qx '65532:65532 700 /v' || fail "key volume not nonroot 0700"
+
+step "init without a terminal: refused before anything is written"
+if out="$(compose run --rm -T provenum init 2>&1)"; then
+	fail "init ran without a terminal"
+fi
+grep -qF 'not one' <<<"$out" || fail "unexpected: $out"
+[ "$(list_volume "$data" | wc -l)" = 1 ] || fail "refused init wrote into the data volume"
+
+step "init on a terminal"
+script -qec "docker compose run --rm provenum init" "$WORK/init.out" >/dev/null
+tr -d '\r' <"$WORK/init.out" >"$WORK/init.txt"
+password="$(sed -n 's/^  Admin password:  //p' "$WORK/init.txt")"
+[ -n "$password" ] || fail "init showed no admin password"
+grep -q '^  Admin token:     pvn_usr_' "$WORK/init.txt" || fail "init showed no token"
+authorized="$(grep -m1 '^  restrict,command=' "$WORK/init.txt" | sed 's/^  //')"
+[ -n "$authorized" ] || fail "init showed no public key"
+grep -qF 'stored nowhere in clear' "$WORK/init.txt" || fail "init did not say the secrets are stored nowhere"
+printf '{"name":"admin","password":"%s"}' "$password" >"$WORK/login.json"
+unset password
+# No token or credentials file anywhere: the root file system is read-only,
+# and the volumes hold only the database and the key.
+list_volume "$data"
+list_volume "$key"
+list_volume "$key" | grep -qx '65532:65532 600 /v/master.key' || fail "master key not 0600 nonroot"
+[ "$(list_volume "$key" | wc -l)" = 2 ] || fail "unexpected files in the key volume"
+if list_volume "$data" | grep -vE ' /v$| /v/provenum\.db(-wal|-shm)?$'; then
+	fail "unexpected files in the data volume (above)"
+fi
+
+step "second init: refused, nothing changed"
+before="$(hash_volume "$data") $(hash_volume "$key")"
+if script -qec "docker compose run --rm provenum init" "$WORK/init2.out" >/dev/null; then
+	fail "second init succeeded"
+fi
+grep -qF 'already initialised' "$WORK/init2.out" || fail "second init: $(tr -d '\r' <"$WORK/init2.out")"
+after="$(hash_volume "$data") $(hash_volume "$key")"
+[ "$before" = "$after" ] || fail "second init changed a volume"
+
+step "start, health check, web login, public key"
+compose up -d >/dev/null
+wait_healthy
+curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null
+web_login
+session_works "login"
+[ "$(compose exec -T provenum provenum ssh-key --authorized-keys)" = "$authorized" ] || fail "ssh-key differs from init"
+logs="$(compose logs provenum 2>&1)"
+grep -q 'msg="web UI"' <<<"$logs" || fail "web UI not embedded"
+if grep -qF "$(sed -n 's/^  Admin token:     //p' "$WORK/init.txt")" <<<"$logs"; then
+	fail "token in the server log"
+fi
+
+step "restart: data, key and session kept"
+compose restart provenum >/dev/null
+wait_healthy
+session_works "restart"
+[ "$(compose exec -T provenum provenum ssh-key --authorized-keys)" = "$authorized" ] || fail "ssh-key changed on restart"
+
+step "container replaced with the same volumes (as an image update)"
+compose down >/dev/null
+compose up -d --force-recreate >/dev/null
+wait_healthy
+session_works "a replaced container"
+web_login
+[ "$(compose exec -T provenum provenum ssh-key --authorized-keys)" = "$authorized" ] || fail "ssh-key changed with the container"
+compose stop >/dev/null
+
+step "database without its master key: refused, no key made"
+docker volume create "${PROJECT}_spare_key" >/dev/null
+# An empty volume as Docker makes it from the image's mount point.
+run_with "$data" "${PROJECT}_spare_key" version >/dev/null
+if out="$(run_with "$data" "${PROJECT}_spare_key" server)"; then
+	fail "server started without its master key"
+fi
+grep -qF 'is missing' <<<"$out" || fail "unexpected: $out"
+if out="$(run_with "$data" "${PROJECT}_spare_key" init --terminal-only=false --credentials-file /etc/provenum/key/c.txt)"; then
+	fail "init ran on a database without its key"
+fi
+grep -qF 'already initialised' <<<"$out" || fail "unexpected: $out"
+[ "$(list_volume "${PROJECT}_spare_key" | wc -l)" = 1 ] || fail "a master key or file was written"
+
+step "master key without its database: refused, key unchanged"
+docker volume create "${PROJECT}_spare_data" >/dev/null
+before="$(hash_volume "$key")"
+if out="$(run_with "${PROJECT}_spare_data" "$key" server)"; then
+	fail "server started without its database"
+fi
+grep -qF 'no initialised database' <<<"$out" || fail "unexpected: $out"
+if out="$(run_with "${PROJECT}_spare_data" "$key" init --terminal-only=false --credentials-file /etc/provenum/key/c.txt)"; then
+	fail "init ran over an existing master key"
+fi
+grep -qF 'already exists' <<<"$out" || fail "unexpected: $out"
+[ "$(hash_volume "$key")" = "$before" ] || fail "the master key volume changed"
+[ "$(list_volume "${PROJECT}_spare_data" | wc -l)" = 1 ] || fail "a database was created next to a key without one"
+
+step "the original volumes still start"
+compose up -d >/dev/null
+wait_healthy
+session_works "the half installations"
+
+printf '\nOK: docker image test passed\n'

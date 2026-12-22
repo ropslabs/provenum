@@ -10,6 +10,8 @@ so users immediately see *why* Provenum is worth running next to their existing 
 
 1. **v0.1:** the scope in the section "v0.1 release" (cut on 2026-12-21), supported and tested
    on linux/amd64 only, then the release.
+   After v0.1, before v0.2: adding hosts in the web UI (requested 2026-12-22), in the section
+   "After v0.1" below.
 2. **v0.2:** the inventory of Java archives as the main topic
    ([ADR 0016](adr/0016-java-archive-inventory.md)).
 3. Then Alpine containers ([ADR 0018](adr/0018-alpine-containers.md)).
@@ -207,7 +209,18 @@ tests linux/amd64 only**; arm64 builds are shipped but not tested.
 Moved to "Later": arm64 testing, the full level 3 evidence view, the `aptsources` runtime, the
 scan schedule after a pause and "Fix package sources".
 
-- [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM
+- [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM.
+      The Docker image goes to GitHub Container Registry with the release and only after the
+      maintainer's approval (decided 2026-12-22); until then nothing is published
+- [x] Docker image and `compose.yaml` (requested 2026-12-22) *Done 2026-12-22 ([docker.md](docker.md)):
+      distroless static (nonroot) by digest, read-only root file system, no capabilities, two named
+      volumes (data, master key; backed up separately), port on `127.0.0.1` only, no `docker.sock`.
+      `init` runs by hand (`docker compose run --rm provenum init`) and shows password, token and
+      public key on the terminal only (`--terminal-only`, no file); the server and `init` name a
+      missing half (database without key, key without database) and never create or replace one;
+      `provenum ssh-key`, `provenum healthcheck`. linux/amd64 only. CI job "Docker image"
+      (`make docker docker-test`): start without init, init, second init, restart, replaced
+      container, both half installations. Not a required check yet*
 - [x] Branch protection on `main` with the CI jobs as required checks, as soon as the repository is public (not available for this private repository on the current GitHub plan) *Public since 2026-12-09; ruleset active since 2026-12-09 with the six required checks, secret scanning with push protection on; settings in [repository.md](repository.md)*
 - [x] The web UI opens in every common browser: the server certificate must be one Chrome, Firefox and Safari accept, and TLS 1.2 only with the cipher suites they offer (requested 2026-12-16 after the M4 step 2 acceptance: the Ed25519 certificate of ACCEPTANCE step 1 worked with the CLI and `curl`, and Chrome refused it with `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`) *Done 2026-12-16 ([server.md](server.md#tls)): the server checks the key at start against the signature schemes of Chrome, Firefox and Safari and refuses Ed25519, ECDSA P-521 and RSA under 2,048 bits, naming the browsers; TLS 1.2 with the ECDHE AEAD suites only; handshake test with browser settings; ACCEPTANCE creates an ECDSA P-256 certificate, and opening the web UI in a real browser is a required step. `--ca-file`, the Ansible role (`curl --cacert`) and loadgen take the certificate as their CA whatever its key and are unaffected*
 - [ ] Licence notices: (a) third-party notices shipped with the binaries and packages (Go modules,
@@ -317,6 +330,19 @@ scan schedule after a pause and "Fix package sources".
 
 **Acceptance:** v0.1 is accepted on linux/amd64; arm64 builds are shipped as not tested (ADR 0008
 amendment).
+
+---
+
+## After v0.1: adding hosts in the web UI (requested 2026-12-22)
+
+In this order, before v0.2:
+
+- [ ] "Add host" in the web UI: the UI shows the command to run on the target (user, sudoers rule
+      and `authorized_keys` line for SSH installed mode), then the operator confirms the host key
+      (fingerprint checked on the host itself, as `provenum hosts add` does; no trust on first
+      use). Provenum never asks for or stores root credentials of a target
+- [ ] Then: Ansible inventory import in the web UI, with name, address and port only (no
+      variables, no credentials)
 
 ---
 
@@ -460,7 +486,14 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
 - Postgres backend; OIDC login; RBAC by label
 - Compliance evidence export (journal + actions over time)
 - OS release upgrade assistant (e.g. Debian 11 → 12 readiness report)
-- Kubernetes; language-package scanning; plugin interface
+- Helm chart and Kubernetes inventory (requested 2026-12-22; needs its own ADR first)
+- Language-package scanning; plugin interface
+- The CLI inside the Docker container (`docker compose exec provenum provenum where openssl`, found
+  2026-12-22 with the Docker image): the CLI keeps its token in `~/.config/provenum/cli.yaml`, which
+  the read-only root file system does not allow, and a token must not be passed in an environment
+  variable. Not needed for v0.1 (the web UI). Possible: a token file in a volume read by a new
+  option, or a local admin path that reads the database like `provenum ssh-key`
+- Docker image for arm64 (with arm64 testing above); the image is linux/amd64 only (2026-12-22)
 - Notifications (Matrix/Slack, webhooks) for new P0 actions
 - Signed offline bundles: the exporting server signs a bundle with its own key, and an offline server accepts only bundles signed by keys it was given (decided 2026-12-07). Today's SHA-256 sums detect damage, not a rewritten manifest
 - Fuzz target for the Debian version comparison in the matcher (epoch, tilde, backports suffixes such as `~bpo12+1`, `+deb12u5`, `~deb12u1`) (requested 2026-12-19, no milestone)
