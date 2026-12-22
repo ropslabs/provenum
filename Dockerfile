@@ -32,15 +32,18 @@ COPY . .
 COPY --from=web /src/web/dist/ web/dist/
 RUN make VERSION="${VERSION}" COMMIT="${COMMIT}" DATE="${DATE}" build collectors \
  && test -f web/dist/index.html \
- && mkdir -p -m 0700 /out/data /out/key
+ && mkdir -p /out/var/lib/provenum /out/etc/provenum/key \
+ && chown 65532:65532 /out/var/lib/provenum /out/etc/provenum/key \
+ && chmod 0700 /out/var/lib/provenum /out/etc/provenum/key
 
 FROM ${RUNTIME_IMAGE}
 COPY --from=build /src/bin/provenum /usr/bin/provenum
 COPY --from=build /src/bin/collectors/ /usr/lib/provenum/collectors/
 # The two volumes' mount points, owned by nonroot with mode 0700: Docker
-# gives a new named volume the owner and mode of its mount point.
-COPY --from=build --chown=65532:65532 --chmod=0700 /out/data/ /var/lib/provenum/
-COPY --from=build --chown=65532:65532 --chmod=0700 /out/key/ /etc/provenum/key/
+# gives a new named volume the owner and mode of its mount point. Copied as
+# a tree, which keeps owner and mode (COPY --chmod on a directory it creates
+# differs between BuildKit versions).
+COPY --from=build /out/ /
 
 # Everything else comes from the defaults or /etc/provenum/server.yaml
 # (optional, mounted read-only). The server listens on every interface of
