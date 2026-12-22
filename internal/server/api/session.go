@@ -25,8 +25,7 @@ import (
 //     itself, must carry the header csrfHeader. A page on another site
 //     cannot send it without a CORS preflight, which the server never
 //     allows; SameSite=Strict keeps the cookie off cross-site requests too.
-//   - A session reads only (scope read): the UI does not change anything
-//     yet. More scopes come with the UI features that need them.
+//   - A session carries the scopes of sessionScopes, never admin or approve.
 //   - Password checks (argon2id, 64 MiB each) run at most maxLogins at
 //     once, so that a burst of logins cannot exhaust the server's memory.
 const (
@@ -37,10 +36,16 @@ const (
 	loginWait     = 5 * time.Second
 )
 
-// sessionScopes are the scopes of a web UI session: read, and plan for
-// the watchlist (M4 step 2.2). Never approve: that needs the approval flow
-// of M6, not only a session.
-var sessionScopes = []auth.Scope{auth.ScopeRead, auth.ScopePlan}
+// sessionScopes are the scopes of a web UI session of user u: read, and
+// plan for the watchlist (M4 step 2.2); for an admin user also host-setup,
+// to add hosts (ADR 0019). Never admin, and never approve: that needs the
+// approval flow of M6, not only a session.
+func sessionScopes(u store.User) []auth.Scope {
+	if u.IsAdmin {
+		return []auth.Scope{auth.ScopeRead, auth.ScopePlan, auth.ScopeHostSetup}
+	}
+	return []auth.Scope{auth.ScopeRead, auth.ScopePlan}
+}
 
 // logins bounds the password checks running at once; dummyHash is checked
 // for an unknown user name, so that it takes as long as a wrong password.
@@ -162,7 +167,20 @@ func (s *Server) authenticateSession(w http.ResponseWriter, r *http.Request, val
 		writeError(w, http.StatusForbidden, "missing "+csrfHeader+" header")
 		return caller{}, false
 	}
-	p := auth.Principal{SessionID: se.ID, Kind: store.TokenUser, Scopes: sessionScopes, UserID: se.UserID, Interactive: true}
+	// The user is read on every request, so that the scopes follow the
+	// user's current rights, not those at login.
+	u, err := s.store.UserByID(r.Context(), se.UserID)
+	if errors.Is(err, store.ErrNotFound) {
+		http.SetCookie(w, sessionCookieFor(r, ""))
+		writeError(w, http.StatusUnauthorized, "not logged in, or the session expired")
+		return caller{}, false
+	}
+	if err != nil {
+		s.log.Error("session user lookup failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return caller{}, false
+	}
+	p := auth.Principal{SessionID: se.ID, Kind: store.TokenUser, Scopes: sessionScopes(u), UserID: se.UserID, Interactive: true}
 	return caller{principal: p, session: se}, true
 }
 

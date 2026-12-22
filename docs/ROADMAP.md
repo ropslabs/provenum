@@ -203,21 +203,26 @@ tests linux/amd64 only**; arm64 builds are shipped but not tested.
 - the apt list age of a frozen security mirror
 - README quickstart and the release
 - the three flaky tests, as the first code PR
-- small UI items
-- the Ubuntu Pro image action shows its CVE IDs
+- small UI items (b) and (d): what the start page counts
 - "Add host" in the web UI, as the next PR after the Docker image (decided 2026-12-22)
 - the Docker image from GitHub Container Registry with a fixed version in `compose.yaml` and the
   README, as part of the release (decided 2026-12-22)
 
 Moved to "Later": arm64 testing, the full level 3 evidence view, the `aptsources` runtime, the
-scan schedule after a pause and "Fix package sources".
+scan schedule after a pause and "Fix package sources". On 2026-12-22, to make room for "Add host":
+the small UI items (a) and (c), the CVE IDs of the Ubuntu Pro image action and the decision on
+`apt_lists_max_age`; what makes the start page or empty views clearer stays in v0.1.
 
 - [ ] README quickstart with screenshots; first GitHub release with signed binaries, `.deb`, SBOM.
       The Docker image goes to GitHub Container Registry with the release and only after the
       maintainer's approval (decided 2026-12-22); until then nothing is published. With it,
       `compose.yaml` and the README name the published image with a fixed version
       (`ghcr.io/ropslabs/provenum:<version>`), so that users build nothing: today `compose.yaml`
-      builds the image locally (`build: .`, `image: provenum:local`)
+      builds the image locally (`build: .`, `image: provenum:local`).
+      "Add host" in the web UI shows, before the setup command, the lines that download the
+      `provenum-collect` `.deb` of the server's own version from the release and check its SHA256,
+      and the way for targets without internet: download on a workstation, check, `scp` to the
+      target, `apt install ./…deb` (requested 2026-12-22, ADR 0019)
 - [x] Docker image and `compose.yaml` (requested 2026-12-22) *Done 2026-12-22 ([docker.md](docker.md)):
       distroless static (nonroot) by digest, read-only root file system, no capabilities, two named
       volumes (data, master key; backed up separately), port on `127.0.0.1` only, no `docker.sock`.
@@ -234,6 +239,28 @@ scan schedule after a pause and "Fix package sources".
       mode), then the operator confirms the host key (fingerprint checked on the host itself, as
       `provenum hosts add` does; no trust on first use). Provenum never asks for or stores root
       credentials of a target
+      *Plan approved 2026-12-22 ([ADR 0019](adr/0019-add-host-in-the-web-ui.md)): installed mode
+      only, the package is a prerequisite, the operator pastes the printed fingerprints, a command
+      without sudo stops with a message. PR 1 (server, 2026-12-22): scope `host-setup` for admin
+      users' sessions (`internal/server/auth`, `api/session.go`), `GET /api/v1/host-setup`, the
+      setup and removal commands (`internal/server/hostsetup`, golden files, word for word in
+      [hosts.md](hosts.md#setup-command)), confirmation from pasted `ssh-keygen -lf` lines,
+      integration tests of the command on Debian 12 and Ubuntu 24.04
+      (`test/integration/hostsetup_test.go`; must be in `main` before PR 2).
+      **PR 2 (web UI):** "Add host" form (name, address, port) → `POST /api/v1/hosts` → the
+      package lines (release item above) and the command to copy → paste the printed lines →
+      `POST /api/v1/hosts/{name}/host-key` with `text` → `POST /api/v1/scans` for the host → the
+      result. Errors in plain words: not reachable (`key_error` of the host, `502`), login refused,
+      sudo rule or package missing, distribution not supported (from the scan's error); a key
+      change shows a red warning and no confirm button (the server refuses anyway); the removal
+      steps; without hosts the start page leads to "Add host"; a host without feed data reads
+      "unknown", never "up to date". Vitest tests for each*
+- [ ] To decide (found 2026-12-22 with "Add host"): the `provenum_target` role applied to the
+      Provenum server's own machine changes the server's user `provenum` (home
+      `/var/lib/provenum`): `ansible.builtin.user` sets its home to `/var/lib/provenum-collect`,
+      its shell to `/bin/sh`, and the server key can then log in as the server's user. The setup
+      command refuses that case; the role could check it the same way (assert that an existing
+      user `provenum` has home `/var/lib/provenum-collect`) and test it
 - [x] Branch protection on `main` with the CI jobs as required checks, as soon as the repository is public (not available for this private repository on the current GitHub plan) *Public since 2026-12-09; ruleset active since 2026-12-09 with the six required checks, secret scanning with push protection on; settings in [repository.md](repository.md)*
 - [x] The web UI opens in every common browser: the server certificate must be one Chrome, Firefox and Safari accept, and TLS 1.2 only with the cipher suites they offer (requested 2026-12-16 after the M4 step 2 acceptance: the Ed25519 certificate of ACCEPTANCE step 1 worked with the CLI and `curl`, and Chrome refused it with `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`) *Done 2026-12-16 ([server.md](server.md#tls)): the server checks the key at start against the signature schemes of Chrome, Firefox and Safari and refuses Ed25519, ECDSA P-521 and RSA under 2,048 bits, naming the browsers; TLS 1.2 with the ECDHE AEAD suites only; handshake test with browser settings; ACCEPTANCE creates an ECDSA P-256 certificate, and opening the web UI in a real browser is a required step. `--ca-file`, the Ansible role (`curl --cacert`) and loadgen take the certificate as their CA whatever its key and are unaffected*
 - [ ] Licence notices: (a) third-party notices shipped with the binaries and packages (Go modules,
@@ -272,13 +299,10 @@ scan schedule after a pause and "Fix package sources".
 - [ ] "unconfirmed" counts the same unit everywhere, findings or CVEs, not mixed (seen in the demo on
       2026-12-20: the watchlist shows the KEV CVE "unconfirmed on 3 hosts" next to counts of
       findings)
-- [ ] Small UI items (seen in the demo on 2026-12-20): (a) host page: drop the "Open actions" fact, the
-      split into alerts and planned below says it; (b) overview: the headline says what it counts
-      ("6 P0 alerts on 3 hosts"); (c) "CVEs" instead of "advisories" in the pending updates table,
-      as elsewhere; (d) the overview counts the hosts whose inventory is stale (the host list and
-      the host page already say "inventory stale" per host)
-- [ ] The `image-rebuild` of variant `ubuntu-pro` shows its CVE IDs directly (decided 2026-12-21: the
-      minimum instead of the evidence view)
+- [ ] Small UI items (seen in the demo on 2026-12-20), (b) and (d) in v0.1 (the start page), (a) and
+      (c) moved to "Later" on 2026-12-22: (b) overview: the headline says what it counts
+      ("6 P0 alerts on 3 hosts"); (d) the overview counts the hosts whose inventory is stale (the
+      host list and the host page already say "inventory stale" per host)
 
 - [x] An upload must never be lost after its retries (from ADR 0013 step 2b, in v0.1 on 2026-12-21:
       data loss). Seen in the M4 step 2 acceptance (2026-12-16, reference VM, all 1,000 uploads at
@@ -327,14 +351,6 @@ scan schedule after a pause and "Fix package sources".
       signal: only Debian's security suite has one (7 days, the reason for the 7 days), Ubuntu's
       have none. Without a security suite nothing changes: the age is the newest list, and the
       missing suite is its own cause. `TestAptIssues` (new cases), `TestUbuntuSecurityListsOutdated`*
-- [ ] To decide (found 2026-12-21 with the item above): the general rule (`apt_lists_max_age`,
-      default 48 hours) can be a false "refresh package lists" on Debian. On bookworm the security
-      list is the newest list (main and updates change rarely), and the mtime is the server's
-      `Last-Modified`: after a quiet DSA gap of 3 days (3 times in the 90 days before 2026-12-21),
-      a host that ran `apt update` minutes before reads "apt lists 2 days old". The `Date` of the
-      security and updates suites' InRelease was hours old in both containers, also where the
-      content had not changed for 500 days (bookworm-updates); it may be the better signal for
-      "the mirror is alive" (collected as `release_date`, not used for the age yet)
 - [ ] VM round before v0.1, on the reference test VM (decided 2026-12-19, M3b added 2026-12-21): the
       acceptance of M4 step 2 again (uploads all at once and spread over 15 minutes: none refused
       on every attempt) and the acceptance of M3b, and the `ubuntu-osv` import
@@ -486,8 +502,23 @@ one alert, never an alert's class, priority or visibility; UDP included; `unknow
   (rest of the SQL aggregation), if a measurement still needs them; measured with loadgen before
   and after (1,000 hosts, same targets as step 2a)
 - Full level 3 evidence view (panels with advisories, exact versions, finding state history): not
-  in v0.1 because the CLI shows the evidence and v0.1 only needs the CVE IDs on the Ubuntu Pro
-  image action
+  in v0.1 because the CLI shows the evidence
+- The `image-rebuild` of variant `ubuntu-pro` shows its CVE IDs directly (decided 2026-12-21: the
+  minimum instead of the evidence view; moved from v0.1 on 2026-12-22)
+- Small UI items (a) and (c) (seen in the demo on 2026-12-20, moved from v0.1 on 2026-12-22): (a)
+  host page: drop the "Open actions" fact, the split into alerts and planned below says it; (c)
+  "CVEs" instead of "advisories" in the pending updates table, as elsewhere
+- Setup command: install `provenum-collect` too (a download with a pinned SHA256 needs internet on
+  the target and a release; the server installing it needs a new mechanism), and a command for the
+  CLI that prints it (`provenum ssh-key` prints only the key) (ADR 0019, 2026-12-22)
+- To decide (found 2026-12-21, moved from v0.1 on 2026-12-22): the general rule (`apt_lists_max_age`,
+  default 48 hours) can be a false "refresh package lists" on Debian. On bookworm the security
+  list is the newest list (main and updates change rarely), and the mtime is the server's
+  `Last-Modified`: after a quiet DSA gap of 3 days (3 times in the 90 days before 2026-12-21),
+  a host that ran `apt update` minutes before reads "apt lists 2 days old". The `Date` of the
+  security and updates suites' InRelease was hours old in both containers, also where the
+  content had not changed for 500 days (bookworm-updates); it may be the better signal for
+  "the mirror is alive" (collected as `release_date`, not used for the age yet)
 - RHEL family (Rocky, Alma, RHEL) and Alpine hosts (Alpine containers: ADR 0018); Podman rootless. Their pending updates (dnf, apk) with the cause of outdated metadata from their own package manager, never "apt lists" (decided 2026-12-19, ROADMAP M4 2.3)
 - One mechanism for paths inside a container: `os.Root` with own symlink resolution
   (`containerpkgs`, apk, ADR 0018) and `openat2` with `RESOLVE_IN_ROOT` (ADR 0016) merged

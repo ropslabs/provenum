@@ -120,6 +120,93 @@ Replacing them, by a package upgrade or `make collectors`, therefore needs no se
 collector that does not match `SHA256SUMS` is refused and nothing is sent; one replaced between
 the check and the copy is not sent either, and the next scan uses the new one.
 
+## Setup command
+
+The server writes the command that prepares a host for SSH installed mode
+([ADR 0019](adr/0019-add-host-in-the-web-ui.md)): `GET /api/v1/host-setup` returns it with the
+server's public key as `command`, and the command that undoes it as `removal_command`. It does on
+the host what the `provenum_target` role does, except installing the package: install
+`provenum-collect` first ([install.md](install.md)). Run it on the host in bash, zsh or sh, as root
+or as a user with sudo. Here it is with a placeholder for the key (`provenum ssh-key` prints it):
+
+```sh
+if command -v sudo >/dev/null 2>&1; then sudo sh -eu <<'EOF'
+grep -Eqs '^ID="?(debian|ubuntu)"?$' /etc/os-release || { echo 'provenum: only Debian and Ubuntu are supported. Nothing changed.' >&2; exit 1; }
+test -x /usr/bin/provenum-collect || { echo 'provenum: install the provenum-collect package first. Nothing changed.' >&2; exit 1; }
+ls /etc/ssh/ssh_host_*_key.pub >/dev/null 2>&1 || { echo 'provenum: no SSH host keys in /etc/ssh (is openssh-server installed?). Nothing changed.' >&2; exit 1; }
+home=$(getent passwd provenum | cut -d: -f6)
+if [ -n "$home" ] && [ "$home" != /var/lib/provenum-collect ]; then
+  echo "provenum: a user provenum with home $home exists (a Provenum server?). Nothing changed." >&2; exit 1
+fi
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+printf '%s\n' 'restrict,command="sudo /usr/bin/provenum-collect" <public key of the server>' > "$t/authorized_keys"
+printf '%s\n' 'provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""' > "$t/sudoers"
+visudo -cqf "$t/sudoers"
+[ -n "$home" ] || useradd --system --user-group --home-dir /var/lib/provenum-collect --create-home --shell /bin/sh --password '*' provenum
+install -d -m 700 -o provenum -g provenum /var/lib/provenum-collect/.ssh
+install -m 600 -o provenum -g provenum "$t/authorized_keys" /var/lib/provenum-collect/.ssh/authorized_keys
+install -m 440 -o root -g root "$t/sudoers" /etc/sudoers.d/provenum-collect
+echo 'provenum: done. Paste these lines into Provenum to confirm the host key:'
+for k in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$k"; done
+EOF
+else echo 'provenum: sudo is not installed. Provenum runs the collector with sudo: install it as root (apt-get install sudo), then run this again. Nothing changed.' >&2; false; fi
+```
+
+The heredoc is quoted (`<<'EOF'`), so the shell you paste into expands nothing in it. The command:
+
+1. stops if `sudo` is missing: the forced command runs the collector with sudo, also when you are
+   root;
+2. checks, before it changes anything: Debian or Ubuntu (`ID` in `/etc/os-release`),
+   `/usr/bin/provenum-collect`, SSH host keys in `/etc/ssh`, and a user `provenum` with another
+   home than `/var/lib/provenum-collect`. The Provenum server's package creates the user
+   `provenum` with home `/var/lib/provenum` (its data), so on the server itself the command stops
+   and changes nothing;
+3. checks the sudoers rule with `visudo`, creates the system user `provenum` (no password, key
+   login only), and writes `authorized_keys` and `/etc/sudoers.d/provenum-collect` as the role
+   does;
+4. prints the host key fingerprints (`ssh-keygen -lf`).
+
+A second run writes the same files and changes nothing. The command holds no host name, address or
+port, only the server's key, which the server checks first (a plain Ed25519 or ECDSA key: no
+options, quotes or line breaks).
+
+**Confirming the key with the printed lines.** `POST /api/v1/hosts/{name}/host-key` takes
+`{"text": "<the lines>"}` instead of `{"fingerprint": …}`. The server confirms the first key the
+host offers, in the server's order of preference, whose fingerprint is among the lines. It
+confirms **nothing** when no fingerprint matches an offered key exactly, or when a line names a key
+type the host offers with another fingerprint (`409`: another machine at that address, or someone
+in between). Lines of types the server does not use (DSA) are ignored.
+
+**Web UI sessions.** The session of an admin user carries the scope `host-setup`
+([server.md](server.md#authentication)), which allows exactly: `GET /api/v1/host-setup`;
+`POST /api/v1/hosts` in SSH installed mode with the user `provenum`;
+`POST /api/v1/hosts/{name}/host-key` for a host in `pending_host_key`; and `POST /api/v1/scans`
+for named hosts. After a key change (`host_key_mismatch`) the server refuses the session's
+confirmation with `403`: check the host itself, then confirm a new key with `provenum hosts
+confirm-key` (scope `admin`). Everything else needs `admin`.
+
+### Removing a host
+
+In Provenum first, so that it stops connecting: `provenum hosts remove NAME` (archive), and
+`provenum hosts purge NAME` to delete its data. Then on the host:
+
+```sh
+sudo sh -eu <<'EOF'
+rm -f /etc/sudoers.d/provenum-collect
+if [ "$(getent passwd provenum | cut -d: -f6)" = /var/lib/provenum-collect ]; then
+  userdel provenum
+  rm -rf /var/lib/provenum-collect
+  echo 'provenum: removed the user provenum with its key, and the sudoers rule.'
+else
+  echo 'provenum: removed the sudoers rule, if any. No collection user provenum here: nothing else changed.'
+fi
+EOF
+```
+
+It removes the sudoers rule, and the user `provenum` with its home and key only when the home is
+`/var/lib/provenum-collect`. On a Provenum server the user `provenum` is the server's, and the
+command keeps it and its data. The package stays; remove it with `sudo apt purge provenum-collect`.
+
 ## Scans
 
 ```sh

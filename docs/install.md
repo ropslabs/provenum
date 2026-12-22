@@ -94,16 +94,10 @@ Delete the `tokens/` directory afterwards: the tokens are now on the hosts.
 
 ### By hand (SSH installed mode)
 
+Install the package, then run the setup command ([hosts.md](hosts.md#setup-command)): it creates
+the user `provenum`, allows the server's key to run only `provenum-collect`, adds the sudoers rule
+for `provenum-collect` without arguments, and prints the host key fingerprints to confirm.
+
 ```sh
 sudo apt install ./provenum-collect_<version>_amd64.deb
-sudo useradd --system --home-dir /var/lib/provenum-collect --create-home --shell /bin/sh provenum
-sudo usermod -p '*' provenum                    # no password, key login only
-sudo install -d -m 700 -o provenum -g provenum /var/lib/provenum-collect/.ssh
-echo 'restrict,command="sudo /usr/bin/provenum-collect" ssh-ed25519 AAAA... provenum' |
-  sudo install -m 600 -o provenum -g provenum /dev/stdin /var/lib/provenum-collect/.ssh/authorized_keys
-echo 'provenum ALL=(root) NOPASSWD: /usr/bin/provenum-collect ""' > /tmp/provenum-collect.sudoers
-sudo visudo -cf /tmp/provenum-collect.sudoers &&
-  sudo install -m 440 -o root -g root /tmp/provenum-collect.sudoers /etc/sudoers.d/provenum-collect
 ```
-
-The empty `""` in the sudoers rule allows `provenum-collect` only without arguments.

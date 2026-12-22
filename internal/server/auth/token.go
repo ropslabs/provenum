@@ -26,6 +26,13 @@ const (
 	ScopeApprove Scope = "approve" // approve operations; humans only, and only with an interactive session
 	ScopeAdmin   Scope = "admin"   // manage hosts, tokens, users, settings
 	ScopeIngest  Scope = "ingest"  // submit snapshots for exactly one host
+
+	// ScopeHostSetup is carried only by web UI sessions of admin users,
+	// never by a token (ADR 0019): add a host in SSH installed mode, confirm
+	// the first host key of a pending host, start a scan of named hosts and
+	// read the setup command. Nothing else of admin: no users, tokens,
+	// settings, archiving or purging, and no confirmation after a key change.
+	ScopeHostSetup Scope = "host-setup"
 )
 
 var knownScopes = []Scope{ScopeRead, ScopePlan, ScopeApprove, ScopeAdmin, ScopeIngest}
@@ -115,6 +122,9 @@ func ParseScopes(names []string) ([]Scope, error) {
 func CheckScopes(kind store.TokenKind, scopes []Scope, hostID string) error {
 	if len(scopes) == 0 {
 		return errors.New("a token needs at least one scope")
+	}
+	if slices.Contains(scopes, ScopeHostSetup) {
+		return errors.New("the host-setup scope is only for web UI sessions")
 	}
 	switch kind {
 	case store.TokenUser:

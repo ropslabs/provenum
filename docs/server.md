@@ -240,7 +240,11 @@ hold no data.
   preflight, which the server never allows; the browser keeps the `SameSite=Strict` cookie off
   cross-site requests as well.
 - **Scopes:** a session carries `read` and `plan`. `plan` is for the watchlist the UI changes (M4
-  step 2.2, [actions.md](actions.md#watchlist)); a session never carries `admin`, and approving an
+  step 2.2, [actions.md](actions.md#watchlist)). The session of an admin user also carries
+  `host-setup`: adding a host in SSH installed mode and confirming its first host key, scanning
+  named hosts and reading the setup command, nothing else ([hosts.md](hosts.md#setup-command),
+  [ADR 0019](adr/0019-add-host-in-the-web-ui.md)). The server reads the user's admin flag on every
+  request. A session never carries `admin`, no token can carry `host-setup`, and approving an
   operation needs the approval flow of M6, not a scope alone.
 - At most 2 password checks run at once (each takes 64 MiB); a login that waits longer than 5 s
   for one is answered with `503` and `Retry-After`. A bearer token in a request wins over a

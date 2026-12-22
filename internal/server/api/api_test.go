@@ -72,7 +72,7 @@ func setup(t *testing.T, opts ...func(*Options)) *fixture {
 	err = st.Bootstrap(context.Background(), store.Bootstrap{
 		Admin:  store.User{ID: "u1", Name: "admin", PasswordHash: pwHash, IsAdmin: true, CreatedAt: now()},
 		Token:  tok,
-		SSHKey: store.SSHKey{ID: "k1", Name: "default", PublicKey: "ssh-ed25519 AAAA", PrivateEnc: []byte{1}, CreatedAt: now()},
+		SSHKey: store.SSHKey{ID: "k1", Name: "default", PublicKey: strings.TrimSpace(string(gossh.MarshalAuthorizedKey(newKey(t)))) + " provenum", PrivateEnc: []byte{1}, CreatedAt: now()},
 	})
 	if err != nil {
 		t.Fatal(err)

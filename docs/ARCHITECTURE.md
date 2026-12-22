@@ -420,7 +420,9 @@ keyboard navigation. Additional views: Assets (host → units/containers → com
 - `/api/v1/...` JSON REST for UI, CLI, MCP and watch. Auth via session cookie (UI) or bearer
   token (CLI/MCP/watch).
 - `/api/v1/events` Server-Sent Events stream (operations, approvals, new P0/P1 actions, feed status).
-- Token scopes: `read`, `plan` (create/submit plans), `approve` (human only), `admin`.
+- Token scopes: `read`, `plan` (create/submit plans), `approve` (human only), `admin`. Web UI
+  sessions of admin users also carry `host-setup`, which no token can carry (add a host and
+  confirm its first key; ADR 0019).
   **`ai` tokens are created with `read`+`plan` only and the server rejects any attempt to
   grant `approve` to them.** Approval endpoints additionally require an interactive human
   session (UI session or `watch` login with password/OIDC), not just a scope.

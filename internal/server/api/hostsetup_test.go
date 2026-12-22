@@ -1,0 +1,317 @@
+package api
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	gossh "golang.org/x/crypto/ssh"
+
+	"github.com/ropslabs/provenum/internal/server/auth"
+	"github.com/ropslabs/provenum/internal/server/hostsetup"
+	sshprov "github.com/ropslabs/provenum/internal/server/providers/ssh"
+	"github.com/ropslabs/provenum/internal/server/scan"
+	"github.com/ropslabs/provenum/internal/server/store"
+)
+
+// fakeScans records the hosts of started scans.
+type fakeScans struct {
+	mu      sync.Mutex
+	started [][]string
+}
+
+func (f *fakeScans) Start(_ context.Context, names []string, trigger string) (scan.Job, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.started = append(f.started, names)
+	return scan.Job{ID: "job-1", Trigger: trigger}, nil
+}
+
+func (f *fakeScans) Job(string) (scan.Job, bool) { return scan.Job{}, false }
+
+func newECDSAKey(t *testing.T) gossh.PublicKey {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := gossh.NewPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// keygenLine is a line as `ssh-keygen -lf` prints it.
+func keygenLine(k gossh.PublicKey, typ string) string {
+	return "256 " + sshprov.Fingerprint(k) + " root@web-01 (" + typ + ")"
+}
+
+func adminSession(t *testing.T, f *fixture) *browser {
+	t.Helper()
+	b := newBrowser(t, f)
+	if resp, body := b.login(t, "admin", adminPassword); resp.StatusCode != http.StatusOK {
+		t.Fatalf("login: %d %v", resp.StatusCode, body)
+	}
+	return b
+}
+
+func TestSessionScopesFollowAdmin(t *testing.T) {
+	if got := sessionScopes(store.User{IsAdmin: true}); !slices.Equal(got, []auth.Scope{auth.ScopeRead, auth.ScopePlan, auth.ScopeHostSetup}) {
+		t.Errorf("admin: %v", got)
+	}
+	if got := sessionScopes(store.User{}); !slices.Equal(got, []auth.Scope{auth.ScopeRead, auth.ScopePlan}) {
+		t.Errorf("not an admin: %v", got)
+	}
+	for _, sc := range append(sessionScopes(store.User{IsAdmin: true}), sessionScopes(store.User{})...) {
+		if sc == auth.ScopeAdmin || sc == auth.ScopeApprove {
+			t.Errorf("a session carries %s", sc)
+		}
+	}
+}
+
+// The whole flow of the web UI with an admin's session: setup command, add
+// host, confirm its key from the pasted output, scan it.
+func TestHostSetupWithSession(t *testing.T) {
+	sc := &fakeScans{}
+	f := setup(t, func(o *Options) { o.Scans = sc })
+	b := adminSession(t, f)
+
+	if resp, who := b.do(t, http.MethodGet, "/api/v1/whoami", false, nil); resp.StatusCode != http.StatusOK || joinAny(who["scopes"]) != "read,plan,host-setup" {
+		t.Errorf("whoami scopes: %v", who["scopes"])
+	}
+
+	resp, body := b.do(t, http.MethodGet, "/api/v1/host-setup", false, nil)
+	k, _ := f.st.SSHKeyByName(t.Context(), "default")
+	want, _ := hostsetup.Command(k.PublicKey)
+	if resp.StatusCode != http.StatusOK || str(body, "command") != want || str(body, "removal_command") != hostsetup.Removal ||
+		str(body, "user") != "provenum" || str(body, "home") != "/var/lib/provenum-collect" ||
+		str(body, "authorized_keys_line") != `restrict,command="sudo /usr/bin/provenum-collect" `+k.PublicKey {
+		t.Fatalf("host-setup: %d %v", resp.StatusCode, body)
+	}
+
+	ed, ec := newKey(t), newECDSAKey(t)
+	f.keys.set("192.0.2.10", ed, ec)
+	// Only SSH installed mode with the user provenum: never temporary mode
+	// (the server key would be root) nor another account.
+	for _, req := range []HostRequest{
+		{Name: "web-01", Address: "192.0.2.10", Mode: "ssh-temporary"},
+		{Name: "web-01", Address: "192.0.2.10", Mode: "upload"},
+		{Name: "web-01", Address: "192.0.2.10", User: "root"},
+	} {
+		if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, req); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("create %+v: %d %v", req, resp.StatusCode, body)
+		}
+	}
+	resp, body = b.do(t, http.MethodPost, "/api/v1/hosts", true, HostRequest{Name: "web-01", Address: "192.0.2.10", Port: 2222})
+	if h := asHost(t, body); resp.StatusCode != http.StatusCreated || h.KeyStatus != "pending_host_key" || h.Port != 2222 || len(h.OfferedKeys) != 2 {
+		t.Fatalf("create: %d %v", resp.StatusCode, body)
+	}
+
+	// The output of the setup command, pasted as it is (RSA is not offered
+	// here, so its line is ignored): the Ed25519 key is confirmed, the
+	// server's first choice.
+	pasted := "provenum: done. Paste these lines into Provenum to confirm the host key:\n" +
+		keygenLine(ec, "ECDSA") + "\n" + keygenLine(ed, "ED25519") + "\n3072 SHA256:HgR6HaV/AD0sFMzrZMIkX34M8OK2xiNjlmXn8sg4vwA root@web-01 (RSA)\n"
+	resp, body = b.do(t, http.MethodPost, "/api/v1/hosts/web-01/host-key", true, map[string]string{"text": pasted})
+	if h := asHost(t, body); resp.StatusCode != http.StatusOK || h.KeyStatus != "confirmed" || h.HostKey == nil || h.HostKey.Fingerprint != sshprov.Fingerprint(ed) {
+		t.Fatalf("confirm: %d %v", resp.StatusCode, body)
+	}
+	if audit, _ := f.st.ListAudit(t.Context(), 1); len(audit) != 1 || audit[0].Action != "host.key.confirm" || !strings.HasPrefix(audit[0].Actor, "session:") {
+		t.Errorf("audit: %+v", audit)
+	}
+	// Confirmed once: the session cannot confirm again.
+	if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts/web-01/host-key", true, map[string]string{"text": pasted}); resp.StatusCode != http.StatusForbidden ||
+		!strings.Contains(str(body, "error"), "already confirmed") {
+		t.Errorf("confirm again: %d %v", resp.StatusCode, body)
+	}
+
+	// Scans: named hosts only.
+	if resp, body := b.do(t, http.MethodPost, "/api/v1/scans", true, map[string]any{"hosts": []string{}}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("scan all with a session: %d %v", resp.StatusCode, body)
+	}
+	if resp, body := b.do(t, http.MethodPost, "/api/v1/scans", true, map[string]any{"hosts": []string{"web-01"}}); resp.StatusCode != http.StatusAccepted || str(body, "id") != "job-1" {
+		t.Errorf("scan web-01: %d %v", resp.StatusCode, body)
+	}
+	if len(sc.started) != 1 || strings.Join(sc.started[0], ",") != "web-01" {
+		t.Errorf("scans started: %v", sc.started)
+	}
+	// Without the CSRF header nothing changes.
+	if resp, _ := b.do(t, http.MethodPost, "/api/v1/hosts", false, HostRequest{Name: "web-02"}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("create without the CSRF header: %d", resp.StatusCode)
+	}
+}
+
+func joinAny(v any) string {
+	l, _ := v.([]any)
+	var out []string
+	for _, e := range l {
+		s, _ := e.(string)
+		out = append(out, s)
+	}
+	return strings.Join(out, ",")
+}
+
+// After a key change the server refuses a session's confirmation itself,
+// whatever the UI shows; an admin token still can (provenum hosts
+// confirm-key).
+func TestHostSetupRefusesMismatch(t *testing.T) {
+	f := setup(t)
+	b := adminSession(t, f)
+	old, changed := newKey(t), newKey(t)
+	f.keys.set("192.0.2.20", old)
+	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "db-01", Address: "192.0.2.20", Fingerprint: sshprov.Fingerprint(old)}); code != http.StatusCreated {
+		t.Fatalf("create: %d %v", code, body)
+	}
+	h, _ := f.st.HostByName(t.Context(), "db-01")
+	h.KeyStatus, h.OfferedKeys = store.KeyMismatch, []string{sshprov.FormatKey(changed)}
+	if err := f.st.UpdateHost(t.Context(), h, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.keys.set("192.0.2.20", changed)
+
+	for _, req := range []map[string]string{
+		{"fingerprint": sshprov.Fingerprint(changed)},
+		{"text": keygenLine(changed, "ED25519")},
+	} {
+		resp, body := b.do(t, http.MethodPost, "/api/v1/hosts/db-01/host-key", true, req)
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(str(body, "error"), "host_key_mismatch") ||
+			!strings.Contains(str(body, "error"), "provenum hosts confirm-key db-01") {
+			t.Errorf("session confirms after a key change: %d %v", resp.StatusCode, body)
+		}
+	}
+	if h, _ := f.st.HostByName(t.Context(), "db-01"); h.KeyStatus != store.KeyMismatch || !strings.Contains(h.HostKey, strings.Fields(sshprov.FormatKey(old))[1]) {
+		t.Errorf("host changed: %s %s", h.KeyStatus, h.HostKey)
+	}
+	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/hosts/db-01/host-key", f.admin, map[string]string{"fingerprint": sshprov.Fingerprint(changed)}); code != http.StatusOK {
+		t.Errorf("admin token after a key change: %d %v", code, body)
+	}
+}
+
+// Nothing is confirmed unless a pasted fingerprint matches an offered key
+// exactly; a pasted key of an offered type with another fingerprint stops
+// the confirmation even if another line matches.
+func TestHostSetupPastedText(t *testing.T) {
+	f := setup(t)
+	b := adminSession(t, f)
+	ed, ec := newKey(t), newECDSAKey(t)
+	f.keys.set("192.0.2.30", ed, ec)
+	if resp, body := b.do(t, http.MethodPost, "/api/v1/hosts", true, HostRequest{Name: "app-01", Address: "192.0.2.30"}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create: %d %v", resp.StatusCode, body)
+	}
+	fp := sshprov.Fingerprint(ed)
+	for name, tc := range map[string]struct {
+		text string
+		code int
+		msg  string
+	}{
+		"no fingerprint":          {"provenum: done.\n", http.StatusBadRequest, "no SHA256 fingerprint"},
+		"cut short":               {fp[:len(fp)-1] + " (ED25519)", http.StatusBadRequest, "no SHA256 fingerprint"},
+		"longer than one":         {fp + "AAAA (ED25519)", http.StatusBadRequest, "no SHA256 fingerprint"},
+		"another key":             {keygenLine(newKey(t), "ED25519"), http.StatusConflict, "not the host's own"},
+		"another key, no type":    {sshprov.Fingerprint(newKey(t)), http.StatusConflict, "nothing was changed"},
+		"other Ed25519, ECDSA ok": {keygenLine(newKey(t), "ED25519") + "\n" + keygenLine(ec, "ECDSA"), http.StatusConflict, "not the host's own"},
+		"too long":                {strings.Repeat("x", maxPasted+1), http.StatusBadRequest, "at most"},
+	} {
+		resp, body := b.do(t, http.MethodPost, "/api/v1/hosts/app-01/host-key", true, map[string]string{"text": tc.text})
+		if resp.StatusCode != tc.code || !strings.Contains(str(body, "error"), tc.msg) {
+			t.Errorf("%s: %d %v", name, resp.StatusCode, body)
+		}
+	}
+	if resp, _ := b.do(t, http.MethodPost, "/api/v1/hosts/app-01/host-key", true, map[string]string{"text": keygenLine(ed, "ED25519"), "fingerprint": fp}); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("text and fingerprint: %d", resp.StatusCode)
+	}
+	if h, _ := f.st.HostByName(t.Context(), "app-01"); h.KeyStatus != store.KeyPending || h.HostKey != "" {
+		t.Fatalf("confirmed despite no exact match: %s", h.KeyStatus)
+	}
+	// One exact line is enough; the ECDSA key alone is confirmed when only
+	// it is pasted.
+	resp, body := b.do(t, http.MethodPost, "/api/v1/hosts/app-01/host-key", true, map[string]string{"text": keygenLine(ec, "ECDSA")})
+	if h := asHost(t, body); resp.StatusCode != http.StatusOK || h.HostKey == nil || h.HostKey.Fingerprint != sshprov.Fingerprint(ec) {
+		t.Errorf("ECDSA line: %d %v", resp.StatusCode, body)
+	}
+}
+
+// The host-setup scope opens four routes and nothing else of admin: no
+// tokens (there is no user management API), no settings or feeds, no
+// archiving, restoring, purging or key scans, no import, no ingest tokens.
+func TestHostSetupScopeIsNarrow(t *testing.T) {
+	f := setup(t)
+	f.keys.set("192.0.2.40", newKey(t))
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "web-09", Address: "192.0.2.40"}); code != http.StatusCreated {
+		t.Fatal("create")
+	}
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts/web-09/archive", f.admin, nil); code != http.StatusOK {
+		t.Fatal("archive")
+	}
+	if code, _, _ := f.do(t, http.MethodPost, "/api/v1/hosts", f.admin, HostRequest{Name: "web-10", Address: "192.0.2.40"}); code != http.StatusCreated {
+		t.Fatal("create")
+	}
+	b := adminSession(t, f)
+	for _, r := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/tokens"},
+		{http.MethodPost, "/api/v1/tokens"},
+		{http.MethodDelete, "/api/v1/tokens/t1"},
+		{http.MethodDelete, "/api/v1/hosts/web-09"},
+		{http.MethodPost, "/api/v1/hosts/web-10/archive"},
+		{http.MethodPost, "/api/v1/hosts/web-09/restore"},
+		{http.MethodPost, "/api/v1/hosts/web-10/keyscan"},
+		{http.MethodPost, "/api/v1/hosts/import"},
+		{http.MethodPost, "/api/v1/hosts/web-10/ingest-token"},
+		{http.MethodPost, "/api/v1/feeds/sync"},
+		{http.MethodGet, "/api/v1/feeds/export"},
+		{http.MethodPost, "/api/v1/feeds/import"},
+	} {
+		if resp, body := b.do(t, r.method, r.path, true, map[string]any{}); resp.StatusCode != http.StatusForbidden || !strings.Contains(str(body, "error"), "admin scope") {
+			t.Errorf("%s %s with a session: %d %v", r.method, r.path, resp.StatusCode, body)
+		}
+	}
+	if h, _ := f.st.HostByName(t.Context(), "web-09"); !h.Archived() {
+		t.Error("web-09 was restored or purged")
+	}
+	if h, _ := f.st.HostByName(t.Context(), "web-10"); h.Archived() {
+		t.Error("web-10 was archived")
+	}
+}
+
+// Only sessions carry host-setup: no token can be created with it.
+func TestTokensCannotCarryHostSetup(t *testing.T) {
+	if _, err := auth.ParseScopes([]string{"host-setup"}); err == nil {
+		t.Error("ParseScopes accepted host-setup")
+	}
+	for _, kind := range []store.TokenKind{store.TokenUser, store.TokenAI} {
+		if err := auth.CheckScopes(kind, []auth.Scope{auth.ScopeRead, auth.ScopeHostSetup}, ""); err == nil {
+			t.Errorf("%s token with host-setup accepted", kind)
+		}
+	}
+	f := setup(t)
+	if code, body, _ := f.do(t, http.MethodPost, "/api/v1/tokens", f.admin, map[string]any{"name": "x", "kind": "user", "scopes": []string{"read", "host-setup"}}); code != http.StatusBadRequest {
+		t.Errorf("create token with host-setup: %d %v", code, body)
+	}
+}
+
+func TestParsePasted(t *testing.T) {
+	fp := "SHA256:+Cl12QTO4O6MIjckY3TsHRVE26KLnhOooeR0wVrocKQ"
+	for name, tc := range map[string]struct {
+		text string
+		want []pastedFingerprint
+	}{
+		"keygen line":      {"256 " + fp + " root@h (ED25519)", []pastedFingerprint{{fp, "ED25519"}}},
+		"bare":             {fp, []pastedFingerprint{{fp, ""}}},
+		"windows newlines": {"256 " + fp + " root@h (ED25519)\r\n", []pastedFingerprint{{fp, "ED25519"}}},
+		"comment with ()":  {"256 " + fp + " root@h (old) (ECDSA)", []pastedFingerprint{{fp, "ECDSA"}}},
+		"two on one line":  {fp + " " + fp + " (RSA)", []pastedFingerprint{{fp, ""}, {fp, ""}}},
+		"longer":           {fp + "x", nil},
+		"md5":              {"MD5:aa:bb", nil},
+	} {
+		if got := parsePasted(tc.text); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}

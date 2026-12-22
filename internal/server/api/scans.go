@@ -40,6 +40,10 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	if hostSetupOnly(r) && len(req.Hosts) == 0 {
+		writeError(w, http.StatusForbidden, "a web UI session scans named hosts only")
+		return
+	}
 	job, err := s.scans.Start(r.Context(), req.Hosts, "manual")
 	if errors.Is(err, scan.ErrUnknownHost) {
 		writeError(w, http.StatusNotFound, err.Error())

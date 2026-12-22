@@ -1,0 +1,10 @@
+sudo sh -eu <<'EOF'
+rm -f /etc/sudoers.d/provenum-collect
+if [ "$(getent passwd provenum | cut -d: -f6)" = /var/lib/provenum-collect ]; then
+  userdel provenum
+  rm -rf /var/lib/provenum-collect
+  echo 'provenum: removed the user provenum with its key, and the sudoers rule.'
+else
+  echo 'provenum: removed the sudoers rule, if any. No collection user provenum here: nothing else changed.'
+fi
+EOF
