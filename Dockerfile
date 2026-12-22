@@ -32,14 +32,14 @@ COPY . .
 COPY --from=web /src/web/dist/ web/dist/
 RUN make VERSION="${VERSION}" COMMIT="${COMMIT}" DATE="${DATE}" build collectors \
  && test -f web/dist/index.html \
- && mkdir -p /out/var/lib/provenum /out/etc/provenum/key \
- && chown 65532:65532 /out/var/lib/provenum /out/etc/provenum/key \
- && chmod 0700 /out/var/lib/provenum /out/etc/provenum/key
+ && mkdir -p /out/var/lib/provenum /out/etc/provenum/key /out/var/lib/provenum-cli \
+ && chown 65532:65532 /out/var/lib/provenum /out/etc/provenum/key /out/var/lib/provenum-cli \
+ && chmod 0700 /out/var/lib/provenum /out/etc/provenum/key /out/var/lib/provenum-cli
 
 FROM ${RUNTIME_IMAGE}
 COPY --from=build /src/bin/provenum /usr/bin/provenum
 COPY --from=build /src/bin/collectors/ /usr/lib/provenum/collectors/
-# The two volumes' mount points, owned by nonroot with mode 0700: Docker
+# The three volumes' mount points, owned by nonroot with mode 0700: Docker
 # gives a new named volume the owner and mode of its mount point. Copied as
 # a tree, which keeps owner and mode (COPY --chmod on a directory it creates
 # differs between BuildKit versions).
@@ -49,13 +49,18 @@ COPY --from=build /out/ /
 # (optional, mounted read-only). The server listens on every interface of
 # the container without TLS; compose.yaml publishes the port on 127.0.0.1
 # only. TMPDIR: SQLite's temporary files go into the data volume, not into
-# the read-only root file system or memory.
+# the read-only root file system or memory. XDG_CONFIG_HOME: `provenum
+# login` stores the CLI's token in the cli volume (provenum/cli.yaml, 0600),
+# which outlives the container; never in the image or the environment.
+# PROVENUM_CLI_COMMAND: how the server and the web UI write CLI commands.
 ENV PROVENUM_LISTEN=0.0.0.0:8080 \
     PROVENUM_INSECURE_HTTP=true \
     PROVENUM_DATA_DIR=/var/lib/provenum \
     PROVENUM_MASTER_KEY_FILE=/etc/provenum/key/master.key \
     PROVENUM_INIT_TERMINAL_ONLY=true \
     TMPDIR=/var/lib/provenum \
+    XDG_CONFIG_HOME=/var/lib/provenum-cli \
+    PROVENUM_CLI_COMMAND="docker compose exec provenum provenum" \
     GOMEMLIMIT=400MiB
 
 USER 65532:65532

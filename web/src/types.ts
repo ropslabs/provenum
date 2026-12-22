@@ -435,6 +435,9 @@ export interface HostSetup {
   authorized_keys_line: string;
   command: string;
   removal_command: string;
+  // How the CLI is started where the server runs (cli_command), e.g.
+  // "docker compose exec provenum provenum".
+  cli_command: string;
 }
 
 // One scan, as POST /api/v1/scans and GET /api/v1/scans/{id} answer.

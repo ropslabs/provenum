@@ -142,6 +142,7 @@ Unknown keys are an error. Environment variables override the file.
 | `clock_skew_tolerance` | `PROVENUM_CLOCK_SKEW_TOLERANCE` | `5m` | A host whose clock is further off the server's is shown with `clock_skew` in its coverage and logged (at least `10s`). Snapshots are ordered by the server's receipt time either way |
 | `collectors_dir` | `PROVENUM_COLLECTORS_DIR` | `/usr/lib/provenum/collectors` | Collectors for SSH temporary mode (`provenum-collect-linux-<arch>`, `SHA256SUMS`) |
 | `ssh_temp_dir` | `PROVENUM_SSH_TEMP_DIR` | the SSH user's home | Where SSH temporary mode creates its private run directory on a host |
+| `cli_command` | `PROVENUM_CLI_COMMAND` | `provenum` | How the CLI is started where the server runs, written in front of the CLI commands the server's messages, `init` and the web UI show (e.g. `provenum hosts confirm-key NAME` after a key change). The Docker image sets `docker compose exec provenum provenum` ([docker.md](docker.md#the-cli)). Words of letters, digits and `. _ / -` separated by single spaces, at most 200 characters |
 | `feeds.offline` | `PROVENUM_FEEDS_OFFLINE` | `false` | Fetch no feeds (air-gapped servers); see [feeds.md](feeds.md) |
 | `feeds.contact` | `PROVENUM_FEEDS_CONTACT` | — | Appended to the User-Agent of feed requests; printable ASCII without parentheses, at most 200 characters |
 | `feeds.sources.<feed>.interval`, `.max_download_mib`, `.max_size_mib` | — | per feed | Override a feed's check interval (at least `10m`) and size limits ([feeds.md](feeds.md#configuration)) |
@@ -283,7 +284,15 @@ database. A token can only create tokens with scopes it carries itself. **No tok
 operation on its own:** approval also needs an interactive human session (web UI or
 `provenum watch` login), which arrives with plans and approvals in M6.
 
-Token management (scope `admin`):
+Token management (scope `admin`). The CLI lists and revokes tokens, never showing a secret or a
+part of it:
+
+```sh
+provenum tokens list              # ID, name, kind, scopes, dates, status; * marks the CLI's own token
+provenum tokens revoke ID         # stops working at once; written to the audit log
+```
+
+Creating a token is done through the API for now:
 
 ```sh
 curl -H "Authorization: Bearer $PROVENUM_TOKEN" http://127.0.0.1:8080/api/v1/tokens

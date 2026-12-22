@@ -72,6 +72,9 @@ type Options struct {
 	// (findings are recomputed from the stored inventory and snapshot).
 	Changed func(hostID string)
 	Now     func() time.Time
+	// CLI starts the CLI where the server runs, in the hints of skipped
+	// hosts (cli_command; default "provenum").
+	CLI string
 }
 
 // Service runs scans.
@@ -103,6 +106,9 @@ func New(ctx context.Context, st store.Store, c Collector, log *slog.Logger, o O
 	}
 	if o.History <= 0 {
 		o.History = 7 * 24 * time.Hour
+	}
+	if o.CLI == "" {
+		o.CLI = "provenum"
 	}
 	return &Service{store: st, coll: c, log: log, opt: o, sem: make(chan struct{}, o.Workers), ctx: ctx,
 		jobs: map[string]*Job{}, running: map[string]bool{}}
@@ -207,7 +213,7 @@ func (s *Service) Wait() { s.wg.Wait() }
 // scanHost collects one host if it may be contacted, and records the result.
 func (s *Service) scanHost(h store.Host, trigger string, report func(HostResult)) {
 	r := HostResult{Name: h.Name}
-	if reason := skipReason(h); reason != "" {
+	if reason := skipReason(h, s.opt.CLI); reason != "" {
 		r.Status, r.Error = StatusSkipped, reason
 		report(r)
 		return
@@ -316,18 +322,19 @@ func (s *Service) collect(h store.Host) (sshprov.Result, error) {
 	}
 }
 
-// skipReason says why a host must not be contacted, or "".
-func skipReason(h store.Host) string {
+// skipReason says why a host must not be contacted, or ""; cli starts the
+// CLI in the commands it names.
+func skipReason(h store.Host, cli string) string {
 	if h.Archived() {
-		return "archived: not collected; restore it with `provenum hosts restore " + h.Name + "`"
+		return "archived: not collected; restore it with `" + cli + " hosts restore " + h.Name + "`"
 	}
 	switch h.KeyStatus {
 	case store.KeyConfirmed:
 		return ""
 	case store.KeyPending:
-		return "host key not confirmed (pending_host_key): run `provenum hosts confirm-key " + h.Name + "`"
+		return "host key not confirmed (pending_host_key): run `" + cli + " hosts confirm-key " + h.Name + "`"
 	case store.KeyMismatch:
-		return "host key changed (host_key_mismatch): not contacted until a new key is confirmed with `provenum hosts confirm-key " + h.Name + "`"
+		return "host key changed (host_key_mismatch): not contacted until a new key is confirmed with `" + cli + " hosts confirm-key " + h.Name + "`"
 	case store.KeyNone:
 		return "upload host: it sends its own snapshots"
 	}
@@ -379,7 +386,7 @@ func (s *Service) Run(ctx context.Context) {
 			return int(offset(a.ID, s.opt.Interval) - offset(b.ID, s.opt.Interval))
 		})
 		for _, h := range hosts {
-			if skipReason(h) != "" {
+			if skipReason(h, s.opt.CLI) != "" {
 				continue
 			}
 			if s.opt.Now().Before(round) {

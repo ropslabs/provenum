@@ -13,11 +13,13 @@ git clone https://github.com/ropslabs/provenum && cd provenum
 docker compose build
 docker compose run --rm provenum init    # once
 docker compose up -d
+docker compose exec provenum provenum login   # once, for the CLI: paste the token
 ```
 
 `init` shows the admin password, the admin API token and the server's public SSH key **on the
-terminal only**. Nothing of it is written to a file, and the database keeps only hashes and sealed
-values. Copy the password and token into a password manager before you close the terminal. `init`
+terminal only**. The password is for the web UI, the token for the CLI ([The CLI](#the-cli)).
+Nothing of it is written to a file, and the database keeps only hashes and sealed values. Write
+the password and the token down in a password manager before you close the terminal. `init`
 refuses to run without a terminal (`docker compose run -T`), so the secrets can never go into a
 pipe or a log.
 
@@ -36,7 +38,7 @@ A second `init` refuses and changes nothing.
 | | |
 |---|---|
 | User | `nonroot` (65532), no capabilities, `no-new-privileges` |
-| Root file system | read-only; the two volumes are the only places the server writes to |
+| Root file system | read-only; the volumes are the only places the server and the CLI write to |
 | Port | `127.0.0.1:8080` on the Docker host, plain HTTP (`PROVENUM_PORT` sets another port) |
 | Not used | `docker.sock`, `privileged`, host network |
 | Memory | `GOMEMLIMIT=400MiB`, as in the packaged unit ([server.md](server.md)) |
@@ -52,12 +54,13 @@ so the hosts must be reachable from the Docker network.
 |---|---|---|
 | `provenum_data` | `/var/lib/provenum` | the database (inventory, users, the server's **private SSH key**, sealed), feed downloads, SQLite's temporary files |
 | `provenum_key` | `/etc/provenum/key` | `master.key`, the key that opens the sealed secrets in the database |
+| `provenum_cli` | `/var/lib/provenum-cli` | after `provenum login`: `provenum/cli.yaml` (mode 0600) with the CLI's API token; empty before |
 
-They are kept apart on purpose ([server.md](server.md#master-key)): neither opens the private SSH
-key alone. Large temporary files go into the data volume (`TMPDIR=/var/lib/provenum`), not into
+Data and key are kept apart on purpose ([server.md](server.md#master-key)): neither opens the private
+SSH key alone. Large temporary files go into the data volume (`TMPDIR=/var/lib/provenum`), not into
 memory. A feed download is stored in `feeds/` there while it is imported.
 
-Both mount points belong to user 65532 with mode 0700 in the image, and Docker gives a new volume
+All three mount points belong to user 65532 with mode 0700 in the image, and Docker gives a new volume
 that owner and mode. Where a mount point arrives with mode 0755 instead (a bind mount, another
 runtime), `init` closes it to 0700 if it is empty and refuses it if it holds something. A volume or
 bind mount the user 65532 cannot write to fails at `init` with that reason.
@@ -90,9 +93,70 @@ The private key is never shown.
 
 ## The CLI
 
-`docker compose exec provenum provenum where openssl` does not work: the CLI needs a token, the
-container has no writable place to store one (`provenum login`), and a token must not be passed in
-an environment variable. Use the web UI. A CLI in the container is on the roadmap.
+The CLI runs inside the container. Run every `docker compose` command **in the folder with
+`compose.yaml`** (or name it: `docker compose -f /path/to/compose.yaml exec …`); elsewhere Compose
+finds no project.
+
+Once, after the first start, log in with the admin token `init` showed (paste it; it is not
+echoed):
+
+```sh
+docker compose exec provenum provenum login
+```
+
+Then the CLI works, also after restarts, updates and a replaced container:
+
+```sh
+docker compose exec provenum provenum where openssl
+docker compose exec provenum provenum hosts confirm-key web-01
+docker compose exec provenum provenum whoami
+```
+
+From a file that holds only the token (mode 0600), without a terminal:
+`docker compose exec -T provenum provenum login < token-file`.
+
+**Where the token is, and who can read it.** `login` checks the token against the server and stores
+it in `provenum/cli.yaml` in the volume `provenum_cli` (owner 65532, mode 0600). Readable by:
+
+- processes in the container as user 65532: the server itself (which also holds the database and
+  the master key) and the CLI;
+- root on the Docker host, and every user in the `docker` group (they can read every volume, the
+  master key included, so they can already do everything).
+
+The token is not in the image, in environment variables, in command lines or in logs, and not in
+the `data` and `key` volumes or their backups. The CLI talks to the server inside the container
+(`http://127.0.0.1:8080`): no new port, no new network access. Every command goes through the API
+with the token's scopes, as from a workstation; `hosts confirm-key` needs the `admin` scope, which
+the init token has. The `cli` volume is not backed up: after a restore, log in again.
+
+When a host's SSH key changed, the web UI shows the command for this installation
+(`docker compose exec provenum provenum hosts confirm-key NAME`). The image sets it with
+`PROVENUM_CLI_COMMAND` ([server.md](server.md#configuration)).
+
+### The init token and a lost token
+
+The init token (named `bootstrap`) **does not expire**; it stops working only when it is revoked. A
+token from the API may have an expiry (`expires_in`).
+
+With only the admin password left, there is **no way to get a new token yet**: a web UI session
+never gets the `admin` scope, and the CLI cannot create tokens. Keep the init token in a password
+manager. If you still have a working token, the API creates another one
+([server.md](server.md#authentication)).
+
+### Removing the stored token and revoking it
+
+First revoke it on the server, then remove it from the volume:
+
+```sh
+docker compose exec provenum provenum tokens list            # * marks the token this CLI uses
+docker compose exec provenum provenum tokens revoke ID       # stops working at once (audit log)
+docker run --rm -v provenum_cli:/v busybox rm -f /v/provenum/cli.yaml
+```
+
+Revoking the token the CLI uses leaves the CLI without a working token. If it was the init token and
+you have no other token with the `admin` scope, nothing can create one (see above): revoke it only
+when it is lost or exposed. `docker compose down -v` also deletes the volume `provenum_cli`, and
+with it the stored token, but does not revoke it.
 
 ## Backup
 
@@ -120,18 +184,19 @@ docker run --rm -i -v provenum_key:/v busybox sh -c \
 docker compose up -d
 ```
 
-**`docker compose down -v` deletes both volumes**: the inventory, the master key and the server's SSH
-key. Every host would then need the new key of a new `init`. `docker compose down` without `-v`
+**`docker compose down -v` deletes all three volumes**: the inventory, the master key, the server's
+SSH key and the CLI's login. Every host would then need the new key of a new `init`. `docker compose down` without `-v`
 keeps them.
 
 ## Updates and restarts
 
-Restarts (`docker compose restart`) and updates keep the database, the SSH key and web sessions:
+Restarts (`docker compose restart`) and updates keep the database, the SSH key, web sessions and the
+CLI's login:
 
 ```sh
 git pull
 docker compose build
-docker compose up -d       # replaces the container, keeps both volumes
+docker compose up -d       # replaces the container, keeps the volumes
 ```
 
 ## Configuration
@@ -147,6 +212,8 @@ file mounted read-only at `/etc/provenum/server.yaml`; every setting is in
 | `PROVENUM_DATA_DIR` | `/var/lib/provenum` |
 | `PROVENUM_MASTER_KEY_FILE` | `/etc/provenum/key/master.key` |
 | `PROVENUM_INIT_TERMINAL_ONLY` | `true`: `init` writes no credentials or token file |
+| `PROVENUM_CLI_COMMAND` | `docker compose exec provenum provenum`: how `init`, the server's messages and the web UI write CLI commands |
+| `XDG_CONFIG_HOME` | `/var/lib/provenum-cli`: `provenum login` stores the token in the `cli` volume |
 | `TMPDIR` | `/var/lib/provenum` |
 | `GOMEMLIMIT` | `400MiB` |
 
@@ -179,5 +246,9 @@ tested. The database grows with the second Ubuntu import (two generations during
 `make docker` builds `provenum:local`; `make docker-test` runs `scripts/docker-test.sh` against it
 (also in CI, job "Docker image"): start without `init`, `init` without and with a terminal, a
 second `init`, start, health check, web login, `ssh-key`, a restart, a replaced container with the
-same volumes, both half installations, mount points with mode 0755 and a volume owned by root. It
-fetches no feeds.
+same volumes, both half installations, mount points with mode 0755 and a volume owned by root. The
+CLI: refused before `login`; `login` from standard input; `whoami`, `where openssl`, `hosts add`
+and `hosts confirm-key` after a real key change of an sshd container (`debian:12`, which needs
+network access for `apt`), with the Docker command in the server's message and in `host-setup`;
+the same after the container was replaced; the token not in the container's configuration, the
+image or the log; finally `tokens revoke` and removing `cli.yaml`. It fetches no feeds.

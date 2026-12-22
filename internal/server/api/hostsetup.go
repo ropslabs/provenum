@@ -20,6 +20,9 @@ type HostSetup struct {
 	AuthorizedKeysLine string `json:"authorized_keys_line"`
 	Command            string `json:"command"`
 	RemovalCommand     string `json:"removal_command"`
+	// CLICommand starts the CLI where the server runs (cli_command), for
+	// the CLI commands the web UI shows, such as `hosts confirm-key NAME`.
+	CLICommand string `json:"cli_command"`
 }
 
 // hostSetup returns the setup command with the server's public key. It
@@ -40,7 +43,7 @@ func (s *Server) hostSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, HostSetup{User: hostsetup.User, Home: hostsetup.Home,
-		AuthorizedKeysLine: secrets.AuthorizedKeysLine(k), Command: cmd, RemovalCommand: hostsetup.Removal})
+		AuthorizedKeysLine: secrets.AuthorizedKeysLine(k), Command: cmd, RemovalCommand: hostsetup.Removal, CLICommand: s.cli})
 }
 
 // maxPasted bounds the pasted output of the setup command.

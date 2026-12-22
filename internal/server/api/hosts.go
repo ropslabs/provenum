@@ -447,7 +447,7 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 	if h, err := s.store.HostByName(r.Context(), req.Name); err == nil {
 		msg := "a host named " + req.Name + " already exists"
 		if h.Archived() {
-			msg += " (archived): restore it with `provenum hosts restore " + h.Name + "`, or purge it first"
+			msg += " (archived): restore it with `" + s.cli + " hosts restore " + h.Name + "`, or purge it first"
 		}
 		writeError(w, http.StatusConflict, msg)
 		return
@@ -568,7 +568,7 @@ func (s *Server) confirmHostKey(w http.ResponseWriter, r *http.Request) {
 		msg := "the host key of " + h.Name + " is already confirmed; nothing was changed"
 		if h.KeyStatus == store.KeyMismatch {
 			msg = "the host key of " + h.Name + " changed: it offered another key than the confirmed one (host_key_mismatch). " +
-				"Nothing was changed. Find out why on the host itself; a new key is confirmed only with `provenum hosts confirm-key " + h.Name + "` (admin scope)"
+				"Nothing was changed. Find out why on the host itself; a new key is confirmed only with `" + s.cli + " hosts confirm-key " + h.Name + "` (admin scope)"
 		}
 		writeError(w, http.StatusForbidden, msg)
 		return
@@ -633,7 +633,7 @@ func (s *Server) discardHost(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "no host named "+h.Name)
 	case errors.Is(err, store.ErrNotDiscardable):
-		writeError(w, http.StatusConflict, err.Error()+"; nothing was removed. Archive and purge it with the CLI (`provenum hosts remove`, then `provenum hosts purge`)")
+		writeError(w, http.StatusConflict, err.Error()+"; nothing was removed. Archive and purge it with the CLI (`"+s.cli+" hosts remove`, then `"+s.cli+" hosts purge`)")
 	case err != nil:
 		s.internalError(w, "discard host failed", err)
 	default:
@@ -646,7 +646,7 @@ func (s *Server) discardHost(w http.ResponseWriter, r *http.Request) {
 // never contacts one.
 func (s *Server) activeHost(w http.ResponseWriter, h store.Host) bool {
 	if h.Archived() {
-		writeError(w, http.StatusConflict, h.Name+" is archived and is not contacted; restore it with `provenum hosts restore "+h.Name+"`")
+		writeError(w, http.StatusConflict, h.Name+" is archived and is not contacted; restore it with `"+s.cli+" hosts restore "+h.Name+"`")
 		return false
 	}
 	return true
@@ -712,7 +712,7 @@ func (s *Server) purgeHost(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "no host named "+name)
 	case errors.Is(err, store.ErrNotArchived):
-		writeError(w, http.StatusConflict, name+" is active; archive it first with `provenum hosts remove "+name+"`")
+		writeError(w, http.StatusConflict, name+" is active; archive it first with `"+s.cli+" hosts remove "+name+"`")
 	case err != nil:
 		s.internalError(w, "purge host failed", err)
 	default:

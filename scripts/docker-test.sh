@@ -4,10 +4,15 @@
 # health check, web login, the public key, a restart and a replaced
 # container with the same volumes, both half installations (a database
 # without its master key, a master key without its database), mount points
-# created with mode 0755 and a volume owned by root.
+# created with mode 0755 and a volume owned by root. The CLI inside the
+# container: before and after `provenum login` (the token read from standard
+# input, never an argument or variable), `where`, `hosts confirm-key` after a
+# real key change of an sshd container, all again after the container was
+# replaced; the token never in the environment, the logs or the image, and
+# finally revoked and removed.
 #
 # Needs docker with compose and `script` (util-linux) for the terminal init
-# requires. Builds nothing: run `make docker` (or `docker compose build`)
+# requires, and network access for the sshd target (debian:12, apt). Builds nothing: run `make docker` (or `docker compose build`)
 # first; IMAGE names another image. Uses its own compose project and port
 # and removes its containers and volumes at the end. Secrets (the admin
 # password, the token) are never printed: they stay in a 0600 file in a
@@ -22,6 +27,10 @@ WORK="$(mktemp -d)"
 chmod 700 "$WORK"
 # A busybox to look into volumes, pinned by digest.
 BUSYBOX="busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+# The sshd target whose host key changes, pinned by digest.
+DEBIAN="debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6"
+TARGET="${PROJECT}-target"
+DOCKER_CLI="docker compose exec provenum provenum"
 
 export PROVENUM_PORT="$PORT"
 # compose.yaml plus an override: no feed fetches from the test (the server
@@ -37,6 +46,7 @@ export COMPOSE_FILE="$ROOT/compose.yaml:$WORK/test.yaml"
 compose() { docker compose "$@"; }
 
 cleanup() {
+	docker rm -f "$TARGET" >/dev/null 2>&1 || true
 	compose down -v --remove-orphans >/dev/null 2>&1 || true
 	for v in "${PROJECT}_spare_data" "${PROJECT}_spare_key" "${PROJECT}_open_data" "${PROJECT}_open_key" "${PROJECT}_root_data" "${PROJECT}_root_key"; do
 		docker volume rm "$v" >/dev/null 2>&1 || true
@@ -110,6 +120,53 @@ session_works() {
 	[ "$code" = 200 ] || fail "session after $1: HTTP $code"
 }
 
+# The CLI in the container, as an operator runs it (-T: no terminal here).
+pcli() { compose exec -T provenum provenum "$@"; }
+
+# The fingerprint of the target's ED25519 host key, read on the target itself.
+target_fp() {
+	docker exec "$TARGET" ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}'
+}
+
+key_status() {
+	pcli hosts show web-01 | sed -n 's/^  "key_status": "\(.*\)",$/\1/p'
+}
+
+# Gives the target new host keys, lets a scan find the change, and confirms
+# the new key with the CLI, as the web UI tells an operator to.
+key_change_and_confirm() {
+	local old new out code
+	old="$(target_fp)"
+	docker exec "$TARGET" sh -c 'rm -f /etc/ssh/ssh_host_* && ssh-keygen -A >/dev/null && kill -HUP "$(cat /run/sshd.pid)"'
+	new="$(target_fp)"
+	[ -n "$new" ] && [ "$new" != "$old" ] || fail "the target's key did not change"
+	for _ in $(seq 1 20); do # sshd restarts on SIGHUP
+		pcli scan web-01 >/dev/null 2>&1 || true
+		[ "$(key_status)" = host_key_mismatch ] && break
+		sleep 1
+	done
+	[ "$(key_status)" = host_key_mismatch ] || fail "$1: key change not detected: $(key_status)"
+	# What the server says to do names the command as the web UI shows it.
+	out="$(pcli scan web-01 2>&1 || true)"
+	grep -qF "\`$DOCKER_CLI hosts confirm-key web-01\`" <<<"$out" || fail "$1: skip reason without the Docker command: $out"
+	code="$(curl -sS -o "$WORK/hostsetup.json" -w '%{http_code}' -b "$WORK/cookies" "http://127.0.0.1:$PORT/api/v1/host-setup")"
+	[ "$code" = 200 ] || fail "$1: host-setup: HTTP $code"
+	grep -qF "\"cli_command\":\"$DOCKER_CLI\"" "$WORK/hostsetup.json" || fail "$1: host-setup names no Docker command"
+	out="$(pcli hosts confirm-key web-01 --fingerprint "$new")"
+	grep -qF "Host key confirmed: $new" <<<"$out" || fail "$1: confirm-key: $out"
+	[ "$(key_status)" = confirmed ] || fail "$1: key not confirmed: $(key_status)"
+}
+
+# The CLI works with the stored login: whoami, where, confirm-key.
+cli_works() {
+	local out
+	out="$(pcli whoami)" || fail "$1: whoami"
+	grep -qF "admin (token bootstrap)" <<<"$out" || fail "$1: whoami: $out"
+	grep -qF "at http://127.0.0.1:8080" <<<"$out" || fail "$1: whoami: $out"
+	pcli where openssl >/dev/null || fail "$1: where openssl"
+	key_change_and_confirm "$1"
+}
+
 step "start without init: refused, with the init command"
 compose create provenum >/dev/null 2>&1 # creates the volumes from the image's mount points
 data="${PROJECT}_data"
@@ -141,8 +198,15 @@ grep -q '^  Admin token:     pvn_usr_' "$WORK/init.txt" || fail "init showed no 
 authorized="$(grep -m1 '^  restrict,command=' "$WORK/init.txt" | sed 's/^  //')"
 [ -n "$authorized" ] || fail "init showed no public key"
 grep -qF 'stored nowhere in clear' "$WORK/init.txt" || fail "init did not say the secrets are stored nowhere"
+list_volume "${PROJECT}_cli" | grep -qx '65532:65532 700 /v' || fail "cli volume not nonroot 0700"
+[ "$(list_volume "${PROJECT}_cli" | wc -l)" = 1 ] || fail "init wrote into the cli volume"
 printf '{"name":"admin","password":"%s"}' "$password" >"$WORK/login.json"
 unset password
+# The token alone in a 0600 file, for `provenum login < FILE`.
+(umask 077 && sed -n 's/^  Admin token:     //p' "$WORK/init.txt" >"$WORK/token")
+grep -qF 'for the web UI: log in as admin' "$WORK/init.txt" || fail "init does not say the password is for the web UI"
+grep -qF "for the CLI: run \`$DOCKER_CLI login\` and paste it" "$WORK/init.txt" || fail "init does not say how the CLI logs in"
+grep -qF 'write both down now' "$WORK/init.txt" || fail "init does not say to write both down"
 # No token or credentials file anywhere: the root file system is read-only,
 # and the volumes hold only the database and the key.
 list_volume "$data"
@@ -175,6 +239,41 @@ if grep -qF "$(sed -n 's/^  Admin token:     //p' "$WORK/init.txt")" <<<"$logs";
 	fail "token in the server log"
 fi
 
+step "CLI before login: refused with the way to log in"
+if out="$(pcli where openssl 2>&1)"; then
+	fail "the CLI worked without a login"
+fi
+grep -qF 'provenum login' <<<"$out" || fail "unexpected: $out"
+
+step "sshd target on the compose network (web-01)"
+docker run -d --name "$TARGET" --network "${PROJECT}_default" --network-alias web-01 "$DEBIAN" sh -c \
+	'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-server >/dev/null && mkdir -p /run/sshd && exec /usr/sbin/sshd -D -e' >/dev/null
+for _ in $(seq 1 120); do
+	[ -n "$(docker exec "$TARGET" sh -c 'cat /run/sshd.pid 2>/dev/null')" ] && break
+	sleep 1
+done
+fp="$(target_fp)"
+[ -n "$fp" ] || fail "the sshd target did not start"
+
+step "CLI login (once, the token on standard input), whoami, where, hosts add, confirm-key after a key change"
+out="$(pcli login <"$WORK/token")" || fail "login: $out"
+grep -qF "Logged in to http://127.0.0.1:8080 as admin (token bootstrap)" <<<"$out" || fail "login: $out"
+grep -qF "/var/lib/provenum-cli/provenum/cli.yaml (0600)" <<<"$out" || fail "login stored elsewhere: $out"
+list_volume "${PROJECT}_cli"
+list_volume "${PROJECT}_cli" | grep -qx '65532:65532 600 /v/provenum/cli.yaml' || fail "cli.yaml not 0600 nonroot"
+out="$(pcli hosts add web-01 --fingerprint "$fp")"
+grep -qF "Host key confirmed: $fp" <<<"$out" || fail "hosts add: $out"
+cli_works "login"
+# The token is nowhere but the cli volume: not in the environment, the
+# command line, the image or the logs; the root file system stays read-only.
+token="$(cat "$WORK/token")"
+id="$(compose ps -q provenum)"
+[ "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$id")" = true ] || fail "root file system not read-only"
+if docker inspect "$id" | grep -qF "$token"; then fail "token in the container's configuration"; fi
+if docker image inspect "$IMAGE" | grep -qF "$token"; then fail "token in the image"; fi
+if compose logs provenum 2>&1 | grep -qF "$token"; then fail "token in the server log"; fi
+unset token
+
 step "restart: data, key and session kept"
 compose restart provenum >/dev/null
 wait_healthy
@@ -182,12 +281,25 @@ session_works "restart"
 [ "$(compose exec -T provenum provenum ssh-key --authorized-keys)" = "$authorized" ] || fail "ssh-key changed on restart"
 
 step "container replaced with the same volumes (as an image update)"
+docker network disconnect "${PROJECT}_default" "$TARGET" # compose down removes the network
 compose down >/dev/null
 compose up -d --force-recreate >/dev/null
 wait_healthy
 session_works "a replaced container"
 web_login
 [ "$(compose exec -T provenum provenum ssh-key --authorized-keys)" = "$authorized" ] || fail "ssh-key changed with the container"
+docker network connect --alias web-01 "${PROJECT}_default" "$TARGET"
+cli_works "a replaced container"
+
+step "token revoked on the server and removed from the cli volume (docs/docker.md)"
+mine="$(pcli tokens list | awk '$1 == "*" {print $2}')"
+[ -n "$mine" ] || fail "tokens list marks no own token"
+out="$(pcli tokens revoke "$mine")"
+grep -qF "It was the token this CLI uses" <<<"$out" || fail "revoke: $out"
+if pcli whoami >/dev/null 2>&1; then fail "the revoked token still works"; fi
+docker run --rm -v "${PROJECT}_cli:/v" "$BUSYBOX" rm -f /v/provenum/cli.yaml
+if out="$(pcli whoami 2>&1)"; then fail "the CLI works without cli.yaml"; fi
+grep -qF 'no API token' <<<"$out" || fail "unexpected: $out"
 compose stop >/dev/null
 
 step "database without its master key: refused, no key made"

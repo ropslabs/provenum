@@ -4,9 +4,11 @@
 #   docker compose run --rm provenum init    # once: shows password, token, public key
 #   docker compose up -d
 #
-# Two named volumes: the data (database, feeds) and the master key that opens
-# the secrets stored in the data. Back them up separately. `docker compose
-# down -v` deletes both, and with them the server's SSH key.
+# Three named volumes: the data (database, feeds), the master key that opens
+# the secrets stored in the data, and the CLI's login (`docker compose exec
+# provenum provenum login`, once). Back up data and key separately; the CLI
+# login is not backed up (log in again). `docker compose down -v` deletes
+# all three, and with them the server's SSH key.
 name: provenum
 
 services:
@@ -27,8 +29,10 @@ services:
     volumes:
       - data:/var/lib/provenum
       - key:/etc/provenum/key
+      - cli:/var/lib/provenum-cli
     stop_grace_period: 30s
 
 volumes:
   data:
   key:
+  cli:
