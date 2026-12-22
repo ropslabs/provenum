@@ -361,6 +361,11 @@ func insertAudit(ctx context.Context, tx *sql.Tx, a AuditEntry) error {
 	return nil
 }
 
+// AppendAudit implements Store.
+func (s *SQLite) AppendAudit(ctx context.Context, a AuditEntry) error {
+	return s.tx(ctx, func(tx *sql.Tx) error { return insertAudit(ctx, tx, a) })
+}
+
 // ListAudit implements Store: the newest entries first.
 func (s *SQLite) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
 	rows, err := s.r.QueryContext(ctx, "SELECT at, actor, action, target, detail FROM audit_log ORDER BY id DESC LIMIT ?", limit)

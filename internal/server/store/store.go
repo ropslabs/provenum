@@ -258,6 +258,9 @@ type Store interface {
 	PruneJournal(ctx context.Context, before time.Time) (int64, error)
 
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
+	// AppendAudit writes one audit entry on its own, for an event that
+	// changes nothing else (a refused password).
+	AppendAudit(ctx context.Context, a AuditEntry) error
 
 	// Feeds (ADR 0011). An import writes a new generation of the feed's
 	// rows, which is never read until CommitFeedImport makes it current.

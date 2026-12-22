@@ -236,3 +236,20 @@ func TestConcurrentWrites(t *testing.T) {
 		t.Errorf("%d tokens", len(list))
 	}
 }
+
+// AppendAudit writes one entry on its own; ListAudit shows it first.
+func TestAppendAudit(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	if err := s.Bootstrap(ctx, bootstrap()); err != nil {
+		t.Fatal(err)
+	}
+	a := AuditEntry{At: t0.Add(time.Minute), Actor: "local", Action: "token.recover.denied", Target: "user:admin", Detail: `{"reason":"wrong password"}`}
+	if err := s.AppendAudit(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListAudit(ctx, 10)
+	if err != nil || len(got) != 2 || got[0] != a {
+		t.Fatalf("audit: %+v %v", got, err)
+	}
+}

@@ -138,10 +138,30 @@ When a host's SSH key changed, the web UI shows the command for this installatio
 The init token (named `bootstrap`) **does not expire**; it stops working only when it is revoked. A
 token from the API may have an expiry (`expires_in`).
 
-With only the admin password left, there is **no way to get a new token yet**: a web UI session
-never gets the `admin` scope, and the CLI cannot create tokens. Keep the init token in a password
-manager. If you still have a working token, the API creates another one
-([server.md](server.md#authentication)).
+Keep the init token in a password manager. If you still have a working token, the API creates
+another one ([server.md](server.md#authentication)).
+
+**With only the admin password left**, create a new admin token on the server:
+
+```sh
+docker compose exec provenum provenum tokens recover
+```
+
+It asks for the admin password (the web UI login) without echo and shows a new token with the
+scopes of the init token (`read`, `plan`, `admin`), once, on the terminal. It needs a terminal: with
+`-T` or a pipe it stops before it asks or creates anything. It works while the server runs. The new
+token and every wrong password are written to the audit log. Older tokens stay valid: after
+`docker compose exec provenum provenum login` with the new token, check them with `tokens list` and
+revoke the lost ones with `tokens revoke ID`.
+
+`tokens recover` reads the database directly, so it runs only where the server runs (as
+`ssh-key`), never through the API: a web UI session still never gets the `admin` scope. Whoever can
+run commands in the container can already read the database and the master key; the password
+check makes sure such a token is created knowingly and leaves a trace in the audit log.
+
+A lost admin password cannot be recovered (the server stores only its argon2 hash), and there is no
+command to set a new one yet. With a token that has the `admin` scope the CLI and the API keep
+working; only the web UI login is lost.
 
 ### Removing the stored token and revoking it
 
@@ -154,8 +174,8 @@ docker run --rm -v provenum_cli:/v busybox rm -f /v/provenum/cli.yaml
 ```
 
 Revoking the token the CLI uses leaves the CLI without a working token. If it was the init token and
-you have no other token with the `admin` scope, nothing can create one (see above): revoke it only
-when it is lost or exposed. `docker compose down -v` also deletes the volume `provenum_cli`, and
+you have no other token with the `admin` scope, only `tokens recover` with the admin password
+creates a new one (see above). `docker compose down -v` also deletes the volume `provenum_cli`, and
 with it the stored token, but does not revoke it.
 
 ## Backup
@@ -251,4 +271,7 @@ CLI: refused before `login`; `login` from standard input; `whoami`, `where opens
 and `hosts confirm-key` after a real key change of an sshd container (`debian:12`, which needs
 network access for `apt`), with the Docker command in the server's message and in `host-setup`;
 the same after the container was replaced; the token not in the container's configuration, the
-image or the log; finally `tokens revoke` and removing `cli.yaml`. It fetches no feeds.
+image or the log; finally `tokens revoke` and removing `cli.yaml`. With no admin token left,
+`tokens recover` while the server runs: refused without a terminal and with a wrong password, then
+the admin password typed on a terminal (`script`, without echo), `login` with the new token, and
+`tokens list` with exactly the revoked init token and the new one. It fetches no feeds.

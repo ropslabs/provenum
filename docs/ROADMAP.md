@@ -207,6 +207,7 @@ tests linux/amd64 only**; arm64 builds are shipped but not tested.
   exist yet (requested 2026-12-22)
 - "Add host" in the web UI, as the next PR after the Docker image (decided 2026-12-22)
 - the CLI inside the Docker container, as the PR after "Add host" (decided 2026-12-22)
+- a new admin token when only the admin password is left (`tokens recover`, requested 2026-12-22)
 - the Docker image from GitHub Container Registry with a fixed version in `compose.yaml` and the
   README, as part of the release (decided 2026-12-22)
 
@@ -337,7 +338,22 @@ the small UI items (a) and (c), the CVE IDs of the Ubuntu Pro image action and t
       whoami, where, `hosts add` and `confirm-key` after a real key change of an sshd container,
       again after the container was replaced, token not in configuration, image or log, revoke and
       removal. Open: a new admin token when only the admin password is left (no way today; the init
-      token never expires)*
+      token never expires; done in the next item)*
+- [x] A new admin token when only the admin password is left (requested 2026-12-22, small PR after
+      the CLI inside the container) *Done 2026-12-22 ([server.md](server.md#authentication),
+      [docker.md](docker.md#the-init-token-and-a-lost-token), ADR 0019 amendment):
+      `provenum tokens recover` (Docker: `docker compose exec provenum provenum tokens recover`)
+      runs on the server like `ssh-key`, reading the database directly, no API route. It asks for
+      the admin password on a terminal without echo (never argument, file or environment), checks
+      the argon2 hash and creates a token with the init token's scopes (`read`, `plan`, `admin`;
+      `--name`, default `recovered`; `--user`, default `admin`), shown once on the terminal; without
+      a terminal on standard input and output it stops before it asks or creates anything. Audit:
+      `token.recover` and `token.recover.denied` (actor `local`; new `store.AppendAudit`). Older
+      tokens stay valid; the output points to `tokens list` and `tokens revoke`. Works while the
+      server runs (busy timeout of the store). Tests: `TestTokensRecoverWhileServerRuns`,
+      `TestTokensRecoverNeedsTerminal`, `TestTokensRecoverRefusals`, `TestAppendAudit`;
+      `scripts/docker-test.sh` after revoking the init token. A lost admin password still cannot be
+      reset (no command sets a new one)*
 - [x] Branch protection on `main` with the CI jobs as required checks, as soon as the repository is public (not available for this private repository on the current GitHub plan) *Public since 2026-12-09; ruleset active since 2026-12-09 with the six required checks, secret scanning with push protection on; settings in [repository.md](repository.md)*
 - [x] The web UI opens in every common browser: the server certificate must be one Chrome, Firefox and Safari accept, and TLS 1.2 only with the cipher suites they offer (requested 2026-12-16 after the M4 step 2 acceptance: the Ed25519 certificate of ACCEPTANCE step 1 worked with the CLI and `curl`, and Chrome refused it with `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`) *Done 2026-12-16 ([server.md](server.md#tls)): the server checks the key at start against the signature schemes of Chrome, Firefox and Safari and refuses Ed25519, ECDSA P-521 and RSA under 2,048 bits, naming the browsers; TLS 1.2 with the ECDHE AEAD suites only; handshake test with browser settings; ACCEPTANCE creates an ECDSA P-256 certificate, and opening the web UI in a real browser is a required step. `--ca-file`, the Ansible role (`curl --cacert`) and loadgen take the certificate as their CA whatever its key and are unaffected*
 - [ ] Licence notices: (a) third-party notices shipped with the binaries and packages (Go modules,
@@ -364,6 +380,12 @@ the small UI items (a) and (c), the CVE IDs of the Ubuntu Pro image action and t
       `TestBundleKeepsNewerDataWithoutSourceDate`, `TestBundleKeepsNewerKEVWithoutLastModified`,
       `TestNotOlder`, `TestBundleOlderIsNotAFeedError`. The checked-time rule holds only for one source: the KEV fallback relies on
       `dateReleased` (a later check at the lagging repository can return an older catalog)*
+- [ ] **`tokens revoke ID` with an ID that starts with `-`** (found 2026-12-22 in `make check` of
+      the `tokens recover` PR: `TestTokensCmd` failed with "unknown shorthand flag: '5' in
+      -50R2…"). IDs are base64url (`auth.NewID`), so about 1 in 64 starts with `-` and cobra reads
+      it as flags; `provenum tokens revoke -- ID` works. Fix: new IDs never start with `-` (or `_`),
+      the test covers such an ID, and the docs name `--` for IDs made before. Also flakes
+      `TestTokensCmd` and `scripts/docker-test.sh` (1 run in 64)
 - [ ] **Flaky tests: `TestScanJournalAndInventory`, `TestFeedsListAndSync`, `TestSchedule`** (merged into one item on 2026-12-19; likely one cause). Wall clock stepping backwards (an NTP step, a resumed VM; on the WSL development machine about 2.9 s every 32 s, measured 2026-12-13) breaks orderings by wall-clock time. The three tests fail now and then in `make check` and pass alone (about 1 run in 40 each, more often under load); to be resolved for good before v0.1 (decided 2026-12-13): the cause fixed and shown by a test with a clock that steps back, not hidden by retries or longer waits. First code PR after the scope cut; `TestFeedsListAndSync` failed in 4 of 6 local runs on 2026-12-21 (3 in a row), so find the cause first (dates or clock in the test data?) instead of rerunning until green. First check whether `TestSchedule` has the same cause:
   - **Feed failures hidden** (`TestFeedsListAndSync`): *fixed 2026-12-21.* `feeds.Status.Failing()` ignored an error dated before the last success, so after a step back a fresh failure was not shown (API, CLI, web UI: a silent all-clear on real servers too, for as long as the step). Every success already clears the error, so a stored error alone now means "the latest attempt failed"; `TestFailingAfterClockStepsBack`
   - **Scan schedule** (`TestSchedule`, `internal/server/scan`): failed once in `make check` on 2026-12-19 ("calls after 3 rounds: map[a:1 b:1]") and passed 5 times alone; the scheduler waits with timers and compares wall-clock times (see also "Scan schedule and daily rematch follow the wall clock" under "Later"). *Probably fixed by #136, to be observed: after a step back the running round waited for times measured from its old start, so scans paused for as long as the step. A round that began after now is now dropped and a new one begins; `TestScheduleAfterClockStepsBack`. That this was the failure above is likely but not shown: it was not reproduced* Criterion (decided 2026-12-21): tick it before the v0.1 release if `TestSchedule` has not failed again by then
